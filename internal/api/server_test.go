@@ -52,3 +52,25 @@ func TestBackupAPIListCreateDelete(t *testing.T){
  deleted:=req(h,"DELETE","/api/v1/backups/"+item.Name,"",token);if deleted.Code!=204{t.Fatalf("delete: %d %s",deleted.Code,deleted.Body.String())}
  after:=req(h,"GET","/api/v1/backups","",token);if after.Code!=200||after.Body.String()!="[]\n"{t.Fatalf("list after delete: %d %s",after.Code,after.Body.String())}
 }
+
+func TestUserNaiveLinkRequiresAuthAndUsesReadyDomain(t *testing.T) {
+ h:=testHandler(t)
+ token:="test-admin-token-should-be-at-least-32-bytes"
+ created:=req(h,http.MethodPost,"/api/v1/users",`{"username":"alice","password":"correct-horse-battery"}`,token)
+ if created.Code!=http.StatusCreated{t.Fatalf("create user: %d %s",created.Code,created.Body.String())}
+ var user users.User
+ if err:=json.Unmarshal(created.Body.Bytes(),&user);err!=nil{t.Fatal(err)}
+ domainResponse:=req(h,http.MethodPost,"/api/v1/domains",`{"hostname":"proxy.example.com","probe_domain":"gate.example.com","expected_ips":["192.0.2.10"]}`,token)
+ if domainResponse.Code!=http.StatusCreated{t.Fatalf("create domain: %d %s",domainResponse.Code,domainResponse.Body.String())}
+ var domain domains.Profile
+ if err:=json.Unmarshal(domainResponse.Body.Bytes(),&domain);err!=nil{t.Fatal(err)}
+ path:="/api/v1/users/"+user.ID+"/link?domain_id="+domain.ID
+ if w:=req(h,http.MethodGet,path,"","");w.Code!=http.StatusUnauthorized{t.Fatalf("unauthenticated link request: %d",w.Code)}
+ w:=req(h,http.MethodGet,path,"",token)
+ if w.Code!=http.StatusOK{t.Fatalf("link request: %d %s",w.Code,w.Body.String())}
+ var result struct{URL string `json:"url"`;Hostname string `json:"hostname"`}
+ if err:=json.Unmarshal(w.Body.Bytes(),&result);err!=nil{t.Fatal(err)}
+ if result.URL!="https://alice:correct-horse-battery@proxy.example.com"||result.Hostname!="proxy.example.com"{t.Fatalf("unexpected proxy link: %+v",result)}
+ if w:=req(h,http.MethodPatch,"/api/v1/users/"+user.ID+"/status",`{"status":"disabled"}`,token);w.Code!=http.StatusOK{t.Fatalf("disable user: %d %s",w.Code,w.Body.String())}
+ if w:=req(h,http.MethodGet,path,"",token);w.Code!=http.StatusBadRequest{t.Fatalf("disabled user link must be rejected: %d %s",w.Code,w.Body.String())}
+}
