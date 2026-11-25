@@ -159,10 +159,10 @@ find "$WEB_DIR" -type d -exec chmod 0750 {} +
 find "$WEB_DIR" -type f -exec chmod 0640 {} +
 cp -a "$BUILD_DIR/source/sites/site-one/." "$DATA_DIR/sites/site-one/"
 cp -a "$BUILD_DIR/source/sites/site-two/." "$DATA_DIR/sites/site-two/"
+chown -R naiveproxy:naiveproxy "$DATA_DIR"
 chown -R root:naiveproxy "$DATA_DIR/sites"
 find "$DATA_DIR/sites" -type d -exec chmod 0750 {} +
 find "$DATA_DIR/sites" -type f -exec chmod 0640 {} +
-chown -R naiveproxy:naiveproxy "$DATA_DIR"
 chmod 0700 "$DATA_DIR"
 
 if [[ -L "$CONFIG_DIR/manager.env" ]]; then
