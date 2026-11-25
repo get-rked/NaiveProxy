@@ -28,6 +28,11 @@ func(m *Manager)Render()(string,error){
  for _,p:=range profiles{
   if p.Status!="ready"{continue}
   cfg:=Config{Domain:p.Hostname,ProbeDomain:p.ProbeDomain,Port:m.Port,AdminPort:m.AdminPort,TrafficLogPath:m.TrafficLogPath}
+  if m.TrafficLogPath!="" {
+   dataDir:=filepath.Dir(filepath.Dir(m.TrafficLogPath))
+   cfg.ProxySiteDir=filepath.Join(dataDir,"sites","site-one")
+   cfg.ProbeSiteDir=filepath.Join(dataDir,"sites","site-two")
+  }
   for _,u:=range creds{cfg.Users=append(cfg.Users,Credential{ID:u.ID,Username:u.Username,Password:u.Password,TrafficLimitBytes:u.TrafficLimitBytes,TrafficUsedBytes:u.TrafficUsedBytes})}
   if m.TLS!=nil{cert,key,e:=m.TLS.PathsForDomain(p.ID);if e==nil{cfg.TLSCertPath=cert;cfg.TLSKeyPath=key}else if e!=tlsmanager.ErrNoAssignedCertificate{return "",e}}
   configs=append(configs,cfg)
