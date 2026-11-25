@@ -52,6 +52,8 @@ systemctl is-active --quiet naiveproxy-caddy.service
 systemctl is-active --quiet naiveproxy-manager.service
 systemctl is-active --quiet fail2ban.service
 fail2ban-client ping
+if flock -n /opt/naiveproxy/data/.caddy.lock true; then echo "Caddy service did not hold its lock"; exit 1; fi
+if flock -n /opt/naiveproxy/data/.manager.lock true; then echo "Manager service did not hold its lock"; exit 1; fi
 for _ in $(seq 1 30); do
   if curl -fsS http://127.0.0.1:8787/api/health >/tmp/naiveproxy-health.json; then break; fi
   sleep 1
@@ -68,7 +70,18 @@ listed="$(curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:8787/api/
 backup="$(curl -fsS -X POST -H "Authorization: Bearer $token" http://127.0.0.1:8787/api/v1/backups)"
 backup_name="$(printf "%s" "$backup" | sed -n "s/.*\"name\":\"\([^\"]*\)\".*/\1/p")"
 [[ -n "$backup_name" ]]
-curl -fsS -X DELETE -H "Authorization: Bearer $token" "http://127.0.0.1:8787/api/v1/backups/$backup_name" >/dev/null
+systemctl stop naiveproxy-manager.service naiveproxy-caddy.service
+/opt/naiveproxy/bin/npmgr -db /opt/naiveproxy/data/manager.db restore -file "/opt/naiveproxy/data/backups/$backup_name"
+stat -c "%U" /opt/naiveproxy/data/manager.db | grep -qx "naiveproxy"
+stat -c "%U" /opt/naiveproxy/data/manager.db.key | grep -qx "naiveproxy"
 stat -c "%a" /opt/naiveproxy/data | grep -qx "700"
 stat -c "%a" /opt/naiveproxy/data/manager.db.key | grep -qx "600"
+systemctl start naiveproxy-caddy.service naiveproxy-manager.service
+for _ in $(seq 1 30); do
+  if curl -fsS http://127.0.0.1:8787/api/health >/dev/null; then break; fi
+  sleep 1
+done
+listed_after_restore="$(curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:8787/api/v1/users)"
+[[ "$listed_after_restore" == *"ci-user"* ]]
+curl -fsS -X DELETE -H "Authorization: Bearer $token" "http://127.0.0.1:8787/api/v1/backups/$backup_name" >/dev/null
 ';
