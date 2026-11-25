@@ -11,7 +11,7 @@ CONFIG_DIR="/etc/naiveproxy"
 GO_VERSION="${NAIVEPROXY_GO_VERSION:-1.23.12}"
 NODE_MAJOR=22
 SKIP_FAIL2BAN="${NAIVEPROXY_SKIP_FAIL2BAN:-0}"
-BUILD_DIR="$(mktemp -d /tmp/naiveproxy-build.XXXXXX)"
+BUILD_DIR="$(mktemp -d /var/tmp/naiveproxy-build.XXXXXX)"
 cleanup(){ rm -rf "$BUILD_DIR"; }
 trap cleanup EXIT
 
@@ -48,6 +48,8 @@ apt-get update -y
 PACKAGES=(ca-certificates curl git build-essential pkg-config libsqlite3-dev openssl iproute2 util-linux)
 if [[ "$SKIP_FAIL2BAN" != "1" ]]; then PACKAGES+=(fail2ban); fi
 apt-get install -y "${PACKAGES[@]}"
+apt-get clean
+rm -rf /var/lib/apt/lists/*
 
 if ! command -v go >/dev/null 2>&1 || ! go version | grep -Eq 'go1\.(2[3-9]|[3-9][0-9])'; then
  log "Установка Go ${GO_VERSION}"
