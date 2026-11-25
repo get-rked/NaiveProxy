@@ -42,6 +42,9 @@ jobs:
       - run: openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/naiveproxy-test-key.pem -out /tmp/naiveproxy-test-cert.pem -days 1 -subj "/CN=proxy.example.com" -addext "subjectAltName=DNS:proxy.example.com,DNS:gate.example.com"
       - run: /tmp/caddy validate --config testdata/Caddyfile.custom --adapter caddyfile
       - run: /tmp/caddy validate --config testdata/Caddyfile.multi --adapter caddyfile
+      - run: openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/np-key-one.pem -out /tmp/np-cert-one.pem -days 1 -subj "/CN=proxy-one.example.com" -addext "subjectAltName=DNS:proxy-one.example.com,DNS:gate-one.example.com"
+      - run: openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/np-key-two.pem -out /tmp/np-cert-two.pem -days 1 -subj "/CN=proxy-two.example.net" -addext "subjectAltName=DNS:proxy-two.example.net,DNS:gate-two.example.net"
+      - run: /tmp/caddy validate --config testdata/Caddyfile.multi.custom --adapter caddyfile
       - run: /tmp/caddy validate --config testdata/Caddyfile.empty --adapter caddyfile
   frontend:
     runs-on: ubuntu-latest

@@ -1,0 +1,21 @@
+{
+ admin 127.0.0.1:2021
+}
+:443, proxy-one.example.com, gate-one.example.com, proxy-two.example.net, gate-two.example.net {
+ tls /tmp/np-cert-one.pem /tmp/np-key-one.pem
+ tls /tmp/np-cert-two.pem /tmp/np-key-two.pem
+ @np_profile_0 host proxy-one.example.com gate-one.example.com
+ route @np_profile_0 {
+  forward_proxy {
+   basic_auth "ci-user" "ci-test-password-not-for-production"
+   probe_resistance gate-one.example.com
+  }
+ }
+ @np_profile_1 host proxy-two.example.net gate-two.example.net
+ route @np_profile_1 {
+  forward_proxy {
+   basic_auth "ci-user" "ci-test-password-not-for-production"
+   probe_resistance gate-two.example.net
+  }
+ }
+}

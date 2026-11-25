@@ -24,24 +24,28 @@ func RenderMany(configs []Config)(string,error){
  if len(configs)==0{return "",fmt.Errorf("не настроено ни одного доменного профиля")}
  adminPort:=configs[0].AdminPort
  if adminPort<1||adminPort>65535{return "",fmt.Errorf("некорректный порт административного API Caddy")}
- var out strings.Builder
- fmt.Fprintf(&out,"{\n\tadmin 127.0.0.1:%d\n}\n",adminPort)
+ port:=configs[0].Port
+ if port<1||port>65535||port==adminPort{return "",fmt.Errorf("некорректные порты Caddy")}
+ var hosts []string
  seen:=map[string]bool{}
  for _,cfg:=range configs{
-  if cfg.AdminPort!=adminPort{return "",fmt.Errorf("все профили должны использовать один admin port")}
+  if cfg.AdminPort!=adminPort||cfg.Port!=port{return "",fmt.Errorf("все SNI-профили должны использовать одинаковые порты")}
   domain:=strings.ToLower(strings.TrimSpace(cfg.Domain));probe:=strings.ToLower(strings.TrimSpace(cfg.ProbeDomain))
   if err:=validateDomain(domain);err!=nil{return "",fmt.Errorf("домен подключения: %w",err)}
   if err:=validateDomain(probe);err!=nil{return "",fmt.Errorf("probe-домен: %w",err)}
   if domain==probe{return "",fmt.Errorf("домен подключения и probe-домен должны различаться")}
-  if cfg.Port<1||cfg.Port>65535{return "",fmt.Errorf("порт подключения должен быть от 1 до 65535")};if cfg.AdminPort==cfg.Port{return "",fmt.Errorf("admin port не должен совпадать с портом подключения")}
-  for _,host:=range []string{domain,probe}{key:=strconv.Itoa(cfg.Port)+"/"+host;if seen[key]{return "",fmt.Errorf("домен %s повторяется на порту %d",host,cfg.Port)};seen[key]=true}
+  for _,host:=range []string{domain,probe}{if seen[host]{return "",fmt.Errorf("домен %s повторяется в SNI-профилях",host)};seen[host]=true;hosts=append(hosts,host)}
   if len(cfg.Users)==0{return "",fmt.Errorf("нельзя создавать прокси без пользователей")}
   if (cfg.TLSCertPath=="")!=(cfg.TLSKeyPath==""){return "",fmt.Errorf("нужно указать оба пути TLS certificate и key")}
   if cfg.TLSCertPath!=""&&(!filepath.IsAbs(cfg.TLSCertPath)||!filepath.IsAbs(cfg.TLSKeyPath)){return "",fmt.Errorf("пути TLS должны быть абсолютными")}
   if cfg.TrafficLogPath!=""&&!filepath.IsAbs(cfg.TrafficLogPath){return "",fmt.Errorf("путь traffic log должен быть абсолютным")}
-  fmt.Fprintf(&out,"\n:%d, %s, %s {\n",cfg.Port,domain,probe)
-  if cfg.TLSCertPath!=""{fmt.Fprintf(&out,"\ttls %s %s\n",strconv.Quote(cfg.TLSCertPath),strconv.Quote(cfg.TLSKeyPath))}
-  out.WriteString("\troute {\n\t\tforward_proxy {\n")
+ }
+ var out strings.Builder
+ fmt.Fprintf(&out,"{\n\tadmin 127.0.0.1:%d\n}\n\n:%d, %s {\n",adminPort,port,strings.Join(hosts,", "))
+ for _,cfg:=range configs{if cfg.TLSCertPath!=""{fmt.Fprintf(&out,"\ttls %s %s\n",strconv.Quote(cfg.TLSCertPath),strconv.Quote(cfg.TLSKeyPath))}}
+ for i,cfg:=range configs{
+  domain:=strings.ToLower(strings.TrimSpace(cfg.Domain));probe:=strings.ToLower(strings.TrimSpace(cfg.ProbeDomain))
+  fmt.Fprintf(&out,"\t@np_profile_%d host %s %s\n\troute @np_profile_%d {\n\t\tforward_proxy {\n",i,domain,probe,i)
   localUsers:=map[string]bool{}
   for _,user:=range cfg.Users{
    if !usernamePattern.MatchString(user.Username)||strings.Contains(user.Username,":"){return "",fmt.Errorf("недопустимый логин %q",user.Username)}
@@ -51,8 +55,9 @@ func RenderMany(configs []Config)(string,error){
   }
   fmt.Fprintf(&out,"\t\t\tprobe_resistance %s\n",probe)
   if cfg.TrafficLogPath!=""{fmt.Fprintf(&out,"\t\t\ttraffic_log %s\n",strconv.Quote(cfg.TrafficLogPath))}
-  out.WriteString("\t\t\thide_ip\n\t\t\thide_via\n\t\t\tports 80 443\n\t\t}\n\t}\n}\n")
+  out.WriteString("\t\t\thide_ip\n\t\t\thide_via\n\t\t\tports 80 443\n\t\t}\n\t}\n")
  }
+ out.WriteString("}\n")
  return out.String(),nil
 }
 func validateDomain(domain string)error{
