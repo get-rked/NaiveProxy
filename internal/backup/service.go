@@ -97,11 +97,15 @@ func Restore(archivePath,dbPath,dataDir string)error{
  dbName:=filepath.Base(dbPath);if filepath.Dir(dbPath)!=dataDir||dbName=="."||dbName==string(filepath.Separator){return fmt.Errorf("database must be directly inside data directory")}
  if e=os.MkdirAll(dataDir,0700);e!=nil{return e}
  info,e:=os.Lstat(dataDir);if e!=nil{return e};if !info.IsDir()||info.Mode()&os.ModeSymlink!=0||info.Mode().Perm()&0077!=0{return fmt.Errorf("data directory must be private (0700)")}
- lockPath:=filepath.Join(dataDir,".manager.lock")
- if li,le:=os.Lstat(lockPath);le==nil&&li.Mode()&os.ModeSymlink!=0{return fmt.Errorf("manager lock path is a symlink")}else if le!=nil&&!os.IsNotExist(le){return le}
- lock,e:=os.OpenFile(lockPath,os.O_CREATE|os.O_RDWR,0600);if e!=nil{return e};defer lock.Close()
- if e=syscall.Flock(int(lock.Fd()),syscall.LOCK_EX|syscall.LOCK_NB);e!=nil{return fmt.Errorf("manager is running; stop naiveproxy-manager before restore")}
- defer syscall.Flock(int(lock.Fd()),syscall.LOCK_UN)
+ locks:=make([]*os.File,0,2)
+ defer func(){for i:=len(locks)-1;i>=0;i--{_ = syscall.Flock(int(locks[i].Fd()),syscall.LOCK_UN);_ = locks[i].Close()}}()
+ for _,lockName:=range []string{".manager.lock",".caddy.lock"}{
+  lockPath:=filepath.Join(dataDir,lockName)
+  if li,le:=os.Lstat(lockPath);le==nil&&li.Mode()&os.ModeSymlink!=0{return fmt.Errorf("lock path %s is a symlink",lockName)}else if le!=nil&&!os.IsNotExist(le){return le}
+  lockFile,le:=os.OpenFile(lockPath,os.O_CREATE|os.O_RDWR,0600);if le!=nil{return le}
+  if le=syscall.Flock(int(lockFile.Fd()),syscall.LOCK_EX|syscall.LOCK_NB);le!=nil{_ = lockFile.Close();return fmt.Errorf("service is running; stop naiveproxy-manager and naiveproxy-caddy before restore")}
+  locks=append(locks,lockFile)
+ }
  if _,dbErr:=os.Stat(dbPath);dbErr==nil{if _,keyErr:=os.Stat(dbPath+".key");keyErr==nil&&checkDatabase(dbPath)==nil{
   current,openErr:=sql.Open("sqlite3",dbPath+"?_foreign_keys=on&_journal_mode=WAL")
   if openErr==nil{if pingErr:=current.Ping();pingErr==nil{svc,newErr:=New(current,dbPath,dataDir);if newErr==nil{_,newErr=svc.CreateDefault(context.Background())};_ = current.Close();if newErr!=nil{return fmt.Errorf("create pre-restore backup: %w",newErr)}}else{_ = current.Close()}}
