@@ -39,13 +39,14 @@ func run(args []string)error{
   cmd:=flag.NewFlagSet("domain-add",flag.ContinueOnError)
   hostname:=cmd.String("hostname","","домен подключения")
   probe:=cmd.String("probe-domain","","probe-домен")
+  carrierMode:=cmd.String("carrier-mode","https","carrier mode: https, quic, both")
   ips:=cmd.String("expected-ips","","ожидаемые IPv4/IPv6 адреса сервера через запятую")
   if err:=cmd.Parse(fs.Args()[1:]);err!=nil{return err}
   if *hostname==""||*probe==""||strings.TrimSpace(*ips)==""{return fmt.Errorf("укажите -hostname, -probe-domain и -expected-ips")}
   expected:=strings.Fields(strings.ReplaceAll(*ips,","," "))
   ctx,cancel:=context.WithTimeout(context.Background(),15*time.Second);defer cancel()
-  profile,err:=a.Domains.Add(ctx,*hostname,*probe,expected);if err!=nil{return err}
-  fmt.Printf("Доменный профиль создан: %s\\nПодключение: %s\\nProbe: %s\\nDNS A/AAAA: %s\\n",profile.ID,profile.Hostname,profile.ProbeDomain,strings.Join(profile.ResolvedIPs,", "))
+  profile,err:=a.Domains.AddWithCarrier(ctx,*hostname,*probe,expected,*carrierMode);if err!=nil{return err}
+  fmt.Printf("Доменный профиль создан: %s\nПодключение: %s\nProbe: %s\nCarrier: %s\nDNS A/AAAA: %s\n",profile.ID,profile.Hostname,profile.ProbeDomain,profile.CarrierMode,strings.Join(profile.ResolvedIPs,", "))
   return nil
  case "backup":
   cmd:=flag.NewFlagSet("backup",flag.ContinueOnError);file:=cmd.String("file","","путь для архива; пусто — каталог backups в data dir")

@@ -48,3 +48,12 @@ func TestSetExpiryUpdatesAndClearsExpiration(t *testing.T) {
  if err:=s.SetExpiry(u.ID,time.Now().Add(-time.Hour).UTC().Format(time.RFC3339));err==nil{t.Fatal("past expiry accepted")}
  if err:=s.SetExpiry("missing",future);err==nil{t.Fatal("missing user accepted")}
 }
+
+func TestProxyURLForCarrier(t *testing.T){
+ s:=testService(t)
+ u,err:=s.Create("alice","correct-horse-battery","",0);if err!=nil{t.Fatal(err)}
+ link,err:=s.ProxyURLForCarrier(u.ID,"proxy.example.com","quic");if err!=nil{t.Fatal(err)}
+ parsed,err:=url.Parse(link);if err!=nil{t.Fatal(err)}
+ if parsed.Scheme!="quic"||parsed.Host!="proxy.example.com"||parsed.User.Username()!="alice"{t.Fatalf("unexpected QUIC URI: %s",link)}
+ if _,err:=s.ProxyURLForCarrier(u.ID,"proxy.example.com","websocket");err==nil{t.Fatal("unsupported carrier accepted")}
+}

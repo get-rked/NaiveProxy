@@ -16,7 +16,7 @@ import "antd/dist/reset.css";
 import "./style.css";
 
 type User = {id:string;username:string;status:string;expires_at?:string;traffic_limit_bytes:number;traffic_used_bytes:number;created_at:string;updated_at:string};
-type Domain = {id:string;hostname:string;probe_domain:string;expected_ips:string[];resolved_ips:string[];probe_resolved_ips:string[];status:string;created_at:string};
+type Domain = {id:string;hostname:string;probe_domain:string;carrier_mode:string;expected_ips:string[];resolved_ips:string[];probe_resolved_ips:string[];status:string;created_at:string};
 type Certificate = {id:string;name:string;domains:string[];not_before:string;not_after:string;fingerprint_sha256:string;created_at:string};
 type BackupArchive = {name:string;size:number;modified_at:string};
 const {Header,Sider,Content}=Layout;
@@ -42,6 +42,7 @@ function App(){
  const [linkOpen,setLinkOpen]=useState(false);
  const [proxyLink,setProxyLink]=useState("");
  const [linkDomainID,setLinkDomainID]=useState("");
+ const [linkCarrier,setLinkCarrier]=useState("https");
  const [selectedUser,setSelectedUser]=useState<User|null>(null);
  const [selectedDomain,setSelectedDomain]=useState<Domain|null>(null);
  const [userForm]=Form.useForm();
@@ -115,21 +116,28 @@ function App(){
   catch(e){message.error(e instanceof Error?e.message:"Не удалось сменить пароль");}
  }
 
- async function loadProxyLink(userID:string,domainID:string){
-  const result=await request<{url:string}>(`/api/v1/users/${userID}/link?domain_id=${encodeURIComponent(domainID)}`);
+ async function loadProxyLink(userID:string,domainID:string,carrier:string){
+  const result=await request<{url:string}>(`/api/v1/users/${userID}/link?domain_id=${encodeURIComponent(domainID)}&carrier=${encodeURIComponent(carrier)}`);
   setProxyLink(result.url);
  }
  async function showProxyLink(user:User){
   const profile=domains.find(d=>d.status==="ready");
   if(!profile){message.error("Сначала добавьте готовый доменный профиль");return;}
-  setSelectedUser(user);setLinkDomainID(profile.id);setProxyLink("");setLinkOpen(true);
-  try{await loadProxyLink(user.id,profile.id);}
+  setSelectedUser(user);setLinkDomainID(profile.id);setLinkCarrier(profile.carrier_mode==="quic"?"quic":"https");setProxyLink("");setLinkOpen(true);
+  try{await loadProxyLink(user.id,profile.id,profile.carrier_mode==="quic"?"quic":"https");}
   catch(e){message.error(e instanceof Error?e.message:"Не удалось сформировать ссылку");}
  }
  async function changeLinkDomain(domainID:string){
   setLinkDomainID(domainID);setProxyLink("");
+  const profile=domains.find(d=>d.id===domainID);const carrier=profile?.carrier_mode==="quic"?"quic":"https";setLinkCarrier(carrier);
   if(!selectedUser||!domainID)return;
-  try{await loadProxyLink(selectedUser.id,domainID);}
+  try{await loadProxyLink(selectedUser.id,domainID,carrier);}
+  catch(e){message.error(e instanceof Error?e.message:"Не удалось сформировать ссылку");}
+ }
+ async function changeLinkCarrier(carrier:string){
+  setLinkCarrier(carrier);setProxyLink("");
+  if(!selectedUser||!linkDomainID)return;
+  try{await loadProxyLink(selectedUser.id,linkDomainID,carrier);}
   catch(e){message.error(e instanceof Error?e.message:"Не удалось сформировать ссылку");}
  }
  async function copyProxyLink(){
@@ -151,7 +159,7 @@ function App(){
  async function createDomain(values:any){
   try{
    const expected_ips=String(values.expected_ips||"").split(/[\n,; ]+/).map((v:string)=>v.trim()).filter(Boolean);
-   await request("/api/v1/domains","POST",{hostname:values.hostname,probe_domain:values.probe_domain,expected_ips});
+   await request("/api/v1/domains","POST",{hostname:values.hostname,probe_domain:values.probe_domain,carrier_mode:values.carrier_mode||"https",expected_ips});
    message.success("Доменный профиль добавлен");setDomainOpen(false);domainForm.resetFields();await refresh();
   }catch(e){message.error(e instanceof Error?e.message:"Не удалось добавить домен");await refresh();}
  }
@@ -329,6 +337,9 @@ function App(){
     <Form.Item label="Домен подключения">
      <Select value={linkDomainID||undefined} options={domains.filter(d=>d.status==="ready").map(d=>({value:d.id,label:d.hostname}))} onChange={value=>void changeLinkDomain(value)} placeholder="Выберите домен"/>
     </Form.Item>
+    <Form.Item label="Транспорт">
+     <Select value={linkCarrier} options={(domains.find(d=>d.id===linkDomainID)?.carrier_mode==="both"?[{value:"https",label:"HTTPS / HTTP/2"},{value:"quic",label:"QUIC / HTTP/3"}]:[{value:domains.find(d=>d.id===linkDomainID)?.carrier_mode==="quic"?"quic":"https",label:domains.find(d=>d.id===linkDomainID)?.carrier_mode==="quic"?"QUIC / HTTP/3":"HTTPS / HTTP/2"}])} onChange={value=>void changeLinkCarrier(value)}/>
+    </Form.Item>
     <Form.Item label="Ссылка для NaiveProxy" extra="Ссылка содержит пароль пользователя. Не передавайте её посторонним.">
      <Input value={proxyLink} readOnly placeholder="Ссылка появится после выбора домена"/>
     </Form.Item>
@@ -349,6 +360,7 @@ function App(){
    <Form form={domainForm} layout="vertical" onFinish={createDomain}>
     <Form.Item name="hostname" label="Домен подключения" rules={[{required:true,message:"Введите домен"}]}><Input placeholder="proxy.example.com"/></Form.Item>
     <Form.Item name="probe_domain" label="Probe / Self-SNI домен" rules={[{required:true,message:"Введите probe-домен"}]}><Input placeholder="gate.example.com"/></Form.Item>
+    <Form.Item name="carrier_mode" label="Carrier mode" initialValue="https" rules={[{required:true}]}><Select options={[{value:"https",label:"HTTPS / HTTP/2"},{value:"quic",label:"QUIC / HTTP/3"},{value:"both",label:"Оба транспорта"}]}/></Form.Item>
     <Form.Item name="expected_ips" label="IP-адреса сервера" rules={[{required:true,message:"Укажите хотя бы один IP"}]} extra="IPv4/IPv6. Можно указать несколько, через запятую или с новой строки."><Input.TextArea rows={3} placeholder="203.0.113.10"/></Form.Item>
    </Form>
   </Modal>

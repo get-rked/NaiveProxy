@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS domain_profiles(
  id TEXT PRIMARY KEY,
  hostname TEXT NOT NULL COLLATE NOCASE UNIQUE,
  probe_domain TEXT NOT NULL,
+ carrier_mode TEXT NOT NULL DEFAULT 'https',
  expected_ips TEXT NOT NULL,
  resolved_ips TEXT NOT NULL,
  probe_resolved_ips TEXT NOT NULL DEFAULT '[]',
@@ -72,6 +73,7 @@ CREATE TABLE IF NOT EXISTS traffic_state(id INTEGER PRIMARY KEY CHECK(id=1), off
   {"users","traffic_limit_bytes","INTEGER NOT NULL DEFAULT 0"},
   {"users","traffic_used_bytes","INTEGER NOT NULL DEFAULT 0"},
   {"domain_profiles","probe_resolved_ips","TEXT NOT NULL DEFAULT '[]'"},
+  {"domain_profiles","carrier_mode","TEXT NOT NULL DEFAULT 'https'"},
   {"traffic_events","user_id","TEXT NOT NULL DEFAULT ''"},
  }
  for _, c := range cols {
@@ -79,7 +81,7 @@ CREATE TABLE IF NOT EXISTS traffic_state(id INTEGER PRIMARY KEY CHECK(id=1), off
   if !ok { if _,err = db.Exec("ALTER TABLE "+c.table+" ADD COLUMN "+c.name+" "+c.def); err != nil { return fmt.Errorf("добавить колонку %s.%s: %w",c.table,c.name,err) } }
  }
  if _,err := db.Exec("CREATE INDEX IF NOT EXISTS idx_traffic_events_user_id ON traffic_events(user_id)"); err != nil { return err }
- if _,err := db.Exec("INSERT OR IGNORE INTO schema_migrations(version) VALUES(1),(2),(3),(4),(5),(6),(7),(8),(9)"); err != nil { return fmt.Errorf("зафиксировать миграции: %w",err) }
+ if _,err := db.Exec("INSERT OR IGNORE INTO schema_migrations(version) VALUES(1),(2),(3),(4),(5),(6),(7),(8),(9),(10)"); err != nil { return fmt.Errorf("зафиксировать миграции: %w",err) }
  return nil
 }
 

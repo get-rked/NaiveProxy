@@ -1,5 +1,5 @@
 package api
-import("bytes";"context";"crypto/ecdsa";"crypto/elliptic";"crypto/rand";"crypto/x509";"crypto/x509/pkix";"database/sql";"encoding/json";"encoding/pem";"math/big";"net";"net/http";"net/http/httptest";"os";"path/filepath";"testing";"time";_ "github.com/mattn/go-sqlite3";"github.com/get-rked/NaiveProxy/internal/database";"github.com/get-rked/NaiveProxy/internal/backup";"github.com/get-rked/NaiveProxy/internal/domains";"github.com/get-rked/NaiveProxy/internal/secretstore";"github.com/get-rked/NaiveProxy/internal/users";"github.com/get-rked/NaiveProxy/internal/tlsmanager")
+import("bytes";"context";"crypto/ecdsa";"crypto/elliptic";"crypto/rand";"crypto/x509";"crypto/x509/pkix";"database/sql";"encoding/json";"encoding/pem";"math/big";"net";"net/http";"net/http/httptest";"net/url";"os";"path/filepath";"testing";"time";_ "github.com/mattn/go-sqlite3";"github.com/get-rked/NaiveProxy/internal/database";"github.com/get-rked/NaiveProxy/internal/backup";"github.com/get-rked/NaiveProxy/internal/domains";"github.com/get-rked/NaiveProxy/internal/secretstore";"github.com/get-rked/NaiveProxy/internal/users";"github.com/get-rked/NaiveProxy/internal/tlsmanager")
 type apiResolver struct{}
 func(apiResolver)LookupIP(context.Context,string,string)([]net.IP,error){return []net.IP{net.ParseIP("192.0.2.10")},nil}
 type statusRuntime struct{healthErr error}

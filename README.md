@@ -29,6 +29,16 @@
 
 Для неинтерактивной установки задайте `NAIVEPROXY_DOMAIN`, `NAIVEPROXY_PROBE_DOMAIN`, `NAIVEPROXY_PANEL_DOMAIN` и `NAIVEPROXY_SERVER_IPS`.
 
+## Carrier modes
+
+Each domain profile can expose one of the native NaïveProxy transports:
+
+- \`https\` — TLS over TCP, using HTTP/2.
+- \`quic\` — QUIC over UDP, using HTTP/3.
+- \`both\` — the panel lets the user choose either connection URI.
+
+Caddy is configured with HTTP/1.1, HTTP/2 and HTTP/3 support. The server must allow inbound TCP 80/443 and UDP 443. The selected mode controls the URI generated for that profile; it does not create a separate listener or firewall policy for each profile.
+
 ## API
 Токен должен быть не короче 32 символов. API по умолчанию слушает loopback.
 ~~~sh

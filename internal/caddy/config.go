@@ -47,7 +47,7 @@ func RenderMany(configs []Config)(string,error){
   if cfg.ProxySiteDir!=""&&(!filepath.IsAbs(cfg.ProxySiteDir)||!filepath.IsAbs(cfg.ProbeSiteDir)){return "",fmt.Errorf("пути сайтов-заглушек должны быть абсолютными")}
  }
  var out strings.Builder
- fmt.Fprintf(&out,"{\n\tadmin 127.0.0.1:%d\n}\n\n:%d, %s {\n",adminPort,port,strings.Join(hosts,", "))
+ fmt.Fprintf(&out,"{\n\tadmin 127.0.0.1:%d\n\tservers :%d {\n\t\tprotocols h1 h2 h3\n\t}\n}\n\n:%d, %s {\n",adminPort,port,port,strings.Join(hosts,", "))
  for _,cfg:=range configs{if cfg.TLSCertPath!=""{fmt.Fprintf(&out,"\ttls %s %s\n",strconv.Quote(cfg.TLSCertPath),strconv.Quote(cfg.TLSKeyPath))}}
  for i,cfg:=range configs{
   domain:=strings.ToLower(strings.TrimSpace(cfg.Domain));probe:=strings.ToLower(strings.TrimSpace(cfg.ProbeDomain))
@@ -91,7 +91,7 @@ func RenderAdminOnly(adminPort int)(string,error){ return RenderAdminOnlyWithPan
 func RenderAdminOnlyWithPanel(adminPort int,panelDomain string)(string,error){
  if adminPort<1||adminPort>65535{return "",fmt.Errorf("некорректный порт административного API Caddy")}
  var out strings.Builder
- fmt.Fprintf(&out,"{\n\tadmin 127.0.0.1:%d\n}\n",adminPort)
+ fmt.Fprintf(&out,"{\n\tadmin 127.0.0.1:%d\n\tservers :443 {\n\t\tprotocols h1 h2 h3\n\t}\n}\n",adminPort)
  if panelDomain!="" { panelDomain=strings.ToLower(strings.TrimSpace(panelDomain));if err:=validateDomain(panelDomain);err!=nil{return "",fmt.Errorf("домен панели: %w",err)};fmt.Fprintf(&out,"\n%s {\n\treverse_proxy 127.0.0.1:8787\n}\n",panelDomain) }
  return out.String(),nil
 }

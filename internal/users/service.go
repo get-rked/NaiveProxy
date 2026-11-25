@@ -51,7 +51,9 @@ func(s *Service)ExpireDue()(int64,error){
  if err:=tx.Commit();err!=nil{return count,err};return count,nil
 }
 
-func(s *Service)ProxyURL(id,hostname string)(string,error){
+func(s *Service)ProxyURL(id,hostname string)(string,error){return s.ProxyURLForCarrier(id,hostname,"https")}
+func(s *Service)ProxyURLForCarrier(id,hostname,carrier string)(string,error){
+ if carrier!="https"&&carrier!="quic"{return "",fmt.Errorf("неподдерживаемый carrier mode %q",carrier)}
  if s.secrets==nil{return "",fmt.Errorf("хранилище секретов не настроено")}
  if hostname==""||strings.ContainsAny(hostname,"/:@?#"){return "",fmt.Errorf("некорректный домен подключения")}
  var username,status,expires string
@@ -64,7 +66,7 @@ func(s *Service)ProxyURL(id,hostname string)(string,error){
  if expires!=""{expiry,e:=time.Parse(time.RFC3339,expires);if e!=nil||!expiry.After(time.Now()){return "",fmt.Errorf("срок действия пользователя истёк")}}
  if limit>0&&used>=limit{return "",fmt.Errorf("лимит трафика исчерпан")}
  password,err:=s.secrets.Decrypt(cipher);if err!=nil{return "",fmt.Errorf("расшифровать пароль пользователя: %w",err)}
- link:=url.URL{Scheme:"https",User:url.UserPassword(username,string(password)),Host:hostname}
+ link:=url.URL{Scheme:carrier,User:url.UserPassword(username,string(password)),Host:hostname}
  return link.String(),nil
 }
 
