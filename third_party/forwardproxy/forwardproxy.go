@@ -848,7 +848,7 @@ func startTrafficReporter(path,username,userID string,uploaded,downloaded *atomi
     if up>lastUp||down>lastDown{recordTraffic(path,username,userID,up-lastUp,down-lastDown,logger);lastUp,lastDown=up,down}
    case <-stop:
     up,down:=uploaded.Load(),downloaded.Load()
-    recordTraffic(path,username,up-lastUp,down-lastDown,logger);return
+    recordTraffic(path,username,userID,up-lastUp,down-lastDown,logger);return
   }}
  }()
  return func(){close(stop);<-done}
