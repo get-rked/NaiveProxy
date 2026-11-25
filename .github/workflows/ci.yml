@@ -55,6 +55,11 @@ jobs:
           for i in $(seq 1 30); do
             if curl --silent --show-error --fail --proxy https://proxy-one.example.com:8443 --proxy-cacert /tmp/np-cert-one.pem --proxy-user ci-user:ci-test-password-not-for-production --resolve proxy-one.example.com:8443:127.0.0.1 https://example.com/ --max-time 10 -o /dev/null &&
                curl --silent --show-error --fail --proxy-http2 --proxy https://proxy-two.example.net:8443 --proxy-cacert /tmp/np-cert-two.pem --proxy-user ci-user:ci-test-password-not-for-production --resolve proxy-two.example.net:8443:127.0.0.1 https://example.com/ --max-time 10 -o /dev/null; then
+              curl --silent --show-error --cacert /tmp/np-cert-two.pem --resolve gate-two.example.net:8443:127.0.0.1 https://gate-two.example.net:8443/ --max-time 10 | grep -q "Hidden Proxy Page!"
+              if curl --silent --show-error --fail --proxy-http2 --proxy https://gate-two.example.net:8443 --proxy-cacert /tmp/np-cert-two.pem --proxy-user ci-user:ci-test-password-not-for-production --resolve gate-two.example.net:8443:127.0.0.1 https://example.com/ --max-time 10 -o /dev/null; then
+                echo "Probe SNI unexpectedly accepted an authenticated CONNECT"
+                exit 1
+              fi
               exit 0
             fi
             sleep 1
