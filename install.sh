@@ -120,8 +120,6 @@ else
 fi
 cd "$BUILD_DIR/source"
 
-log "Предварительная проверка доступности Telegram"
-bash scripts/telegram-precheck.sh
 
 log "Проверка и подготовка Go-зависимостей"
 go mod tidy
