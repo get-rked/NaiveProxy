@@ -1,5 +1,5 @@
 package users
-import("crypto/rand";"database/sql";"encoding/hex";"fmt";"strings";"time";"github.com/get-rked/NaiveProxy/internal/secretstore";"golang.org/x/crypto/argon2")
+import("crypto/rand";"database/sql";"encoding/hex";"fmt";"strings";"time";"net/url";"github.com/get-rked/NaiveProxy/internal/secretstore";"golang.org/x/crypto/argon2")
 type Service struct{db *sql.DB;secrets *secretstore.Store}
 func New(db *sql.DB,secrets *secretstore.Store)*Service{return &Service{db:db,secrets:secrets}}
 func(s *Service)Create(username,password,expiresAt string,limit int64)(User,error){
@@ -48,4 +48,21 @@ func(s *Service)ExpireDue()(int64,error){
  nowText:=now.UTC().Format(time.RFC3339Nano);var count int64
  for _,id:=range expired{res,err:=tx.Exec("UPDATE users SET status='disabled',updated_at=? WHERE id=? AND status='active'",nowText,id);if err!=nil{return count,err};n,err:=res.RowsAffected();if err!=nil{return count,err};count+=n}
  if err:=tx.Commit();err!=nil{return count,err};return count,nil
+}
+
+func(s *Service)ProxyURL(id,hostname string)(string,error){
+ if s.secrets==nil{return "",fmt.Errorf("хранилище секретов не настроено")}
+ if hostname==""||strings.ContainsAny(hostname,"/:@?#"){return "",fmt.Errorf("некорректный домен подключения")}
+ var username,status,expires string
+ var cipher []byte
+ var limit,used int64
+ err:=s.db.QueryRow("SELECT username,status,COALESCE(expires_at,''),password_ciphertext,traffic_limit_bytes,traffic_used_bytes FROM users WHERE id=?",id).Scan(&username,&status,&expires,&cipher,&limit,&used)
+ if err==sql.ErrNoRows{return "",fmt.Errorf("пользователь не найден")}
+ if err!=nil{return "",err}
+ if status!="active"{return "",fmt.Errorf("пользователь отключён")}
+ if expires!=""{expiry,e:=time.Parse(time.RFC3339,expires);if e!=nil||!expiry.After(time.Now()){return "",fmt.Errorf("срок действия пользователя истёк")}}
+ if limit>0&&used>=limit{return "",fmt.Errorf("лимит трафика исчерпан")}
+ password,err:=s.secrets.Decrypt(cipher);if err!=nil{return "",fmt.Errorf("расшифровать пароль пользователя: %w",err)}
+ link:=url.URL{Scheme:"https",User:url.UserPassword(username,string(password)),Host:hostname}
+ return link.String(),nil
 }
