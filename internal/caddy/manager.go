@@ -2,6 +2,8 @@ package caddy
 
 import(
  "context"
+ "strconv"
+ "strings"
  "fmt"
  "os"
  "path/filepath"
@@ -31,7 +33,11 @@ func(m *Manager)Render()(string,error){
  if len(configs)==0{return RenderAdminOnly(m.AdminPort)}
  return RenderAll(configs)
 }
-func(m *Manager)ConfigPreview()(string,error){return m.Render()}
+func(m *Manager)ConfigPreview()(string,error){
+ content,err:=m.Render();if err!=nil{return "",err}
+ if m.Users!=nil{creds,e:=m.Users.Credentials();if e!=nil{return "",e};for _,c:=range creds{content=strings.ReplaceAll(content,strconv.Quote(c.Password),strconv.Quote("********"))}}
+ return content,nil
+}
 func(m *Manager)writeTemp(content string)(string,error){
  dir:=filepath.Dir(m.ConfigPath);if err:=os.MkdirAll(dir,0700);err!=nil{return "",err}
  if err:=os.Chmod(dir,0700);err!=nil{return "",err}
@@ -47,6 +53,7 @@ func(m *Manager)Validate(ctx context.Context)error{
  if m.ConfigPath==""||!filepath.IsAbs(m.ConfigPath){return fmt.Errorf("путь Caddyfile должен быть абсолютным")}
  if m.Runtime==nil{return fmt.Errorf("Caddy runtime не настроен")}
  content,err:=m.Render();if err!=nil{return err}
+ if existing,e:=os.ReadFile(m.ConfigPath);e==nil&&string(existing)==content{return nil}else if e!=nil&&!os.IsNotExist(e){return e}
  tmp,err:=m.writeTemp(content);if err!=nil{return err};defer os.Remove(tmp)
  return m.Runtime.Validate(ctx,tmp)
 }

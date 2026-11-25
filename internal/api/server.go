@@ -37,6 +37,7 @@ func(s *Server)serveDomains(w http.ResponseWriter,r *http.Request){
   parts:=strings.Split(strings.TrimPrefix(r.URL.Path,"/api/v1/domains/"),"/")
   if len(parts)==2&&parts[0]!=""&&parts[1]=="tls" {
    if s.tls==nil{errOut(w,503,"TLS manager не инициализирован");return}
+   if r.Method==http.MethodGet{c,e:=s.tls.ForDomain(parts[0]);if e!=nil{errOut(w,404,"сертификат не назначен");return};jsonOut(w,200,c);return}
    if r.Method==http.MethodPut{var in struct{CertificateID string `json:"certificate_id"`};if e:=decode(w,r,&in);e!=nil{errOut(w,400,e.Error());return};if e:=s.tls.AssignToDomain(parts[0],in.CertificateID);e!=nil{errOut(w,400,e.Error());return};c,e:=s.tls.ForDomain(parts[0]);if e!=nil{errOut(w,500,"не удалось получить назначенный сертификат");return};if e:=s.applyRuntime(r.Context());e!=nil{errOut(w,503,"назначение сохранено, но Caddy не обновлён: "+e.Error());return};jsonOut(w,200,c);return}
    if r.Method==http.MethodDelete{if e:=s.tls.UnassignDomain(parts[0]);e!=nil{errOut(w,404,e.Error());return};if e:=s.applyRuntime(r.Context());e!=nil{errOut(w,503,"назначение снято, но Caddy не обновлён: "+e.Error());return};w.WriteHeader(204);return}
    method(w);return

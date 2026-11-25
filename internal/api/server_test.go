@@ -29,3 +29,9 @@ func TestAssignCertificateAPI(t *testing.T){
  assigned:=req(h,"PUT","/api/v1/domains/"+domain["id"].(string)+"/tls",string(assignBody),token);if assigned.Code!=200{t.Fatalf("assign: %d %s",assigned.Code,assigned.Body.String())}
  removed:=req(h,"DELETE","/api/v1/domains/"+domain["id"].(string)+"/tls","",token);if removed.Code!=204{t.Fatalf("unassign: %d %s",removed.Code,removed.Body.String())}
 }
+
+func TestAuthorizationRequiresBearerScheme(t *testing.T){
+ h:=testHandler(t);r:=httptest.NewRequest(http.MethodGet,"/api/v1/users",nil)
+ r.Header.Set("Authorization","test-admin-token-should-be-at-least-32-bytes")
+ w:=httptest.NewRecorder();h.ServeHTTP(w,r);if w.Code!=http.StatusUnauthorized{t.Fatalf("raw token accepted: %d",w.Code)}
+}
