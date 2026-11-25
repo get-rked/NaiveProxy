@@ -13,7 +13,7 @@ func Migrate(db *sql.DB) error {
   "CREATE TABLE IF NOT EXISTS traffic_events(event_id TEXT PRIMARY KEY,user_id TEXT NOT NULL DEFAULT '',username TEXT NOT NULL,upload_bytes INTEGER NOT NULL,download_bytes INTEGER NOT NULL,created_at TEXT NOT NULL);\n" +
   "CREATE TABLE IF NOT EXISTS traffic_state(id INTEGER PRIMARY KEY CHECK(id=1),offset_bytes INTEGER NOT NULL DEFAULT 0);"
  if _,err:=db.Exec(schema);err!=nil{return fmt.Errorf("создать схему: %w",err)}
- cols:=[]struct{table,name,def string}{{"users","password_ciphertext","BLOB"},{"users","expires_at","TEXT"},{"users","traffic_limit_bytes","INTEGER NOT NULL DEFAULT 0"},{"users","traffic_used_bytes","INTEGER NOT NULL DEFAULT 0"},{"domain_profiles","probe_resolved_ips","TEXT NOT NULL DEFAULT '[]'"}}
+ cols:=[]struct{table,name,def string}{{"users","password_ciphertext","BLOB"},{"users","expires_at","TEXT"},{"users","traffic_limit_bytes","INTEGER NOT NULL DEFAULT 0"},{"users","traffic_used_bytes","INTEGER NOT NULL DEFAULT 0"},{"domain_profiles","probe_resolved_ips","TEXT NOT NULL DEFAULT '[]'"},{"traffic_events","user_id","TEXT NOT NULL DEFAULT ''"}}
  for _,c:=range cols{ok,err:=hasColumn(db,c.table,c.name);if err!=nil{return err};if !ok{if _,err=db.Exec("ALTER TABLE "+c.table+" ADD COLUMN "+c.name+" "+c.def);err!=nil{return fmt.Errorf("добавить колонку %s.%s: %w",c.table,c.name,err)}}}
  if _,err:=db.Exec("INSERT OR IGNORE INTO schema_migrations(version) VALUES(1),(2),(3),(4),(5),(6),(7),(8)");err!=nil{return fmt.Errorf("зафиксировать миграции: %w",err)}
  return nil
