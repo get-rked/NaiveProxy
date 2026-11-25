@@ -91,10 +91,10 @@ grep -q status /tmp/naiveproxy-health.json && grep -q ok /tmp/naiveproxy-health.
 curl -fsS http://127.0.0.1:8787/ | grep -q "NaiveProxy Manager"
 token="$(sed -n "s/^NAIVEPROXY_ADMIN_TOKEN=//p" /etc/naiveproxy/manager.env)"
 [[ ${#token} -ge 32 ]]
-NAIVEPROXY_PANEL_DOMAIN=panel.example.test /opt/naiveproxy/bin/npmgr -db /opt/naiveproxy/data/manager.db caddy-config >/dev/null
+runuser -u naiveproxy -- env NAIVEPROXY_PANEL_DOMAIN=panel.example.test /opt/naiveproxy/bin/npmgr -db /opt/naiveproxy/data/manager.db caddy-config >/dev/null
 grep -Fq "panel.example.test {" /opt/naiveproxy/data/Caddyfile
 grep -Fq "reverse_proxy 127.0.0.1:8787" /opt/naiveproxy/data/Caddyfile
-env -u NAIVEPROXY_PANEL_DOMAIN /opt/naiveproxy/bin/npmgr -db /opt/naiveproxy/data/manager.db caddy-config >/dev/null
+runuser -u naiveproxy -- env -u NAIVEPROXY_PANEL_DOMAIN /opt/naiveproxy/bin/npmgr -db /opt/naiveproxy/data/manager.db caddy-config >/dev/null
 created="$(curl -fsS -H "Authorization: Bearer $token" -H "Content-Type: application/json" -d "{\"username\":\"ci-user\",\"password\":\"ci-password-for-install-smoke\"}" http://127.0.0.1:8787/api/v1/users)"
 [[ "$created" == *"ci-user"* ]]
 [[ "$created" != *"ci-password-for-install-smoke"* ]]
