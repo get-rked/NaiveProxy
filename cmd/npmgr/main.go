@@ -24,7 +24,7 @@ func readPassword()(string,error){
 func run(args []string)error{
  fs:=flag.NewFlagSet("npmgr",flag.ContinueOnError);dbPath:=fs.String("db","data/manager.db","путь к SQLite")
  if err:=fs.Parse(args);err!=nil{return err}
- if fs.NArg()==0{return fmt.Errorf("команды: init-db, domain-add, serve, apply, runtime-validate, traffic-process, caddy-config, caddy-prepare, caddy-reload, backup, backup-list, backup-delete, restore, user-create, user-list, user-show, user-disable, user-enable, user-password, user-delete")}
+ if fs.NArg()==0{return fmt.Errorf("команды: init-db, domain-add, serve, apply, runtime-validate, status, traffic-process, caddy-config, caddy-prepare, caddy-reload, backup, backup-list, backup-delete, restore, user-create, user-list, user-show, user-disable, user-enable, user-password, user-delete")}
  if fs.Arg(0)=="restore"{
   cmd:=flag.NewFlagSet("restore",flag.ContinueOnError);archive:=cmd.String("file","","путь к архиву резервной копии")
   if err:=cmd.Parse(fs.Args()[1:]);err!=nil{return err};if *archive==""{return fmt.Errorf("укажите -file")}
@@ -70,6 +70,16 @@ func run(args []string)error{
   go trafficWorker(ctx,a)
   fmt.Println("API и web UI слушают",*addr);err=srv.ListenAndServe();if err==http.ErrServerClosed{return nil};return err
  case "apply":return apply()
+ case "status":
+  ctx,cancel:=context.WithTimeout(context.Background(),5*time.Second);defer cancel()
+  if err:=a.Caddy.HealthCheck(ctx);err!=nil{return fmt.Errorf("Caddy health-check: %w",err)}
+  userList,err:=a.Users.List();if err!=nil{return err}
+  domainList,err:=a.Domains.List();if err!=nil{return err}
+  activeUsers,readyDomains:=0,0
+  for _,u:=range userList{if u.Status=="active"{activeUsers++}}
+  for _,d:=range domainList{if d.Status=="ready"{readyDomains++}}
+  fmt.Printf("Database: healthy\nCaddy: healthy\nUsers: %d (%d active)\nDomains: %d (%d ready)\n",len(userList),activeUsers,len(domainList),readyDomains)
+  return nil
  case "runtime-validate":ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second);defer cancel();return a.Caddy.Validate(ctx)
  case "traffic-process":
   expired,err:=a.Users.ExpireDue();if err!=nil{return err}

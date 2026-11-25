@@ -19,7 +19,7 @@ import (
  "github.com/get-rked/NaiveProxy/internal/tlsmanager"
  "github.com/get-rked/NaiveProxy/internal/users"
 )
-type RuntimeManager interface{Apply(context.Context)error;Validate(context.Context)error;ConfigPreview()(string,error)}
+type RuntimeManager interface{Apply(context.Context)error;Validate(context.Context)error;ConfigPreview()(string,error);HealthCheck(context.Context)error}
 type Server struct{users *users.Service;domains *domains.Service;tls *tlsmanager.Service;tokenHash [32]byte;runtime RuntimeManager;backups *backup.Service;webDir string}
 func New(s *users.Service,token string)(*Server,error){if s==nil{return nil,fmt.Errorf("users service не настроен")};if len(token)<32{return nil,fmt.Errorf("токен должен содержать не менее 32 символов")};return &Server{users:s,tokenHash:sha256.Sum256([]byte(token))},nil}
 func(s *Server)WithDomains(d *domains.Service)*Server{s.domains=d;return s}
@@ -96,6 +96,7 @@ func method(w http.ResponseWriter){errOut(w,405,"метод не поддерж�
 func(s *Server)serveRuntime(w http.ResponseWriter,r *http.Request){
  if s.runtime==nil{errOut(w,503,"runtime manager не инициализирован");return}
  switch r.URL.Path{
+ case "/api/v1/runtime/status":if r.Method!=http.MethodGet{method(w);return};ctx,cancel:=context.WithTimeout(r.Context(),5*time.Second);defer cancel();if e:=s.runtime.HealthCheck(ctx);e!=nil{errOut(w,503,"Caddy health-check failed: "+e.Error());return};jsonOut(w,200,map[string]string{"status":"ok","manager":"healthy","caddy":"healthy","checked_at":time.Now().UTC().Format(time.RFC3339)})
  case "/api/v1/runtime/config":if r.Method!=http.MethodGet{method(w);return};v,e:=s.runtime.ConfigPreview();if e!=nil{errOut(w,400,e.Error());return};jsonOut(w,200,map[string]string{"config":v})
  case "/api/v1/runtime/validate":if r.Method!=http.MethodPost{method(w);return};ctx,cancel:=context.WithTimeout(r.Context(),30*time.Second);defer cancel();if e:=s.runtime.Validate(ctx);e!=nil{errOut(w,400,e.Error());return};jsonOut(w,200,map[string]string{"status":"valid"})
  case "/api/v1/runtime/apply":if r.Method!=http.MethodPost{method(w);return};ctx,cancel:=context.WithTimeout(r.Context(),30*time.Second);defer cancel();if e:=s.runtime.Apply(ctx);e!=nil{errOut(w,400,e.Error());return};jsonOut(w,200,map[string]string{"status":"applied"})

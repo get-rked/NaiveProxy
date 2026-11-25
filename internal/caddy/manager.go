@@ -113,3 +113,10 @@ func(m *Manager)Apply(ctx context.Context)error{
  return fmt.Errorf("применение конфигурации не прошло health-check/reload; прежний Caddyfile восстановлен: %w",applyErr)
 }
 func(m *Manager)Reload(ctx context.Context)error{return m.Apply(ctx)}
+
+func(m *Manager)HealthCheck(ctx context.Context)error{
+ if m.Runtime==nil{return fmt.Errorf("Caddy runtime не настроен")}
+ checker,ok:=m.Runtime.(RuntimeHealthChecker)
+ if !ok{return fmt.Errorf("Caddy runtime не поддерживает health-check")}
+ return checker.HealthCheck(ctx)
+}
