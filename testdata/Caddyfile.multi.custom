@@ -9,6 +9,7 @@
  route @np_profile_0 {
   forward_proxy {
    basic_auth "ci-user" "ci-test-password-not-for-production"
+   ports 80 443 8444
    probe_resistance gate-one.example.com
   }
  }
@@ -16,6 +17,7 @@
  route @np_profile_1 {
   forward_proxy {
    basic_auth "ci-user" "ci-test-password-not-for-production"
+   ports 80 443 8444
    probe_resistance gate-two.example.net
   }
  }
