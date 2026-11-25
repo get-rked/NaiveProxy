@@ -167,7 +167,7 @@ install -d -o root -g root -m 0755 "$INSTALL_ROOT" "$BIN_DIR"
 install -d -o naiveproxy -g naiveproxy -m 0700 "$DATA_DIR" "$DATA_DIR/certificates" "$DATA_DIR/traffic" "$DATA_DIR/caddy-home" "$DATA_DIR/caddy-data" "$DATA_DIR/caddy-config"
 install -d -o root -g naiveproxy -m 0750 "$DATA_DIR/sites/site-one" "$DATA_DIR/sites/site-two"
 install -d -o root -g naiveproxy -m 0750 "$WEB_DIR"
-install -d -o root -g root -m 0750 "$CONFIG_DIR"
+install -d -o root -g naiveproxy -m 0750 "$CONFIG_DIR"
 
 install -o root -g root -m 0755 "$BUILD_DIR/output/npmgr" "$BIN_DIR/npmgr"
 install -o root -g root -m 0755 "$BUILD_DIR/output/caddy" "$BIN_DIR/caddy"
