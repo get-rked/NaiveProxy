@@ -99,7 +99,7 @@ cd frontend && npm install && npm run typecheck && npm run build
 ## Service hardening
 
 - Caddy and Manager run as the dedicated `naiveproxy` account.
-- API binds to `127.0.0.1:8787`; use an SSH tunnel for remote panel access.
+- Manager API binds to `127.0.0.1:8787` and is never exposed directly. In the standard installer flow, Caddy publishes the web panel on the separate `NAIVEPROXY_PANEL_DOMAIN` over HTTPS; SSH tunneling is only a fallback when domain setup is intentionally skipped.
 - Caddy admin API binds to `127.0.0.1:2019`.
 - systemd units use filesystem, device, capability and privilege restrictions.
 - Optional Fail2ban filters monitor failed proxy and admin authentication attempts.
@@ -117,7 +117,7 @@ cd NaiveProxy
 sudo bash install.sh
 ```
 
-Установщик собирает Go backend, Caddy с локальным forwardproxy и web UI, устанавливает systemd units и Fail2ban. Веб-панель и API намеренно слушают только loopback. Первая тестовая версия использует один Caddy-процесс с несколькими доменными профилями; управление несколькими независимыми Caddy-процессами пока не входит в эту сборку. Панель слушает только loopback; для удалённого доступа используйте SSH port forwarding:
+Установщик собирает Go backend, Caddy с локальным forwardproxy и web UI, устанавливает systemd units и Fail2ban. В стандартном режиме он запрашивает отдельный домен веб-панели, проверяет его DNS A/AAAA вместе с доменами подключения и probe, сохраняет домен в конфигурации Caddy и публикует панель с автоматическим HTTPS-сертификатом. Backend/API остаётся доступен только на `127.0.0.1:8787`; наружу публикуется только web UI через Caddy. Первая тестовая версия использует один Caddy-процесс с несколькими доменными профилями; управление несколькими независимыми Caddy-процессами пока не входит в эту сборку. SSH port forwarding нужен только если установка запущена с `NAIVEPROXY_SKIP_DOMAIN_SETUP=1`:
 
 ```sh
 ssh -L 8787:127.0.0.1:8787 USER@SERVER

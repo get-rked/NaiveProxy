@@ -148,9 +148,17 @@ func run(args []string)error{
 func trafficWorker(ctx context.Context,a *app.App){
  ticker:=time.NewTicker(2*time.Second);defer ticker.Stop()
  for{select{case <-ctx.Done():return;case <-ticker.C:
-  expired,err:=a.Users.ExpireDue();if err!=nil{fmt.Fprintln(os.Stderr,"ошибка проверки сроков пользователей:",err);continue}
-  changed,err:=a.Traffic.ProcessAvailable();if err!=nil{fmt.Fprintln(os.Stderr,"ошибка обработки трафика:",err);continue}
-  if changed||expired>0{applyCtx,cancel:=context.WithTimeout(ctx,30*time.Second);if err:=a.Caddy.Apply(applyCtx);err!=nil{fmt.Fprintln(os.Stderr,"ошибка обновления Caddy после изменения пользователей:",err)};cancel()}
+  expired,expireErr:=a.Users.ExpireDue()
+  if expireErr!=nil{fmt.Fprintln(os.Stderr,"ошибка проверки сроков пользователей:",expireErr)}
+  changed,trafficErr:=a.Traffic.ProcessAvailable()
+  if trafficErr!=nil{fmt.Fprintln(os.Stderr,"ошибка обработки трафика:",trafficErr)}
+  if expired>0||changed{fmt.Fprintln(os.Stderr,"обнаружено изменение состояния пользователей/трафика; синхронизирую Caddy")}
+  // Always reconcile desired DB state with the effective Caddy config. Manager.Apply
+  // is idempotent for a healthy, unchanged config and keeps proxy access fail-closed
+  // after a failed update until a later retry succeeds.
+  applyCtx,cancel:=context.WithTimeout(ctx,30*time.Second)
+  if err:=a.Caddy.Apply(applyCtx);err!=nil{fmt.Fprintln(os.Stderr,"ошибка синхронизации Caddy:",err)}
+  cancel()
  }}
 }
 
