@@ -50,8 +50,6 @@ fi
 OS_ID=""
 OS_PRETTY_NAME=""
 while IFS='=' read -r key value; do
- value="${value%\\"}"
- value="${value#\\"}"
  case "$key" in
   ID) OS_ID="$value" ;;
   PRETTY_NAME) OS_PRETTY_NAME="$value" ;;
