@@ -676,6 +676,10 @@ func(c *countingReadCloser) Read(p []byte)(int,error){
  if n>0{c.counter.Add(int64(n))};return n,e
 }
 type countingWriter struct{io.Writer;counter *atomic.Int64;quota *userQuota;closer io.Closer}
+func(c *countingWriter) Unwrap() http.ResponseWriter {
+ rw, _ := c.Writer.(http.ResponseWriter)
+ return rw
+}
 func(c *countingWriter) Write(p []byte)(int,error){
  if len(p)==0{return c.Writer.Write(p)}
  reserved,tracked:=int64(len(p)),false
@@ -703,6 +707,12 @@ type closeWriter interface {
 // Reasoning: http2ResponseWriter will not flush on its own, so we have to do it manually.
 func flushingIoCopy(dst io.Writer, src io.Reader, buf []byte) (written int64, err error) {
 	rw, ok := dst.(http.ResponseWriter)
+	if !ok {
+		if unwrapper, canUnwrap := dst.(interface{ Unwrap() http.ResponseWriter }); canUnwrap {
+			rw = unwrapper.Unwrap()
+			ok = rw != nil
+		}
+	}
 	if !ok {
 		return io.CopyBuffer(dst, src, buf)
 	}
