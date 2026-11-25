@@ -21,6 +21,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/subtle"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"sync/atomic"
 	"crypto/tls"
 	"encoding/base64"
 	"errors"
@@ -56,6 +60,7 @@ type Handler struct {
 	logger *zap.Logger
 
 	// Filename of the PAC file to serve.
+	TrafficLogPath string
 	PACPath string `json:"pac_path,omitempty"`
 
 	// If true, the Forwarded header will not be augmented with your IP address.
@@ -251,8 +256,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 	}
 
 	var authErr error
+	userID := ""
 	if h.AuthCredentials != nil {
 		authErr = h.checkCredentials(r)
+		if authErr == nil { userID = proxyUsername(r) }
 	}
 	if h.ProbeResistance != nil && len(h.ProbeResistance.Domain) > 0 && reqHost == h.ProbeResistance.Domain {
 		return serveHiddenPage(w, authErr)
@@ -318,18 +325,20 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 
 		switch r.ProtoMajor {
 		case 1: // http1: hijack the whole flow
-			return serveHijack(w, targetConn)
+			return serveHijack(w, targetConn, userID, h.TrafficLogPath, h.logger)
 		case 2: // http2: keep reading from "request" and writing into same response
 			fallthrough
 		case 3:
 			defer r.Body.Close()
 			w.WriteHeader(http.StatusOK)
 			err := http.NewResponseController(w).Flush()
-			if err != nil {
-				return caddyhttp.Error(http.StatusInternalServerError,
-					fmt.Errorf("ResponseWriter flush error: %v", err))
-			}
-			return dualStream(targetConn, r.Body, w)
+			if err != nil { return caddyhttp.Error(http.StatusInternalServerError, fmt.Errorf("ResponseWriter flush error: %v", err)) }
+			uploaded := &atomic.Int64{}; downloaded := &atomic.Int64{}
+			reader := &countingReadCloser{ReadCloser:r.Body,counter:uploaded}
+			writer := &countingWriter{Writer:w,counter:downloaded}
+			err = dualStream(targetConn,reader,writer)
+			recordTraffic(h.TrafficLogPath,userID,uploaded.Load(),downloaded.Load(),h.logger)
+			return err
 		}
 
 		panic("There was a check for http version, yet it's incorrect")
@@ -608,50 +617,56 @@ func serveHiddenPage(w http.ResponseWriter, authErr error) error {
 
 // Hijacks the connection from ResponseWriter, writes the response and proxies data between targetConn
 // and hijacked connection.
-func serveHijack(w http.ResponseWriter, targetConn net.Conn) error {
+func serveHijack(w http.ResponseWriter, targetConn net.Conn, username, trafficLogPath string, logger *zap.Logger) error {
 	w.WriteHeader(http.StatusOK)
 	clientConn, brw, err := http.NewResponseController(w).Hijack()
-	if err != nil {
-		return caddyhttp.Error(http.StatusInternalServerError,
-			fmt.Errorf("hijack failed: %v", err))
-	}
+	if err != nil { return caddyhttp.Error(http.StatusInternalServerError, fmt.Errorf("hijack failed: %v", err)) }
 	defer clientConn.Close()
-	// bufReader may contain unprocessed buffered data from the client.
-	// snippet borrowed from `proxy` plugin
-	if n := brw.Reader.Buffered(); n > 0 {
-		rbuf, _ := brw.Peek(n)
-		_, _ = targetConn.Write(rbuf)
-	}
-	err = brw.Flush()
-	if err != nil {
-		return caddyhttp.Error(http.StatusInternalServerError,
-			fmt.Errorf("failed to flush to client: %v", err))
-	}
-
-	return dualStream(targetConn, clientConn, clientConn)
+	uploaded := &atomic.Int64{}
+	downloaded := &atomic.Int64{}
+	countedClient := &countingConn{Conn: clientConn, readCounter: uploaded, writeCounter: downloaded}
+	if n := brw.Reader.Buffered(); n > 0 { rbuf, _ := brw.Peek(n); written, _ := targetConn.Write(rbuf); uploaded.Add(int64(written)) }
+	if err := brw.Flush(); err != nil { return caddyhttp.Error(http.StatusInternalServerError, fmt.Errorf("failed to flush to client: %v", err)) }
+	err = dualStream(targetConn, countedClient, countedClient)
+	recordTraffic(trafficLogPath, username, uploaded.Load(), downloaded.Load(), logger)
+	return err
 }
-
 // Copies data target->clientReader and clientWriter->target, and flushes as needed
 // Returns when clientWriter-> target stream is done.
 // Caddy should finish writing target -> clientReader.
 func dualStream(target net.Conn, clientReader io.ReadCloser, clientWriter io.Writer) error {
 	stream := func(w io.Writer, r io.Reader) error {
-		// copy bytes from r to w
-		bufPtr := bufferPool.Get().(*[]byte)
-		buf := *bufPtr
-		buf = buf[0:cap(buf)]
-		_, _err := flushingIoCopy(w, r, buf)
-		bufferPool.Put(bufPtr)
-
-		if cw, ok := w.(closeWriter); ok {
-			_ = cw.CloseWrite()
-		}
-		return _err
+		bufPtr := bufferPool.Get().(*[]byte); buf := *bufPtr; buf = buf[0:cap(buf)]
+		_, err := flushingIoCopy(w, r, buf); bufferPool.Put(bufPtr)
+		if cw, ok := w.(closeWriter); ok { _ = cw.CloseWrite() }
+		return err
 	}
-	go stream(target, clientReader) //nolint: errcheck
-	return stream(clientWriter, target)
+	done := make(chan struct{})
+	go func() { _ = stream(target, clientReader); close(done) }()
+	err := stream(clientWriter, target)
+	_ = clientReader.Close()
+	<-done
+	return err
 }
-
+type countingConn struct { net.Conn; readCounter *atomic.Int64; writeCounter *atomic.Int64 }
+func(c *countingConn) Read(p []byte)(int,error){n,e:=c.Conn.Read(p);if n>0&&c.readCounter!=nil{c.readCounter.Add(int64(n))};return n,e}
+func(c *countingConn) Write(p []byte)(int,error){n,e:=c.Conn.Write(p);if n>0&&c.writeCounter!=nil{c.writeCounter.Add(int64(n))};return n,e}
+func(c *countingConn) CloseWrite()error{if cw,ok:=c.Conn.(interface{CloseWrite()error});ok{return cw.CloseWrite()};return nil}
+type countingReadCloser struct{io.ReadCloser;counter *atomic.Int64}
+func(c *countingReadCloser) Read(p []byte)(int,error){n,e:=c.ReadCloser.Read(p);if n>0{c.counter.Add(int64(n))};return n,e}
+type countingWriter struct{io.Writer;counter *atomic.Int64}
+func(c *countingWriter) Write(p []byte)(int,error){n,e:=c.Writer.Write(p);if n>0{c.counter.Add(int64(n))};return n,e}
+func proxyUsername(r *http.Request)string{parts:=strings.SplitN(r.Header.Get("Proxy-Authorization")," ",2);if len(parts)!=2{return ""};raw,e:=base64.StdEncoding.DecodeString(parts[1]);if e!=nil{return ""};i:=bytes.IndexByte(raw,':');if i<=0{return ""};return string(raw[:i])}
+func recordTraffic(path,username string,uploaded,downloaded int64,logger *zap.Logger){
+	if path==""||username==""||(uploaded==0&&downloaded==0){return}
+	idBytes:=make([]byte,16);if _,e:=rand.Read(idBytes);e!=nil{if logger!=nil{logger.Warn("traffic event id generation failed",zap.Error(e))};return}
+	event:=map[string]any{"id":hex.EncodeToString(idBytes),"username":username,"upload_bytes":uploaded,"download_bytes":downloaded,"timestamp":time.Now().UTC().Format(time.RFC3339Nano)}
+	data,e:=json.Marshal(event);if e!=nil{if logger!=nil{logger.Warn("traffic event encode failed",zap.Error(e))};return}
+	dir:=filepath.Dir(path);if e:=os.MkdirAll(dir,0700);e!=nil{if logger!=nil{logger.Warn("traffic log directory creation failed",zap.Error(e))};return}
+	if e:=os.Chmod(dir,0700);e!=nil{if logger!=nil{logger.Warn("traffic log directory permission update failed",zap.Error(e))};return}
+	f,e:=os.OpenFile(path,os.O_CREATE|os.O_APPEND|os.O_WRONLY,0600);if e!=nil{if logger!=nil{logger.Warn("traffic log open failed",zap.Error(e))};return}
+	_ = f.Chmod(0600);_,e=f.Write(append(data,byte('\n')));closeErr:=f.Close();if e==nil{e=closeErr};if e!=nil&&logger!=nil{logger.Warn("traffic log write failed",zap.Error(e))}
+}
 type closeWriter interface {
 	CloseWrite() error
 }

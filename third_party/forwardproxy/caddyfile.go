@@ -3,6 +3,7 @@ package forwardproxy
 import (
 	"encoding/base64"
 	"log"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -105,6 +106,13 @@ func (h *Handler) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 				return d.ArgErr()
 			}
 			h.DisableInsecureUpstreamsCheck = true
+
+		case "traffic_log":
+			args := d.RemainingArgs()
+			if len(args) != 1 { return d.ArgErr() }
+			if h.TrafficLogPath != "" { return d.Err("traffic_log specified twice") }
+			if !filepath.IsAbs(args[0]) { return d.Err("traffic_log path must be absolute") }
+			h.TrafficLogPath = args[0]
 
 		case "probe_resistance":
 			args := d.RemainingArgs()
