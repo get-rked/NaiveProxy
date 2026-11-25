@@ -30,7 +30,7 @@ PROBE_DOMAIN="${NAIVEPROXY_PROBE_DOMAIN:-}"
 EXPECTED_SERVER_IPS="${NAIVEPROXY_SERVER_IPS:-}"
 if [[ "$SKIP_DOMAIN_SETUP" != "1" ]]; then
   if [[ -t 0 ]]; then
-    printf '\\nНастройка доменов (оба имени должны указывать на IP этого сервера).\\n'
+    printf '\nНастройка доменов (оба имени должны указывать на IP этого сервера).\n'
     [[ -n "$DOMAIN_HOSTNAME" ]] || read -r -p "Домен подключения: " DOMAIN_HOSTNAME
     [[ -n "$PROBE_DOMAIN" ]] || read -r -p "Отдельный probe-домен: " PROBE_DOMAIN
     [[ -n "$EXPECTED_SERVER_IPS" ]] || read -r -p "Публичные IPv4/IPv6 адреса сервера (через пробел или запятую): " EXPECTED_SERVER_IPS
@@ -39,12 +39,19 @@ if [[ "$SKIP_DOMAIN_SETUP" != "1" ]]; then
   fi
   DOMAIN_HOSTNAME="${DOMAIN_HOSTNAME,,}"
   PROBE_DOMAIN="${PROBE_DOMAIN,,}"
-  DOMAIN_RE='^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+ || die "Не удалось определить ОС"
+  DOMAIN_RE='^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'
+  [[ "$DOMAIN_HOSTNAME" =~ $DOMAIN_RE ]] || die "Некорректный домен подключения: $DOMAIN_HOSTNAME"
+  [[ "$PROBE_DOMAIN" =~ $DOMAIN_RE ]] || die "Некорректный probe-домен: $PROBE_DOMAIN"
+  [[ "$DOMAIN_HOSTNAME" != "$PROBE_DOMAIN" ]] || die "Домен подключения и probe-домен должны различаться"
+  log "Домены приняты: $DOMAIN_HOSTNAME (подключение), $PROBE_DOMAIN (probe). DNS A/AAAA будут проверены до настройки Caddy и сертификатов."
+fi
+
+[[ -r /etc/os-release ]] || die "Не удалось определить ОС"
 OS_ID=""
 OS_PRETTY_NAME=""
 while IFS='=' read -r key value; do
- value="${value%\"}"
- value="${value#\"}"
+ value="${value%\\"}"
+ value="${value#\\"}"
  case "$key" in
   ID) OS_ID="$value" ;;
   PRETTY_NAME) OS_PRETTY_NAME="$value" ;;
