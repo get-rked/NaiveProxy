@@ -54,7 +54,7 @@ func(c *Collector)ProcessAvailable()(bool,error) {
   if inserted>0 {
    var usage sql.Result
    if event.UserID!="" { usage,err=tx.Exec("UPDATE users SET traffic_used_bytes=traffic_used_bytes+?,updated_at=? WHERE id=?",total,time.Now().UTC().Format(time.RFC3339Nano),event.UserID)
-   } else { usage,err=tx.Exec("UPDATE users SET traffic_used_bytes=traffic_used_bytes+?,updated_at=? WHERE username=?",total,time.Now().UTC().Format(time.RFC3339Nano),event.Username) }
+   } else { usage,err=tx.Exec("UPDATE users SET traffic_used_bytes=traffic_used_bytes+?,updated_at=? WHERE username=? AND created_at<=?",total,time.Now().UTC().Format(time.RFC3339Nano),event.Username,event.Timestamp) }
    if err!=nil{_ = tx.Rollback();return changed,err}
    n,err:=usage.RowsAffected();if err!=nil{_ = tx.Rollback();return changed,err}
    if n>0 {
