@@ -1,0 +1,37 @@
+package forwardproxy
+import (
+ "bytes"
+ "encoding/json"
+ "net"
+ "net/http/httptest"
+ "encoding/base64"
+ "os"
+ "path/filepath"
+ "sync/atomic"
+ "testing"
+)
+func TestTrafficLogRecordsPerUserBytes(t *testing.T) {
+ path:=filepath.Join(t.TempDir(),"private","events.jsonl")
+ recordTraffic(path,"alice",123,456,nil)
+ data,err:=os.ReadFile(path);if err!=nil{t.Fatal(err)}
+ var event map[string]any
+ if err:=json.Unmarshal(bytes.TrimSpace(data),&event);err!=nil{t.Fatal(err)}
+ if event["username"]!="alice"||event["upload_bytes"].(float64)!=123||event["download_bytes"].(float64)!=456{t.Fatalf("unexpected event: %#v",event)}
+ info,err:=os.Stat(path);if err!=nil{t.Fatal(err)};if info.Mode().Perm()!=0600{t.Fatalf("log permissions: %o",info.Mode().Perm())}
+ dir,err:=os.Stat(filepath.Dir(path));if err!=nil{t.Fatal(err)};if dir.Mode().Perm()!=0700{t.Fatalf("directory permissions: %o",dir.Mode().Perm())}
+}
+func TestCountingConnTracksReadAndWrite(t *testing.T) {
+ a,b:=net.Pipe();defer a.Close();defer b.Close()
+ readCount,writeCount:=&atomic.Int64{},&atomic.Int64{}
+ c:=&countingConn{Conn:a,readCounter:readCount,writeCounter:writeCount}
+ go func(){_,_=b.Write([]byte("upload"))}()
+ buf:=make([]byte,6);if _,err:=c.Read(buf);err!=nil{t.Fatal(err)}
+ go func(){r:=make([]byte,8);_,_=b.Read(r)}()
+ if _,err:=c.Write([]byte("download"));err!=nil{t.Fatal(err)}
+ if readCount.Load()!=6||writeCount.Load()!=8{t.Fatalf("read=%d write=%d",readCount.Load(),writeCount.Load())}
+}
+func TestProxyUsernameExtractsOnlyUsername(t *testing.T) {
+ req:=httptest.NewRequest("CONNECT","https://example.com:443",nil)
+ req.Header.Set("Proxy-Authorization","Basic "+base64.StdEncoding.EncodeToString([]byte("alice:private-password")))
+ if got:=proxyUsername(req);got!="alice"{t.Fatalf("got %q",got)}
+}
