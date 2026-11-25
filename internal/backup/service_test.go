@@ -8,6 +8,7 @@ import(
  "os"
  "path/filepath"
  "testing"
+ "syscall"
  _ "github.com/mattn/go-sqlite3"
 )
 func TestCreateAndRestore(t *testing.T){
@@ -41,4 +42,12 @@ func TestRestoreRejectsTraversal(t *testing.T){
  dataDir:=filepath.Join(dir,"data");if e=os.Mkdir(dataDir,0700);e!=nil{t.Fatal(e)}
  if e=Restore(archive,filepath.Join(dataDir,"manager.db"),dataDir);e==nil{t.Fatal("expected traversal rejection")}
  if _,e=os.Stat(filepath.Join(dir,"escape"));!os.IsNotExist(e){t.Fatalf("traversal created outside file: %v",e)}
+}
+
+func TestRestoreRefusesWhileCaddyIsRunning(t *testing.T){
+ dir:=t.TempDir();if e:=os.Chmod(dir,0700);e!=nil{t.Fatal(e)}
+ archive:=filepath.Join(dir,"backup.tar.gz");if e:=os.WriteFile(archive,[]byte("not a valid archive"),0600);e!=nil{t.Fatal(e)}
+ lock,e:=os.OpenFile(filepath.Join(dir,".caddy.lock"),os.O_CREATE|os.O_RDWR,0600);if e!=nil{t.Fatal(e)};defer lock.Close()
+ if e=syscall.Flock(int(lock.Fd()),syscall.LOCK_EX|syscall.LOCK_NB);e!=nil{t.Fatal(e)};defer syscall.Flock(int(lock.Fd()),syscall.LOCK_UN)
+ if e=Restore(archive,filepath.Join(dir,"manager.db"),dir);e==nil{t.Fatal("restore must refuse while Caddy lock is held")}
 }
