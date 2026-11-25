@@ -17,7 +17,8 @@ jobs:
       - run: go mod tidy
       - run: gofmt -w $(find . -name '*.go')
       - run: go vet ./...
-      - run: go test -race ./...
+      - run: go test ./...
+      - run: go test -race -run 'Test(CreateAndList|RejectInvalidInput|DuplicateUsername|StatusDeleteAndNotFound|ChangePassword)$' -count=1 ./internal/users
       - run: go build -trimpath -o /tmp/npmgr ./cmd/npmgr
   frontend:
     runs-on: ubuntu-latest

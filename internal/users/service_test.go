@@ -1,10 +1,19 @@
 package users
 
-import("database/sql";"testing";_ "github.com/mattn/go-sqlite3";"github.com/get-rked/NaiveProxy/internal/database")
+import (
+ "database/sql"
+ "testing"
+ _ "github.com/mattn/go-sqlite3"
+ "github.com/get-rked/NaiveProxy/internal/database"
+)
 func testService(t *testing.T)*Service{
- t.Helper();db,err:=sql.Open("sqlite3",":memory:");if err!=nil{t.Fatal(err)}
- db.SetMaxOpenConns(1);t.Cleanup(func(){db.Close()})
- if err:=database.Migrate(db);err!=nil{t.Fatal(err)};return New(db)
+ t.Helper()
+ db,err:=sql.Open("sqlite3","file:"+t.Name()+"?mode=memory&cache=shared")
+ if err!=nil{t.Fatal(err)}
+ db.SetMaxOpenConns(1)
+ t.Cleanup(func(){db.Close()})
+ if err:=database.Migrate(db);err!=nil{t.Fatal(err)}
+ return New(db)
 }
 func TestCreateAndList(t *testing.T){
  s:=testService(t);u,err:=s.Create("alice","correct-horse-battery");if err!=nil{t.Fatal(err)}
