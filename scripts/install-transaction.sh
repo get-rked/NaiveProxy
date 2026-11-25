@@ -19,10 +19,32 @@ PATHS=(
   usr/local/bin/caddy
 )
 
-die(){ printf '[transaction] %s\n' "$*" >&2; exit 1; }
+die(){ printf '[transaction] %s\\n' "$*" >&2; exit 1; }
 root_path(){ printf '%s/%s' "${ROOT%/}" "$1"; }
 [[ -n "$SNAPSHOT" ]] || die "snapshot path is required"
 [[ "$SNAPSHOT" = /* ]] || die "snapshot path must be absolute"
+
+restore_service_states() {
+  local service active enabled
+  "$SYSTEMCTL_BIN" daemon-reload || true
+  while read -r service active enabled; do
+    [[ -n "$service" ]] || continue
+    if [[ "$enabled" == enabled ]]; then
+      "$SYSTEMCTL_BIN" enable "$service" >/dev/null 2>&1 || true
+    else
+      "$SYSTEMCTL_BIN" disable "$service" >/dev/null 2>&1 || true
+    fi
+    if [[ "$active" == active ]]; then
+      if [[ "$service" == fail2ban.service ]]; then
+        "$SYSTEMCTL_BIN" restart "$service" || die "could not restore active service $service"
+      else
+        "$SYSTEMCTL_BIN" start "$service" || die "could not restore active service $service"
+      fi
+    else
+      "$SYSTEMCTL_BIN" stop "$service" 2>/dev/null || true
+    fi
+  done < "$SNAPSHOT/services"
+}
 
 case "$ACTION" in
 begin)
@@ -33,10 +55,10 @@ begin)
   present=()
   for path in "${PATHS[@]}"; do
     if [[ -e "$(root_path "$path")" || -L "$(root_path "$path")" ]]; then
-      printf '%s\n' "$path" >> "$SNAPSHOT/present"
+      printf '%s\\n' "$path" >> "$SNAPSHOT/present"
       present+=("$path")
     else
-      printf '%s\n' "$path" >> "$SNAPSHOT/absent"
+      printf '%s\\n' "$path" >> "$SNAPSHOT/absent"
     fi
   done
   for service in "${SERVICES[@]}"; do
@@ -44,26 +66,45 @@ begin)
     enabled=disabled
     "$SYSTEMCTL_BIN" is-active --quiet "$service" && active=active || true
     "$SYSTEMCTL_BIN" is-enabled --quiet "$service" && enabled=enabled || true
-    printf '%s %s %s\n' "$service" "$active" "$enabled" >> "$SNAPSHOT/services"
+    printf '%s %s %s\\n' "$service" "$active" "$enabled" >> "$SNAPSHOT/services"
   done
-  if (("${#present[@]}" > 0)); then
-    tar -C "$ROOT" -cpf "$SNAPSHOT/files.tar" --numeric-owner \
-      --exclude='opt/naiveproxy/data/traffic' \
-      --exclude='opt/naiveproxy/data/backups' "${present[@]}"
+
+  # Stop writers before archiving SQLite so committed WAL pages are checkpointed
+  # and the database, key, WAL and SHM files are captured as one consistent set.
+  for service in naiveproxy-manager.service naiveproxy-caddy.service; do
+    if grep -E "^$service active " "$SNAPSHOT/services" >/dev/null; then
+      if ! "$SYSTEMCTL_BIN" stop "$service"; then
+        restore_service_states
+        die "could not stop $service before snapshot"
+      fi
+      if "$SYSTEMCTL_BIN" is-active --quiet "$service"; then
+        restore_service_states
+        die "$service remained active; refusing an inconsistent snapshot"
+      fi
+    fi
+  done
+
+  if (( "${#present[@]}" > 0 )); then
+    if ! tar -C "$ROOT" -cpf "$SNAPSHOT/files.tar" --numeric-owner \\
+      --exclude='opt/naiveproxy/data/traffic' \\
+      --exclude='opt/naiveproxy/data/backups' "${present[@]}"; then
+      restore_service_states
+      die "could not create consistent installation snapshot"
+    fi
   else
-    tar -cf "$SNAPSHOT/files.tar" --files-from /dev/null
+    tar -cf "$SNAPSHOT/files.tar" --files-from /dev/null || {
+      restore_service_states
+      die "could not create empty installation snapshot"
+    }
   fi
   chmod 0600 "$SNAPSHOT"/*
-  for service in naiveproxy-manager.service naiveproxy-caddy.service; do
-    "$SYSTEMCTL_BIN" stop "$service" 2>/dev/null || true
-  done
   ;;
 commit)
   [[ -f "$SNAPSHOT/files.tar" && -f "$SNAPSHOT/services" ]] || die "incomplete snapshot"
   rm -rf -- "$SNAPSHOT"
   ;;
 rollback)
-  [[ -f "$SNAPSHOT/files.tar" && -f "$SNAPSHOT/present" && -f "$SNAPSHOT/absent" ]] || die "incomplete snapshot"
+  [[ -f "$SNAPSHOT/files.tar" && -f "$SNAPSHOT/present" && -f "$SNAPSHOT/absent" && -f "$SNAPSHOT/services" ]] || die "incomplete snapshot"
   for service in naiveproxy-manager.service naiveproxy-caddy.service; do
     "$SYSTEMCTL_BIN" stop "$service" 2>/dev/null || true
   done
@@ -85,20 +126,7 @@ rollback)
     esac
   done < <(cat "$SNAPSHOT/present" "$SNAPSHOT/absent")
   tar -C "$ROOT" -xpf "$SNAPSHOT/files.tar" --numeric-owner
-  "$SYSTEMCTL_BIN" daemon-reload || true
-  while read -r service active enabled; do
-    [[ -n "$service" ]] || continue
-    if [[ "$enabled" == enabled ]]; then
-      "$SYSTEMCTL_BIN" enable "$service" >/dev/null 2>&1 || true
-    else
-      "$SYSTEMCTL_BIN" disable "$service" >/dev/null 2>&1 || true
-    fi
-    if [[ "$active" == active ]]; then
-      "$SYSTEMCTL_BIN" start "$service" || die "could not restore active service $service"
-    else
-      "$SYSTEMCTL_BIN" stop "$service" 2>/dev/null || true
-    fi
-  done < "$SNAPSHOT/services"
+  restore_service_states
   rm -rf -- "$SNAPSHOT"
   ;;
 *)
