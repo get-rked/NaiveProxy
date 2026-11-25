@@ -71,18 +71,18 @@ func TestHTTP3ForwardProxyConnect(t *testing.T) {
 	}
 	defer transport.Close()
 
-	reader, writer := io.Pipe()
+	payload := []byte("naiveproxy-http3-connect-smoke")
 	request := &http.Request{
 		Method: http.MethodConnect,
 		URL: &url.URL{Scheme: "https", Host: targetAddr},
 		Host: targetAddr,
 		Header: make(http.Header),
-		Body: reader,
+		Body: io.NopCloser(bytes.NewReader(payload)),
+		ContentLength: int64(len(payload)),
 	}
 	request.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("ci-user:ci-test-password-not-for-production")))
 	response, err := transport.RoundTrip(request.WithContext(ctx))
 	if err != nil {
-		_ = writer.CloseWithError(err)
 		t.Fatalf("HTTP/3 CONNECT handshake failed: %v\nCaddy log:\n%s", err, caddyLog.String())
 	}
 	defer response.Body.Close()
@@ -90,9 +90,6 @@ func TestHTTP3ForwardProxyConnect(t *testing.T) {
 		body, _ := io.ReadAll(response.Body)
 		t.Fatalf("HTTP/3 CONNECT returned %d: %s\nCaddy log:\n%s", response.StatusCode, body, caddyLog.String())
 	}
-	payload := []byte("naiveproxy-http3-connect-smoke")
-	if _, err := writer.Write(payload); err != nil { t.Fatal(err) }
-	if err := writer.Close(); err != nil { t.Fatal(err) }
 	echoed := make([]byte, len(payload))
 	if _, err := io.ReadFull(response.Body, echoed); err != nil { t.Fatalf("read tunneled HTTP/3 response: %v\nCaddy log:\n%s", err, caddyLog.String()) }
 	if !bytes.Equal(echoed, payload) { t.Fatalf("HTTP/3 tunnel echo mismatch: got %q want %q", echoed, payload) }
