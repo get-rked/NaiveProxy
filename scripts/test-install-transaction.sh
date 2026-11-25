@@ -30,7 +30,8 @@ case "$cmd" in
  start) echo active > "$state/$1.active" ;;
  enable) echo enabled > "$state/$1.enabled" ;;
  disable) echo disabled > "$state/$1.enabled" ;;
- restart) echo active > "$state/$1.active" ;;\n daemon-reload) : ;;
+ restart) echo active > "$state/$1.active" ;;
+ daemon-reload) : ;;
  *) exit 2 ;;
 esac
 SH
