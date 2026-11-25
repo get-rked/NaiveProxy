@@ -45,6 +45,7 @@ printf old-wal > "$ROOT/opt/naiveproxy/data/manager.db-wal"
 printf old-shm > "$ROOT/opt/naiveproxy/data/manager.db-shm"
 printf preserve-traffic > "$ROOT/opt/naiveproxy/data/traffic/events.jsonl"
 printf old-env > "$ROOT/etc/naiveproxy/manager.env"
+printf old-backup-key > "$ROOT/etc/naiveproxy/backup.key"
 printf old-unit > "$ROOT/etc/systemd/system/naiveproxy-manager.service"
 for service in naiveproxy-caddy.service naiveproxy-manager.service fail2ban.service; do
  echo active > "$STATE/$service.active"
@@ -56,6 +57,7 @@ printf new-binary > "$ROOT/opt/naiveproxy/bin/npmgr"
 printf new-ui > "$ROOT/opt/naiveproxy/web/index.html"
 printf new-db > "$ROOT/opt/naiveproxy/data/manager.db"
 printf new-env > "$ROOT/etc/naiveproxy/manager.env"
+printf new-backup-key > "$ROOT/etc/naiveproxy/backup.key"
 printf new-unit > "$ROOT/etc/systemd/system/naiveproxy-manager.service"
 printf new-caddy > "$ROOT/usr/local/bin/caddy"
 echo active > "$STATE/naiveproxy-caddy.service.active"
@@ -68,6 +70,7 @@ bash "$TX" rollback "$SNAP"
 [[ "$(cat "$ROOT/opt/naiveproxy/data/manager.db-shm")" == old-shm ]]
 [[ "$(cat "$ROOT/opt/naiveproxy/data/traffic/events.jsonl")" == preserve-traffic ]]
 [[ "$(cat "$ROOT/etc/naiveproxy/manager.env")" == old-env ]]
+[[ "$(cat "$ROOT/etc/naiveproxy/backup.key")" == old-backup-key ]]
 [[ "$(cat "$ROOT/etc/systemd/system/naiveproxy-manager.service")" == old-unit ]]
 [[ ! -e "$ROOT/usr/local/bin/caddy" ]]
 for service in naiveproxy-caddy.service naiveproxy-manager.service fail2ban.service; do
