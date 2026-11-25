@@ -10,7 +10,7 @@ import (
 	"github.com/get-rked/NaiveProxy/internal/database"
 	"github.com/get-rked/NaiveProxy/internal/domains"
 	"github.com/get-rked/NaiveProxy/internal/secretstore"
-	"github.com/get-rked/NaiveProxy/internal/tlsmanager"
+	"github.com/get-rked/NaiveProxy/internal/tlsmanager"\n\t"github.com/get-rked/NaiveProxy/internal/traffic"
 	"github.com/get-rked/NaiveProxy/internal/users"
 )
 
@@ -18,7 +18,7 @@ type App struct {
 	db *sql.DB
 	Users *users.Service
 	Domains *domains.Service
-	TLS *tlsmanager.Service
+	TLS *tlsmanager.Service\n\tTraffic *traffic.Collector
 }
 
 func Open(path string) (*App,error) {
@@ -46,7 +46,7 @@ func Open(path string) (*App,error) {
 	if err:=database.Migrate(db);err!=nil{db.Close();return nil,err}
 	secrets,err:=secretstore.Open(path+".key");if err!=nil{db.Close();return nil,err}
 	tlsSvc,err:=tlsmanager.New(db,filepath.Join(dir,"certificates"));if err!=nil{db.Close();return nil,err}
-	return &App{db:db,Users:users.New(db,secrets),Domains:domains.New(db,nil),TLS:tlsSvc},nil
+	trafficSvc,err:=traffic.New(db,filepath.Join(dir,"traffic","events.jsonl"));if err!=nil{db.Close();return nil,err}\n\treturn &App{db:db,Users:users.New(db,secrets),Domains:domains.New(db,nil),TLS:tlsSvc,Traffic:trafficSvc},nil
 }
 
 func(a *App)Close()error{return a.db.Close()}
