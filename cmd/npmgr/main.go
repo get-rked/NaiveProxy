@@ -10,6 +10,7 @@ import(
  "strings"
  "time"
  "github.com/get-rked/NaiveProxy/internal/api"
+ "github.com/get-rked/NaiveProxy/internal/backup"
  "github.com/get-rked/NaiveProxy/internal/app"
  "golang.org/x/term"
 )
@@ -23,10 +24,26 @@ func run(args []string)error{
  fs:=flag.NewFlagSet("npmgr",flag.ContinueOnError);dbPath:=fs.String("db","data/manager.db","путь к SQLite")
  if err:=fs.Parse(args);err!=nil{return err}
  if fs.NArg()==0{return fmt.Errorf("команды: init-db, serve, apply, runtime-validate, traffic-process, caddy-config, caddy-reload, user-create, user-list, user-show, user-disable, user-enable, user-password, user-delete")}
+ if fs.Arg(0)=="restore"{
+  cmd:=flag.NewFlagSet("restore",flag.ContinueOnError);archive:=cmd.String("file","","путь к архиву резервной копии")
+  if err:=cmd.Parse(fs.Args()[1:]);err!=nil{return err};if *archive==""{return fmt.Errorf("укажите -file")}
+  absDB,err:=filepath.Abs(*dbPath);if err!=nil{return err}
+  return backup.Restore(*archive,absDB,filepath.Dir(absDB))
+ }
  a,err:=app.Open(*dbPath);if err!=nil{return err};defer a.Close()
  apply:=func()error{ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second);defer cancel();return a.Caddy.Apply(ctx)}
  switch fs.Arg(0){
  case "init-db":fmt.Println("База данных и ключ шифрования готовы");return nil
+ case "backup":
+  cmd:=flag.NewFlagSet("backup",flag.ContinueOnError);file:=cmd.String("file","","путь для архива; пусто — каталог backups в data dir")
+  if err:=cmd.Parse(fs.Args()[1:]);err!=nil{return err};ctx,cancel:=context.WithTimeout(context.Background(),2*time.Minute);defer cancel()
+  if *file!=""{if err:=a.Backups.Create(ctx,*file);err!=nil{return err};fmt.Println(*file);return nil}
+  path,err:=a.Backups.CreateDefault(ctx);if err!=nil{return err};fmt.Println(path);return nil
+ case "backup-list":
+  list,err:=a.Backups.List();if err!=nil{return err};for _,item:=range list{fmt.Printf("%s\t%d bytes\t%s\n",item.Name,item.Size,item.ModifiedAt.Format(time.RFC3339))};return nil
+ case "backup-delete":
+  cmd:=flag.NewFlagSet("backup-delete",flag.ContinueOnError);name:=cmd.String("name","","имя архива")
+  if err:=cmd.Parse(fs.Args()[1:]);err!=nil{return err};return a.Backups.Delete(*name)
  case "serve":
   cmd:=flag.NewFlagSet("serve",flag.ContinueOnError);addr:=cmd.String("listen","127.0.0.1:8787","адрес API");webDir:=cmd.String("web-dir","/usr/share/naiveproxy/web","каталог web UI")
   if err:=cmd.Parse(fs.Args()[1:]);err!=nil{return err}

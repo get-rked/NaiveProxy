@@ -7,6 +7,7 @@ import(
  "path/filepath"
  _ "github.com/mattn/go-sqlite3"
  "github.com/get-rked/NaiveProxy/internal/caddy"
+ "github.com/get-rked/NaiveProxy/internal/backup"
  "github.com/get-rked/NaiveProxy/internal/database"
  "github.com/get-rked/NaiveProxy/internal/domains"
  "github.com/get-rked/NaiveProxy/internal/secretstore"
@@ -21,6 +22,7 @@ type App struct{
  TLS *tlsmanager.Service
  Traffic *traffic.Collector
  Caddy *caddy.Manager
+ Backups *backup.Service
 }
 func Open(path string)(*App,error){
  if path==""{return nil,fmt.Errorf("путь к базе не задан")}
@@ -40,6 +42,7 @@ func Open(path string)(*App,error){
  trafficSvc,err:=traffic.New(db,trafficPath);if err!=nil{db.Close();return nil,err}
  userSvc:=users.New(db,secrets);domainSvc:=domains.New(db,nil)
  caddySvc:=&caddy.Manager{Users:userSvc,Domains:domainSvc,TLS:tlsSvc,Runtime:caddy.Runtime{Binary:"caddy"},ConfigPath:filepath.Join(dir,"Caddyfile"),Port:443,AdminPort:2019,TrafficLogPath:trafficPath}
- return &App{db:db,Users:userSvc,Domains:domainSvc,TLS:tlsSvc,Traffic:trafficSvc,Caddy:caddySvc},nil
+ backupSvc,err:=backup.New(db,path,dir);if err!=nil{db.Close();return nil,err}
+ return &App{db:db,Users:userSvc,Domains:domainSvc,TLS:tlsSvc,Traffic:trafficSvc,Caddy:caddySvc,Backups:backupSvc},nil
 }
 func(a *App)Close()error{return a.db.Close()}
