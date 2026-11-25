@@ -2,7 +2,7 @@
 	admin 127.0.0.1:2019
 }
 
-:443, proxy.example.com {
+:443, proxy.example.com, gate.example.com {
 	route {
 		forward_proxy {
 			basic_auth "ci-user" "ci-test-password-not-for-production"
