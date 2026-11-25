@@ -121,7 +121,14 @@ jobs:
           if [ -f /tmp/target-server.pid ]; then kill "$(cat /tmp/target-server.pid)" || true; fi
           sudo ip addr del 8.8.8.8/32 dev lo 2>/dev/null || true
       - run: CADDY_BIN=/tmp/caddy go test ./internal/caddy -run TestGeneratedMultiProfileCaddyfileValidates -count=1
-      - run: cd third_party/forwardproxy && CADDY_BIN=/tmp/caddy go test -mod=mod -run TestHTTP3ForwardProxyConnect -count=1
+      - name: Run HTTP/3 CONNECT integration test
+        run: |
+          sudo ip addr add 8.8.8.8/32 dev lo 2>/dev/null || true
+          cd third_party/forwardproxy
+          CADDY_BIN=/tmp/caddy go test -mod=mod -run TestHTTP3ForwardProxyConnect -count=1
+      - name: Clean up HTTP/3 test address
+        if: always()
+        run: sudo ip addr del 8.8.8.8/32 dev lo 2>/dev/null || true
       - run: /tmp/caddy validate --config testdata/Caddyfile.empty --adapter caddyfile
 
   frontend:

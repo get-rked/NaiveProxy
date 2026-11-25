@@ -11,7 +11,6 @@ import(
  "strings"
  "strconv"
  "github.com/get-rked/NaiveProxy/internal/upstreams"
- "strconv"
  "time"
  "github.com/get-rked/NaiveProxy/internal/api"
  "github.com/get-rked/NaiveProxy/internal/backup"
