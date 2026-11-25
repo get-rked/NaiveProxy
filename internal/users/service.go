@@ -66,3 +66,11 @@ func(s *Service)ProxyURL(id,hostname string)(string,error){
  link:=url.URL{Scheme:"https",User:url.UserPassword(username,string(password)),Host:hostname}
  return link.String(),nil
 }
+
+func(s *Service)SetExpiry(id,expiresAt string)error{
+ expiresAt=strings.TrimSpace(expiresAt)
+ if expiresAt!=""{expiry,err:=time.Parse(time.RFC3339,expiresAt);if err!=nil||!expiry.After(time.Now()){return fmt.Errorf("срок должен быть будущей датой RFC3339 или пустым")}}
+ res,err:=s.db.Exec("UPDATE users SET expires_at=?,updated_at=? WHERE id=?",nullString(expiresAt),time.Now().UTC().Format(time.RFC3339Nano),id)
+ if err!=nil{return fmt.Errorf("обновить срок действия: %w",err)}
+ n,err:=res.RowsAffected();if err!=nil{return err};if n==0{return fmt.Errorf("пользователь не найден")};return nil
+}
