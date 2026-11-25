@@ -1,0 +1,152 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+REPO_URL="${NAIVEPROXY_REPO_URL:-https://github.com/get-rked/NaiveProxy.git}"
+BRANCH="${NAIVEPROXY_BRANCH:-develop/core-user-manager}"
+INSTALL_ROOT="/opt/naiveproxy"
+DATA_DIR="$INSTALL_ROOT/data"
+BIN_DIR="$INSTALL_ROOT/bin"
+WEB_DIR="$INSTALL_ROOT/web"
+CONFIG_DIR="/etc/naiveproxy"
+GO_VERSION="${NAIVEPROXY_GO_VERSION:-1.23.12}"
+NODE_MAJOR=22
+SKIP_FAIL2BAN="${NAIVEPROXY_SKIP_FAIL2BAN:-0}"
+BUILD_DIR="$(mktemp -d /tmp/naiveproxy-build.XXXXXX)"
+cleanup(){ rm -rf "$BUILD_DIR"; }
+trap cleanup EXIT
+
+log(){ printf '\n[NaiveProxy] %s\n' "$*"; }
+die(){ printf '\n[ОШИБКА] %s\n' "$*" >&2; exit 1; }
+need_root(){ [[ "${EUID}" -eq 0 ]] || die "Запустите установщик от root: sudo bash install.sh"; }
+
+need_root
+[[ -r /etc/os-release ]] || die "Не удалось определить ОС"
+. /etc/os-release
+case "${ID:-}" in ubuntu|debian) ;; *) die "Поддерживаются Ubuntu и Debian; обнаружено: ${PRETTY_NAME:-unknown}";; esac
+command -v apt-get >/dev/null 2>&1 || die "Требуется apt-get"
+
+case "$(uname -m)" in
+ x86_64|amd64) GO_ARCH=amd64 ;;
+ aarch64|arm64) GO_ARCH=arm64 ;;
+ *) die "Неподдерживаемая архитектура: $(uname -m)" ;;
+esac
+
+log "Установка системных зависимостей"
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -y
+PACKAGES=(ca-certificates curl git build-essential pkg-config libsqlite3-dev openssl iproute2)
+if [[ "$SKIP_FAIL2BAN" != "1" ]]; then PACKAGES+=(fail2ban); fi
+apt-get install -y "${PACKAGES[@]}"
+
+if ! command -v go >/dev/null 2>&1 || ! go version | grep -Eq 'go1\.(2[3-9]|[3-9][0-9])'; then
+ log "Установка Go ${GO_VERSION}"
+ curl -fsSL "https://go.dev/dl/go${GO_VERSION}.linux-${GO_ARCH}.tar.gz" -o "$BUILD_DIR/go.tar.gz"
+ rm -rf /usr/local/go
+ tar -C /usr/local -xzf "$BUILD_DIR/go.tar.gz"
+fi
+export PATH="/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin"
+go version
+
+NODE_INSTALLED=0
+if command -v node >/dev/null 2>&1; then
+ NODE_INSTALLED="$(node -p 'Number(process.versions.node.split(".")[0])')"
+fi
+if [[ "$NODE_INSTALLED" -lt "$NODE_MAJOR" ]]; then
+ log "Установка Node.js ${NODE_MAJOR}"
+ curl -fsSL https://deb.nodesource.com/setup_22.x -o "$BUILD_DIR/nodesource.sh"
+ bash "$BUILD_DIR/nodesource.sh"
+ apt-get install -y nodejs
+fi
+node --version
+npm --version
+
+log "Загрузка исходников ${REPO_URL} (${BRANCH})"
+git clone --depth 1 --branch "$BRANCH" "$REPO_URL" "$BUILD_DIR/source"
+cd "$BUILD_DIR/source"
+
+log "Сборка backend"
+mkdir -p "$BUILD_DIR/output"
+CGO_ENABLED=1 go build -trimpath -ldflags='-s -w' -o "$BUILD_DIR/output/npmgr" ./cmd/npmgr
+
+log "Сборка Caddy с локальным forwardproxy и учётом трафика"
+go run github.com/caddyserver/xcaddy/cmd/xcaddy@latest build --with github.com/caddyserver/forwardproxy=./third_party/forwardproxy --output "$BUILD_DIR/output/caddy"
+
+log "Сборка web UI"
+cd "$BUILD_DIR/source/frontend"
+npm install --no-audit --no-fund
+npm run typecheck
+npm run build
+
+log "Подготовка системного пользователя и каталогов"
+if ! id naiveproxy >/dev/null 2>&1; then
+ useradd --system --home-dir "$DATA_DIR" --shell /usr/sbin/nologin naiveproxy
+fi
+install -d -o root -g root -m 0755 "$INSTALL_ROOT" "$BIN_DIR"
+install -d -o naiveproxy -g naiveproxy -m 0700 "$DATA_DIR" "$DATA_DIR/certificates" "$DATA_DIR/traffic" "$DATA_DIR/caddy-home" "$DATA_DIR/caddy-data" "$DATA_DIR/caddy-config"
+install -d -o root -g naiveproxy -m 0750 "$WEB_DIR"
+install -d -o root -g root -m 0750 "$CONFIG_DIR"
+
+install -o root -g root -m 0755 "$BUILD_DIR/output/npmgr" "$BIN_DIR/npmgr"
+install -o root -g root -m 0755 "$BUILD_DIR/output/caddy" "$BIN_DIR/caddy"
+ln -sfn "$BIN_DIR/caddy" /usr/local/bin/caddy
+rm -rf "$WEB_DIR"/*
+cp -a "$BUILD_DIR/source/frontend/dist/." "$WEB_DIR/"
+chown -R root:naiveproxy "$WEB_DIR"
+find "$WEB_DIR" -type d -exec chmod 0750 {} +
+find "$WEB_DIR" -type f -exec chmod 0640 {} +
+chown -R naiveproxy:naiveproxy "$DATA_DIR"
+chmod 0700 "$DATA_DIR"
+
+if [[ ! -s "$CONFIG_DIR/manager.env" ]]; then
+ TOKEN="$(openssl rand -hex 32)"
+ printf 'NAIVEPROXY_ADMIN_TOKEN=%s\n' "$TOKEN" > "$CONFIG_DIR/manager.env"
+ chmod 0600 "$CONFIG_DIR/manager.env"
+ chown root:root "$CONFIG_DIR/manager.env"
+else
+ chmod 0600 "$CONFIG_DIR/manager.env"
+ chown root:root "$CONFIG_DIR/manager.env"
+fi
+
+log "Установка systemd и Fail2ban конфигураций"
+install -o root -g root -m 0644 "$BUILD_DIR/source/systemd/naiveproxy-caddy.service" /etc/systemd/system/naiveproxy-caddy.service
+install -o root -g root -m 0644 "$BUILD_DIR/source/systemd/naiveproxy-manager.service" /etc/systemd/system/naiveproxy-manager.service
+if [[ "$SKIP_FAIL2BAN" != "1" ]]; then
+ install -d -m 0755 /etc/fail2ban/filter.d /etc/fail2ban/jail.d
+ install -o root -g root -m 0644 "$BUILD_DIR/source/fail2ban/filter.d/naiveproxy-auth.conf" /etc/fail2ban/filter.d/naiveproxy-auth.conf
+ install -o root -g root -m 0644 "$BUILD_DIR/source/fail2ban/filter.d/naiveproxy-admin.conf" /etc/fail2ban/filter.d/naiveproxy-admin.conf
+ install -o root -g root -m 0644 "$BUILD_DIR/source/fail2ban/jail.d/naiveproxy.local" /etc/fail2ban/jail.d/naiveproxy.local
+fi
+
+log "Проверка портов и остановка предыдущей версии"
+systemctl stop naiveproxy-manager.service 2>/dev/null || true
+systemctl stop naiveproxy-caddy.service 2>/dev/null || true
+for port in 80 443; do
+ if ss -H -ltn "sport = :$port" | grep -q .; then die "TCP порт $port уже занят. Остановите конфликтующий сервис и повторите установку."; fi
+done
+if ss -H -lun "sport = :443" | grep -q .; then die "UDP порт 443 уже занят. Он нужен для HTTP/3/QUIC."; fi
+
+log "Инициализация базы и первичного Caddyfile"
+runuser -u naiveproxy -- "$BIN_DIR/npmgr" -db "$DATA_DIR/manager.db" init-db
+runuser -u naiveproxy -- env PATH="$PATH" "$BIN_DIR/npmgr" -db "$DATA_DIR/manager.db" caddy-config
+
+systemctl daemon-reload
+systemctl enable --now naiveproxy-caddy.service
+systemctl enable --now naiveproxy-manager.service
+
+if [[ "$SKIP_FAIL2BAN" != "1" ]]; then
+ systemctl enable --now fail2ban.service
+ fail2ban-client reload || systemctl restart fail2ban.service
+fi
+
+chown -R naiveproxy:naiveproxy "$DATA_DIR"
+chmod 0700 "$DATA_DIR"
+
+TOKEN="$(sed -n 's/^NAIVEPROXY_ADMIN_TOKEN=//p' "$CONFIG_DIR/manager.env" | head -n1)"
+log "Установка завершена"
+printf '\nПанель управления доступна локально на сервере: http://127.0.0.1:8787\n'
+printf 'Для доступа с компьютера создайте SSH-туннель:\n  ssh -L 8787:127.0.0.1:8787 USER@SERVER\n'
+printf 'Затем откройте http://127.0.0.1:8787 в браузере.\n'
+printf '\nАдминистративный токен (сохраните его):\n%s\n' "$TOKEN"
+printf '\nДалее добавьте домен подключения, отдельный probe-домен и пользователя через панель.\n'
+printf 'Порты TCP 80/443 и UDP 443 должны быть доступны извне. Установщик не меняет правила firewall.\n'
+printf '\nЛоги: journalctl -u naiveproxy-caddy -u naiveproxy-manager -f\n'

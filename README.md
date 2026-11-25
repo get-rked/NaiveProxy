@@ -59,3 +59,22 @@ cd frontend && npm install && npm run typecheck && npm run build
 - Caddy admin API binds to `127.0.0.1:2019`.
 - systemd units use filesystem, device, capability and privilege restrictions.
 - Optional Fail2ban filters monitor failed proxy and admin authentication attempts.
+
+
+## Установка для первого тестирования
+
+На чистом Ubuntu/Debian сервере с systemd и свободными TCP 80/443 и UDP 443:
+
+```sh
+git clone --branch develop/core-user-manager https://github.com/get-rked/NaiveProxy.git
+cd NaiveProxy
+sudo bash install.sh
+```
+
+Установщик собирает Go backend, Caddy с локальным forwardproxy, web UI, устанавливает systemd units и Fail2ban. Панель слушает только loopback; для удалённого доступа используйте SSH port forwarding:
+
+```sh
+ssh -L 8787:127.0.0.1:8787 USER@SERVER
+```
+
+Откройте `http://127.0.0.1:8787` и используйте административный токен, показанный установщиком. После входа добавьте домен подключения, отдельный probe-домен и пользователя.

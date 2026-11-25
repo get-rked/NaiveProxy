@@ -21,6 +21,7 @@ jobs:
       - run: go test -race ./...
       - run: go build -trimpath -o /tmp/npmgr ./cmd/npmgr
       - run: bash -n install.sh
+      - run: test -x install.sh
       - run: test -f systemd/naiveproxy-caddy.service && test -f systemd/naiveproxy-manager.service
       - run: cd third_party/forwardproxy && go test -mod=mod ./...
   caddy-integration:
