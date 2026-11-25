@@ -15,8 +15,18 @@ NODE_MAJOR=22
 SKIP_FAIL2BAN="${NAIVEPROXY_SKIP_FAIL2BAN:-0}"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 BUILD_DIR=""
-cleanup(){ [[ -z "$BUILD_DIR" ]] || rm -rf "$BUILD_DIR"; }
-trap cleanup EXIT
+TRANSACTION_DIR=""
+on_exit(){
+  status=$?
+  if [[ "$status" -ne 0 && -n "$TRANSACTION_DIR" && -d "$TRANSACTION_DIR" ]]; then
+    log "Ошибка установки: выполняется восстановление предыдущего состояния"
+    bash "$SCRIPT_DIR/scripts/install-transaction.sh" rollback "$TRANSACTION_DIR" || printf '[ОШИБКА] Автоматический откат завершился с ошибкой. Снимок: %s\n' "$TRANSACTION_DIR" >&2
+    TRANSACTION_DIR=""
+  fi
+  [[ -z "$BUILD_DIR" ]] || rm -rf "$BUILD_DIR"
+  exit "$status"
+}
+trap on_exit EXIT
 
 log(){ printf '\n[NaiveProxy] %s\n' "$*"; }
 die(){ printf '\n[ОШИБКА] %s\n' "$*" >&2; exit 1; }
@@ -137,10 +147,17 @@ npm install --no-audit --no-fund
 npm run typecheck
 npm run build
 
-log "Подготовка системного пользователя и каталогов"
+log "Подготовка системного пользователя"
 if ! id naiveproxy >/dev/null 2>&1; then
  useradd --system --home-dir "$DATA_DIR" --shell /usr/sbin/nologin naiveproxy
 fi
+
+log "Создание транзакционного снимка перед изменением установленной версии"
+install -d -o root -g root -m 0700 /var/backups/naiveproxy
+TRANSACTION_DIR="$(mktemp -d /var/backups/naiveproxy/install.XXXXXX)"
+bash "$SCRIPT_DIR/scripts/install-transaction.sh" begin "$TRANSACTION_DIR"
+
+log "Подготовка каталогов приложения"
 install -d -o root -g root -m 0755 "$INSTALL_ROOT" "$BIN_DIR"
 install -d -o naiveproxy -g naiveproxy -m 0700 "$DATA_DIR" "$DATA_DIR/certificates" "$DATA_DIR/traffic" "$DATA_DIR/caddy-home" "$DATA_DIR/caddy-data" "$DATA_DIR/caddy-config"
 install -d -o root -g naiveproxy -m 0750 "$DATA_DIR/sites/site-one" "$DATA_DIR/sites/site-two"
@@ -189,9 +206,7 @@ if [[ "$SKIP_FAIL2BAN" != "1" ]]; then
  install -o root -g root -m 0644 "$BUILD_DIR/source/fail2ban/jail.d/naiveproxy.local" /etc/fail2ban/jail.d/naiveproxy.local
 fi
 
-log "Проверка портов и остановка предыдущей версии"
-systemctl stop naiveproxy-manager.service 2>/dev/null || true
-systemctl stop naiveproxy-caddy.service 2>/dev/null || true
+log "Проверка портов после остановки служб транзакцией"
 for port in 80 443 8787 2019; do
  if ss -H -ltn "sport = :$port" | grep -q .; then die "TCP порт $port уже занят. Остановите конфликтующий сервис и повторите установку."; fi
 done
@@ -224,6 +239,24 @@ fi
 
 systemctl enable --now naiveproxy-caddy.service
 systemctl enable --now naiveproxy-manager.service
+
+if [[ "${NAIVEPROXY_TEST_FAIL_AFTER_DEPLOY:-0}" == "1" ]]; then
+ die "Тестовый отказ после развёртывания: проверка автоматического отката"
+fi
+for _ in $(seq 1 30); do
+ if systemctl is-active --quiet naiveproxy-caddy.service &&
+    systemctl is-active --quiet naiveproxy-manager.service &&
+    curl -fsS http://127.0.0.1:8787/api/health >/dev/null; then
+  break
+ fi
+ sleep 1
+done
+systemctl is-active --quiet naiveproxy-caddy.service || die "Caddy не перешёл в active"
+systemctl is-active --quiet naiveproxy-manager.service || die "Manager не перешёл в active"
+curl -fsS http://127.0.0.1:8787/api/health >/dev/null || die "Manager health-check не пройден"
+
+bash "$SCRIPT_DIR/scripts/install-transaction.sh" commit "$TRANSACTION_DIR"
+TRANSACTION_DIR=""
 
 TOKEN="$(sed -n 's/^NAIVEPROXY_ADMIN_TOKEN=//p' "$CONFIG_DIR/manager.env" | head -n1)"
 log "Установка завершена"
