@@ -21,6 +21,17 @@ func(s *Server)serve(w http.ResponseWriter,r *http.Request){
 }
 func(s *Server)serveDomains(w http.ResponseWriter,r *http.Request){
  if s.domains==nil{errOut(w,503,"менеджер доменов не инициализирован");return}
+ if strings.HasPrefix(r.URL.Path,"/api/v1/domains/") {
+  parts:=strings.Split(strings.TrimPrefix(r.URL.Path,"/api/v1/domains/"),"/")
+  if len(parts)==2&&parts[0]!=""&&parts[1]=="tls" {
+   if s.tls==nil{errOut(w,503,"TLS manager не инициализирован");return}
+   if r.Method==http.MethodPut{var in struct{CertificateID string `json:"certificate_id"`};if e:=decode(w,r,&in);e!=nil{errOut(w,400,e.Error());return};if e:=s.tls.AssignToDomain(parts[0],in.CertificateID);e!=nil{errOut(w,400,e.Error());return};c,e:=s.tls.ForDomain(parts[0]);if e!=nil{errOut(w,500,"не удалось получить назначенный сертификат");return};jsonOut(w,200,c);return}
+   if r.Method==http.MethodDelete{if e:=s.tls.UnassignDomain(parts[0]);e!=nil{errOut(w,404,e.Error());return};w.WriteHeader(204);return}
+   method(w);return
+  }
+ }
+
+ if s.domains==nil{errOut(w,503,"менеджер доменов не инициализирован");return}
  if r.URL.Path=="/api/v1/domains"{switch r.Method{case http.MethodGet:v,e:=s.domains.List();if e!=nil{errOut(w,500,"ошибка чтения доменов");return};jsonOut(w,200,v)
  case http.MethodPost:var in struct{Hostname string `json:"hostname"`;ProbeDomain string `json:"probe_domain"`;ExpectedIPs []string `json:"expected_ips"`};if e:=decode(w,r,&in);e!=nil{errOut(w,400,e.Error());return};ctx,cancel:=context.WithTimeout(r.Context(),10*time.Second);defer cancel();p,e:=s.domains.Add(ctx,in.Hostname,in.ProbeDomain,in.ExpectedIPs);if e!=nil{errOut(w,400,e.Error());return};jsonOut(w,201,p)
  default:method(w)};return}
