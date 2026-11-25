@@ -50,3 +50,12 @@ cd frontend && npm install && npm run typecheck && npm run build
 - Каталог данных ограничивается правами 0700.
 - Административный API требует Bearer token.
 - Caddy admin API привязывается к loopback.
+
+
+## Service hardening
+
+- Caddy and Manager run as the dedicated `naiveproxy` account.
+- API binds to `127.0.0.1:8787`; use an SSH tunnel for remote panel access.
+- Caddy admin API binds to `127.0.0.1:2019`.
+- systemd units use filesystem, device, capability and privilege restrictions.
+- Optional Fail2ban filters monitor failed proxy and admin authentication attempts.

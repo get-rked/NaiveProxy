@@ -239,7 +239,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 	userID := ""
 	if h.AuthCredentials != nil {
 		authErr = h.checkCredentials(r)
-		if authErr == nil { userID = proxyUsername(r) }
+		if authErr == nil { userID = proxyUsername(r) } else if r.Method == http.MethodConnect && h.logger != nil { remote:=r.RemoteAddr; if host,_,err:=net.SplitHostPort(remote);err==nil{remote=host}; h.logger.Warn("NAIVEPROXY_AUTH_FAILURE",zap.String("remote_ip",remote)) }
 	}
 	if h.ProbeResistance != nil && len(h.ProbeResistance.Domain) > 0 && reqHost == h.ProbeResistance.Domain {
 		return serveHiddenPage(w, authErr)

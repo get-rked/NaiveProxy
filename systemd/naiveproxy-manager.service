@@ -1,0 +1,37 @@
+[Unit]
+Description=NaiveProxy Manager API and traffic controller
+After=network-online.target naiveproxy-caddy.service
+Wants=network-online.target
+Requires=naiveproxy-caddy.service
+
+[Service]
+Type=simple
+User=naiveproxy
+Group=naiveproxy
+WorkingDirectory=/opt/naiveproxy/data
+EnvironmentFile=/etc/naiveproxy/manager.env
+ExecStart=/opt/naiveproxy/bin/npmgr -db /opt/naiveproxy/data/manager.db serve --listen 127.0.0.1:8787 --web-dir /opt/naiveproxy/web
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+KillSignal=SIGINT
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/opt/naiveproxy/data
+
+[Install]
+WantedBy=multi-user.target
