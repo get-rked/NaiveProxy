@@ -16,6 +16,7 @@ import (
  "github.com/get-rked/NaiveProxy/internal/tlsmanager"
  "github.com/get-rked/NaiveProxy/internal/traffic"
  "github.com/get-rked/NaiveProxy/internal/users"
+ "github.com/get-rked/NaiveProxy/internal/upstreams"
 )
 
 type App struct {
@@ -27,6 +28,7 @@ type App struct {
  Traffic *traffic.Collector
  Caddy *caddy.Manager
  Backups *backup.Service
+ Upstreams *upstreams.Service
 }
 
 func Open(path string)(*App,error){return open(path,false)}
@@ -64,9 +66,10 @@ func open(path string,exclusive bool)(result *App,retErr error){
  trafficSvc,err:=traffic.New(db,trafficPath);if err!=nil{_ = db.Close();return nil,err}
  userSvc:=users.New(db,secrets)
  domainSvc:=domains.New(db,nil)
- caddySvc:=&caddy.Manager{Users:userSvc,Domains:domainSvc,TLS:tlsSvc,Runtime:caddy.Runtime{Binary:"caddy"},ConfigPath:filepath.Join(dir,"Caddyfile"),Port:443,AdminPort:2019,TrafficLogPath:trafficPath,PanelDomain:os.Getenv("NAIVEPROXY_PANEL_DOMAIN")}
+ upstreamSvc:=upstreams.New(db,nil)
+ caddySvc:=&caddy.Manager{Users:userSvc,Domains:domainSvc,TLS:tlsSvc,Runtime:caddy.Runtime{Binary:"caddy"},ConfigPath:filepath.Join(dir,"Caddyfile"),Port:443,AdminPort:2019,TrafficLogPath:trafficPath,PanelDomain:os.Getenv("NAIVEPROXY_PANEL_DOMAIN"),Upstreams:upstreamSvc}
  backupSvc,err:=backup.New(db,path,dir);if err!=nil{_ = db.Close();return nil,err}
- result=&App{db:db,lock:lock,Users:userSvc,Domains:domainSvc,TLS:tlsSvc,Traffic:trafficSvc,Caddy:caddySvc,Backups:backupSvc}
+ result=&App{db:db,lock:lock,Users:userSvc,Domains:domainSvc,TLS:tlsSvc,Traffic:trafficSvc,Caddy:caddySvc,Backups:backupSvc,Upstreams:upstreamSvc}
  lock=nil
  return result,nil
 }

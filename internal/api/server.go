@@ -18,14 +18,16 @@ import (
  "github.com/get-rked/NaiveProxy/internal/domains"
  "github.com/get-rked/NaiveProxy/internal/tlsmanager"
  "github.com/get-rked/NaiveProxy/internal/users"
+ "github.com/get-rked/NaiveProxy/internal/upstreams"
 )
 type RuntimeManager interface{Apply(context.Context)error;Validate(context.Context)error;ConfigPreview()(string,error);HealthCheck(context.Context)error}
-type Server struct{users *users.Service;domains *domains.Service;tls *tlsmanager.Service;tokenHash [32]byte;runtime RuntimeManager;backups *backup.Service;webDir string}
+type Server struct{users *users.Service;domains *domains.Service;tls *tlsmanager.Service;tokenHash [32]byte;runtime RuntimeManager;backups *backup.Service;upstreams *upstreams.Service;webDir string}
 func New(s *users.Service,token string)(*Server,error){if s==nil{return nil,fmt.Errorf("users service не настроен")};if len(token)<32{return nil,fmt.Errorf("токен должен содержать не менее 32 символов")};return &Server{users:s,tokenHash:sha256.Sum256([]byte(token))},nil}
 func(s *Server)WithDomains(d *domains.Service)*Server{s.domains=d;return s}
 func(s *Server)WithTLS(t *tlsmanager.Service)*Server{s.tls=t;return s}
 func(s *Server)WithRuntime(r RuntimeManager)*Server{s.runtime=r;return s}
 func(s *Server)WithBackups(b *backup.Service)*Server{s.backups=b;return s}
+func(s *Server)WithUpstreams(u *upstreams.Service)*Server{s.upstreams=u;return s}
 func(s *Server)WithWebDir(dir string)*Server{s.webDir=dir;return s}
 func(s *Server)Handler()http.Handler{return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
  w.Header().Set("X-Content-Type-Options","nosniff");w.Header().Set("X-Frame-Options","DENY");w.Header().Set("Referrer-Policy","no-referrer");w.Header().Set("Cache-Control","no-store")
@@ -39,6 +41,7 @@ func(s *Server)applyRuntime(ctx context.Context)error{if s.runtime==nil{return n
 func(s *Server)serve(w http.ResponseWriter,r *http.Request){
  if r.URL.Path=="/api/health"&&r.Method==http.MethodGet{jsonOut(w,200,map[string]string{"status":"ok"});return}
  scheme,auth,ok:=strings.Cut(r.Header.Get("Authorization")," ");candidate:=sha256.Sum256([]byte(auth));if !ok||!strings.EqualFold(scheme,"Bearer")||auth==""||strings.ContainsAny(auth," \t")||subtle.ConstantTimeCompare(candidate[:],s.tokenHash[:])!=1{remote:=r.RemoteAddr;if host,_,err:=net.SplitHostPort(remote);err==nil{remote=host};fmt.Fprintf(os.Stderr,"NAIVEPROXY_ADMIN_AUTH_FAILURE remote_ip=%s\n",remote);w.Header().Set("WWW-Authenticate","Bearer realm=\"NaiveProxy Manager\"");errOut(w,401,"требуется административный токен");return}
+ if strings.HasPrefix(r.URL.Path,"/api/v1/upstreams"){s.serveUpstreams(w,r);return}
  if strings.HasPrefix(r.URL.Path,"/api/v1/domains"){s.serveDomains(w,r);return}
  if strings.HasPrefix(r.URL.Path,"/api/v1/runtime/"){s.serveRuntime(w,r);return}
  if strings.HasPrefix(r.URL.Path,"/api/v1/backups"){s.serveBackups(w,r);return}
@@ -117,4 +120,38 @@ func(s *Server)serveBackups(w http.ResponseWriter,r *http.Request){
   if strings.Contains(name,"/"){errOut(w,400,"invalid backup name");return}
   if e:=s.backups.Delete(name);e!=nil{errOut(w,404,e.Error());return};w.WriteHeader(204)
  }
+}
+
+func(s *Server)serveUpstreams(w http.ResponseWriter,r *http.Request){
+ if s.upstreams==nil{errOut(w,503,"public_upstream service не настроен");return}
+ if r.URL.Path=="/api/v1/upstreams/discover"{
+  if r.Method!=http.MethodGet{method(w);return}
+  ctx,cancel:=context.WithTimeout(r.Context(),10*time.Second);defer cancel()
+  candidates,err:=s.upstreams.Discover(ctx);if err!=nil{errOut(w,500,err.Error());return}
+  jsonOut(w,200,candidates);return
+ }
+ if r.URL.Path=="/api/v1/upstreams"{
+  switch r.Method{
+  case http.MethodGet:
+   items,err:=s.upstreams.List();if err!=nil{errOut(w,500,"ошибка чтения public_upstream");return};jsonOut(w,200,items)
+  case http.MethodPost:
+   var in struct{Hostname string `json:"hostname"`;Port int `json:"port"`;ExpectedIPs []string `json:"expected_ips"`}
+   if err:=decode(w,r,&in);err!=nil{errOut(w,400,err.Error());return}
+   ctx,cancel:=context.WithTimeout(r.Context(),15*time.Second);item,err:=s.upstreams.Add(ctx,in.Hostname,in.Port,in.ExpectedIPs);cancel()
+   if err!=nil{errOut(w,400,err.Error());return}
+   applyCtx,applyCancel:=context.WithTimeout(r.Context(),30*time.Second);err=s.applyRuntime(applyCtx);applyCancel()
+   if err!=nil{_,_ = s.upstreams.Delete(item.ID);errOut(w,503,"upstream сохранён, но Caddy не обновлён: "+err.Error());return}
+   jsonOut(w,201,item)
+  default:method(w)
+  }
+  return
+ }
+ if !strings.HasPrefix(r.URL.Path,"/api/v1/upstreams/"){http.NotFound(w,r);return}
+ id:=strings.TrimPrefix(r.URL.Path,"/api/v1/upstreams/")
+ if id==""||strings.Contains(id,"/"){http.NotFound(w,r);return}
+ if r.Method!=http.MethodDelete{method(w);return}
+ item,err:=s.upstreams.Delete(id);if err!=nil{errOut(w,404,err.Error());return}
+ ctx,cancel:=context.WithTimeout(r.Context(),30*time.Second);err=s.applyRuntime(ctx);cancel()
+ if err!=nil{restoreErr:=s.upstreams.Restore(item);if restoreErr!=nil{errOut(w,503,"удаление upstream не применено; восстановление записи не удалось: "+restoreErr.Error());return};errOut(w,503,"upstream восстановлен в базе, но Caddy не обновлён: "+err.Error());return}
+ w.WriteHeader(http.StatusNoContent)
 }

@@ -9,6 +9,9 @@ import(
  "os"
  "path/filepath"
  "strings"
+ "strconv"
+ "github.com/get-rked/NaiveProxy/internal/upstreams"
+ "strconv"
  "time"
  "github.com/get-rked/NaiveProxy/internal/api"
  "github.com/get-rked/NaiveProxy/internal/backup"
@@ -24,7 +27,7 @@ func readPassword()(string,error){
 func run(args []string)error{
  fs:=flag.NewFlagSet("npmgr",flag.ContinueOnError);dbPath:=fs.String("db","data/manager.db","путь к SQLite")
  if err:=fs.Parse(args);err!=nil{return err}
- if fs.NArg()==0{return fmt.Errorf("команды: init-db, domain-add, serve, apply, runtime-validate, status, traffic-process, caddy-config, caddy-prepare, caddy-reload, backup, backup-list, backup-delete, restore, user-create, user-list, user-show, user-disable, user-enable, user-password, user-delete")}
+ if fs.NArg()==0{return fmt.Errorf("команды: init-db, domain-add, serve, apply, runtime-validate, status, traffic-process, caddy-config, caddy-prepare, caddy-reload, backup, backup-list, backup-delete, restore, user-create, user-list, user-show, user-disable, user-enable, user-password, user-delete, upstream-scan, upstream-list, upstream-add, upstream-delete")}
  if fs.Arg(0)=="restore"{
   cmd:=flag.NewFlagSet("restore",flag.ContinueOnError);archive:=cmd.String("file","","путь к архиву резервной копии")
   if err:=cmd.Parse(fs.Args()[1:]);err!=nil{return err};if *archive==""{return fmt.Errorf("укажите -file")}
@@ -58,11 +61,43 @@ func run(args []string)error{
  case "backup-delete":
   cmd:=flag.NewFlagSet("backup-delete",flag.ContinueOnError);name:=cmd.String("name","","имя архива")
   if err:=cmd.Parse(fs.Args()[1:]);err!=nil{return err};return a.Backups.Delete(*name)
+ case "upstream-scan":
+  ctx,cancel:=context.WithTimeout(context.Background(),10*time.Second);defer cancel()
+  candidates,err:=a.Upstreams.Discover(ctx);if err!=nil{return err}
+  if len(candidates)==0{fmt.Println("Локальные HTTP-порты не обнаружены");return nil}
+  for i,c:=range candidates{if c.HTTPStatus>0{fmt.Printf("[%d] %s — HTTP %d\n",i+1,c.URL,c.HTTPStatus)}else{fmt.Printf("[%d] %s — HTTP не отвечает (%s)\n",i+1,c.URL,c.Error)}}
+  return nil
+ case "upstream-list":
+  items,err:=a.Upstreams.List();if err!=nil{return err}
+  for _,item:=range items{fmt.Printf("%s\t%s\t%s\tHTTP %d\t%s\n",item.ID,item.Hostname,item.TargetURL,item.HTTPStatus,item.Status)}
+  return nil
+ case "upstream-add":
+  cmd:=flag.NewFlagSet("upstream-add",flag.ContinueOnError)
+  hostname:=cmd.String("hostname","","публичный домен")
+  port:=cmd.Int("port",0,"локальный HTTP-порт; 0 — выбрать из обнаруженных")
+  ips:=cmd.String("expected-ips","","IPv4/IPv6 сервера через запятую")
+  if err:=cmd.Parse(fs.Args()[1:]);err!=nil{return err}
+  reader:=bufio.NewReader(os.Stdin)
+  host:=strings.TrimSpace(*hostname);if host==""{value,err:=promptLine(reader,"Публичный домен: ");if err!=nil{return err};host=value}
+  expectedRaw:=strings.TrimSpace(*ips);if expectedRaw==""{value,err:=promptLine(reader,"Публичные IP сервера через запятую: ");if err!=nil{return err};expectedRaw=value}
+  selectedPort:=*port
+  if selectedPort==0{ctx,cancel:=context.WithTimeout(context.Background(),15*time.Second);var err error;selectedPort,err=selectUpstreamPort(ctx,a.Upstreams,reader);cancel();if err!=nil{return err}}
+  expected:=strings.Fields(strings.ReplaceAll(expectedRaw,","," "))
+  ctx,cancel:=context.WithTimeout(context.Background(),20*time.Second);item,err:=a.Upstreams.Add(ctx,host,selectedPort,expected);cancel();if err!=nil{return err}
+  if err=apply();err!=nil{_,_ = a.Upstreams.Delete(item.ID);return fmt.Errorf("upstream сохранён не был: %w",err)}
+  fmt.Printf("Публичный домен %s направлен на %s — HTTP %d\n",item.Hostname,item.TargetURL,item.HTTPStatus)
+  return nil
+ case "upstream-delete":
+  cmd:=flag.NewFlagSet("upstream-delete",flag.ContinueOnError);id:=cmd.String("id","","ID upstream")
+  if err:=cmd.Parse(fs.Args()[1:]);err!=nil{return err}
+  item,err:=a.Upstreams.Delete(*id);if err!=nil{return err}
+  if err=apply();err!=nil{if restoreErr:=a.Upstreams.Restore(item);restoreErr!=nil{return fmt.Errorf("Caddy не обновлён (%v), восстановить upstream не удалось: %w",err,restoreErr)};return err}
+  fmt.Println("Удалён public_upstream:",item.Hostname);return nil
  case "serve":
   cmd:=flag.NewFlagSet("serve",flag.ContinueOnError);addr:=cmd.String("listen","127.0.0.1:8787","адрес API");webDir:=cmd.String("web-dir","/usr/share/naiveproxy/web","каталог web UI")
   if err:=cmd.Parse(fs.Args()[1:]);err!=nil{return err}
   h,err:=api.New(a.Users,os.Getenv("NAIVEPROXY_ADMIN_TOKEN"));if err!=nil{return err}
-  h.WithDomains(a.Domains).WithTLS(a.TLS).WithRuntime(a.Caddy).WithBackups(a.Backups).WithWebDir(*webDir)
+  h.WithDomains(a.Domains).WithTLS(a.TLS).WithRuntime(a.Caddy).WithBackups(a.Backups).WithUpstreams(a.Upstreams).WithWebDir(*webDir)
   srv:=&http.Server{Addr:*addr,Handler:h.Handler(),ReadHeaderTimeout:5*time.Second,ReadTimeout:15*time.Second,WriteTimeout:10*time.Minute,IdleTimeout:60*time.Second,MaxHeaderBytes:16*1024}
   ctx,cancel:=context.WithCancel(context.Background());defer cancel()
   if _,err:=a.Users.ExpireDue();err!=nil{return err}
@@ -118,4 +153,21 @@ func trafficWorker(ctx context.Context,a *app.App){
   changed,err:=a.Traffic.ProcessAvailable();if err!=nil{fmt.Fprintln(os.Stderr,"ошибка обработки трафика:",err);continue}
   if changed||expired>0{applyCtx,cancel:=context.WithTimeout(ctx,30*time.Second);if err:=a.Caddy.Apply(applyCtx);err!=nil{fmt.Fprintln(os.Stderr,"ошибка обновления Caddy после изменения пользователей:",err)};cancel()}
  }}
+}
+
+func promptLine(reader *bufio.Reader,label string)(string,error){
+ fmt.Print(label);value,err:=reader.ReadString('\n');if err!=nil&&len(value)==0{return "",err};return strings.TrimSpace(value),nil
+}
+func selectUpstreamPort(ctx context.Context,svc *upstreams.Service,reader *bufio.Reader)(int,error){
+ for{
+  candidates,err:=svc.Discover(ctx);if err!=nil{return 0,err}
+  usable:=make([]upstreams.Candidate,0,len(candidates))
+  for _,c:=range candidates{if c.HTTPStatus>0{usable=append(usable,c)}}
+  if len(usable)==0{fmt.Println("HTTP-приложения не найдены")}
+  for i,c:=range usable{fmt.Printf("[%d] %s — HTTP %d\n",i+1,c.URL,c.HTTPStatus)}
+  value,err:=promptLine(reader,"Выберите номер или r для повторного сканирования: ");if err!=nil{return 0,err}
+  if strings.EqualFold(value,"r"){continue}
+  n,err:=strconv.Atoi(value);if err!=nil||n<1||n>len(usable){fmt.Println("Некорректный номер, попробуйте ещё раз");continue}
+  return usable[n-1].Port,nil
+ }
 }

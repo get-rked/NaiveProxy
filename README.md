@@ -39,6 +39,17 @@ Each domain profile can expose one of the native NaïveProxy transports:
 
 Caddy is configured with HTTP/1.1, HTTP/2 and HTTP/3 support. The server must allow inbound TCP 80/443 and UDP 443. The selected mode controls the URI generated for that profile; it does not create a separate listener or firewall policy for each profile.
 
+## Public upstreams
+
+The manager can publish a local HTTP application under its own public hostname without changing the NaïveProxy transport:
+
+- \`npmgr upstream-scan\` discovers local listening TCP ports and checks HTTP responses.
+- \`npmgr upstream-add -hostname app.example.com -expected-ips 203.0.113.10\` opens a numbered port selector; enter \`r\` to rescan. You can pass \`-port 3000\` to select a port non-interactively.
+- \`npmgr upstream-list\` lists configured routes.
+- \`npmgr upstream-delete -id <ID>\` removes a route.
+
+The public hostname must resolve through all A/AAAA records to the server IPs. Caddy then serves HTTPS and reverse-proxies requests to \`127.0.0.1:<port>\`. Only local HTTP listeners are eligible; the manager does not expose arbitrary remote hosts.
+
 ## API
 Токен должен быть не короче 32 символов. API по умолчанию слушает loopback.
 ~~~sh

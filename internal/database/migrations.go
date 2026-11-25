@@ -34,6 +34,17 @@ CREATE TABLE IF NOT EXISTS domain_profiles(
  created_at TEXT NOT NULL,
  updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS public_upstreams(
+ id TEXT PRIMARY KEY,
+ hostname TEXT NOT NULL COLLATE NOCASE UNIQUE,
+ port INTEGER NOT NULL CHECK(port BETWEEN 1024 AND 65535),
+ expected_ips TEXT NOT NULL,
+ resolved_ips TEXT NOT NULL,
+ status TEXT NOT NULL CHECK(status IN ('healthy','unhealthy')),
+ http_status INTEGER NOT NULL,
+ created_at TEXT NOT NULL,
+ updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS domain_names(
  name TEXT PRIMARY KEY COLLATE NOCASE,
  profile_id TEXT NOT NULL REFERENCES domain_profiles(id) ON DELETE CASCADE
@@ -81,7 +92,7 @@ CREATE TABLE IF NOT EXISTS traffic_state(id INTEGER PRIMARY KEY CHECK(id=1), off
   if !ok { if _,err = db.Exec("ALTER TABLE "+c.table+" ADD COLUMN "+c.name+" "+c.def); err != nil { return fmt.Errorf("добавить колонку %s.%s: %w",c.table,c.name,err) } }
  }
  if _,err := db.Exec("CREATE INDEX IF NOT EXISTS idx_traffic_events_user_id ON traffic_events(user_id)"); err != nil { return err }
- if _,err := db.Exec("INSERT OR IGNORE INTO schema_migrations(version) VALUES(1),(2),(3),(4),(5),(6),(7),(8),(9),(10)"); err != nil { return fmt.Errorf("зафиксировать миграции: %w",err) }
+ if _,err := db.Exec("INSERT OR IGNORE INTO schema_migrations(version) VALUES(1),(2),(3),(4),(5),(6),(7),(8),(9),(10),(11)"); err != nil { return fmt.Errorf("зафиксировать миграции: %w",err) }
  return nil
 }
 

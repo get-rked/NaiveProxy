@@ -20,6 +20,8 @@ func TestGeneratedMultiProfileCaddyfileValidates(t *testing.T) {
   {Domain:"proxy-two.example.net",ProbeDomain:"gate-two.example.net",PanelDomain:"panel.example.com",Port:443,AdminPort:2019,Users:users,ProxySiteDir:siteOne,ProbeSiteDir:siteTwo},
  })
  if err != nil { t.Fatal(err) }
+ rendered,err=AppendPublicUpstreamRoutes(rendered,[]PublicUpstreamRoute{{Hostname:"app.example.com",Port:3000}},[]string{"panel.example.com","proxy-one.example.com","gate-one.example.com","proxy-two.example.net","gate-two.example.net"})
+ if err!=nil{t.Fatal(err)}
  path := filepath.Join(t.TempDir(),"Caddyfile")
  if err := os.WriteFile(path,[]byte(rendered),0600); err != nil { t.Fatal(err) }
  if err := (Runtime{Binary:binary}).Validate(context.Background(),path); err != nil {

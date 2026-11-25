@@ -19,6 +19,8 @@ type User = {id:string;username:string;status:string;expires_at?:string;traffic_
 type Domain = {id:string;hostname:string;probe_domain:string;carrier_mode:string;expected_ips:string[];resolved_ips:string[];probe_resolved_ips:string[];status:string;created_at:string};
 type Certificate = {id:string;name:string;domains:string[];not_before:string;not_after:string;fingerprint_sha256:string;created_at:string};
 type BackupArchive = {name:string;size:number;modified_at:string};
+type Upstream = {id:string;hostname:string;port:number;target_url:string;status:string;http_status:number};
+type UpstreamCandidate = {port:number;url:string;http_status:number;healthy:boolean;error?:string};
 const {Header,Sider,Content}=Layout;
 
 function App(){
@@ -31,9 +33,12 @@ function App(){
  const [domains,setDomains]=useState<Domain[]>([]);
  const [certificates,setCertificates]=useState<Certificate[]>([]);
  const [backups,setBackups]=useState<BackupArchive[]>([]);
+ const [upstreams,setUpstreams]=useState<Upstream[]>([]);
+ const [upstreamCandidates,setUpstreamCandidates]=useState<UpstreamCandidate[]>([]);
  const [domainCerts,setDomainCerts]=useState<Record<string,Certificate|null>>({});
  const [userOpen,setUserOpen]=useState(false);
  const [domainOpen,setDomainOpen]=useState(false);
+ const [upstreamOpen,setUpstreamOpen]=useState(false);
  const [certOpen,setCertOpen]=useState(false);
  const [assignOpen,setAssignOpen]=useState(false);
  const [passwordOpen,setPasswordOpen]=useState(false);
@@ -47,6 +52,7 @@ function App(){
  const [selectedDomain,setSelectedDomain]=useState<Domain|null>(null);
  const [userForm]=Form.useForm();
  const [domainForm]=Form.useForm();
+ const [upstreamForm]=Form.useForm();
  const [certForm]=Form.useForm();
  const [assignForm]=Form.useForm();
  const [passwordForm]=Form.useForm();
@@ -66,13 +72,14 @@ function App(){
  async function refresh(){
   setLoading(true);
   try{
-   const [u,d,c,b]=await Promise.all([
+   const [u,d,c,b,p]=await Promise.all([
     request<User[]>("/api/v1/users"),
     request<Domain[]>("/api/v1/domains"),
     request<Certificate[]>("/api/v1/tls/certificates"),
-    request<BackupArchive[]>("/api/v1/backups")
+    request<BackupArchive[]>("/api/v1/backups"),
+    request<Upstream[]>("/api/v1/upstreams")
    ]);
-   setUsers(u);setDomains(d);setCertificates(c);setBackups(b);
+   setUsers(u);setDomains(d);setCertificates(c);setBackups(b);setUpstreams(p);
    const assignments:Record<string,Certificate|null>={};
    await Promise.all(d.map(async item=>{
     try{assignments[item.id]=await request<Certificate>(`/api/v1/domains/${item.id}/tls`);}
@@ -162,6 +169,22 @@ function App(){
    await request("/api/v1/domains","POST",{hostname:values.hostname,probe_domain:values.probe_domain,carrier_mode:values.carrier_mode||"https",expected_ips});
    message.success("Доменный профиль добавлен");setDomainOpen(false);domainForm.resetFields();await refresh();
   }catch(e){message.error(e instanceof Error?e.message:"Не удалось добавить домен");await refresh();}
+ }
+ async function scanUpstreams(){
+  try{const items=await request<UpstreamCandidate[]>("/api/v1/upstreams/discover");setUpstreamCandidates(items);if(!items.some(x=>x.http_status>0))message.info("HTTP-приложения не обнаружены");}
+  catch(e){message.error(e instanceof Error?e.message:"Не удалось просканировать локальные порты");}
+ }
+ function openUpstreamModal(){upstreamForm.resetFields();setUpstreamOpen(true);void scanUpstreams();}
+ async function createUpstream(values:any){
+  try{
+   const expected_ips=String(values.expected_ips||"").split(/[\n,; ]+/).map((v:string)=>v.trim()).filter(Boolean);
+   await request("/api/v1/upstreams","POST",{hostname:values.hostname,port:Number(values.port),expected_ips});
+   message.success("Публичный upstream добавлен");setUpstreamOpen(false);upstreamForm.resetFields();await refresh();
+  }catch(e){message.error(e instanceof Error?e.message:"Не удалось добавить public_upstream");}
+ }
+ async function deleteUpstream(item:Upstream){
+  try{await request("/api/v1/upstreams/"+item.id,"DELETE");message.success("Публичный upstream удалён");await refresh();}
+  catch(e){message.error(e instanceof Error?e.message:"Не удалось удалить upstream");}
  }
  async function deleteDomain(domain:Domain){
   try{await request(`/api/v1/domains/${domain.id}`,"DELETE");message.success("Доменный профиль удалён");await refresh();}
@@ -255,6 +278,7 @@ function App(){
   {key:"overview",icon:<AppstoreOutlined/>,label:"Обзор"},
   {key:"users",icon:<TeamOutlined/>,label:"Пользователи"},
   {key:"domains",icon:<GlobalOutlined/>,label:"Домены и Self-SNI"},
+  {key:"upstreams",icon:<LinkOutlined/>,label:"Публичные приложения"},
   {key:"tls",icon:<SafetyCertificateOutlined/>,label:"TLS и сертификаты"},
   {key:"backups",icon:<FileProtectOutlined/>,label:"Резервные копии"}
  ];
@@ -295,6 +319,17 @@ function App(){
       <div className="page-heading"><div><Typography.Title level={3}>Домены и Self-SNI</Typography.Title><Typography.Text type="secondary">Проверка DNS и настройка SNI-профилей</Typography.Text></div><Button type="primary" icon={<PlusOutlined/>} onClick={()=>setDomainOpen(true)}>Добавить домен</Button></div>
       <Alert type="info" showIcon className="section-alert" message="Оба DNS-имени должны разрешаться в IP этого сервера." description="Укажите домен подключения и отдельный probe-домен. Проверка A/AAAA выполняется при сохранении профиля."/>
       <Card><Table rowKey="id" columns={domainColumns} dataSource={domains} loading={loading} scroll={{x:1000}} pagination={{pageSize:10,showSizeChanger:false}}/></Card>
+     </div>}
+     {active==="upstreams"&&<div>
+      <div className="page-heading"><div><Typography.Title level={3}>Публичные приложения</Typography.Title><Typography.Text type="secondary">Публикация локальных HTTP-приложений через отдельный домен</Typography.Text></div><Space><Button icon={<ReloadOutlined/>} onClick={()=>void scanUpstreams()}>Пересканировать порты</Button><Button type="primary" icon={<PlusOutlined/>} onClick={openUpstreamModal}>Добавить приложение</Button></Space></div>
+      <Alert type="info" showIcon className="section-alert" message="Сканируются только локальные TCP-порты с HTTP-ответом." description="Домен должен указывать на IP этого сервера. Внешний запрос будет проксироваться Caddy на 127.0.0.1 выбранного порта; протокол NaiveProxy не меняется."/>
+      <Card><Table rowKey="id" dataSource={upstreams} loading={loading} pagination={{pageSize:10,showSizeChanger:false}} columns={[
+       {title:"Публичный домен",dataIndex:"hostname",key:"hostname"},
+       {title:"Локальное приложение",dataIndex:"target_url",key:"target_url"},
+       {title:"HTTP",dataIndex:"http_status",key:"http_status",render:(v:number)=>v||"нет ответа"},
+       {title:"Состояние",dataIndex:"status",key:"status",render:(v:string)=><Tag color={v==="healthy"?"green":"red"}>{v==="healthy"?"Доступно":"Проблема"}</Tag>},
+       {title:"Действия",key:"actions",render:(_:unknown,item:Upstream)=><Popconfirm title="Удалить публикацию?" onConfirm={()=>void deleteUpstream(item)}><Button danger size="small" icon={<DeleteOutlined/>}/></Popconfirm>}
+      ]}/></Card>
      </div>}
      {active==="backups"&&<div>
       <div className="page-heading"><div><Typography.Title level={3}>Резервные копии</Typography.Title><Typography.Text type="secondary">Снимок базы, ключа, сертификатов, Caddy и журнала трафика</Typography.Text></div><Button type="primary" icon={<PlusOutlined/>} onClick={()=>void createBackup()}>Создать копию</Button></div>
@@ -353,6 +388,17 @@ function App(){
     <Form.Item name="expires_at" label="Действует до" extra="RFC3339, например 2027-01-01T00:00:00Z. Пустое значение снимает ограничение по сроку.">
      <Input placeholder="2027-01-01T00:00:00Z"/>
     </Form.Item>
+   </Form>
+  </Modal>
+
+  <Modal title="Подключить локальное приложение" open={upstreamOpen} onCancel={()=>setUpstreamOpen(false)} onOk={()=>upstreamForm.submit()} okText="Опубликовать" cancelText="Отмена" destroyOnClose>
+   <Form form={upstreamForm} layout="vertical" onFinish={createUpstream}>
+    <Form.Item name="hostname" label="Публичный домен" rules={[{required:true,message:"Введите домен"}]}><Input placeholder="app.example.com"/></Form.Item>
+    <Form.Item name="port" label="Локальное HTTP-приложение" rules={[{required:true,message:"Выберите порт"}]}>
+     <Select showSearch optionFilterProp="label" placeholder="Выберите обнаруженный порт" options={upstreamCandidates.filter(x=>x.http_status>0).map(x=>({value:x.port,label:x.url+" — HTTP "+x.http_status}))}/>
+    </Form.Item>
+    <Button icon={<ReloadOutlined/>} onClick={()=>void scanUpstreams()}>Пересканировать локальные порты</Button>
+    <Form.Item name="expected_ips" label="Публичные IP сервера" rules={[{required:true,message:"Укажите IP сервера"}]} extra="A/AAAA записи домена должны совпадать с IP сервера. Несовпадение остановит публикацию."><Input.TextArea rows={2} placeholder="203.0.113.10"/></Form.Item>
    </Form>
   </Modal>
 
