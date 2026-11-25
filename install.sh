@@ -129,7 +129,7 @@ fi
 log "Проверка портов и остановка предыдущей версии"
 systemctl stop naiveproxy-manager.service 2>/dev/null || true
 systemctl stop naiveproxy-caddy.service 2>/dev/null || true
-for port in 80 443; do
+for port in 80 443 8787 2019; do
  if ss -H -ltn "sport = :$port" | grep -q .; then die "TCP порт $port уже занят. Остановите конфликтующий сервис и повторите установку."; fi
 done
 if ss -H -lun "sport = :443" | grep -q .; then die "UDP порт 443 уже занят. Он нужен для HTTP/3/QUIC."; fi
@@ -139,16 +139,14 @@ runuser -u naiveproxy -- "$BIN_DIR/npmgr" -db "$DATA_DIR/manager.db" init-db
 runuser -u naiveproxy -- env PATH="$PATH" "$BIN_DIR/npmgr" -db "$DATA_DIR/manager.db" caddy-config
 
 systemctl daemon-reload
-systemctl enable --now naiveproxy-caddy.service
-systemctl enable --now naiveproxy-manager.service
 
 if [[ "$SKIP_FAIL2BAN" != "1" ]]; then
  systemctl enable --now fail2ban.service
  fail2ban-client reload || systemctl restart fail2ban.service
 fi
 
-chown -R naiveproxy:naiveproxy "$DATA_DIR"
-chmod 0700 "$DATA_DIR"
+systemctl enable --now naiveproxy-caddy.service
+systemctl enable --now naiveproxy-manager.service
 
 TOKEN="$(sed -n 's/^NAIVEPROXY_ADMIN_TOKEN=//p' "$CONFIG_DIR/manager.env" | head -n1)"
 log "Установка завершена"
