@@ -46,10 +46,10 @@ if [[ "$booted" -ne 1 ]]; then
 fi
 
 git checkout -b ci-install-smoke "$GITHUB_SHA"
-docker cp . "$container:/tmp/NaiveProxy"
+docker cp . "$container:/root/NaiveProxy"
 
 docker exec "$container" bash -lc \
-  'cd /tmp/NaiveProxy && NAIVEPROXY_REPO_URL=file:///tmp/NaiveProxy NAIVEPROXY_BRANCH=ci-install-smoke bash install.sh'
+  'cd /root/NaiveProxy && NAIVEPROXY_REPO_URL=file:///root/NaiveProxy NAIVEPROXY_BRANCH=ci-install-smoke bash install.sh'
 
 docker exec "$container" bash -lc '
 set -Eeuo pipefail
