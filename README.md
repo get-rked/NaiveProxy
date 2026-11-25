@@ -31,6 +31,7 @@ go run ./cmd/npmgr -db ./data/manager.db serve -listen 127.0.0.1:8787
 go run ./cmd/npmgr -db ./data/manager.db init-db
 go run ./cmd/npmgr -db ./data/manager.db user-create -username alice
 go run ./cmd/npmgr -db ./data/manager.db user-list
+go run ./cmd/npmgr -db ./data/manager.db traffic-process
 ~~~
 
 ## Проверки
