@@ -48,7 +48,7 @@ jobs:
       - run: /tmp/caddy validate --config testdata/Caddyfile.multi.custom --adapter caddyfile
       - name: Start multi-profile SNI proxy smoke server
         run: |
-          sed 's/:443,/:8443,/' testdata/Caddyfile.multi.custom > /tmp/Caddyfile.multi.smoke
+          sed 's/:443/:8443/g' testdata/Caddyfile.multi.custom > /tmp/Caddyfile.multi.smoke
           /tmp/caddy validate --config /tmp/Caddyfile.multi.smoke --adapter caddyfile
           XDG_DATA_HOME=/tmp/naiveproxy-multi-data XDG_CONFIG_HOME=/tmp/naiveproxy-multi-config /tmp/caddy run --config /tmp/Caddyfile.multi.smoke --adapter caddyfile >/tmp/caddy-multi.log 2>&1 &
           echo $! >/tmp/caddy-multi.pid
