@@ -27,7 +27,9 @@ jobs:
       - run: bash -n install.sh scripts/ci-install-smoke.sh
       - run: test -x install.sh
       - run: test -f systemd/naiveproxy-caddy.service && test -f systemd/naiveproxy-manager.service
+      - run: cd third_party/forwardproxy && go vet -mod=mod ./...
       - run: cd third_party/forwardproxy && go test -mod=mod ./...
+      - run: cd third_party/forwardproxy && go test -race -mod=mod ./...
   caddy-integration:
     runs-on: ubuntu-latest
     steps:
@@ -52,7 +54,7 @@ jobs:
           echo $! >/tmp/caddy-multi.pid
           for i in $(seq 1 30); do
             if curl --silent --show-error --fail --proxy https://proxy-one.example.com:8443 --proxy-cacert /tmp/np-cert-one.pem --proxy-user ci-user:ci-test-password-not-for-production --resolve proxy-one.example.com:8443:127.0.0.1 https://example.com/ --max-time 10 -o /dev/null &&
-               curl --silent --show-error --fail --proxy https://proxy-two.example.net:8443 --proxy-cacert /tmp/np-cert-two.pem --proxy-user ci-user:ci-test-password-not-for-production --resolve proxy-two.example.net:8443:127.0.0.1 https://example.com/ --max-time 10 -o /dev/null; then
+               curl --silent --show-error --fail --proxy-http2 --proxy https://proxy-two.example.net:8443 --proxy-cacert /tmp/np-cert-two.pem --proxy-user ci-user:ci-test-password-not-for-production --resolve proxy-two.example.net:8443:127.0.0.1 https://example.com/ --max-time 10 -o /dev/null; then
               exit 0
             fi
             sleep 1
