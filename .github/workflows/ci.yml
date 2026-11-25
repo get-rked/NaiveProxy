@@ -110,6 +110,7 @@ jobs:
         run: |
           if [ -f /tmp/target-server.pid ]; then kill "$(cat /tmp/target-server.pid)" || true; fi
           sudo ip addr del 8.8.8.8/32 dev lo 2>/dev/null || true
+      - run: go mod tidy
       - run: CADDY_BIN=/tmp/caddy go test ./internal/caddy -run TestGeneratedMultiProfileCaddyfileValidates -count=1
       - run: /tmp/caddy validate --config testdata/Caddyfile.empty --adapter caddyfile
 
