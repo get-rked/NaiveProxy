@@ -39,6 +39,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.23.x"
+      - run: go mod tidy
       - run: go run github.com/caddyserver/xcaddy/cmd/xcaddy@latest build --with github.com/caddyserver/forwardproxy=./third_party/forwardproxy --output /tmp/caddy
       - run: /tmp/caddy version
       - run: /tmp/caddy validate --config testdata/Caddyfile --adapter caddyfile
