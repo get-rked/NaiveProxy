@@ -23,14 +23,14 @@ const maxArchiveEntries=10000
 
 type Manifest struct{Version int `json:"version"`;Database string `json:"database"`;CreatedAt string `json:"created_at"`}
 type Archive struct{Name string `json:"name"`;Size int64 `json:"size"`;ModifiedAt time.Time `json:"modified_at"`}
-type Service struct{db *sql.DB;dbPath,dataDir,backupDir string}
+type Service struct{db *sql.DB;dbPath,dataDir,backupDir string;backupKey []byte}
 func New(db *sql.DB,dbPath,dataDir string)(*Service,error){
  if db==nil{return nil,fmt.Errorf("backup: database is required")}
  absDB,e:=filepath.Abs(dbPath);if e!=nil{return nil,e};absDir,e:=filepath.Abs(dataDir);if e!=nil{return nil,e}
  if filepath.Dir(absDB)!=absDir{return nil,fmt.Errorf("database must be directly inside data directory")}
  return &Service{db:db,dbPath:absDB,dataDir:absDir,backupDir:filepath.Join(absDir,"backups")},nil
 }
-func(s *Service)ensureBackupDir()error{
+func(s *Service)SetEncryptionKey(key []byte)error{if len(key)!=32{return fmt.Errorf("backup encryption key must contain 32 bytes")};s.backupKey=append([]byte(nil),key...);return nil}\nfunc(s *Service)ensureBackupDir()error{
  if e:=os.MkdirAll(s.backupDir,0700);e!=nil{return e}
  info,e:=os.Lstat(s.backupDir);if e!=nil{return e}
  if !info.IsDir()||info.Mode()&os.ModeSymlink!=0||info.Mode().Perm()&0077!=0{return fmt.Errorf("backup directory must be private (0700)")}
@@ -38,7 +38,7 @@ func(s *Service)ensureBackupDir()error{
 }
 func(s *Service)CreateDefault(ctx context.Context)(string,error){
  if e:=s.ensureBackupDir();e!=nil{return "",e}
- name:="naiveproxy-"+time.Now().UTC().Format("20060102-150405.000000000")+".tar.gz"
+ name:="naiveproxy-"+time.Now().UTC().Format("20060102-150405.000000000")+".tar.gz.enc"
  dst:=filepath.Join(s.backupDir,name)
  if e:=s.Create(ctx,dst);e!=nil{return "",e};if e:=chownToDataDirOwner(dst,s.dataDir);e!=nil{return "",e};return dst,nil
 }
@@ -51,8 +51,8 @@ func(s *Service)Create(ctx context.Context,destination string)error{
  snapshot:=filepath.Join(snapshotDir,filepath.Base(s.dbPath))
  if _,e=s.db.ExecContext(ctx,"VACUUM INTO ?",snapshot);e!=nil{return fmt.Errorf("create consistent SQLite snapshot: %w",e)}
  if e=checkDatabase(snapshot);e!=nil{return e}
- tmp,e:=os.CreateTemp(parent,".naiveproxy-backup-*.tar.gz");if e!=nil{return e};tmpName:=tmp.Name();defer os.Remove(tmpName)
- if e=tmp.Chmod(0600);e!=nil{tmp.Close();return e}
+ tmpName:=filepath.Join(snapshotDir,"archive.tar.gz")
+ tmp,e:=os.OpenFile(tmpName,os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600);if e!=nil{return e}
  gz,gzErr:=gzip.NewWriterLevel(tmp,gzip.BestSpeed);if gzErr!=nil{_ = tmp.Close();return gzErr};tw:=tar.NewWriter(gz)
  manifest:=Manifest{Version:1,Database:filepath.Base(s.dbPath),CreatedAt:time.Now().UTC().Format(time.RFC3339Nano)}
  raw,_:=json.Marshal(manifest)
@@ -70,7 +70,16 @@ func(s *Service)Create(ctx context.Context,destination string)error{
  if e=gz.Close();e!=nil{tmp.Close();return e}
  if e=tmp.Sync();e!=nil{tmp.Close();return e}
  if e=tmp.Close();e!=nil{return e}
- if e=os.Rename(tmpName,destination);e!=nil{return e}
+ encryptedTmp,e:=os.CreateTemp(parent,".naiveproxy-backup-*.enc");if e!=nil{return e}
+ encryptedName:=encryptedTmp.Name();defer os.Remove(encryptedName)
+ if e=encryptedTmp.Chmod(0600);e!=nil{_ = encryptedTmp.Close();return e}
+ plain,e:=os.Open(tmpName);if e!=nil{_ = encryptedTmp.Close();return e}
+ encryptErr:=encryptArchive(encryptedTmp,plain,s.backupKey)
+ closePlainErr:=plain.Close();if encryptErr==nil{encryptErr=closePlainErr}
+ if encryptErr==nil{encryptErr=encryptedTmp.Sync()}
+ closeEncryptedErr:=encryptedTmp.Close();if encryptErr==nil{encryptErr=closeEncryptedErr}
+ if encryptErr!=nil{return encryptErr}
+ if e=os.Rename(encryptedName,destination);e!=nil{return e}
  return os.Chmod(destination,0600)
 }
 func(s *Service)List()([]Archive,error){
@@ -78,7 +87,7 @@ func(s *Service)List()([]Archive,error){
  entries,e:=os.ReadDir(s.backupDir);if e!=nil{return nil,e}
  result:=make([]Archive,0)
  for _,entry:=range entries{
-  if entry.IsDir()||!strings.HasSuffix(entry.Name(),".tar.gz"){continue}
+  if entry.IsDir()||(!strings.HasSuffix(entry.Name(),".tar.gz")&&!strings.HasSuffix(entry.Name(),".tar.gz.enc")){continue}
   info,e:=entry.Info();if e!=nil{return nil,e};if !info.Mode().IsRegular()||info.Mode().Perm()&0077!=0{continue}
   result=append(result,Archive{Name:entry.Name(),Size:info.Size(),ModifiedAt:info.ModTime()})
  }
@@ -87,12 +96,12 @@ func(s *Service)List()([]Archive,error){
 }
 func(s *Service)Delete(name string)error{
  if e:=s.ensureBackupDir();e!=nil{return e}
- if name==""||filepath.Base(name)!=name||!strings.HasSuffix(name,".tar.gz"){return fmt.Errorf("invalid backup name")}
+ if name==""||filepath.Base(name)!=name||(!strings.HasSuffix(name,".tar.gz")&&!strings.HasSuffix(name,".tar.gz.enc")){return fmt.Errorf("invalid backup name")}
  target:=filepath.Join(s.backupDir,name);info,e:=os.Lstat(target);if os.IsNotExist(e){return fmt.Errorf("backup not found")};if e!=nil{return e}
  if !info.Mode().IsRegular()||info.Mode()&os.ModeSymlink!=0{return fmt.Errorf("backup is not a regular file")}
  return os.Remove(target)
 }
-func Restore(archivePath,dbPath,dataDir string)error{
+func Restore(archivePath,dbPath,dataDir string)error{key,err:=LoadEncryptionKey("");if err!=nil{return err};return RestoreWithKey(archivePath,dbPath,dataDir,key)}\nfunc RestoreWithKey(archivePath,dbPath,dataDir string,key []byte)error{
  archivePath,e:=filepath.Abs(archivePath);if e!=nil{return e};dbPath,e=filepath.Abs(dbPath);if e!=nil{return e};dataDir,e=filepath.Abs(dataDir);if e!=nil{return e}
  dbName:=filepath.Base(dbPath);if filepath.Dir(dbPath)!=dataDir||dbName=="."||dbName==string(filepath.Separator){return fmt.Errorf("database must be directly inside data directory")}
  if e=os.MkdirAll(dataDir,0700);e!=nil{return e}
@@ -108,10 +117,24 @@ func Restore(archivePath,dbPath,dataDir string)error{
  }
  if _,dbErr:=os.Stat(dbPath);dbErr==nil{if _,keyErr:=os.Stat(dbPath+".key");keyErr==nil&&checkDatabase(dbPath)==nil{
   current,openErr:=sql.Open("sqlite3",dbPath+"?_foreign_keys=on&_journal_mode=WAL")
-  if openErr==nil{if pingErr:=current.Ping();pingErr==nil{svc,newErr:=New(current,dbPath,dataDir);if newErr==nil{_,newErr=svc.CreateDefault(context.Background())};_ = current.Close();if newErr!=nil{return fmt.Errorf("create pre-restore backup: %w",newErr)}}else{_ = current.Close()}}
+  if openErr==nil{if pingErr:=current.Ping();pingErr==nil{svc,newErr:=New(current,dbPath,dataDir);if newErr==nil&&len(key)==32{newErr=svc.SetEncryptionKey(key)};if newErr==nil&&len(key)==32{_,newErr=svc.CreateDefault(context.Background())};_ = current.Close();if newErr!=nil{return fmt.Errorf("create pre-restore backup: %w",newErr)}}else{_ = current.Close()}}
  }}
  stage,e:=os.MkdirTemp(dataDir,".restore-stage-*");if e!=nil{return e};defer os.RemoveAll(stage)
- if e=extractSafe(archivePath,stage,dbName);e!=nil{return e}
+ restoreArchive:=archivePath
+ encrypted,e:=isEncryptedArchive(archivePath);if e!=nil{return e}
+ if encrypted {
+  if len(key)!=32{return fmt.Errorf("encrypted backup requires the separate backup key at /etc/naiveproxy/backup.key")}
+  encryptedSource,e:=os.Open(archivePath);if e!=nil{return e}
+  plainPath:=filepath.Join(stage,"decrypted.tar.gz")
+  plain,e:=os.OpenFile(plainPath,os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600);if e!=nil{_ = encryptedSource.Close();return e}
+  decryptErr:=decryptArchive(plain,encryptedSource,key)
+  sourceCloseErr:=encryptedSource.Close();if decryptErr==nil{decryptErr=sourceCloseErr}
+  if decryptErr==nil{decryptErr=plain.Sync()}
+  plainCloseErr:=plain.Close();if decryptErr==nil{decryptErr=plainCloseErr}
+  if decryptErr!=nil{return decryptErr}
+  restoreArchive=plainPath
+ }
+ if e=extractSafe(restoreArchive,stage,dbName);e!=nil{return e}
  if e=chownExtracted(stage,ownerUID,ownerGID);e!=nil{return fmt.Errorf("set restored ownership: %w",e)}
  var manifest Manifest
  raw,e:=os.ReadFile(filepath.Join(stage,"manifest.json"));if e!=nil{return fmt.Errorf("backup manifest missing: %w",e)}

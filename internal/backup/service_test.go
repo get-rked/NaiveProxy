@@ -1,7 +1,7 @@
 package backup
 
 import(
- "archive/tar"
+ "archive/tar"\n "bytes"
  "compress/gzip"
  "context"
  "database/sql"
@@ -30,7 +30,7 @@ func TestCreateAndRestore(t *testing.T){
  if _,e=db.Exec("UPDATE sample SET value='after'");e!=nil{t.Fatal(e)}
  if e=os.Remove(filepath.Join(dir,"certificates","cert.pem"));e!=nil{t.Fatal(e)}
  if e=db.Close();e!=nil{t.Fatal(e)}
- if e=Restore(archive,dbPath,dir);e!=nil{t.Fatal(e)}
+ if e=RestoreWithKey(archive,dbPath,dir,key);e!=nil{t.Fatal(e)}
  restored,e:=sql.Open("sqlite3",dbPath);if e!=nil{t.Fatal(e)};defer restored.Close()
  var value string;if e=restored.QueryRow("SELECT value FROM sample").Scan(&value);e!=nil{t.Fatal(e)}
  if value!="before"{t.Fatalf("restored DB value=%q",value)}
@@ -50,7 +50,7 @@ func TestRestoreRejectsTraversal(t *testing.T){
  if e=tw.WriteHeader(&tar.Header{Name:"../escape",Mode:0600,Size:1,Typeflag:tar.TypeReg});e!=nil{t.Fatal(e)}
  _,_=tw.Write([]byte("x"));_ = tw.Close();_ = gz.Close();_ = f.Close()
  dataDir:=filepath.Join(dir,"data");if e=os.Mkdir(dataDir,0700);e!=nil{t.Fatal(e)}
- if e=Restore(archive,filepath.Join(dataDir,"manager.db"),dataDir);e==nil{t.Fatal("expected traversal rejection")}
+ if e=RestoreWithKey(archive,filepath.Join(dataDir,"manager.db"),dataDir,nil);e==nil{t.Fatal("expected traversal rejection")}
  if _,e=os.Stat(filepath.Join(dir,"escape"));!os.IsNotExist(e){t.Fatalf("traversal created outside file: %v",e)}
 }
 
@@ -59,5 +59,22 @@ func TestRestoreRefusesWhileCaddyIsRunning(t *testing.T){
  archive:=filepath.Join(dir,"backup.tar.gz");if e:=os.WriteFile(archive,[]byte("not a valid archive"),0600);e!=nil{t.Fatal(e)}
  lock,e:=os.OpenFile(filepath.Join(dir,".caddy.lock"),os.O_CREATE|os.O_RDWR,0600);if e!=nil{t.Fatal(e)};defer lock.Close()
  if e=syscall.Flock(int(lock.Fd()),syscall.LOCK_EX|syscall.LOCK_NB);e!=nil{t.Fatal(e)};defer syscall.Flock(int(lock.Fd()),syscall.LOCK_UN)
- if e=Restore(archive,filepath.Join(dir,"manager.db"),dir);e==nil{t.Fatal("restore must refuse while Caddy lock is held")}
+ if e=RestoreWithKey(archive,filepath.Join(dir,"manager.db"),dir,nil);e==nil{t.Fatal("restore must refuse while Caddy lock is held")}
+}
+
+func TestEncryptedBackupRejectsWrongKeyAndTampering(t *testing.T) {
+ dir:=t.TempDir();_ = os.Chmod(dir,0700)
+ dbPath:=filepath.Join(dir,"manager.db");db,err:=sql.Open("sqlite3",dbPath);if err!=nil{t.Fatal(err)}
+ _,err=db.Exec("CREATE TABLE sample(value TEXT); INSERT INTO sample(value) VALUES('private-data')");if err!=nil{t.Fatal(err)}
+ if err=os.WriteFile(dbPath+".key",make([]byte,32),0600);err!=nil{t.Fatal(err)}
+ svc,err:=New(db,dbPath,dir);if err!=nil{t.Fatal(err)}
+ key:=bytes.Repeat([]byte{0x11},32);if err=svc.SetEncryptionKey(key);err!=nil{t.Fatal(err)}
+ archive:=filepath.Join(dir,"backups","secure.tar.gz.enc");if err=svc.Create(context.Background(),archive);err!=nil{t.Fatal(err)}
+ _=db.Close()
+ wrong:=bytes.Repeat([]byte{0x22},32)
+ if err=RestoreWithKey(archive,dbPath,dir,wrong);err==nil{t.Fatal("wrong backup key was accepted")}
+ raw,err:=os.ReadFile(archive);if err!=nil{t.Fatal(err)}
+ raw[len(raw)/2]^=0x80
+ tampered:=filepath.Join(dir,"tampered.tar.gz.enc");if err=os.WriteFile(tampered,raw,0600);err!=nil{t.Fatal(err)}
+ if err=RestoreWithKey(tampered,dbPath,dir,key);err==nil{t.Fatal("tampered backup was accepted")}
 }

@@ -46,7 +46,7 @@ func TestBackupAPIListCreateDelete(t *testing.T){
  dbPath:=filepath.Join(dir,"manager.db");db,e:=sql.Open("sqlite3",dbPath);if e!=nil{t.Fatal(e)};defer db.Close()
  db.SetMaxOpenConns(1);if e:=database.Migrate(db);e!=nil{t.Fatal(e)}
  secrets,e:=secretstore.Open(dbPath+".key");if e!=nil{t.Fatal(e)}
- backups,e:=backup.New(db,dbPath,dir);if e!=nil{t.Fatal(e)}
+ backups,e:=backup.New(db,dbPath,dir);if e!=nil{t.Fatal(e)};if e=backups.SetEncryptionKey(bytes.Repeat([]byte{0x42},32));e!=nil{t.Fatal(e)}
  token:="backup-api-test-token-at-least-32-bytes"
  server,e:=New(users.New(db,secrets),token);if e!=nil{t.Fatal(e)}
  h:=server.WithBackups(backups).Handler()
