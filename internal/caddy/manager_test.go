@@ -29,5 +29,6 @@ func TestManagerRendersAdminOnlyWhenNoActiveUsers(t *testing.T){
  m,_:=setupManager(t);list,e:=m.Users.List();if e!=nil{t.Fatal(e)}
  if e=m.Users.SetStatus(list[0].ID,"disabled");e!=nil{t.Fatal(e)}
  got,e:=m.Render();if e!=nil{t.Fatal(e)}
- if !strings.Contains(got,"admin 127.0.0.1:2019")||strings.Contains(got,"forward_proxy"){t.Fatalf("proxy listener should be removed: %s",got)}
+ if !strings.Contains(got,"admin 127.0.0.1:2019")||!strings.Contains(got,'basic_auth "np-disabled"')||!strings.Contains(got,'traffic_limit "np-disabled" 1 1'){t.Fatalf("disabled sentinel should revoke old credentials without granting access: %s",got)}
+ if strings.Contains(got,'basic_auth "alice"'){t.Fatalf("disabled real user remains in runtime config: %s",got)}
 }

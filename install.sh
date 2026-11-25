@@ -21,6 +21,7 @@ need_root(){ [[ "${EUID}" -eq 0 ]] || die "Запустите установщи
 
 need_root
 [[ -r /etc/os-release ]] || die "Не удалось определить ОС"
+# shellcheck source=/etc/os-release
 . /etc/os-release
 case "${ID:-}" in ubuntu|debian) ;; *) die "Поддерживаются Ubuntu и Debian; обнаружено: ${PRETTY_NAME:-unknown}";; esac
 command -v apt-get >/dev/null 2>&1 || die "Требуется apt-get"
@@ -89,7 +90,7 @@ install -d -o root -g root -m 0750 "$CONFIG_DIR"
 install -o root -g root -m 0755 "$BUILD_DIR/output/npmgr" "$BIN_DIR/npmgr"
 install -o root -g root -m 0755 "$BUILD_DIR/output/caddy" "$BIN_DIR/caddy"
 ln -sfn "$BIN_DIR/caddy" /usr/local/bin/caddy
-rm -rf "$WEB_DIR"/*
+find "$WEB_DIR" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
 cp -a "$BUILD_DIR/source/frontend/dist/." "$WEB_DIR/"
 chown -R root:naiveproxy "$WEB_DIR"
 find "$WEB_DIR" -type d -exec chmod 0750 {} +
