@@ -5,20 +5,44 @@
 :443, proxy-one.example.com, gate-one.example.com, proxy-two.example.net, gate-two.example.net {
  tls /tmp/np-cert-one.pem /tmp/np-key-one.pem
  tls /tmp/np-cert-two.pem /tmp/np-key-two.pem
- @np_profile_0 expression "{http.request.tls.server_name} == \"proxy-one.example.com\" || {http.request.tls.server_name} == \"gate-one.example.com\""
- route @np_profile_0 {
-  forward_proxy {
-   basic_auth "ci-user" "ci-test-password-not-for-production"
-   ports 80 443 8444
-   probe_resistance gate-one.example.com
+ route {
+  @np_proxy_page_0 expression "{http.request.tls.server_name} == \"proxy-one.example.com\" && {http.request.method} != \"CONNECT\""
+  handle @np_proxy_page_0 {
+   root * /tmp/np-site-one
+   file_server
+  }
+  @np_probe_page_0 expression "{http.request.tls.server_name} == \"gate-one.example.com\""
+  handle @np_probe_page_0 {
+   root * /tmp/np-site-two
+   file_server
+  }
+  @np_profile_0 expression "{http.request.tls.server_name} == \"proxy-one.example.com\" && {http.request.method} == \"CONNECT\""
+  handle @np_profile_0 {
+   forward_proxy {
+    basic_auth "ci-user" "ci-test-password-not-for-production"
+    ports 80 443 8444
+    probe_resistance gate-one.example.com
+   }
   }
  }
- @np_profile_1 expression "{http.request.tls.server_name} == \"proxy-two.example.net\" || {http.request.tls.server_name} == \"gate-two.example.net\""
- route @np_profile_1 {
-  forward_proxy {
-   basic_auth "ci-user" "ci-test-password-not-for-production"
-   ports 80 443 8444
-   probe_resistance gate-two.example.net
+ route {
+  @np_proxy_page_1 expression "{http.request.tls.server_name} == \"proxy-two.example.net\" && {http.request.method} != \"CONNECT\""
+  handle @np_proxy_page_1 {
+   root * /tmp/np-site-one
+   file_server
+  }
+  @np_probe_page_1 expression "{http.request.tls.server_name} == \"gate-two.example.net\""
+  handle @np_probe_page_1 {
+   root * /tmp/np-site-two
+   file_server
+  }
+  @np_profile_1 expression "{http.request.tls.server_name} == \"proxy-two.example.net\" && {http.request.method} == \"CONNECT\""
+  handle @np_profile_1 {
+   forward_proxy {
+    basic_auth "ci-user" "ci-test-password-not-for-production"
+    ports 80 443 8444
+    probe_resistance gate-two.example.net
+   }
   }
  }
 }
