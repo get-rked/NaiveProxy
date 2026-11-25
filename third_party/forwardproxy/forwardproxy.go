@@ -244,8 +244,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 		authErr = h.checkCredentials(r)
 		if authErr == nil { userID = proxyUsername(r); if q:=h.quotas[userID]; q!=nil && q.Exceeded(){authErr=ErrTrafficQuotaExceeded} } else if r.Method == http.MethodConnect && h.logger != nil { remote:=r.RemoteAddr; if host,_,err:=net.SplitHostPort(remote);err==nil{remote=host}; h.logger.Warn("NAIVEPROXY_AUTH_FAILURE",zap.String("remote_ip",remote)) }
 	}
-	if h.ProbeResistance != nil && len(h.ProbeResistance.Domain) > 0 && reqHost == h.ProbeResistance.Domain {
-		return serveHiddenPage(w, authErr)
+	if h.ProbeResistance != nil && len(h.ProbeResistance.Domain) > 0 {
+		probeDomain := h.ProbeResistance.Domain
+		if strings.EqualFold(reqHost, probeDomain) {
+			return serveHiddenPage(w, authErr)
+		}
+		if r.TLS != nil && strings.EqualFold(r.TLS.ServerName, probeDomain) {
+			if r.Method == http.MethodConnect {
+				return next.ServeHTTP(w, r)
+			}
+			return serveHiddenPage(w, authErr)
+		}
 	}
 	if h.Hosts.Match(r) && (r.Method != http.MethodConnect || authErr != nil) {
 		// Always pass non-CONNECT requests to hostname
