@@ -8,6 +8,7 @@ import (
 
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/get-rked/NaiveProxy/internal/database"
+	"github.com/get-rked/NaiveProxy/internal/domains"
 	"github.com/get-rked/NaiveProxy/internal/secretstore"
 	"github.com/get-rked/NaiveProxy/internal/users"
 )
@@ -15,6 +16,7 @@ import (
 type App struct {
 	db *sql.DB
 	Users *users.Service
+	Domains *domains.Service
 }
 
 func Open(path string) (*App,error) {
