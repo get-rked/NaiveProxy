@@ -1,13 +1,16 @@
 package api
-import("context";"crypto/subtle";"encoding/json";"errors";"fmt";"io";"net/http";"strings";"time";"github.com/get-rked/NaiveProxy/internal/domains";"github.com/get-rked/NaiveProxy/internal/users")
-type Server struct{users *users.Service;domains *domains.Service;token string}
+import("context";"crypto/subtle";"encoding/json";"errors";"fmt";"io";"net/http";"strings";"time";"github.com/get-rked/NaiveProxy/internal/domains";"github.com/get-rked/NaiveProxy/internal/users"
+	"github.com/get-rked/NaiveProxy/internal/tlsmanager")
+type Server struct{users *users.Service;domains *domains.Service;tls *tlsmanager.Service;token string}
 func New(s *users.Service,token string)(*Server,error){if s==nil{return nil,fmt.Errorf("users service не настроен")};if len(token)<32{return nil,fmt.Errorf("токен должен содержать не менее 32 символов")};return &Server{users:s,token:token},nil}
 func(s *Server)WithDomains(d *domains.Service)*Server{s.domains=d;return s}
+func(s *Server)WithTLS(t *tlsmanager.Service)*Server{s.tls=t;return s}
 func(s *Server)Handler()http.Handler{return http.HandlerFunc(s.serve)}
 func(s *Server)serve(w http.ResponseWriter,r *http.Request){
  if r.URL.Path=="/api/health"&&r.Method==http.MethodGet{jsonOut(w,200,map[string]string{"status":"ok"});return}
  auth:=strings.TrimPrefix(r.Header.Get("Authorization"),"Bearer ");if subtle.ConstantTimeCompare([]byte(auth),[]byte(s.token))!=1{w.Header().Set("WWW-Authenticate","Bearer realm=\"NaiveProxy Manager\"");errOut(w,401,"требуется административный токен");return}
  if strings.HasPrefix(r.URL.Path,"/api/v1/domains"){s.serveDomains(w,r);return}
+	if strings.HasPrefix(r.URL.Path,"/api/v1/tls/certificates"){s.serveTLS(w,r);return}
  if r.URL.Path=="/api/v1/users"{switch r.Method{case http.MethodGet:v,e:=s.users.List();if e!=nil{errOut(w,500,"ошибка чтения");return};jsonOut(w,200,v);case http.MethodPost:var in struct{Username string `json:"username"`;Password string `json:"password"`;ExpiresAt string `json:"expires_at"`;TrafficLimitBytes int64 `json:"traffic_limit_bytes"`};if e:=decode(w,r,&in);e!=nil{errOut(w,400,e.Error());return};u,e:=s.users.Create(in.Username,in.Password,in.ExpiresAt,in.TrafficLimitBytes);if e!=nil{errOut(w,400,e.Error());return};jsonOut(w,201,u);default:method(w)};return}
  if !strings.HasPrefix(r.URL.Path,"/api/v1/users/"){http.NotFound(w,r);return};p:=strings.Split(strings.TrimPrefix(r.URL.Path,"/api/v1/users/"),"/");if len(p)<1||p[0]==""||len(p)>2{http.NotFound(w,r);return};id:=p[0]
  if len(p)==1{switch r.Method{case http.MethodGet:u,e:=s.users.Get(id);if e!=nil{errOut(w,404,"пользователь не найден");return};jsonOut(w,200,u);case http.MethodDelete:if e:=s.users.Delete(id);e!=nil{errOut(w,404,"пользователь не найден");return};w.WriteHeader(204);default:method(w)};return}
@@ -23,7 +26,24 @@ func(s *Server)serveDomains(w http.ResponseWriter,r *http.Request){
  default:method(w)};return}
  if !strings.HasPrefix(r.URL.Path,"/api/v1/domains/")||r.Method!=http.MethodDelete{http.NotFound(w,r);return};id:=strings.TrimPrefix(r.URL.Path,"/api/v1/domains/");if id==""||strings.Contains(id,"/"){http.NotFound(w,r);return};if e:=s.domains.Delete(id);e!=nil{errOut(w,404,"профиль домена не найден");return};w.WriteHeader(204)
 }
-func decode(w http.ResponseWriter,r *http.Request,dst any)error{r.Body=http.MaxBytesReader(w,r.Body,64*1024);d:=json.NewDecoder(r.Body);d.DisallowUnknownFields();if e:=d.Decode(dst);e!=nil{return fmt.Errorf("некорректный JSON: %w",e)};var extra any;if e:=d.Decode(&extra);e!=io.EOF{return errors.New("ожидается один JSON-объект")};return nil}
+func decode(w http.ResponseWriter,r *http.Request,dst any)error{return decodeLimit(w,r,dst,64*1024)}
+func decodeLimit(w http.ResponseWriter,r *http.Request,dst any,max int64)error{r.Body=http.MaxBytesReader(w,r.Body,max);d:=json.NewDecoder(r.Body);d.DisallowUnknownFields();if e:=d.Decode(dst);e!=nil{return fmt.Errorf("некорректный JSON: %w",e)};var extra any;if e:=d.Decode(&extra);e!=io.EOF{return errors.New("ожидается один JSON-объект")};return nil}
+func(s *Server)serveTLS(w http.ResponseWriter,r *http.Request){
+ if s.tls==nil{errOut(w,503,"TLS manager не инициализирован");return}
+ if r.URL.Path=="/api/v1/tls/certificates"{
+  switch r.Method{
+  case http.MethodGet:list,e:=s.tls.List();if e!=nil{errOut(w,500,"ошибка чтения сертификатов");return};jsonOut(w,200,list)
+  case http.MethodPost:
+   var in struct{Name string `json:"name"`;CertificatePEM string `json:"certificate_pem"`;PrivateKeyPEM string `json:"private_key_pem"`;Domains []string `json:"domains"`}
+   if e:=decodeLimit(w,r,&in,2*1024*1024);e!=nil{errOut(w,400,e.Error());return}
+   cert,e:=s.tls.Import(in.Name,[]byte(in.CertificatePEM),[]byte(in.PrivateKeyPEM),in.Domains);if e!=nil{errOut(w,400,e.Error());return};jsonOut(w,201,cert)
+  default:method(w)
+  };return
+ }
+ if !strings.HasPrefix(r.URL.Path,"/api/v1/tls/certificates/")||r.Method!=http.MethodDelete{http.NotFound(w,r);return}
+ id:=strings.TrimPrefix(r.URL.Path,"/api/v1/tls/certificates/");if id==""||strings.Contains(id,"/"){http.NotFound(w,r);return}
+ if e:=s.tls.Delete(id);e!=nil{errOut(w,404,"сертификат не найден");return};w.WriteHeader(204)
+}
 func jsonOut(w http.ResponseWriter,code int,v any){w.Header().Set("Content-Type","application/json; charset=utf-8");w.WriteHeader(code);_ = json.NewEncoder(w).Encode(v)}
 func errOut(w http.ResponseWriter,code int,msg string){jsonOut(w,code,map[string]string{"error":msg})}
 func method(w http.ResponseWriter){errOut(w,405,"метод не поддерживается")}
