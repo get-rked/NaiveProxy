@@ -50,7 +50,7 @@ docker cp . "$container:/root/NaiveProxy"
 docker exec "$container" chown -R root:root /root/NaiveProxy
 
 docker exec "$container" bash -lc \
-  'cd /root/NaiveProxy && NAIVEPROXY_FORCE_REMOTE_SOURCE=1 NAIVEPROXY_REPO_URL=file:///root/NaiveProxy NAIVEPROXY_BRANCH=ci-install-smoke bash install.sh'
+  'cd /root/NaiveProxy && bash install.sh'
 
 docker exec "$container" bash -lc '
 set -Eeuo pipefail
