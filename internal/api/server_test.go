@@ -60,6 +60,9 @@ func TestUserNaiveLinkRequiresAuthAndUsesReadyDomain(t *testing.T) {
  if created.Code!=http.StatusCreated{t.Fatalf("create user: %d %s",created.Code,created.Body.String())}
  var user users.User
  if err:=json.Unmarshal(created.Body.Bytes(),&user);err!=nil{t.Fatal(err)}
+ expiry:=time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+ expiryBody,_:=json.Marshal(map[string]string{"expires_at":expiry})
+ if w:=req(h,http.MethodPut,"/api/v1/users/"+user.ID+"/expiry",string(expiryBody),token);w.Code!=http.StatusOK{t.Fatalf("update expiry: %d %s",w.Code,w.Body.String())}
  domainResponse:=req(h,http.MethodPost,"/api/v1/domains",`{"hostname":"proxy.example.com","probe_domain":"gate.example.com","expected_ips":["192.0.2.10"]}`,token)
  if domainResponse.Code!=http.StatusCreated{t.Fatalf("create domain: %d %s",domainResponse.Code,domainResponse.Body.String())}
  var domain domains.Profile
