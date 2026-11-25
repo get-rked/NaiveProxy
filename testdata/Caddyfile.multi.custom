@@ -1,5 +1,6 @@
 {
  admin 127.0.0.1:2021
+ auto_https disable_redirects
 }
 :443, proxy-one.example.com, gate-one.example.com, proxy-two.example.net, gate-two.example.net {
  tls /tmp/np-cert-one.pem /tmp/np-key-one.pem
