@@ -125,6 +125,7 @@ func extractSafe(archivePath,stage,dbName string)error{
   target:=filepath.Join(stage,filepath.FromSlash(name));rel,e:=filepath.Rel(stage,target);if e!=nil||rel==".."||strings.HasPrefix(rel,".."+string(filepath.Separator)){return fmt.Errorf("archive path escapes staging directory")}
   switch h.Typeflag{
   case tar.TypeDir:
+   if h.Size!=0{return fmt.Errorf("directory entry has non-zero size: %q",name)}
    if e=os.MkdirAll(target,0700);e!=nil{return e}
   case tar.TypeReg,tar.TypeRegA:
    if h.Size<0||h.Size>maxArchiveBytes-total{return fmt.Errorf("backup exceeds maximum uncompressed size")}
@@ -151,6 +152,7 @@ func addPath(tw *tar.Writer,source,name string)error{
 }
 func writeDir(tw *tar.Writer,name string)error{return tw.WriteHeader(&tar.Header{Name:name+"/",Mode:0700,Typeflag:tar.TypeDir,ModTime:time.Now().UTC()})}
 func addFile(tw *tar.Writer,source,name string)error{
+ fInfo,e:=os.Lstat(source);if e!=nil{return e};if fInfo.Mode()&os.ModeSymlink!=0||!fInfo.Mode().IsRegular(){return fmt.Errorf("backup source is not a regular file: %s",source)}
  f,e:=os.Open(source);if e!=nil{return e};defer f.Close();info,e:=f.Stat();if e!=nil{return e};if !info.Mode().IsRegular(){return fmt.Errorf("backup source is not a regular file: %s",source)}
  if e=tw.WriteHeader(&tar.Header{Name:name,Mode:0600,Size:info.Size(),Typeflag:tar.TypeReg,ModTime:info.ModTime()});e!=nil{return e}
  _,e=io.Copy(tw,f);return e

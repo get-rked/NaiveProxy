@@ -1,6 +1,8 @@
 package backup
 
 import(
+ "archive/tar"
+ "compress/gzip"
  "context"
  "database/sql"
  "os"
@@ -9,7 +11,7 @@ import(
  _ "github.com/mattn/go-sqlite3"
 )
 func TestCreateAndRestore(t *testing.T){
- dir:=t.TempDir();dbPath:=filepath.Join(dir,"manager.db");db,e:=sql.Open("sqlite3",dbPath);if e!=nil{t.Fatal(e)};defer db.Close()
+ dir:=t.TempDir();dbPath:=filepath.Join(dir,"manager.db");db,e:=sql.Open("sqlite3",dbPath);if e!=nil{t.Fatal(e)}
  if _,e=db.Exec("CREATE TABLE sample(value TEXT); INSERT INTO sample(value) VALUES('before')");e!=nil{t.Fatal(e)}
  if e=os.WriteFile(dbPath+".key",make([]byte,32),0600);e!=nil{t.Fatal(e)}
  for _,name:=range []string{"certificates","traffic","caddy"}{if e=os.MkdirAll(filepath.Join(dir,name),0700);e!=nil{t.Fatal(e)}}
@@ -20,6 +22,7 @@ func TestCreateAndRestore(t *testing.T){
  archive:=filepath.Join(dir,"backups","test.tar.gz");if e=svc.Create(context.Background(),archive);e!=nil{t.Fatal(e)}
  if _,e=db.Exec("UPDATE sample SET value='after'");e!=nil{t.Fatal(e)}
  if e=os.Remove(filepath.Join(dir,"certificates","cert.pem"));e!=nil{t.Fatal(e)}
+ if e=db.Close();e!=nil{t.Fatal(e)}
  if e=Restore(archive,dbPath,dir);e!=nil{t.Fatal(e)}
  restored,e:=sql.Open("sqlite3",dbPath);if e!=nil{t.Fatal(e)};defer restored.Close()
  var value string;if e=restored.QueryRow("SELECT value FROM sample").Scan(&value);e!=nil{t.Fatal(e)}
