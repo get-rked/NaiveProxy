@@ -101,4 +101,35 @@ done
 listed_after_restore="$(curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:8787/api/v1/users)"
 [[ "$listed_after_restore" == *"ci-user"* ]]
 curl -fsS -X DELETE -H "Authorization: Bearer $token" "http://127.0.0.1:8787/api/v1/backups/$backup_name" >/dev/null
+
+# Exercise the installer's real failure trap against an already-running install.
+old_npmgr="$(sha256sum /opt/naiveproxy/bin/npmgr)"
+old_caddy="$(sha256sum /opt/naiveproxy/bin/caddy)"
+old_web="$(sha256sum /opt/naiveproxy/web/index.html)"
+old_env="$(sha256sum /etc/naiveproxy/manager.env)"
+old_key="$(sha256sum /opt/naiveproxy/data/manager.db.key)"
+old_caddyfile="$(sha256sum /opt/naiveproxy/data/Caddyfile)"
+set +e
+NAIVEPROXY_SKIP_DOMAIN_SETUP=1 NAIVEPROXY_TEST_FAIL_AFTER_DEPLOY=1 bash install.sh >/tmp/naiveproxy-rollback-install.log 2>&1
+rollback_status=$?
+set -e
+[[ "$rollback_status" -ne 0 ]]
+grep -q "Тестовый отказ после развёртывания" /tmp/naiveproxy-rollback-install.log
+grep -q "выполняется восстановление предыдущего состояния" /tmp/naiveproxy-rollback-install.log
+[[ "$(sha256sum /opt/naiveproxy/bin/npmgr)" == "$old_npmgr" ]]
+[[ "$(sha256sum /opt/naiveproxy/bin/caddy)" == "$old_caddy" ]]
+[[ "$(sha256sum /opt/naiveproxy/web/index.html)" == "$old_web" ]]
+[[ "$(sha256sum /etc/naiveproxy/manager.env)" == "$old_env" ]]
+[[ "$(sha256sum /opt/naiveproxy/data/manager.db.key)" == "$old_key" ]]
+[[ "$(sha256sum /opt/naiveproxy/data/Caddyfile)" == "$old_caddyfile" ]]
+systemctl is-active --quiet naiveproxy-caddy.service
+systemctl is-active --quiet naiveproxy-manager.service
+systemctl is-active --quiet fail2ban.service
+curl -fsS http://127.0.0.1:8787/api/health | grep -q ok
+listed_after_rollback="$(curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:8787/api/v1/users)"
+[[ "$listed_after_rollback" == *"ci-user"* ]]
+if find /var/backups/naiveproxy -maxdepth 1 -type d -name "install.*" -print -quit | grep -q .; then
+  echo "installer rollback left a stale snapshot directory" >&2
+  exit 1
+fi
 ';
