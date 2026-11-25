@@ -40,6 +40,22 @@ jobs:
       - run: openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/np-key-one.pem -out /tmp/np-cert-one.pem -days 1 -subj "/CN=proxy-one.example.com" -addext "subjectAltName=DNS:proxy-one.example.com,DNS:gate-one.example.com"
       - run: openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/np-key-two.pem -out /tmp/np-cert-two.pem -days 1 -subj "/CN=proxy-two.example.net" -addext "subjectAltName=DNS:proxy-two.example.net,DNS:gate-two.example.net"
       - run: /tmp/caddy validate --config testdata/Caddyfile.multi.custom --adapter caddyfile
+      - name: Start multi-profile SNI proxy smoke server
+        run: |
+          sed 's/:443,/:8443,/' testdata/Caddyfile.multi.custom > /tmp/Caddyfile.multi.smoke
+          /tmp/caddy validate --config /tmp/Caddyfile.multi.smoke --adapter caddyfile
+          XDG_DATA_HOME=/tmp/naiveproxy-multi-data XDG_CONFIG_HOME=/tmp/naiveproxy-multi-config /tmp/caddy run --config /tmp/Caddyfile.multi.smoke --adapter caddyfile >/tmp/caddy-multi.log 2>&1 &
+          echo $! >/tmp/caddy-multi.pid
+          for i in $(seq 1 30); do
+            if curl --silent --show-error --fail --proxy https://proxy-one.example.com:8443 --proxy-cacert /tmp/np-cert-one.pem --proxy-user ci-user:ci-test-password-not-for-production --resolve proxy-one.example.com:8443:127.0.0.1 https://example.com/ --max-time 10 -o /dev/null &&
+               curl --silent --show-error --fail --proxy https://proxy-two.example.net:8443 --proxy-cacert /tmp/np-cert-two.pem --proxy-user ci-user:ci-test-password-not-for-production --resolve proxy-two.example.net:8443:127.0.0.1 https://example.com/ --max-time 10 -o /dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/caddy-multi.log
+          exit 1
+      - run: kill "$(cat /tmp/caddy-multi.pid)" || true
       - run: /tmp/caddy validate --config testdata/Caddyfile.proxy-smoke --adapter caddyfile
       - name: Start Caddy proxy smoke server
         run: |
