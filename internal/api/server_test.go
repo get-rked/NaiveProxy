@@ -1,5 +1,5 @@
 package api
-import("bytes";"context";"crypto/ecdsa";"crypto/elliptic";"crypto/rand";"crypto/x509";"crypto/x509/pkix";"database/sql";"encoding/json";"encoding/pem";"math/big";"net";"net/http";"net/http/httptest";"net/url";"os";"path/filepath";"testing";"time";_ "github.com/mattn/go-sqlite3";"github.com/get-rked/NaiveProxy/internal/database";"github.com/get-rked/NaiveProxy/internal/backup";"github.com/get-rked/NaiveProxy/internal/domains";"github.com/get-rked/NaiveProxy/internal/secretstore";"github.com/get-rked/NaiveProxy/internal/users";"github.com/get-rked/NaiveProxy/internal/tlsmanager")
+import("bytes";"context";"crypto/ecdsa";"crypto/elliptic";"crypto/rand";"crypto/x509";"crypto/x509/pkix";"database/sql";"encoding/json";"fmt";"encoding/pem";"math/big";"net";"net/http";"net/http/httptest";"net/url";"strconv";"os";"path/filepath";"testing";"time";_ "github.com/mattn/go-sqlite3";"github.com/get-rked/NaiveProxy/internal/database";"github.com/get-rked/NaiveProxy/internal/backup";"github.com/get-rked/NaiveProxy/internal/domains";"github.com/get-rked/NaiveProxy/internal/secretstore";"github.com/get-rked/NaiveProxy/internal/users";"github.com/get-rked/NaiveProxy/internal/tlsmanager";"github.com/get-rked/NaiveProxy/internal/upstreams")
 type apiResolver struct{}
 func(apiResolver)LookupIP(context.Context,string,string)([]net.IP,error){return []net.IP{net.ParseIP("192.0.2.10")},nil}
 type statusRuntime struct{healthErr error}
@@ -7,7 +7,7 @@ func(statusRuntime)Apply(context.Context)error{return nil}
 func(statusRuntime)Validate(context.Context)error{return nil}
 func(statusRuntime)ConfigPreview()(string,error){return "",nil}
 func(r statusRuntime)HealthCheck(context.Context)error{return r.healthErr}
-func testHandler(t *testing.T,runtime ...RuntimeManager)http.Handler{t.Helper();db,e:=sql.Open("sqlite3","file:"+t.Name()+"?mode=memory&cache=shared");if e!=nil{t.Fatal(e)};db.SetMaxOpenConns(1);t.Cleanup(func(){db.Close()});if e:=database.Migrate(db);e!=nil{t.Fatal(e)};sec,e:=secretstore.Open(filepath.Join(t.TempDir(),"key"));if e!=nil{t.Fatal(e)};d:=domains.New(db,apiResolver{});s,e:=New(users.New(db,sec),"test-admin-token-should-be-at-least-32-bytes");if e!=nil{t.Fatal(e)};tlsSvc,e:=tlsmanager.New(db,filepath.Join(t.TempDir(),"certs"));if e!=nil{t.Fatal(e)};s.WithDomains(d).WithTLS(tlsSvc);if len(runtime)>0{s.WithRuntime(runtime[0])};return s.Handler()}
+func testHandler(t *testing.T,runtime ...RuntimeManager)http.Handler{t.Helper();db,e:=sql.Open("sqlite3","file:"+t.Name()+"?mode=memory&cache=shared");if e!=nil{t.Fatal(e)};db.SetMaxOpenConns(1);t.Cleanup(func(){db.Close()});if e:=database.Migrate(db);e!=nil{t.Fatal(e)};sec,e:=secretstore.Open(filepath.Join(t.TempDir(),"key"));if e!=nil{t.Fatal(e)};d:=domains.New(db,apiResolver{});s,e:=New(users.New(db,sec),"test-admin-token-should-be-at-least-32-bytes");if e!=nil{t.Fatal(e)};tlsSvc,e:=tlsmanager.New(db,filepath.Join(t.TempDir(),"certs"));if e!=nil{t.Fatal(e)};s.WithDomains(d).WithTLS(tlsSvc).WithUpstreams(upstreams.New(db,apiResolver{}));if len(runtime)>0{s.WithRuntime(runtime[0])};return s.Handler()}
 func req(h http.Handler,m,p,b,token string)*httptest.ResponseRecorder{r:=httptest.NewRequest(m,p,bytes.NewBufferString(b));if token!=""{r.Header.Set("Authorization","Bearer "+token)};w:=httptest.NewRecorder();h.ServeHTTP(w,r);return w}
 func TestAuthAndHealth(t *testing.T){h:=testHandler(t);if req(h,"GET","/api/health","","").Code!=200{t.Fatal("health")};if req(h,"GET","/api/v1/users","","").Code!=401{t.Fatal("auth")}}
 func TestUserCRUDAndValidation(t *testing.T){h:=testHandler(t);token:="test-admin-token-should-be-at-least-32-bytes";w:=req(h,"POST","/api/v1/users",`{"username":"alice","password":"correct-horse-battery","traffic_limit_bytes":1000}`,token);if w.Code!=201{t.Fatalf("create %d %s",w.Code,w.Body.String())};if req(h,"GET","/api/v1/users","","bad").Code!=401{t.Fatal("bad token")};if req(h,"GET","/api/v1/users","","test-admin-token-should-be-at-least-32-bytes").Code!=200{t.Fatal("list")};if req(h,"POST","/api/v1/users",`{"username":"bob","password":"long-enough-password","extra":true}`,token).Code!=400{t.Fatal("unknown JSON field accepted")}}
@@ -92,4 +92,39 @@ func TestRuntimeStatusAPIRequiresAuthAndReportsHealth(t *testing.T){
  rt.healthErr=os.ErrPermission
  w=req(h,"GET","/api/v1/runtime/status","","test-admin-token-should-be-at-least-32-bytes")
  if w.Code!=http.StatusServiceUnavailable{t.Fatalf("unhealthy status: %d %s",w.Code,w.Body.String())}
+}
+
+func TestDomainCarrierModeControlsGeneratedLink(t *testing.T){
+ h:=testHandler(t);token:="test-admin-token-should-be-at-least-32-bytes"
+ domainBody:="{\"hostname\":\"proxy-quic.example.com\",\"probe_domain\":\"gate-quic.example.com\",\"carrier_mode\":\"quic\",\"expected_ips\":[\"192.0.2.10\"]}"
+ domainResponse:=req(h,http.MethodPost,"/api/v1/domains",domainBody,token)
+ if domainResponse.Code!=http.StatusCreated{t.Fatalf("domain create: %d %s",domainResponse.Code,domainResponse.Body.String())}
+ var profile domains.Profile;if err:=json.Unmarshal(domainResponse.Body.Bytes(),&profile);err!=nil{t.Fatal(err)}
+ userBody:="{\"username\":\"quic-user\",\"password\":\"correct-horse-battery\"}"
+ userResponse:=req(h,http.MethodPost,"/api/v1/users",userBody,token)
+ if userResponse.Code!=http.StatusCreated{t.Fatalf("user create: %d %s",userResponse.Code,userResponse.Body.String())}
+ var user users.User;if err:=json.Unmarshal(userResponse.Body.Bytes(),&user);err!=nil{t.Fatal(err)}
+ linkResponse:=req(h,http.MethodGet,"/api/v1/users/"+user.ID+"/link?domain_id="+profile.ID,"",token)
+ if linkResponse.Code!=http.StatusOK{t.Fatalf("link: %d %s",linkResponse.Code,linkResponse.Body.String())}
+ var link struct{URL string `json:"url"`;Carrier string `json:"carrier_mode"`}
+ if err:=json.Unmarshal(linkResponse.Body.Bytes(),&link);err!=nil{t.Fatal(err)}
+ parsed,err:=url.Parse(link.URL);if err!=nil{t.Fatal(err)}
+ if parsed.Scheme!="quic"||link.Carrier!="quic"{t.Fatalf("unexpected carrier link: %+v",link)}
+ invalid:=req(h,http.MethodGet,"/api/v1/users/"+user.ID+"/link?domain_id="+profile.ID+"&carrier=https","",token)
+ if invalid.Code!=http.StatusBadRequest{t.Fatalf("disallowed carrier returned %d: %s",invalid.Code,invalid.Body.String())}
+}
+
+func TestPublicUpstreamAPICRUD(t *testing.T){
+ h:=testHandler(t);token:="test-admin-token-should-be-at-least-32-bytes"
+ server:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){w.WriteHeader(http.StatusNoContent)}));defer server.Close()
+ _,portText,_:=net.SplitHostPort(server.Listener.Addr().String());port,err:=strconv.Atoi(portText);if err!=nil{t.Fatal(err)}
+ body:=fmt.Sprintf("{\"hostname\":\"app.example.com\",\"port\":%d,\"expected_ips\":[\"192.0.2.10\"]}",port)
+ created:=req(h,http.MethodPost,"/api/v1/upstreams",body,token)
+ if created.Code!=http.StatusCreated{t.Fatalf("create upstream: %d %s",created.Code,created.Body.String())}
+ var item upstreams.Upstream;if err:=json.Unmarshal(created.Body.Bytes(),&item);err!=nil{t.Fatal(err)}
+ if item.Hostname!="app.example.com"||item.HTTPStatus!=http.StatusNoContent{t.Fatalf("unexpected upstream: %+v",item)}
+ listed:=req(h,http.MethodGet,"/api/v1/upstreams","",token)
+ if listed.Code!=http.StatusOK||!bytes.Contains(listed.Body.Bytes(),[]byte("app.example.com")){t.Fatalf("list upstreams: %d %s",listed.Code,listed.Body.String())}
+ deleted:=req(h,http.MethodDelete,"/api/v1/upstreams/"+item.ID,"",token)
+ if deleted.Code!=http.StatusNoContent{t.Fatalf("delete upstream: %d %s",deleted.Code,deleted.Body.String())}
 }
