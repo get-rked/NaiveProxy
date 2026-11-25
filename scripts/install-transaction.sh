@@ -19,7 +19,7 @@ PATHS=(
   usr/local/bin/caddy
 )
 
-die(){ printf '[transaction] %s\\n' "$*" >&2; exit 1; }
+die(){ printf '[transaction] %s\n' "$*" >&2; exit 1; }
 root_path(){ printf '%s/%s' "${ROOT%/}" "$1"; }
 [[ -n "$SNAPSHOT" ]] || die "snapshot path is required"
 [[ "$SNAPSHOT" = /* ]] || die "snapshot path must be absolute"
@@ -55,10 +55,10 @@ begin)
   present=()
   for path in "${PATHS[@]}"; do
     if [[ -e "$(root_path "$path")" || -L "$(root_path "$path")" ]]; then
-      printf '%s\\n' "$path" >> "$SNAPSHOT/present"
+      printf '%s\n' "$path" >> "$SNAPSHOT/present"
       present+=("$path")
     else
-      printf '%s\\n' "$path" >> "$SNAPSHOT/absent"
+      printf '%s\n' "$path" >> "$SNAPSHOT/absent"
     fi
   done
   for service in "${SERVICES[@]}"; do
@@ -66,7 +66,7 @@ begin)
     enabled=disabled
     "$SYSTEMCTL_BIN" is-active --quiet "$service" && active=active || true
     "$SYSTEMCTL_BIN" is-enabled --quiet "$service" && enabled=enabled || true
-    printf '%s %s %s\\n' "$service" "$active" "$enabled" >> "$SNAPSHOT/services"
+    printf '%s %s %s\n' "$service" "$active" "$enabled" >> "$SNAPSHOT/services"
   done
 
   # Stop writers before archiving SQLite so committed WAL pages are checkpointed
