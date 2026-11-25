@@ -4,5 +4,20 @@ type fakeResolver struct{ips []net.IP;err error;byHost map[string][]net.IP}
 func(f fakeResolver)LookupIP(_ context.Context,_ string,host string)([]net.IP,error){if f.err!=nil{return nil,f.err};if f.byHost!=nil{return f.byHost[host],nil};return f.ips,nil}
 func testService(t *testing.T,r Resolver)*Service{t.Helper();db,e:=sql.Open("sqlite3","file:"+t.Name()+"?mode=memory&cache=shared");if e!=nil{t.Fatal(e)};db.SetMaxOpenConns(1);t.Cleanup(func(){db.Close()});if e:=database.Migrate(db);e!=nil{t.Fatal(e)};return New(db,r)}
 func TestValidateAndAdd(t *testing.T){s:=testService(t,fakeResolver{ips:[]net.IP{net.ParseIP("192.0.2.10")}});p,e:=s.Add(context.Background(),"Proxy.Example.com","gate.example.com",[]string{"192.0.2.10"});if e!=nil{t.Fatal(e)};if p.Status!="ready"||p.Hostname!="proxy.example.com"||len(p.ProbeResolvedIPs)!=1{t.Fatalf("%+v",p)};list,e:=s.List();if e!=nil||len(list)!=1||list[0].ResolvedIPs[0]!="192.0.2.10"{t.Fatalf("%v %v",list,e)};if e:=s.Delete(p.ID);e!=nil{t.Fatal(e)}}
-func TestRejectInvalidDNS(t *testing.T){s:=testService(t,fakeResolver{ips:[]net.IP{net.ParseIP("198.51.100.2")}});if _,e:=s.Validate(context.Background(),"proxy.example.com","gate.example.com",[]string{"192.0.2.1"});e==nil{t.Fatal("DNS mismatch accepted")};if _,e:=s.Validate(context.Background(),"proxy.example.com;respond","gate.example.com",[]string{"192.0.2.1"});e==nil{t.Fatal("bad hostname accepted")};if _,e:=s.Validate(context.Background(),"proxy.example.com","gate.example.com",nil);e==nil{t.Fatal("missing expected IP accepted")};s2:=testService(t,fakeResolver{err:errors.New("dns down")});if _,e:=s2.Validate(context.Background(),"proxy.example.com","gate.example.com",[]string{"192.0.2.1"});e==nil{t.Fatal("resolver error ignored")}}
+func TestRejectInvalidDNS(t *testing.T){s:=testService(t,fakeResolver{ips:[]net.IP{net.ParseIP("198.51.100.2")}});if _,e:=s.Validate(context.Background(),"proxy.example.com","gate.example.com",[]string{"192.0.2.1"});e==nil{t.Fatal("DNS mismatch accepted")};if _,e:=s.Validate(context.Background(),"proxy.example.com;respond","gate.example.com",[]string{"192.0.2.1"});e==nil{t.Fatal("bad hostname accepted")};if _,e:=s.Validate(context.Background(),"proxy.example.com","gate.example.com",nil);e==nil{t.Fatal("missing expected IP accepted")};if _,e:=s.Validate(context.Background(),"proxy.example.com","proxy.example.com",[]string{"192.0.2.1"});e==nil{t.Fatal("identical proxy and probe hostnames accepted")};s2:=testService(t,fakeResolver{err:errors.New("dns down")});if _,e:=s2.Validate(context.Background(),"proxy.example.com","gate.example.com",[]string{"192.0.2.1"});e==nil{t.Fatal("resolver error ignored")}}
 func TestProbeDomainMustResolveToServer(t *testing.T){r:=fakeResolver{byHost:map[string][]net.IP{"proxy.example.com":{net.ParseIP("192.0.2.10")},"gate.example.com":{net.ParseIP("198.51.100.10")}}};s:=testService(t,r);if _,e:=s.Validate(context.Background(),"proxy.example.com","gate.example.com",[]string{"192.0.2.10"});e==nil{t.Fatal("probe domain mismatch accepted")}}
+
+func TestDomainAndProbeNamesAreUniqueAcrossProfiles(t *testing.T) {
+ s:=testService(t,fakeResolver{ips:[]net.IP{net.ParseIP("192.0.2.10")}})
+ first,err:=s.Add(context.Background(),"proxy-one.example.com","gate-one.example.com",[]string{"192.0.2.10"});if err!=nil{t.Fatal(err)}
+ for _,pair:=range [][2]string{
+  {"proxy-two.example.com","gate-one.example.com"},
+  {"gate-one.example.com","gate-two.example.com"},
+  {"gate-two.example.com","proxy-one.example.com"},
+  {"proxy-one.example.com","gate-two.example.com"},
+ }{
+  if _,err:=s.Add(context.Background(),pair[0],pair[1],[]string{"192.0.2.10"});err==nil{t.Fatalf("duplicate hostname pair accepted: %v",pair)}
+ }
+ if err:=s.Delete(first.ID);err!=nil{t.Fatal(err)}
+ if _,err:=s.Add(context.Background(),"proxy-one.example.com","gate-one.example.com",[]string{"192.0.2.10"});err!=nil{t.Fatalf("deleted profile names were not released: %v",err)}
+}
