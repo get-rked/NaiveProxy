@@ -16,13 +16,26 @@ func TestCreateAndList(t *testing.T){
  if u.Username!="alice"||u.Status!="active"{t.Fatalf("unexpected user: %+v",u)}
  list,err:=s.List();if err!=nil||len(list)!=1{t.Fatalf("list=%v err=%v",list,err)}
 }
-func TestRejectWeakPassword(t *testing.T){if _,err:=testService(t).Create("alice","short");err==nil{t.Fatal("expected weak password rejection")}}
+func TestRejectInvalidInput(t *testing.T){
+ s:=testService(t)
+ for _,tc:=range []struct{name,password string}{{"ab","correct-horse-battery"},{"bad name","correct-horse-battery"},{"alice","short"}}{
+  if _,err:=s.Create(tc.name,tc.password);err==nil{t.Fatalf("expected validation error for %q",tc.name)}
+ }
+}
 func TestDuplicateUsername(t *testing.T){
  s:=testService(t);if _,err:=s.Create("Alice","correct-horse-battery");err!=nil{t.Fatal(err)}
  if _,err:=s.Create("alice","another-correct-password");err==nil{t.Fatal("expected unique username constraint")}
 }
-func TestDisableAndUnknownUser(t *testing.T){
+func TestStatusDeleteAndNotFound(t *testing.T){
  s:=testService(t);u,err:=s.Create("alice","correct-horse-battery");if err!=nil{t.Fatal(err)}
  if err:=s.SetStatus(u.ID,"disabled");err!=nil{t.Fatal(err)}
+ if _,err:=s.Get(u.ID);err!=nil{t.Fatal(err)}
  if err:=s.SetStatus("missing","disabled");err==nil{t.Fatal("expected not found")}
+ if err:=s.Delete(u.ID);err!=nil{t.Fatal(err)}
+ if err:=s.Delete(u.ID);err==nil{t.Fatal("expected not found on second delete")}
+}
+func TestChangePassword(t *testing.T){
+ s:=testService(t);u,err:=s.Create("alice","correct-horse-battery");if err!=nil{t.Fatal(err)}
+ if err:=s.ChangePassword(u.ID,"another-correct-password");err!=nil{t.Fatal(err)}
+ if err:=s.ChangePassword("missing","another-correct-password");err==nil{t.Fatal("expected not found")}
 }
