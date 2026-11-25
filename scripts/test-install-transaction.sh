@@ -41,6 +41,8 @@ export NAIVEPROXY_TRANSACTION_ROOT="$ROOT" NAIVEPROXY_SYSTEMCTL_BIN="$BIN/system
 printf old-binary > "$ROOT/opt/naiveproxy/bin/npmgr"
 printf old-ui > "$ROOT/opt/naiveproxy/web/index.html"
 printf old-db > "$ROOT/opt/naiveproxy/data/manager.db"
+printf old-wal > "$ROOT/opt/naiveproxy/data/manager.db-wal"
+printf old-shm > "$ROOT/opt/naiveproxy/data/manager.db-shm"
 printf preserve-traffic > "$ROOT/opt/naiveproxy/data/traffic/events.jsonl"
 printf old-env > "$ROOT/etc/naiveproxy/manager.env"
 printf old-unit > "$ROOT/etc/systemd/system/naiveproxy-manager.service"
@@ -62,6 +64,8 @@ bash "$TX" rollback "$SNAP"
 [[ "$(cat "$ROOT/opt/naiveproxy/bin/npmgr")" == old-binary ]]
 [[ "$(cat "$ROOT/opt/naiveproxy/web/index.html")" == old-ui ]]
 [[ "$(cat "$ROOT/opt/naiveproxy/data/manager.db")" == old-db ]]
+[[ "$(cat "$ROOT/opt/naiveproxy/data/manager.db-wal")" == old-wal ]]
+[[ "$(cat "$ROOT/opt/naiveproxy/data/manager.db-shm")" == old-shm ]]
 [[ "$(cat "$ROOT/opt/naiveproxy/data/traffic/events.jsonl")" == preserve-traffic ]]
 [[ "$(cat "$ROOT/etc/naiveproxy/manager.env")" == old-env ]]
 [[ "$(cat "$ROOT/etc/systemd/system/naiveproxy-manager.service")" == old-unit ]]
