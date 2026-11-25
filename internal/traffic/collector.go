@@ -28,9 +28,12 @@ func(c *Collector)ProcessAvailable()(bool,error){
    usage,e:=tx.Exec("UPDATE users SET traffic_used_bytes=traffic_used_bytes+?,updated_at=? WHERE username=?",total,time.Now().UTC().Format(time.RFC3339Nano),event.Username)
    if e!=nil{_ = tx.Rollback();return changed,e}
    n,e:=usage.RowsAffected();if e!=nil{_ = tx.Rollback();return changed,e}
-   if n==0{_ = tx.Rollback();return changed,fmt.Errorf("traffic event references unknown user %q",event.Username)}
-   _,e=tx.Exec("UPDATE users SET status='disabled',updated_at=? WHERE username=? AND traffic_limit_bytes>0 AND traffic_used_bytes>=traffic_limit_bytes AND status='active'",time.Now().UTC().Format(time.RFC3339Nano),event.Username)
-   if e!=nil{_ = tx.Rollback();return changed,e};changed=true
+   if n>0{
+    disabled,e:=tx.Exec("UPDATE users SET status='disabled',updated_at=? WHERE username=? AND traffic_limit_bytes>0 AND traffic_used_bytes>=traffic_limit_bytes AND status='active'",time.Now().UTC().Format(time.RFC3339Nano),event.Username)
+    if e!=nil{_ = tx.Rollback();return changed,e}
+    disabledCount,e:=disabled.RowsAffected();if e!=nil{_ = tx.Rollback();return changed,e}
+    if disabledCount>0{changed=true}
+   }
   }
   if _,e=tx.Exec("UPDATE traffic_state SET offset_bytes=? WHERE id=1",nextOffset);e!=nil{_ = tx.Rollback();return changed,e}
   if e=tx.Commit();e!=nil{return changed,e};offset=nextOffset

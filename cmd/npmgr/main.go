@@ -45,7 +45,7 @@ func run(args []string)error{
   expired,err:=a.Users.ExpireDue();if err!=nil{return err}
   changed,err:=a.Traffic.ProcessAvailable();if err!=nil{return err}
   if changed||expired>0{fmt.Println("Обработаны трафик и сроки действия; применяю обновлённые статусы");return apply()}
-  fmt.Println("Новых событий и истёкших сроков нет");return nil
+  fmt.Println("Журнал обработан; изменений доступа нет");return nil
  case "caddy-config":ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second);defer cancel();path,err:=a.Caddy.Prepare(ctx);if err!=nil{return err};fmt.Println("Caddyfile проверен:",path);return nil
  case "caddy-reload":return apply()
  case "user-list":
