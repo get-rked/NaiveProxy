@@ -1,5 +1,5 @@
 package users
-import("database/sql";"path/filepath";"testing";"time";_ "github.com/mattn/go-sqlite3";"github.com/get-rked/NaiveProxy/internal/database";"github.com/get-rked/NaiveProxy/internal/secretstore")
+import("database/sql";"net/url";"strings";"path/filepath";"testing";"time";_ "github.com/mattn/go-sqlite3";"github.com/get-rked/NaiveProxy/internal/database";"github.com/get-rked/NaiveProxy/internal/secretstore")
 func testService(t *testing.T)*Service{t.Helper();db,e:=sql.Open("sqlite3","file:"+t.Name()+"?mode=memory&cache=shared");if e!=nil{t.Fatal(e)};db.SetMaxOpenConns(1);t.Cleanup(func(){db.Close()});if e:=database.Migrate(db);e!=nil{t.Fatal(e)};sec,e:=secretstore.Open(filepath.Join(t.TempDir(),"key"));if e!=nil{t.Fatal(e)};return New(db,sec)}
 func TestCreateListExpiryLimitAndCredentials(t *testing.T){s:=testService(t);expiry:=time.Now().Add(time.Hour).UTC().Format(time.RFC3339);u,e:=s.Create("alice","correct-horse-battery",expiry,1024);if e!=nil{t.Fatal(e)};if u.TrafficLimitBytes!=1024||u.ExpiresAt==""{t.Fatalf("%+v",u)};list,e:=s.List();if e!=nil||len(list)!=1{t.Fatalf("%v %v",list,e)};c,e:=s.Credentials();if e!=nil||len(c)!=1||c[0].Password!="correct-horse-battery"{t.Fatalf("%v %v",c,e)}}
 func TestRejectInvalidInput(t *testing.T){s:=testService(t);for _,v:=range []struct{u,p,x string;l int64}{{"ab","correct-horse-battery","",0},{"bad name","correct-horse-battery","",0},{"alice","short","",0},{"alice","correct-horse-battery","yesterday",0},{"alice","correct-horse-battery","",-1}}{if _,e:=s.Create(v.u,v.p,v.x,v.l);e==nil{t.Fatalf("accepted invalid input %+v",v)}}}
@@ -20,4 +20,17 @@ func TestExpireDueDisablesExpiredUsers(t *testing.T){
  count,e:=s.ExpireDue();if e!=nil||count!=1{t.Fatalf("count=%d err=%v",count,e)}
  got,e:=s.Get(u.ID);if e!=nil{t.Fatal(e)};if got.Status!="disabled"{t.Fatalf("status=%s",got.Status)}
  count,e=s.ExpireDue();if e!=nil||count!=0{t.Fatalf("second run count=%d err=%v",count,e)}
+}
+
+func TestProxyURLSafelyEncodesCredentialsAndRejectsDisabledUser(t *testing.T) {
+ s:=testService(t)
+ password:="long-password:@/with?symbols"
+ user,err:=s.Create("alice","long-password:@/with?symbols","",0);if err!=nil{t.Fatal(err)}
+ link,err:=s.ProxyURL(user.ID,"proxy.example.com");if err!=nil{t.Fatal(err)}
+ parsed,err:=url.Parse(link);if err!=nil{t.Fatal(err)}
+ got,ok:=parsed.User.Password()
+ if !ok||parsed.Scheme!="https"||parsed.Host!="proxy.example.com"||parsed.User.Username()!="alice"||got!=password{t.Fatalf("proxy URL did not preserve escaped credentials: %q",link)}
+ if strings.Contains(link,password){t.Fatal("reserved password characters were not URL-escaped")}
+ if err:=s.SetStatus(user.ID,"disabled");err!=nil{t.Fatal(err)}
+ if _,err:=s.ProxyURL(user.ID,"proxy.example.com");err==nil{t.Fatal("disabled user received a proxy URL")}
 }
