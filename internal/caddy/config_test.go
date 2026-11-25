@@ -75,3 +75,27 @@ func TestRenderAllRejectsDuplicateHosts(t *testing.T){
  other:=Config{Domain:"proxy.example.com",ProbeDomain:"gate-two.example.com",Port:443,AdminPort:2019,Users:users}
  if _,err:=RenderAll([]Config{cfg,other});err==nil{t.Fatal("duplicate host accepted")}
 }
+
+func TestRenderRoutesProxyAndProbeToSeparateDecoySites(t *testing.T) {
+ got,err:=Render(Config{
+  Domain:"proxy.example.com",ProbeDomain:"gate.example.com",Port:443,AdminPort:2019,
+  ProxySiteDir:"/opt/naiveproxy/data/sites/site-one",ProbeSiteDir:"/opt/naiveproxy/data/sites/site-two",
+  Users:[]Credential{{Username:"alice",Password:"long-secret-password"}},
+ })
+ if err!=nil{t.Fatal(err)}
+ for _,want:=range []string{
+  "@np_proxy_page_0 expression",
+  "root * \"/opt/naiveproxy/data/sites/site-one\"",
+  "@np_probe_page_0 expression",
+  "root * \"/opt/naiveproxy/data/sites/site-two\"",
+  "{http.request.method} == \\\"CONNECT\\\"",
+  "probe_resistance gate.example.com",
+ } {
+  if !strings.Contains(got,want){t.Errorf("missing %q in generated config:\\n%s",want,got)}
+ }
+ if strings.Count(got,"file_server")!=2{t.Fatalf("expected exactly two static site handlers:\\n%s",got)}
+}
+func TestRenderRejectsOnlyOneDecoySiteDirectory(t *testing.T) {
+ cfg:=Config{Domain:"proxy.example.com",ProbeDomain:"gate.example.com",Port:443,AdminPort:2019,ProxySiteDir:"/opt/site-one",Users:[]Credential{{Username:"alice",Password:"long-secret-password"}}}
+ if _,err:=Render(cfg);err==nil{t.Fatal("one-sided decoy site configuration accepted")}
+}
