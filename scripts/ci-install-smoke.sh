@@ -60,6 +60,16 @@ exit "$install_status"
 
 docker exec "$container" bash -lc '
 set -Eeuo pipefail
+on_failure() {
+  local status=$?
+  printf "install smoke failed at command: %s (status %s)\\n" "$BASH_COMMAND" "$status" >&2
+  if [[ -s /tmp/naiveproxy-rollback-install.log ]]; then
+    cat /tmp/naiveproxy-rollback-install.log >&2
+  fi
+  journalctl -u naiveproxy-caddy.service -u naiveproxy-manager.service -u fail2ban.service --no-pager -n 100 >&2 || true
+  exit "$status"
+}
+trap on_failure ERR
 systemctl is-active --quiet naiveproxy-caddy.service
 systemctl is-active --quiet naiveproxy-manager.service
 systemctl is-active --quiet fail2ban.service
