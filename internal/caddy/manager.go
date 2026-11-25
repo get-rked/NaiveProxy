@@ -14,6 +14,7 @@ import(
 )
 
 type RuntimeController interface{Validate(context.Context,string)error;Reload(context.Context,string)error}
+type RuntimeHealthChecker interface{HealthCheck(context.Context)error}
 type Manager struct{Users *users.Service;Domains *domains.Service;TLS *tlsmanager.Service;Runtime RuntimeController;ConfigPath string;Port int;AdminPort int;TrafficLogPath string}
 
 func(m *Manager)Render()(string,error){
@@ -79,24 +80,31 @@ func(m *Manager)Apply(ctx context.Context)error{
  previous,readErr:=os.ReadFile(m.ConfigPath);hadPrevious:=readErr==nil
  if readErr!=nil&&!os.IsNotExist(readErr){return readErr}
  if err=os.Rename(tmp,m.ConfigPath);err!=nil{return fmt.Errorf("атомарная замена Caddyfile: %w",err)}
- applyCtx,cancel:=context.WithTimeout(ctx,30*time.Second);defer cancel()
- if err=m.Runtime.Reload(applyCtx,m.ConfigPath);err!=nil{
-  var rollbackErr error
-  if hadPrevious{
-   rollback,createErr:=os.CreateTemp(filepath.Dir(m.ConfigPath),".Caddyfile-rollback-*")
-   if createErr!=nil{rollbackErr=createErr}else{
-    if chmodErr:=rollback.Chmod(0600);chmodErr!=nil{rollbackErr=chmodErr}
-    if rollbackErr==nil{_,rollbackErr=rollback.Write(previous)}
-    if syncErr:=rollback.Sync();rollbackErr==nil{rollbackErr=syncErr}
-    closeErr:=rollback.Close();if rollbackErr==nil{rollbackErr=closeErr}
-    if rollbackErr==nil{rollbackErr=os.Rename(rollback.Name(),m.ConfigPath)}
-    if rollbackErr!=nil{_ = os.Remove(rollback.Name())}
-   }
-  }else{rollbackErr=nil}
-  if rollbackErr==nil&&hadPrevious{rollbackCtx,rollbackCancel:=context.WithTimeout(context.Background(),10*time.Second);rollbackErr=m.Runtime.Reload(rollbackCtx,m.ConfigPath);rollbackCancel()}
-  if rollbackErr!=nil{return fmt.Errorf("Caddy reload failed (%v); rollback/reload failed: %w",err,rollbackErr)}
-  return fmt.Errorf("Caddy reload failed; previous config restored: %w",err)
+ applyCtx,cancel:=context.WithTimeout(ctx,30*time.Second)
+ applyErr:=m.Runtime.Reload(applyCtx,m.ConfigPath)
+ if applyErr==nil {
+  if checker,ok:=m.Runtime.(RuntimeHealthChecker);ok { applyErr=checker.HealthCheck(applyCtx) }
  }
- return nil
+ cancel()
+ if applyErr==nil{return nil}
+ if !hadPrevious {
+  if removeErr:=os.Remove(m.ConfigPath);removeErr!=nil&&!os.IsNotExist(removeErr){return fmt.Errorf("применение конфигурации не прошло проверку (%v), удалить нерабочий Caddyfile не удалось: %w",applyErr,removeErr)}
+  return fmt.Errorf("применение конфигурации не прошло проверку; исходного Caddyfile не было, новый файл удалён: %w",applyErr)
+ }
+ rollback,createErr:=os.CreateTemp(filepath.Dir(m.ConfigPath),".Caddyfile-rollback-*")
+ if createErr!=nil{return fmt.Errorf("применение конфигурации не прошло проверку (%v); создать файл отката: %w",applyErr,createErr)}
+ rollbackPath:=rollback.Name()
+ var rollbackErr error
+ if rollbackErr=rollback.Chmod(0600);rollbackErr==nil{_,rollbackErr=rollback.Write(previous)}
+ if rollbackErr==nil{rollbackErr=rollback.Sync()}
+ closeErr:=rollback.Close();if rollbackErr==nil{rollbackErr=closeErr}
+ if rollbackErr==nil{rollbackErr=os.Rename(rollbackPath,m.ConfigPath)}
+ if rollbackErr!=nil{_ = os.Remove(rollbackPath);return fmt.Errorf("применение конфигурации не прошло проверку (%v); восстановить прежний Caddyfile: %w",applyErr,rollbackErr)}
+ rollbackCtx,rollbackCancel:=context.WithTimeout(context.Background(),10*time.Second)
+ rollbackErr=m.Runtime.Reload(rollbackCtx,m.ConfigPath)
+ if rollbackErr==nil { if checker,ok:=m.Runtime.(RuntimeHealthChecker);ok {rollbackErr=checker.HealthCheck(rollbackCtx)} }
+ rollbackCancel()
+ if rollbackErr!=nil{return fmt.Errorf("применение конфигурации не прошло проверку (%v); прежний Caddyfile восстановлен, но health-check/reload отката завершился ошибкой: %w",applyErr,rollbackErr)}
+ return fmt.Errorf("применение конфигурации не прошло health-check/reload; прежний Caddyfile восстановлен: %w",applyErr)
 }
 func(m *Manager)Reload(ctx context.Context)error{return m.Apply(ctx)}
