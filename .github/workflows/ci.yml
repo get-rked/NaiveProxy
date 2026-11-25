@@ -48,7 +48,76 @@ jobs:
       - run: /tmp/caddy validate --config testdata/Caddyfile.multi.custom --adapter caddyfile
       - name: Start multi-profile SNI proxy smoke server
         run: |
-          sed 's/:443/:8443/g' testdata/Caddyfile.multi.custom > /tmp/Caddyfile.multi.smoke
+          awk '/^:443,/ { sub(/^:443, /, ""); gsub(/, /, ":8443, "); sub(/ \\{$/, ":8443 {") } { print }' testdata/Caddyfile.multi.custom > /tmp/Caddyfile.multi.smoke
+          grep -q '^proxy-one.example.com:8443, gate-one.example.com:8443, proxy-two.example.net:8443, gate-two.example.net:8443 {
+          /tmp/caddy validate --config /tmp/Caddyfile.multi.smoke --adapter caddyfile
+          XDG_DATA_HOME=/tmp/naiveproxy-multi-data XDG_CONFIG_HOME=/tmp/naiveproxy-multi-config /tmp/caddy run --config /tmp/Caddyfile.multi.smoke --adapter caddyfile >/tmp/caddy-multi.log 2>&1 &
+          echo $! >/tmp/caddy-multi.pid
+          for i in $(seq 1 30); do
+            if curl --silent --show-error --fail --proxy https://proxy-one.example.com:8443 --proxy-cacert /tmp/np-cert-one.pem --proxy-user ci-user:ci-test-password-not-for-production --resolve proxy-one.example.com:8443:127.0.0.1 https://example.com/ --max-time 10 -o /dev/null &&
+               curl --silent --show-error --fail --proxy-http2 --proxy https://proxy-two.example.net:8443 --proxy-cacert /tmp/np-cert-two.pem --proxy-user ci-user:ci-test-password-not-for-production --resolve proxy-two.example.net:8443:127.0.0.1 https://example.com/ --max-time 10 -o /dev/null; then
+              curl --silent --show-error --cacert /tmp/np-cert-two.pem --resolve gate-two.example.net:8443:127.0.0.1 https://gate-two.example.net:8443/ --max-time 10 | grep -q "Hidden Proxy Page!"
+              if curl --silent --show-error --fail --proxy-http2 --proxy https://gate-two.example.net:8443 --proxy-cacert /tmp/np-cert-two.pem --proxy-user ci-user:ci-test-password-not-for-production --resolve gate-two.example.net:8443:127.0.0.1 https://example.com/ --max-time 10 -o /dev/null; then
+                echo "Probe SNI unexpectedly accepted an authenticated CONNECT"
+                exit 1
+              fi
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/caddy-multi.log
+          exit 1
+      - run: kill "$(cat /tmp/caddy-multi.pid)" || true
+      - run: /tmp/caddy validate --config testdata/Caddyfile.proxy-smoke --adapter caddyfile
+      - name: Start Caddy proxy smoke server
+        run: |
+          XDG_DATA_HOME=/tmp/naiveproxy-smoke-data XDG_CONFIG_HOME=/tmp/naiveproxy-smoke-config /tmp/caddy run --config testdata/Caddyfile.proxy-smoke --adapter caddyfile >/tmp/caddy-smoke.log 2>&1 &
+          echo $! >/tmp/caddy-smoke.pid
+          for i in $(seq 1 30); do
+            if curl --silent --show-error --fail --proxy https://proxy.example.com:8443 --proxy-cacert /tmp/naiveproxy-test-cert.pem --proxy-user ci-user:ci-test-password-not-for-production --resolve proxy.example.com:8443:127.0.0.1 https://example.com/ --max-time 10 -o /dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/caddy-smoke.log
+          exit 1
+      - run: kill "$(cat /tmp/caddy-smoke.pid)" || true
+      - run: CADDY_BIN=/tmp/caddy go test ./internal/caddy -run TestGeneratedMultiProfileCaddyfileValidates -count=1
+      - run: /tmp/caddy validate --config testdata/Caddyfile.empty --adapter caddyfile
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install
+      - run: npm run typecheck
+      - run: npm run build
+
+  packaging:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y shellcheck fail2ban
+      - run: bash -n install.sh
+      - run: shellcheck install.sh scripts/ci-install-smoke.sh
+      - run: printf '%s\n' '{"level":"warn","msg":"NAIVEPROXY_AUTH_FAILURE","remote_ip":"203.0.113.10"}' > /tmp/caddy-auth.log
+      - run: printf '%s\n' 'NAIVEPROXY_ADMIN_AUTH_FAILURE remote_ip=203.0.113.11' > /tmp/admin-auth.log
+      - run: fail2ban-regex /tmp/caddy-auth.log fail2ban/filter.d/naiveproxy-auth.conf
+      - run: fail2ban-regex /tmp/admin-auth.log fail2ban/filter.d/naiveproxy-admin.conf
+
+  install-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install into disposable Ubuntu systemd container
+        run: bash scripts/ci-install-smoke.sh
+ /tmp/Caddyfile.multi.smoke
           /tmp/caddy validate --config /tmp/Caddyfile.multi.smoke --adapter caddyfile
           XDG_DATA_HOME=/tmp/naiveproxy-multi-data XDG_CONFIG_HOME=/tmp/naiveproxy-multi-config /tmp/caddy run --config /tmp/Caddyfile.multi.smoke --adapter caddyfile >/tmp/caddy-multi.log 2>&1 &
           echo $! >/tmp/caddy-multi.pid
