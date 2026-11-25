@@ -128,3 +128,23 @@ func TestPublicUpstreamAPICRUD(t *testing.T){
  deleted:=req(h,http.MethodDelete,"/api/v1/upstreams/"+item.ID,"",token)
  if deleted.Code!=http.StatusNoContent{t.Fatalf("delete upstream: %d %s",deleted.Code,deleted.Body.String())}
 }
+
+func TestDomainCarrierModeControlsGeneratedLink(t *testing.T){
+ h:=testHandler(t);token:="test-admin-token-should-be-at-least-32-bytes"
+ domainBody:="{\"hostname\":\"proxy-quic.example.com\",\"probe_domain\":\"gate-quic.example.com\",\"carrier_mode\":\"quic\",\"expected_ips\":[\"192.0.2.10\"]}"
+ domainResponse:=req(h,http.MethodPost,"/api/v1/domains",domainBody,token)
+ if domainResponse.Code!=http.StatusCreated{t.Fatalf("domain create: %d %s",domainResponse.Code,domainResponse.Body.String())}
+ var profile domains.Profile;if err:=json.Unmarshal(domainResponse.Body.Bytes(),&profile);err!=nil{t.Fatal(err)}
+ userBody:="{\"username\":\"quic-user\",\"password\":\"correct-horse-battery\"}"
+ userResponse:=req(h,http.MethodPost,"/api/v1/users",userBody,token)
+ if userResponse.Code!=http.StatusCreated{t.Fatalf("user create: %d %s",userResponse.Code,userResponse.Body.String())}
+ var user users.User;if err:=json.Unmarshal(userResponse.Body.Bytes(),&user);err!=nil{t.Fatal(err)}
+ linkResponse:=req(h,http.MethodGet,"/api/v1/users/"+user.ID+"/link?domain_id="+profile.ID,"",token)
+ if linkResponse.Code!=http.StatusOK{t.Fatalf("link: %d %s",linkResponse.Code,linkResponse.Body.String())}
+ var link struct{URL string `json:"url"`;Carrier string `json:"carrier_mode"`}
+ if err:=json.Unmarshal(linkResponse.Body.Bytes(),&link);err!=nil{t.Fatal(err)}
+ parsed,err:=url.Parse(link.URL);if err!=nil{t.Fatal(err)}
+ if parsed.Scheme!="quic"||link.Carrier!="quic"{t.Fatalf("unexpected carrier link: %+v",link)}
+ invalid:=req(h,http.MethodGet,"/api/v1/users/"+user.ID+"/link?domain_id="+profile.ID+"&carrier=https","",token)
+ if invalid.Code!=http.StatusBadRequest{t.Fatalf("disallowed carrier returned %d: %s",invalid.Code,invalid.Body.String())}
+}
