@@ -60,7 +60,7 @@ func(s *Service)Create(ctx context.Context,destination string)error{
  if e=addFile(tw,snapshot,manifest.Database);e!=nil{tw.Close();gz.Close();tmp.Close();return e}
  keyPath:=s.dbPath+".key"
  if e=addFile(tw,keyPath,manifest.Database+".key");e!=nil{tw.Close();gz.Close();tmp.Close();return fmt.Errorf("include master key: %w",e)}
- for _,name:=range []string{"certificates","traffic","caddy"}{
+ for _,name:=range []string{"certificates","traffic","caddy","caddy-home","caddy-data","caddy-config"}{
   source:=filepath.Join(s.dataDir,name)
   if e=addPathOrEmptyDir(tw,source,name);e!=nil{tw.Close();gz.Close();tmp.Close();return e}
  }
@@ -119,7 +119,7 @@ func Restore(archivePath,dbPath,dataDir string)error{
  if manifest.Version!=1||manifest.Database!=dbName{return fmt.Errorf("backup version or database name mismatch")}
  stagedDB:=filepath.Join(stage,dbName);key,e:=os.ReadFile(stagedDB+".key");if e!=nil{return fmt.Errorf("backup master key missing: %w",e)};if len(key)!=32{return fmt.Errorf("backup master key has invalid length")}
  if e=checkDatabase(stagedDB);e!=nil{return e}
- names:=[]string{dbName,dbName+".key",dbName+"-wal",dbName+"-shm","certificates","traffic","caddy","Caddyfile"}
+ names:=[]string{dbName,dbName+".key",dbName+"-wal",dbName+"-shm","certificates","traffic","caddy","caddy-home","caddy-data","caddy-config","Caddyfile"}
  rollback,e:=os.MkdirTemp(dataDir,".restore-rollback-*");if e!=nil{return e};defer os.RemoveAll(rollback)
  oldMoved:=[]string{};newMoved:=[]string{}
  rollbackAll:=func(){for i:=len(newMoved)-1;i>=0;i--{_ = os.RemoveAll(filepath.Join(dataDir,newMoved[i]))};for i:=len(oldMoved)-1;i>=0;i--{_ = os.Rename(filepath.Join(rollback,oldMoved[i]),filepath.Join(dataDir,oldMoved[i]))}}
@@ -143,7 +143,7 @@ func extractSafe(archivePath,stage,dbName string)error{
   h,e:=tr.Next();if e==io.EOF{break};if e!=nil{return e};count++;if count>maxArchiveEntries{return fmt.Errorf("backup contains too many entries")}
   name:=path.Clean(h.Name);if name=="."||path.IsAbs(name)||name==".."||strings.HasPrefix(name,"../")||strings.Contains(name,"\\"){return fmt.Errorf("unsafe archive path %q",h.Name)}
   if seen[name]{return fmt.Errorf("duplicate archive entry %q",name)};seen[name]=true
-  top:=strings.Split(name,"/")[0];allowed:=top=="manifest.json"||top==dbName||top==dbName+".key"||top=="certificates"||top=="traffic"||top=="caddy"||top=="Caddyfile"
+  top:=strings.Split(name,"/")[0];allowed:=top=="manifest.json"||top==dbName||top==dbName+".key"||top=="certificates"||top=="traffic"||top=="caddy"||top=="caddy-home"||top=="caddy-data"||top=="caddy-config"||top=="Caddyfile"
   if !allowed{return fmt.Errorf("unexpected archive entry %q",name)}
   target:=filepath.Join(stage,filepath.FromSlash(name));rel,e:=filepath.Rel(stage,target);if e!=nil||rel==".."||strings.HasPrefix(rel,".."+string(filepath.Separator)){return fmt.Errorf("archive path escapes staging directory")}
   switch h.Typeflag{
