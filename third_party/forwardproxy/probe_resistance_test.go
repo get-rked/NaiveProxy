@@ -1,11 +1,14 @@
 package forwardproxy
 
 import (
+ "context"
  "crypto/tls"
  "encoding/base64"
  "net/http"
  "net/http/httptest"
  "testing"
+
+ "github.com/caddyserver/caddy/v2"
 )
 
 type probeNextHandler struct{ called *bool }
@@ -21,6 +24,7 @@ func TestProbeSNIRejectsAuthenticatedCONNECT(t *testing.T) {
  req := httptest.NewRequest(http.MethodConnect, "http://target.example.com:443", nil)
  req.Host = "target.example.com:443"
  req.TLS = &tls.ConnectionState{ServerName:"probe.example.com"}
+ req = req.WithContext(context.WithValue(req.Context(),caddy.ReplacerCtxKey,caddy.NewReplacer()))
  req.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(username+":"+password)))
 
  h := &Handler{
