@@ -1,8 +1,6 @@
 package users
 import("crypto/rand";"database/sql";"encoding/hex";"fmt";"regexp";"strings";"time";"net/url";"github.com/get-rked/NaiveProxy/internal/secretstore";"golang.org/x/crypto/argon2")
-var usernamePattern=regexp.MustCompile(`^[a-zA-Z0-9_.@-]{3,64}package users
-import("crypto/rand";"database/sql";"encoding/hex";"fmt";"regexp";"strings";"time";"net/url";"github.com/get-rked/NaiveProxy/internal/secretstore";"golang.org/x/crypto/argon2")
-)
+var usernamePattern=regexp.MustCompile("^[a-zA-Z0-9_.@-]{3,64}$")
 type Service struct{db *sql.DB;secrets *secretstore.Store}
 func New(db *sql.DB,secrets *secretstore.Store)*Service{return &Service{db:db,secrets:secrets}}
 func(s *Service)Create(username,password,expiresAt string,limit int64)(User,error){
