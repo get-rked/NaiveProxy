@@ -19,7 +19,7 @@
 - User Manager: CRUD, Argon2id, AES-256-GCM ciphertext, редактирование срока действия, traffic limits, завершение активных туннелей при достижении лимита и защищённая генерация персональных NaiveProxy-ссылок.
 - HTTP API с Bearer token и web UI.
 - CLI с вводом пароля без отображения символов.
-- Резервные копии базы, ключа, сертификатов, Caddy state, Caddyfile и traffic log; безопасное восстановление с предварительной копией.
+- Зашифрованные резервные копии базы, master key, сертификатов, Caddy state, Caddyfile и traffic log; аутентификация блоков и безопасное восстановление с предварительной копией.
 - systemd hardening и Fail2ban filters.
 - CI: Go vet, unit tests, race, build, frontend typecheck/build, custom Caddy plugin build, HTTP/1.1 и HTTP/2 CONNECT smoke tests, installer smoke test в Ubuntu/systemd контейнере, Caddyfile validation, ShellCheck и Fail2ban regex checks.
 
@@ -66,9 +66,9 @@ go run ./cmd/npmgr -db ./data/manager.db user-list
 go run ./cmd/npmgr -db ./data/manager.db traffic-process
 go run ./cmd/npmgr -db ./data/manager.db backup
 go run ./cmd/npmgr -db ./data/manager.db backup-list
-go run ./cmd/npmgr -db ./data/manager.db backup-delete -name naiveproxy-YYYYMMDD-HHMMSS.tar.gz
+go run ./cmd/npmgr -db ./data/manager.db backup-delete -name naiveproxy-YYYYMMDD-HHMMSS.tar.gz.enc
 # restore только после остановки naiveproxy-manager и naiveproxy-caddy
-go run ./cmd/npmgr -db ./data/manager.db restore -file ./data/backups/backup.tar.gz
+go run ./cmd/npmgr -db ./data/manager.db restore -file ./data/backups/backup.tar.gz.enc
 ~~~
 
 ## Проверки
@@ -83,9 +83,9 @@ cd frontend && npm install && npm run typecheck && npm run build
 
 ## Резервные копии
 
-Панель позволяет создавать и удалять архивы. В архив входят SQLite snapshot, master key, сертификаты, Caddy state, Caddyfile и traffic log. Перед восстановлением команда проверяет архив, запрещает traversal/symlink entries, проверяет SQLite integrity и автоматически создаёт pre-restore backup, если текущая база и ключ доступны. Восстановление отказывается работать, пока запущен основной manager process; перед запуском команды остановите оба systemd-сервиса.
+Панель позволяет создавать и удалять архивы. В зашифрованный архив входят SQLite snapshot, master key, сертификаты, Caddy state, Caddyfile и traffic log. Отдельный ключ шифрования хранится в `/etc/naiveproxy/backup.key` и не входит в архив. Перед восстановлением команда проверяет архив, запрещает traversal/symlink entries, проверяет SQLite integrity и автоматически создаёт pre-restore backup, если текущая база и ключ доступны. Восстановление отказывается работать, пока запущен основной manager process; перед запуском команды остановите оба systemd-сервиса.
 
-Архив **не зашифрован**: он защищён правами файла `0600` и каталога `0700`. Для хранения вне сервера или передачи по сети дополнительно зашифруйте архив.
+Новые архивы `.tar.gz.enc` шифруются AES-256-GCM блоками с аутентификацией каждого блока. Отдельный ключ находится в `/etc/naiveproxy/backup.key` (root:naiveproxy, 0640) и не включается в архив. Обязательно скопируйте этот файл в отдельное защищённое хранилище: без него зашифрованные резервные копии восстановить нельзя. Старые незашифрованные `.tar.gz` остаются доступны для совместимого восстановления.
 
 ## Безопасность
 - Argon2id для хеширования паролей.

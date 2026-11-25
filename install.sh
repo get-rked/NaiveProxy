@@ -167,7 +167,7 @@ install -d -o root -g root -m 0755 "$INSTALL_ROOT" "$BIN_DIR"
 install -d -o naiveproxy -g naiveproxy -m 0700 "$DATA_DIR" "$DATA_DIR/certificates" "$DATA_DIR/traffic" "$DATA_DIR/caddy-home" "$DATA_DIR/caddy-data" "$DATA_DIR/caddy-config"
 install -d -o root -g naiveproxy -m 0750 "$DATA_DIR/sites/site-one" "$DATA_DIR/sites/site-two"
 install -d -o root -g naiveproxy -m 0750 "$WEB_DIR"
-install -d -o root -g root -m 0750 "$CONFIG_DIR"
+install -d -o root -g naiveproxy -m 0750 "$CONFIG_DIR"
 
 install -o root -g root -m 0755 "$BUILD_DIR/output/npmgr" "$BIN_DIR/npmgr"
 install -o root -g root -m 0755 "$BUILD_DIR/output/caddy" "$BIN_DIR/caddy"
@@ -184,6 +184,21 @@ chown -R root:naiveproxy "$DATA_DIR/sites"
 find "$DATA_DIR/sites" -type d -exec chmod 0750 {} +
 find "$DATA_DIR/sites" -type f -exec chmod 0640 {} +
 chmod 0700 "$DATA_DIR"
+
+if [[ -L "$CONFIG_DIR/backup.key" ]]; then
+ die "Файл backup.key не должен быть символической ссылкой"
+fi
+if [[ ! -s "$CONFIG_DIR/backup.key" ]]; then
+ BACKUP_KEY_TMP="$(mktemp "$CONFIG_DIR/.backup.key.XXXXXX")"
+ printf '%s\n' "$(openssl rand -hex 32)" > "$BACKUP_KEY_TMP"
+ chown root:naiveproxy "$BACKUP_KEY_TMP"
+ chmod 0640 "$BACKUP_KEY_TMP"
+ mv -f "$BACKUP_KEY_TMP" "$CONFIG_DIR/backup.key"
+fi
+BACKUP_KEY="$(tr -d '\r\n' < "$CONFIG_DIR/backup.key")"
+[[ "$BACKUP_KEY" =~ ^[a-f0-9]{64}$ ]] || die "В backup.key должен находиться 64-символьный hex-ключ"
+chown root:naiveproxy "$CONFIG_DIR/backup.key"
+chmod 0640 "$CONFIG_DIR/backup.key"
 
 if [[ -L "$CONFIG_DIR/manager.env" ]]; then
  die "Файл manager.env не должен быть символической ссылкой"
@@ -296,6 +311,7 @@ else
   printf 'Для доступа создайте SSH-туннель: ssh -L 8787:127.0.0.1:8787 USER@SERVER\n'
 fi
 printf '\nАдминистративный токен (сохраните его):\n%s\n' "$TOKEN"
+printf '\nКлюч шифрования резервных копий: %s/backup.key\nСкопируйте этот файл отдельно в защищённое место; он не входит в резервные копии.\n' "$CONFIG_DIR"
 if [[ "$SKIP_DOMAIN_SETUP" == "1" ]]; then
  printf '\nДоменный профиль не создавался (тестовый режим). Добавьте его через панель.\n'
 else

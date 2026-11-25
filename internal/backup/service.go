@@ -30,7 +30,8 @@ func New(db *sql.DB,dbPath,dataDir string)(*Service,error){
  if filepath.Dir(absDB)!=absDir{return nil,fmt.Errorf("database must be directly inside data directory")}
  return &Service{db:db,dbPath:absDB,dataDir:absDir,backupDir:filepath.Join(absDir,"backups")},nil
 }
-func(s *Service)SetEncryptionKey(key []byte)error{if len(key)!=32{return fmt.Errorf("backup encryption key must contain 32 bytes")};s.backupKey=append([]byte(nil),key...);return nil}\nfunc(s *Service)ensureBackupDir()error{
+func(s *Service)SetEncryptionKey(key []byte)error{if len(key)!=32{return fmt.Errorf("backup encryption key must contain 32 bytes")};s.backupKey=append([]byte(nil),key...);return nil}
+func(s *Service)ensureBackupDir()error{
  if e:=os.MkdirAll(s.backupDir,0700);e!=nil{return e}
  info,e:=os.Lstat(s.backupDir);if e!=nil{return e}
  if !info.IsDir()||info.Mode()&os.ModeSymlink!=0||info.Mode().Perm()&0077!=0{return fmt.Errorf("backup directory must be private (0700)")}
@@ -43,6 +44,7 @@ func(s *Service)CreateDefault(ctx context.Context)(string,error){
  if e:=s.Create(ctx,dst);e!=nil{return "",e};if e:=chownToDataDirOwner(dst,s.dataDir);e!=nil{return "",e};return dst,nil
 }
 func(s *Service)Create(ctx context.Context,destination string)error{
+ if len(s.backupKey)!=32{return fmt.Errorf("backup encryption key is not configured; install /etc/naiveproxy/backup.key")}
  destination,e:=filepath.Abs(destination);if e!=nil{return e}
  parent:=filepath.Dir(destination);if e=os.MkdirAll(parent,0700);e!=nil{return e}
  if _,e=os.Lstat(destination);e==nil{return fmt.Errorf("backup destination already exists")}else if !os.IsNotExist(e){return e}
@@ -101,7 +103,8 @@ func(s *Service)Delete(name string)error{
  if !info.Mode().IsRegular()||info.Mode()&os.ModeSymlink!=0{return fmt.Errorf("backup is not a regular file")}
  return os.Remove(target)
 }
-func Restore(archivePath,dbPath,dataDir string)error{key,err:=LoadEncryptionKey("");if err!=nil{return err};return RestoreWithKey(archivePath,dbPath,dataDir,key)}\nfunc RestoreWithKey(archivePath,dbPath,dataDir string,key []byte)error{
+func Restore(archivePath,dbPath,dataDir string)error{key,err:=LoadEncryptionKey("");if err!=nil{return err};return RestoreWithKey(archivePath,dbPath,dataDir,key)}
+func RestoreWithKey(archivePath,dbPath,dataDir string,key []byte)error{
  archivePath,e:=filepath.Abs(archivePath);if e!=nil{return e};dbPath,e=filepath.Abs(dbPath);if e!=nil{return e};dataDir,e=filepath.Abs(dataDir);if e!=nil{return e}
  dbName:=filepath.Base(dbPath);if filepath.Dir(dbPath)!=dataDir||dbName=="."||dbName==string(filepath.Separator){return fmt.Errorf("database must be directly inside data directory")}
  if e=os.MkdirAll(dataDir,0700);e!=nil{return e}
@@ -115,10 +118,6 @@ func Restore(archivePath,dbPath,dataDir string)error{key,err:=LoadEncryptionKey(
   if le=syscall.Flock(int(lockFile.Fd()),syscall.LOCK_EX|syscall.LOCK_NB);le!=nil{_ = lockFile.Close();return fmt.Errorf("service is running; stop naiveproxy-manager and naiveproxy-caddy before restore")}
   locks=append(locks,lockFile)
  }
- if _,dbErr:=os.Stat(dbPath);dbErr==nil{if _,keyErr:=os.Stat(dbPath+".key");keyErr==nil&&checkDatabase(dbPath)==nil{
-  current,openErr:=sql.Open("sqlite3",dbPath+"?_foreign_keys=on&_journal_mode=WAL")
-  if openErr==nil{if pingErr:=current.Ping();pingErr==nil{svc,newErr:=New(current,dbPath,dataDir);if newErr==nil&&len(key)==32{newErr=svc.SetEncryptionKey(key)};if newErr==nil&&len(key)==32{_,newErr=svc.CreateDefault(context.Background())};_ = current.Close();if newErr!=nil{return fmt.Errorf("create pre-restore backup: %w",newErr)}}else{_ = current.Close()}}
- }}
  stage,e:=os.MkdirTemp(dataDir,".restore-stage-*");if e!=nil{return e};defer os.RemoveAll(stage)
  restoreArchive:=archivePath
  encrypted,e:=isEncryptedArchive(archivePath);if e!=nil{return e}
@@ -140,8 +139,12 @@ func Restore(archivePath,dbPath,dataDir string)error{key,err:=LoadEncryptionKey(
  raw,e:=os.ReadFile(filepath.Join(stage,"manifest.json"));if e!=nil{return fmt.Errorf("backup manifest missing: %w",e)}
  if e=json.Unmarshal(raw,&manifest);e!=nil{return fmt.Errorf("invalid backup manifest: %w",e)}
  if manifest.Version!=1||manifest.Database!=dbName{return fmt.Errorf("backup version or database name mismatch")}
- stagedDB:=filepath.Join(stage,dbName);key,e:=os.ReadFile(stagedDB+".key");if e!=nil{return fmt.Errorf("backup master key missing: %w",e)};if len(key)!=32{return fmt.Errorf("backup master key has invalid length")}
+ stagedDB:=filepath.Join(stage,dbName);masterKey,e:=os.ReadFile(stagedDB+".key");if e!=nil{return fmt.Errorf("backup master key missing: %w",e)};if len(masterKey)!=32{return fmt.Errorf("backup master key has invalid length")}
  if e=checkDatabase(stagedDB);e!=nil{return e}
+ if _,dbErr:=os.Stat(dbPath);dbErr==nil{if _,keyErr:=os.Stat(dbPath+".key");keyErr==nil&&checkDatabase(dbPath)==nil&&len(key)==32{
+  current,openErr:=sql.Open("sqlite3",dbPath+"?_foreign_keys=on&_journal_mode=WAL")
+  if openErr==nil{if pingErr:=current.Ping();pingErr==nil{svc,newErr:=New(current,dbPath,dataDir);if newErr==nil{newErr=svc.SetEncryptionKey(key)};if newErr==nil{_,newErr=svc.CreateDefault(context.Background())};_ = current.Close();if newErr!=nil{return fmt.Errorf("create pre-restore backup: %w",newErr)}}else{_ = current.Close()}}
+ }}
  names:=[]string{dbName,dbName+".key",dbName+"-wal",dbName+"-shm","certificates","traffic","caddy","caddy-home","caddy-data","caddy-config","sites","Caddyfile"}
  rollback,e:=os.MkdirTemp(dataDir,".restore-rollback-*");if e!=nil{return e};defer os.RemoveAll(rollback)
  oldMoved:=[]string{};newMoved:=[]string{}

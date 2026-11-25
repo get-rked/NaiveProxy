@@ -89,6 +89,9 @@ for _ in $(seq 1 30); do
 done
 grep -q status /tmp/naiveproxy-health.json && grep -q ok /tmp/naiveproxy-health.json
 curl -fsS http://127.0.0.1:8787/ | grep -q "NaiveProxy Manager"
+[[ "$(stat -c "%U:%G" /etc/naiveproxy/backup.key)" == "root:naiveproxy" ]]
+[[ "$(stat -c "%a" /etc/naiveproxy/backup.key)" == "640" ]]
+[[ "$(wc -c < /etc/naiveproxy/backup.key)" -eq 65 ]]
 token="$(sed -n "s/^NAIVEPROXY_ADMIN_TOKEN=//p" /etc/naiveproxy/manager.env)"
 [[ ${#token} -ge 32 ]]
 runuser -u naiveproxy -- env NAIVEPROXY_PANEL_DOMAIN=panel.example.test /opt/naiveproxy/bin/npmgr -db /opt/naiveproxy/data/manager.db caddy-config >/dev/null
@@ -123,6 +126,7 @@ old_npmgr="$(sha256sum /opt/naiveproxy/bin/npmgr)"
 old_caddy="$(sha256sum /opt/naiveproxy/bin/caddy)"
 old_web="$(sha256sum /opt/naiveproxy/web/index.html)"
 old_env="$(sha256sum /etc/naiveproxy/manager.env)"
+old_backup_key="$(sha256sum /etc/naiveproxy/backup.key)"
 old_panel_env="$(sha256sum /etc/naiveproxy/panel.env)"
 old_key="$(sha256sum /opt/naiveproxy/data/manager.db.key)"
 old_caddyfile="$(sha256sum /opt/naiveproxy/data/Caddyfile)"
@@ -149,6 +153,7 @@ assert_same "npmgr binary" /opt/naiveproxy/bin/npmgr "$old_npmgr"
 assert_same "Caddy binary" /opt/naiveproxy/bin/caddy "$old_caddy"
 assert_same "web UI" /opt/naiveproxy/web/index.html "$old_web"
 assert_same "manager environment" /etc/naiveproxy/manager.env "$old_env"
+assert_same "backup encryption key" /etc/naiveproxy/backup.key "$old_backup_key"
 assert_same "panel environment" /etc/naiveproxy/panel.env "$old_panel_env"
 assert_same "database key" /opt/naiveproxy/data/manager.db.key "$old_key"
 assert_same "Caddyfile" /opt/naiveproxy/data/Caddyfile "$old_caddyfile"
