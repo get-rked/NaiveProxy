@@ -18,8 +18,18 @@ jobs:
       - run: gofmt -w $(find . -name '*.go')
       - run: go vet ./...
       - run: go test ./...
-      - run: go test -race -run 'Test(CreateAndList|RejectInvalidInput|DuplicateUsername|StatusDeleteAndNotFound|ChangePassword)$' -count=1 ./internal/users
+      - run: go test -race ./...
       - run: go build -trimpath -o /tmp/npmgr ./cmd/npmgr
+  caddy-integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23.x"
+      - run: go run github.com/caddyserver/xcaddy/cmd/xcaddy@latest build --with github.com/caddyserver/forwardproxy@master --output /tmp/caddy
+      - run: /tmp/caddy version
+      - run: /tmp/caddy validate --config testdata/Caddyfile --adapter caddyfile
   frontend:
     runs-on: ubuntu-latest
     defaults:

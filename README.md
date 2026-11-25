@@ -2,47 +2,41 @@
 
 Автономный менеджер NaiveProxy для Linux.
 
-## Архитектура
-- Instances: hybrid — Primary и дополнительные изолированные экземпляры.
-- Routing/TLS: Caddy, без обязательного Nginx.
-- Deployment: native Linux + systemd.
-- Backend: Go. Frontend: React + TypeScript + Ant Design. Database: SQLite.
+## Принятая архитектура
+- Развёртывание: native Linux + systemd.
+- Runtime: Caddy с модулем `github.com/caddyserver/forwardproxy`.
+- Backend: Go; frontend: React + TypeScript + Ant Design; DB: SQLite.
+- TLS: автоматическое управление Caddy/ACME.
+- Self-SNI и дополнительные экземпляры будут реализованы следующими этапами.
 
-## Статус
-| Модуль | Состояние |
-|---|---|
-| Core / SQLite | Начальная реализация |
-| CLI | Начальная реализация |
-| Web UI shell | Начальная реализация |
-| Naive-compatible runtime | Не реализован |
-| Instance Manager | Не реализован |
-| User Manager | Начальная реализация |
+> Важно: upstream-модуль Caddy forwardproxy помечен авторами как экспериментальный. Не используйте его как единственный канал связи для задач, где отказ или обнаружение могут угрожать безопасности. Перед реальным развёртыванием обязательно проверяйте совместимость конкретных клиентов и сетей.
 
-## Требования
-Go 1.23+, Node.js 22+, npm.
+## Реализовано
+- Core: приложение Go, SQLite, миграция схемы.
+- User Manager core: CRUD сервис, Argon2id, CLI-команды, тесты.
+- Caddy runtime core: безопасная генерация Caddyfile, команды validate/reload.
+- Web UI shell: начальная React-панель.
+- CI: Go vet, Go tests, race detector, Go build, frontend typecheck/build и сборка Caddy с forwardproxy для проверки конфигурации.
+
+## В разработке
+- Persistent Instance Manager и systemd units.
+- TLS/Self-SNI manager.
+- Traffic accounting.
+- Authenticated HTTP API и полноценный User Manager UI.
+- Security hardening, backup/restore и installer.
 
 ## Разработка
 ```sh
 go test ./...
+go test -race ./...
 go vet ./...
 go build ./cmd/npmgr
 cd frontend && npm install && npm run typecheck && npm run build
 ```
 
-## CLI
-```sh
-go run ./cmd/npmgr -db ./data/manager.db init-db
-go run ./cmd/npmgr -db ./data/manager.db user-create -username alice -password 'use-a-long-unique-password'
-go run ./cmd/npmgr -db ./data/manager.db user-list
-```
-
-Не используйте пароль в аргументах командной строки на рабочем сервере: они могут быть видны в списке процессов и истории shell. До production-использования будет добавлен защищённый интерактивный ввод.
-
 ## Безопасность
-- Пароли хешируются Argon2id.
+- Пароли пользователей хешируются Argon2id.
 - SQL-запросы параметризованы.
-- SQLite WAL и foreign keys включены.
-- Пароли не возвращаются в списках пользователей.
-- Runtime и публичные endpoint пока не входят в этот каркас.
-
-Лицензия: см. LICENSE.
+- Caddyfile генерируется только после проверки доменов, портов и credentials.
+- Caddy admin API привязывается к loopback.
+- Не передавайте production-пароли через аргументы командной строки.
