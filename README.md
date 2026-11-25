@@ -11,12 +11,16 @@
 Важно: upstream forwardproxy помечен авторами как экспериментальный. Проверяйте совместимость клиентов и не полагайтесь на него как на единственный канал для критически важных задач.
 
 ## Реализовано
-- Core и SQLite migrations.
-- Caddyfile generator, Caddy validate/reload.
-- User Manager: CRUD, Argon2id, AES-256-GCM ciphertext, expiry, traffic limits.
-- HTTP API с Bearer token.
+- Core, SQLite migrations и проверка целостности базы.
+- Один управляемый Caddy runtime с несколькими доменными профилями; Caddyfile generator, validate и reload.
+- Self-SNI доменные профили с проверкой DNS A/AAAA и ожидаемых IP.
+- TLS Manager: Caddy ACME и импорт PEM certificate/key с проверкой SAN, срока действия и соответствия пары.
+- User Manager: CRUD, Argon2id, AES-256-GCM ciphertext, expiry, traffic limits и завершение активных туннелей при достижении лимита.
+- HTTP API с Bearer token и web UI.
 - CLI с вводом пароля без отображения символов.
-- CI: Go vet, tests, race, build, frontend build, Caddy plugin build и Caddyfile validation.
+- Резервные копии базы, ключа, сертификатов, Caddy state, Caddyfile и traffic log; безопасное восстановление с предварительной копией.
+- systemd hardening и Fail2ban filters.
+- CI: Go vet, unit tests, race, build, frontend typecheck/build, custom Caddy plugin build, Caddyfile validation, ShellCheck и Fail2ban regex checks.
 
 ## API
 Токен должен быть не короче 32 символов. API по умолчанию слушает loopback.
@@ -32,6 +36,11 @@ go run ./cmd/npmgr -db ./data/manager.db init-db
 go run ./cmd/npmgr -db ./data/manager.db user-create -username alice
 go run ./cmd/npmgr -db ./data/manager.db user-list
 go run ./cmd/npmgr -db ./data/manager.db traffic-process
+go run ./cmd/npmgr -db ./data/manager.db backup
+go run ./cmd/npmgr -db ./data/manager.db backup-list
+go run ./cmd/npmgr -db ./data/manager.db backup-delete -name naiveproxy-YYYYMMDD-HHMMSS.tar.gz
+# restore только после остановки naiveproxy-manager и naiveproxy-caddy
+go run ./cmd/npmgr -db ./data/manager.db restore -file ./data/backups/backup.tar.gz
 ~~~
 
 ## Проверки
@@ -42,6 +51,12 @@ go test -race ./...
 go build ./cmd/npmgr
 cd frontend && npm install && npm run typecheck && npm run build
 ~~~
+
+## Резервные копии
+
+Панель позволяет создавать и удалять архивы. В архив входят SQLite snapshot, master key, сертификаты, Caddy state, Caddyfile и traffic log. Перед восстановлением команда проверяет архив, запрещает traversal/symlink entries, проверяет SQLite integrity и автоматически создаёт pre-restore backup, если текущая база и ключ доступны. Восстановление отказывается работать, пока запущен основной manager process; перед запуском команды остановите оба systemd-сервиса.
+
+Архив **не зашифрован**: он защищён правами файла `0600` и каталога `0700`. Для хранения вне сервера или передачи по сети дополнительно зашифруйте архив.
 
 ## Безопасность
 - Argon2id для хеширования паролей.
@@ -71,10 +86,10 @@ cd NaiveProxy
 sudo bash install.sh
 ```
 
-Установщик собирает Go backend, Caddy с локальным forwardproxy, web UI, устанавливает systemd units и Fail2ban. Панель слушает только loopback; для удалённого доступа используйте SSH port forwarding:
+Установщик собирает Go backend, Caddy с локальным forwardproxy и web UI, устанавливает systemd units и Fail2ban. Веб-панель и API намеренно слушают только loopback. Первая тестовая версия использует один Caddy-процесс с несколькими доменными профилями; управление несколькими независимыми Caddy-процессами пока не входит в эту сборку. Панель слушает только loopback; для удалённого доступа используйте SSH port forwarding:
 
 ```sh
 ssh -L 8787:127.0.0.1:8787 USER@SERVER
 ```
 
-Откройте `http://127.0.0.1:8787` и используйте административный токен, показанный установщиком. После входа добавьте домен подключения, отдельный probe-домен и пользователя.
+Откройте `http://127.0.0.1:8787` и используйте административный токен, показанный установщиком. После входа добавьте домен подключения, отдельный probe-домен, проверьте сертификат и создайте пользователя. Перед тестированием реального клиента убедитесь, что TCP 80/443 и UDP 443 доступны, а DNS A/AAAA записи доменов указывают на нужный сервер.
