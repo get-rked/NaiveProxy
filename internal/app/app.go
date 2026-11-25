@@ -43,7 +43,7 @@ func Open(path string) (*App,error) {
 	if err:=os.Chmod(path,0600);err!=nil{db.Close();return nil,fmt.Errorf("защитить файл базы: %w",err)}
 	if err:=database.Migrate(db);err!=nil{db.Close();return nil,err}
 	secrets,err:=secretstore.Open(path+".key");if err!=nil{db.Close();return nil,err}
-	return &App{db:db,Users:users.New(db,secrets)},nil
+	return &App{db:db,Users:users.New(db,secrets),Domains:domains.New(db,nil)},nil
 }
 
 func(a *App)Close()error{return a.db.Close()}
