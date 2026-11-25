@@ -145,7 +145,7 @@ jobs:
       - run: bash -n install.sh
       - run: shellcheck install.sh scripts/ci-install-smoke.sh scripts/install-transaction.sh scripts/test-install-transaction.sh scripts/domain-precheck.sh scripts/test-domain-precheck.sh
       - run: bash scripts/test-domain-precheck.sh
-      - run: bash scripts/test-install-transaction.sh
+      - run: bash -x scripts/test-install-transaction.sh
       - run: printf '%s\n' '{"level":"warn","msg":"NAIVEPROXY_AUTH_FAILURE","remote_ip":"203.0.113.10"}' > /tmp/caddy-auth.log
       - run: printf '%s\n' 'NAIVEPROXY_ADMIN_AUTH_FAILURE remote_ip=203.0.113.11' > /tmp/admin-auth.log
       - run: fail2ban-regex /tmp/caddy-auth.log fail2ban/filter.d/naiveproxy-auth.conf

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+trap 'status=$?; printf "install transaction test failed at line %s (status %s)\\n" "$LINENO" "$status" >&2; exit "$status"' ERR
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 TX="$SCRIPT_DIR/install-transaction.sh"
 ROOT="$(mktemp -d)"
