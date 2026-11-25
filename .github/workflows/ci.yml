@@ -49,7 +49,7 @@ jobs:
       - name: Start multi-profile SNI proxy smoke server
         run: |
           awk '/^:443,/ { sub(/^:443, /, ""); gsub(/, /, ":8443, "); sub(/ \\{$/, ":8443 {") } { print }' testdata/Caddyfile.multi.custom > /tmp/Caddyfile.multi.smoke
-          grep -q '^proxy-one.example.com:8443, gate-one.example.com:8443, proxy-two.example.net:8443, gate-two.example.net:8443 {
+          grep -Fqx "proxy-one.example.com:8443, gate-one.example.com:8443, proxy-two.example.net:8443, gate-two.example.net:8443 {" /tmp/Caddyfile.multi.smoke
           /tmp/caddy validate --config /tmp/Caddyfile.multi.smoke --adapter caddyfile
           XDG_DATA_HOME=/tmp/naiveproxy-multi-data XDG_CONFIG_HOME=/tmp/naiveproxy-multi-config /tmp/caddy run --config /tmp/Caddyfile.multi.smoke --adapter caddyfile >/tmp/caddy-multi.log 2>&1 &
           echo $! >/tmp/caddy-multi.pid
