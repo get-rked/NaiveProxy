@@ -11,7 +11,7 @@ CONFIG_DIR="/etc/naiveproxy"
 GO_VERSION="${NAIVEPROXY_GO_VERSION:-1.23.12}"
 NODE_MAJOR=22
 SKIP_FAIL2BAN="${NAIVEPROXY_SKIP_FAIL2BAN:-0}"
-BUILD_DIR="$(mktemp -d /tmp/naiveproxy-build.XXXXXX)"
+BUILD_DIR="$(mktemp -d /var/tmp/naiveproxy-build.XXXXXX)"
 cleanup(){ rm -rf "$BUILD_DIR"; }
 trap cleanup EXIT
 
@@ -53,7 +53,11 @@ rm -rf /var/lib/apt/lists/*
 
 if ! command -v go >/dev/null 2>&1 || ! go version | grep -Eq 'go1\.(2[3-9]|[3-9][0-9])'; then
  log "Установка Go ${GO_VERSION}"
- if ! curl -fL --retry 3 --retry-all-errors --connect-timeout 20 --show-error "https://go.dev/dl/go${GO_VERSION}.linux-${GO_ARCH}.tar.gz" -o "$BUILD_DIR/go.tar.gz"; then
+ mkdir -p "$BUILD_DIR"
+chmod 0700 "$BUILD_DIR"
+printf "Build directory: %s\n" "$BUILD_DIR" >&2
+df -h /var/tmp >&2 || true
+if ! curl -fL --retry 3 --retry-all-errors --connect-timeout 20 --show-error "https://go.dev/dl/go${GO_VERSION}.linux-${GO_ARCH}.tar.gz" -o "$BUILD_DIR/go.tar.gz"; then
   df -h "$BUILD_DIR" >&2 || true
   die "Не удалось скачать архив Go ${GO_VERSION}"
  fi
