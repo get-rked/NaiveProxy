@@ -1,5 +1,6 @@
 {
  admin 127.0.0.1:2022
+	auto_https disable_redirects
 }
 :8443 {
  tls /tmp/naiveproxy-test-cert.pem /tmp/naiveproxy-test-key.pem
