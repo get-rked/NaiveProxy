@@ -31,7 +31,6 @@ func(s *Server)serveDomains(w http.ResponseWriter,r *http.Request){
   }
  }
 
- if s.domains==nil{errOut(w,503,"менеджер доменов не инициализирован");return}
  if r.URL.Path=="/api/v1/domains"{switch r.Method{case http.MethodGet:v,e:=s.domains.List();if e!=nil{errOut(w,500,"ошибка чтения доменов");return};jsonOut(w,200,v)
  case http.MethodPost:var in struct{Hostname string `json:"hostname"`;ProbeDomain string `json:"probe_domain"`;ExpectedIPs []string `json:"expected_ips"`};if e:=decode(w,r,&in);e!=nil{errOut(w,400,e.Error());return};ctx,cancel:=context.WithTimeout(r.Context(),10*time.Second);defer cancel();p,e:=s.domains.Add(ctx,in.Hostname,in.ProbeDomain,in.ExpectedIPs);if e!=nil{errOut(w,400,e.Error());return};jsonOut(w,201,p)
  default:method(w)};return}

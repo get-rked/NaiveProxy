@@ -1,5 +1,5 @@
 package api
-import("bytes";"context";"database/sql";"net";"net/http";"net/http/httptest";"path/filepath";"testing";_ "github.com/mattn/go-sqlite3";"github.com/get-rked/NaiveProxy/internal/database";"github.com/get-rked/NaiveProxy/internal/domains";"github.com/get-rked/NaiveProxy/internal/secretstore";"github.com/get-rked/NaiveProxy/internal/users";"github.com/get-rked/NaiveProxy/internal/tlsmanager")
+import("bytes";"context";"crypto/ecdsa";"crypto/elliptic";"crypto/rand";"crypto/x509";"crypto/x509/pkix";"database/sql";"encoding/json";"encoding/pem";"math/big";"net";"net/http";"net/http/httptest";"path/filepath";"testing";"time";_ "github.com/mattn/go-sqlite3";"github.com/get-rked/NaiveProxy/internal/database";"github.com/get-rked/NaiveProxy/internal/domains";"github.com/get-rked/NaiveProxy/internal/secretstore";"github.com/get-rked/NaiveProxy/internal/users";"github.com/get-rked/NaiveProxy/internal/tlsmanager")
 type apiResolver struct{}
 func(apiResolver)LookupIP(context.Context,string,string)([]net.IP,error){return []net.IP{net.ParseIP("192.0.2.10")},nil}
 func testHandler(t *testing.T)http.Handler{t.Helper();db,e:=sql.Open("sqlite3","file:"+t.Name()+"?mode=memory&cache=shared");if e!=nil{t.Fatal(e)};db.SetMaxOpenConns(1);t.Cleanup(func(){db.Close()});if e:=database.Migrate(db);e!=nil{t.Fatal(e)};sec,e:=secretstore.Open(filepath.Join(t.TempDir(),"key"));if e!=nil{t.Fatal(e)};d:=domains.New(db,apiResolver{});s,e:=New(users.New(db,sec),"test-admin-token-should-be-at-least-32-bytes");if e!=nil{t.Fatal(e)};tlsSvc,e:=tlsmanager.New(db,filepath.Join(t.TempDir(),"certs"));if e!=nil{t.Fatal(e)};return s.WithDomains(d).WithTLS(tlsSvc).Handler()}
@@ -9,3 +9,23 @@ func TestUserCRUDAndValidation(t *testing.T){h:=testHandler(t);token:="test-admi
 func TestDomainAPI(t *testing.T){h:=testHandler(t);token:="test-admin-token-should-be-at-least-32-bytes";w:=req(h,"POST","/api/v1/domains",`{"hostname":"proxy.example.com","probe_domain":"gate.example.com","expected_ips":["192.0.2.10"]}`,token);if w.Code!=201{t.Fatalf("domain create %d %s",w.Code,w.Body.String())};if req(h,"GET","/api/v1/domains","","test-admin-token-should-be-at-least-32-bytes").Code!=200{t.Fatal("domain list")}}
 
 func TestTLSListAPI(t *testing.T){h:=testHandler(t);w:=req(h,"GET","/api/v1/tls/certificates","","test-admin-token-should-be-at-least-32-bytes");if w.Code!=200{t.Fatalf("TLS list: %d %s",w.Code,w.Body.String())}}
+
+func makeAPICertificate(t *testing.T)(string,string){
+ t.Helper();key,e:=ecdsa.GenerateKey(elliptic.P256(),rand.Reader);if e!=nil{t.Fatal(e)}
+ now:=time.Now();tmpl:=x509.Certificate{SerialNumber:big.NewInt(99),Subject:pkix.Name{CommonName:"proxy.example.com"},DNSNames:[]string{"proxy.example.com","gate.example.com"},NotBefore:now.Add(-time.Hour),NotAfter:now.Add(24*time.Hour),KeyUsage:x509.KeyUsageDigitalSignature,ExtKeyUsage:[]x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},BasicConstraintsValid:true}
+ der,e:=x509.CreateCertificate(rand.Reader,&tmpl,&tmpl,&key.PublicKey,key);if e!=nil{t.Fatal(e)}
+ keyDER,e:=x509.MarshalPKCS8PrivateKey(key);if e!=nil{t.Fatal(e)}
+ return string(pem.EncodeToMemory(&pem.Block{Type:"CERTIFICATE",Bytes:der})),string(pem.EncodeToMemory(&pem.Block{Type:"PRIVATE KEY",Bytes:keyDER}))
+}
+func TestAssignCertificateAPI(t *testing.T){
+ h:=testHandler(t);token:="test-admin-token-should-be-at-least-32-bytes"
+ domainBody:=`{"hostname":"proxy.example.com","probe_domain":"gate.example.com","expected_ips":["192.0.2.10"]}`
+ created:=req(h,"POST","/api/v1/domains",domainBody,token);if created.Code!=201{t.Fatalf("domain create: %d %s",created.Code,created.Body.String())}
+ var domain map[string]any;if e:=json.Unmarshal(created.Body.Bytes(),&domain);e!=nil{t.Fatal(e)}
+ certPEM,keyPEM:=makeAPICertificate(t);payload,_:=json.Marshal(map[string]any{"name":"shared","certificate_pem":certPEM,"private_key_pem":keyPEM,"domains":[]string{"proxy.example.com","gate.example.com"}})
+ certResp:=req(h,"POST","/api/v1/tls/certificates",string(payload),token);if certResp.Code!=201{t.Fatalf("cert import: %d %s",certResp.Code,certResp.Body.String())}
+ var cert map[string]any;if e:=json.Unmarshal(certResp.Body.Bytes(),&cert);e!=nil{t.Fatal(e)}
+ assignBody,_:=json.Marshal(map[string]string{"certificate_id":cert["id"].(string)})
+ assigned:=req(h,"PUT","/api/v1/domains/"+domain["id"].(string)+"/tls",string(assignBody),token);if assigned.Code!=200{t.Fatalf("assign: %d %s",assigned.Code,assigned.Body.String())}
+ removed:=req(h,"DELETE","/api/v1/domains/"+domain["id"].(string)+"/tls","",token);if removed.Code!=204{t.Fatalf("unassign: %d %s",removed.Code,removed.Body.String())}
+}
