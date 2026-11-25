@@ -1,0 +1,24 @@
+package caddy
+
+import (
+ "context"
+ "os"
+ "path/filepath"
+ "testing"
+)
+
+func TestGeneratedMultiProfileCaddyfileValidates(t *testing.T) {
+ binary := os.Getenv("CADDY_BIN")
+ if binary == "" { t.Skip("CADDY_BIN is not set; run through the Caddy integration workflow") }
+ users := []Credential{{Username:"ci-user",Password:"ci-test-password-not-for-production"}}
+ rendered,err := RenderAll([]Config{
+  {Domain:"proxy-one.example.com",ProbeDomain:"gate-one.example.com",Port:443,AdminPort:2019,Users:users},
+  {Domain:"proxy-two.example.net",ProbeDomain:"gate-two.example.net",Port:443,AdminPort:2019,Users:users},
+ })
+ if err != nil { t.Fatal(err) }
+ path := filepath.Join(t.TempDir(),"Caddyfile")
+ if err := os.WriteFile(path,[]byte(rendered),0600); err != nil { t.Fatal(err) }
+ if err := (Runtime{Binary:binary}).Validate(context.Background(),path); err != nil {
+  t.Fatalf("generated Caddyfile failed caddy validate: %v\n%s",err,rendered)
+ }
+}

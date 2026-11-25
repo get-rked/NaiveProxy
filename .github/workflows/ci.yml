@@ -54,6 +54,7 @@ jobs:
           cat /tmp/caddy-smoke.log
           exit 1
       - run: kill "$(cat /tmp/caddy-smoke.pid)" || true
+      - run: CADDY_BIN=/tmp/caddy go test ./internal/caddy -run TestGeneratedMultiProfileCaddyfileValidates -count=1
       - run: /tmp/caddy validate --config testdata/Caddyfile.empty --adapter caddyfile
   frontend:
     runs-on: ubuntu-latest
