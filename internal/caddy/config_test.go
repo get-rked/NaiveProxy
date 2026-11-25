@@ -9,7 +9,7 @@ func TestRenderProducesAuthenticatedForwardProxy(t *testing.T) {
 	got, err := Render(Config{
 		Domain: "Proxy.Example.com", ProbeDomain: "gate.example.com",
 		Port: 443, AdminPort: 2019,
-		Users: []Credential{{Username: "alice", Password: "long-secret-password"}},
+		Users: []Credential{{ID: "user-123", Username: "alice", Password: "long-secret-password"}},
 	})
 	if err != nil { t.Fatal(err) }
 	for _, want := range []string{
