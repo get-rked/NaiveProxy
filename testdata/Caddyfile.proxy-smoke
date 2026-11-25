@@ -1,7 +1,7 @@
 {
  admin 127.0.0.1:2022
 }
-proxy.example.com:8443, gate.example.com:8443 {
+:8443 {
  tls /tmp/naiveproxy-test-cert.pem /tmp/naiveproxy-test-key.pem
  @np_profile_0 expression "{http.request.tls.server_name} == \"proxy.example.com\" || {http.request.tls.server_name} == \"gate.example.com\""
  route @np_profile_0 {
