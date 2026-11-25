@@ -45,7 +45,7 @@ esac
 log "Установка системных зависимостей"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
-PACKAGES=(ca-certificates curl git build-essential pkg-config libsqlite3-dev openssl iproute2 util-linux)
+PACKAGES=(ca-certificates curl git build-essential pkg-config libsqlite3-dev openssl iproute2 util-linux passwd)
 if [[ "$SKIP_FAIL2BAN" != "1" ]]; then PACKAGES+=(fail2ban); fi
 apt-get install -y "${PACKAGES[@]}"
 apt-get clean
