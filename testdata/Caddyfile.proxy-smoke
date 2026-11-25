@@ -11,7 +11,7 @@
    traffic_log /tmp/naiveproxy-smoke-traffic/events.jsonl
    hide_ip
    hide_via
-   ports 80 443
+   ports 80 443 8444
   }
  }
 }
