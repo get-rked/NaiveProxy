@@ -1,9 +1,24 @@
 package api
-import("context";
- "path/filepath";
- "github.com/get-rked/NaiveProxy/internal/backup";"crypto/subtle";"crypto/sha256";"os";"path/filepath";"encoding/json";"errors";"fmt";"io";"net/http"
-	"net";"strings";"time";"github.com/get-rked/NaiveProxy/internal/domains";"github.com/get-rked/NaiveProxy/internal/users"
-	"github.com/get-rked/NaiveProxy/internal/tlsmanager")
+import (
+ "context"
+ "crypto/sha256"
+ "crypto/subtle"
+ "encoding/json"
+ "errors"
+ "fmt"
+ "io"
+ "net"
+ "net/http"
+ "os"
+ "path/filepath"
+ "strings"
+ "time"
+
+ "github.com/get-rked/NaiveProxy/internal/backup"
+ "github.com/get-rked/NaiveProxy/internal/domains"
+ "github.com/get-rked/NaiveProxy/internal/tlsmanager"
+ "github.com/get-rked/NaiveProxy/internal/users"
+)
 type RuntimeManager interface{Apply(context.Context)error;Validate(context.Context)error;ConfigPreview()(string,error)}
 type Server struct{users *users.Service;domains *domains.Service;tls *tlsmanager.Service;tokenHash [32]byte;runtime RuntimeManager;backups *backup.Service;webDir string}
 func New(s *users.Service,token string)(*Server,error){if s==nil{return nil,fmt.Errorf("users service не настроен")};if len(token)<32{return nil,fmt.Errorf("токен должен содержать не менее 32 символов")};return &Server{users:s,tokenHash:sha256.Sum256([]byte(token))},nil}
