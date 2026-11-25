@@ -60,3 +60,17 @@ func TestTrafficEventUsesStableUserID(t *testing.T) {
  changed,err=c.ProcessAvailable();if err!=nil||changed{t.Fatalf("current identity event changed=%v err=%v",changed,err)}
  current,err=u.Get(recreated.ID);if err!=nil{t.Fatal(err)};if current.TrafficUsedBytes!=700{t.Fatalf("usage not attributed by stable ID: %+v",current)}
 }
+
+func TestLegacyTrafficEventBeforeAccountCreationIsIgnored(t *testing.T) {
+ c,u,path:=setup(t,1000)
+ old,err:=u.List();if err!=nil{t.Fatal(err)}
+ if err:=u.Delete(old[0].ID);err!=nil{t.Fatal(err)}
+ recreated,err:=u.Create("alice","another-correct-password","",1000);if err!=nil{t.Fatal(err)}
+ event:=Event{ID:"00000000000000000000000000000013",Username:"alice",UploadBytes:100,DownloadBytes:200,Timestamp:time.Now().UTC().Add(-time.Hour).Format(time.RFC3339Nano)}
+ raw,err:=json.Marshal(event);if err!=nil{t.Fatal(err)}
+ if err:=os.MkdirAll(filepath.Dir(path),0700);err!=nil{t.Fatal(err)}
+ if err:=os.WriteFile(path,append(raw,'\n'),0600);err!=nil{t.Fatal(err)}
+ if _,err:=c.ProcessAvailable();err!=nil{t.Fatal(err)}
+ current,err:=u.Get(recreated.ID);if err!=nil{t.Fatal(err)}
+ if current.TrafficUsedBytes!=0{t.Fatalf("legacy traffic predating account creation was attributed: %+v",current)}
+}
