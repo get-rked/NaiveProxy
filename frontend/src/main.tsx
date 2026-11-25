@@ -10,7 +10,7 @@ import {
   AppstoreOutlined, TeamOutlined, GlobalOutlined, SafetyCertificateOutlined,
   CloudServerOutlined, PlusOutlined, ReloadOutlined, LogoutOutlined,
   LockOutlined, DeleteOutlined, EditOutlined, CheckCircleOutlined,
-  PauseCircleOutlined, ThunderboltOutlined, FileProtectOutlined
+  PauseCircleOutlined, ThunderboltOutlined, FileProtectOutlined, LinkOutlined, CopyOutlined
 } from "@ant-design/icons";
 import "antd/dist/reset.css";
 import "./style.css";
@@ -38,6 +38,9 @@ function App(){
  const [assignOpen,setAssignOpen]=useState(false);
  const [passwordOpen,setPasswordOpen]=useState(false);
  const [limitOpen,setLimitOpen]=useState(false);
+ const [linkOpen,setLinkOpen]=useState(false);
+ const [proxyLink,setProxyLink]=useState("");
+ const [linkDomainID,setLinkDomainID]=useState("");
  const [selectedUser,setSelectedUser]=useState<User|null>(null);
  const [selectedDomain,setSelectedDomain]=useState<Domain|null>(null);
  const [userForm]=Form.useForm();
@@ -109,6 +112,29 @@ function App(){
   try{await request(`/api/v1/users/${selectedUser.id}/password`,"PUT",{password:values.password});message.success("Пароль изменён");setPasswordOpen(false);passwordForm.resetFields();await refresh();}
   catch(e){message.error(e instanceof Error?e.message:"Не удалось сменить пароль");}
  }
+
+ async function loadProxyLink(userID:string,domainID:string){
+  const result=await request<{url:string}>(`/api/v1/users/${userID}/link?domain_id=${encodeURIComponent(domainID)}`);
+  setProxyLink(result.url);
+ }
+ async function showProxyLink(user:User){
+  const profile=domains.find(d=>d.status==="ready");
+  if(!profile){message.error("Сначала добавьте готовый доменный профиль");return;}
+  setSelectedUser(user);setLinkDomainID(profile.id);setProxyLink("");setLinkOpen(true);
+  try{await loadProxyLink(user.id,profile.id);}
+  catch(e){message.error(e instanceof Error?e.message:"Не удалось сформировать ссылку");}
+ }
+ async function changeLinkDomain(domainID:string){
+  setLinkDomainID(domainID);setProxyLink("");
+  if(!selectedUser||!domainID)return;
+  try{await loadProxyLink(selectedUser.id,domainID);}
+  catch(e){message.error(e instanceof Error?e.message:"Не удалось сформировать ссылку");}
+ }
+ async function copyProxyLink(){
+  if(!proxyLink)return;
+  try{await navigator.clipboard.writeText(proxyLink);message.success("Ссылка скопирована");}
+  catch{message.error("Не удалось скопировать ссылку в буфер обмена");}
+ }
  async function saveLimit(values:any){
   if(!selectedUser)return;
   try{await request(`/api/v1/users/${selectedUser.id}/traffic-limit`,"PUT",{limit_bytes:Number(values.limit_bytes||0)});message.success("Лимит трафика обновлён");setLimitOpen(false);limitForm.resetFields();await refresh();}
@@ -163,7 +189,8 @@ function App(){
   {title:"Срок действия",dataIndex:"expires_at",key:"expires_at",render:(v:string)=>(v?new Date(v).toLocaleString("ru-RU"):"Без срока")},
   {title:"Трафик",key:"traffic",render:(_:unknown,u:User)=><span>{(u.traffic_used_bytes/1024/1024).toFixed(1)} MB / {u.traffic_limit_bytes?(`${(u.traffic_limit_bytes/1024/1024).toFixed(1)} MB`):"∞"}</span>},
   {title:"Действия",key:"actions",fixed:"right",render:(_:unknown,u:User)=><Space wrap>
-   <Button size="small" icon={u.status==="active"?<PauseCircleOutlined/>:<CheckCircleOutlined/>} onClick={()=>void changeStatus(u)}>{u.status==="active"?"Отключить":"Включить"}</Button>
+   <Button size="small" icon={<LinkOutlined/>} disabled={u.status!=="active"} onClick={()=>void showProxyLink(u)}>Ссылка</Button>
+   <Button size="small" icon={u.status==="active"?<PauseCircleOutlined/>:<CheckCircleOutlined/> onClick={()=>void changeStatus(u)}>{u.status==="active"?"Отключить":"Включить"}</Button>
    <Button size="small" icon={<LockOutlined/>} onClick={()=>{setSelectedUser(u);setPasswordOpen(true);}}>Пароль</Button>
    <Button size="small" icon={<EditOutlined/>} onClick={()=>{setSelectedUser(u);limitForm.setFieldsValue({limit_bytes:u.traffic_limit_bytes});setLimitOpen(true);}}>Лимит</Button>
    <Popconfirm title="Удалить пользователя?" onConfirm={()=>void deleteUser(u)}><Button danger size="small" icon={<DeleteOutlined/>}/></Popconfirm>
@@ -284,6 +311,19 @@ function App(){
     <Form.Item name="password" label="Пароль" rules={[{required:true,message:"Введите пароль"},{min:12,message:"Минимум 12 символов"}]}><Input.Password autoComplete="new-password"/></Form.Item>
     <Form.Item name="expires_at" label="Действует до (необязательно)" extra="Формат RFC3339, например 2027-01-01T00:00:00Z"><Input placeholder="2027-01-01T00:00:00Z"/></Form.Item>
     <Form.Item name="traffic_limit_bytes" label="Лимит трафика, байт" extra="0 — без ограничения"><InputNumber min={0} style={{width:"100%"}}/></Form.Item>
+   </Form>
+  </Modal>
+
+
+  <Modal title={`Ссылка NaiveProxy — ${selectedUser?.username||""}`} open={linkOpen} onCancel={()=>{setLinkOpen(false);setProxyLink("");setSelectedUser(null);}} footer={null} destroyOnClose>
+   <Form layout="vertical">
+    <Form.Item label="Домен подключения">
+     <Select value={linkDomainID||undefined} options={domains.filter(d=>d.status==="ready").map(d=>({value:d.id,label:d.hostname}))} onChange={value=>void changeLinkDomain(value)} placeholder="Выберите домен"/>
+    </Form.Item>
+    <Form.Item label="Ссылка для NaiveProxy" extra="Ссылка содержит пароль пользователя. Не передавайте её посторонним.">
+     <Input value={proxyLink} readOnly placeholder="Ссылка появится после выбора домена"/>
+    </Form.Item>
+    <Button type="primary" icon={<CopyOutlined/>} block disabled={!proxyLink} onClick={()=>void copyProxyLink()}>Скопировать ссылку</Button>
    </Form>
   </Modal>
 
