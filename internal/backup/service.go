@@ -112,6 +112,7 @@ func Restore(archivePath,dbPath,dataDir string)error{
  }}
  stage,e:=os.MkdirTemp(dataDir,".restore-stage-*");if e!=nil{return e};defer os.RemoveAll(stage)
  if e=extractSafe(archivePath,stage,dbName);e!=nil{return e}
+ if e=chownExtracted(stage,ownerUID,ownerGID);e!=nil{return fmt.Errorf("set restored ownership: %w",e)}
  var manifest Manifest
  raw,e:=os.ReadFile(filepath.Join(stage,"manifest.json"));if e!=nil{return fmt.Errorf("backup manifest missing: %w",e)}
  if e=json.Unmarshal(raw,&manifest);e!=nil{return fmt.Errorf("invalid backup manifest: %w",e)}
