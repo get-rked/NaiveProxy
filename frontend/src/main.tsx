@@ -10,7 +10,7 @@ import {
   AppstoreOutlined, TeamOutlined, GlobalOutlined, SafetyCertificateOutlined,
   CloudServerOutlined, PlusOutlined, ReloadOutlined, LogoutOutlined,
   LockOutlined, DeleteOutlined, EditOutlined, CheckCircleOutlined,
-  PauseCircleOutlined, ThunderboltOutlined, FileProtectOutlined, LinkOutlined, CopyOutlined
+  PauseCircleOutlined, ThunderboltOutlined, FileProtectOutlined, LinkOutlined, CopyOutlined, CalendarOutlined
 } from "@ant-design/icons";
 import "antd/dist/reset.css";
 import "./style.css";
@@ -37,6 +37,7 @@ function App(){
  const [certOpen,setCertOpen]=useState(false);
  const [assignOpen,setAssignOpen]=useState(false);
  const [passwordOpen,setPasswordOpen]=useState(false);
+ const [expiryOpen,setExpiryOpen]=useState(false);
  const [limitOpen,setLimitOpen]=useState(false);
  const [linkOpen,setLinkOpen]=useState(false);
  const [proxyLink,setProxyLink]=useState("");
@@ -48,6 +49,7 @@ function App(){
  const [certForm]=Form.useForm();
  const [assignForm]=Form.useForm();
  const [passwordForm]=Form.useForm();
+ const [expiryForm]=Form.useForm();
  const [limitForm]=Form.useForm();
 
  async function request<T=unknown>(path:string,method="GET",body?:unknown):Promise<T>{
@@ -93,7 +95,7 @@ function App(){
   }catch(e){message.error(e instanceof Error?e.message:"Ошибка авторизации");}
  }
 
- function logout(){setAuthorized(false);setToken("");setLoginToken("");setUsers([]);setDomains([]);setCertificates([]);setBackups([]);setDomainCerts({});setLinkOpen(false);setProxyLink("");setLinkDomainID("");setSelectedUser(null);}
+ function logout(){setAuthorized(false);setToken("");setLoginToken("");setUsers([]);setDomains([]);setCertificates([]);setBackups([]);setDomainCerts({});setLinkOpen(false);setProxyLink("");setLinkDomainID("");setSelectedUser(null);setExpiryOpen(false);expiryForm.resetFields();}
 
  async function createUser(values:any){
   try{await request("/api/v1/users","POST",{username:values.username,password:values.password,expires_at:values.expires_at?.trim()||"",traffic_limit_bytes:Number(values.traffic_limit_bytes||0)});message.success("Пользователь создан");setUserOpen(false);userForm.resetFields();await refresh();}
@@ -134,6 +136,12 @@ function App(){
   if(!proxyLink)return;
   try{await navigator.clipboard.writeText(proxyLink);message.success("Ссылка скопирована");}
   catch{message.error("Не удалось скопировать ссылку в буфер обмена");}
+ }
+
+ async function saveExpiry(values:any){
+  if(!selectedUser)return;
+  try{await request(`/api/v1/users/${selectedUser.id}/expiry`,"PUT",{expires_at:values.expires_at?.trim()||""});message.success("Срок действия обновлён");setExpiryOpen(false);expiryForm.resetFields();await refresh();}
+  catch(e){message.error(e instanceof Error?e.message:"Не удалось обновить срок действия");}
  }
  async function saveLimit(values:any){
   if(!selectedUser)return;
@@ -191,6 +199,7 @@ function App(){
   {title:"Действия",key:"actions",fixed:"right",render:(_:unknown,u:User)=><Space wrap>
    <Button size="small" icon={<LinkOutlined/>} disabled={u.status!=="active"} onClick={()=>void showProxyLink(u)}>Ссылка</Button>
    <Button size="small" icon={u.status==="active"?<PauseCircleOutlined/>:<CheckCircleOutlined/>} onClick={()=>void changeStatus(u)}>{u.status==="active"?"Отключить":"Включить"}</Button>
+   <Button size="small" icon={<CalendarOutlined/>} onClick={()=>{setSelectedUser(u);expiryForm.setFieldsValue({expires_at:u.expires_at||""});setExpiryOpen(true);}}>Срок</Button>
    <Button size="small" icon={<LockOutlined/>} onClick={()=>{setSelectedUser(u);setPasswordOpen(true);}}>Пароль</Button>
    <Button size="small" icon={<EditOutlined/>} onClick={()=>{setSelectedUser(u);limitForm.setFieldsValue({limit_bytes:u.traffic_limit_bytes});setLimitOpen(true);}}>Лимит</Button>
    <Popconfirm title="Удалить пользователя?" onConfirm={()=>void deleteUser(u)}><Button danger size="small" icon={<DeleteOutlined/>}/></Popconfirm>
@@ -324,6 +333,15 @@ function App(){
      <Input value={proxyLink} readOnly placeholder="Ссылка появится после выбора домена"/>
     </Form.Item>
     <Button type="primary" icon={<CopyOutlined/>} block disabled={!proxyLink} onClick={()=>void copyProxyLink()}>Скопировать ссылку</Button>
+   </Form>
+  </Modal>
+
+
+  <Modal title={`Срок действия — ${selectedUser?.username||""}`} open={expiryOpen} onCancel={()=>setExpiryOpen(false)} onOk={()=>expiryForm.submit()} okText="Сохранить" cancelText="Отмена" destroyOnClose>
+   <Form form={expiryForm} layout="vertical" onFinish={saveExpiry}>
+    <Form.Item name="expires_at" label="Действует до" extra="RFC3339, например 2027-01-01T00:00:00Z. Пустое значение снимает ограничение по сроку.">
+     <Input placeholder="2027-01-01T00:00:00Z"/>
+    </Form.Item>
    </Form>
   </Modal>
 
