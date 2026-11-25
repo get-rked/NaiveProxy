@@ -4,9 +4,12 @@ import(
  "bytes"
  "crypto/sha256"
  "encoding/base64"
+ "errors"
  "sync"
  "sync/atomic"
 )
+
+var ErrTrafficQuotaExceeded=errors.New("proxy traffic quota exhausted or user revoked")
 
 type TrafficLimit struct{
  Username string `json:"username"`
@@ -32,5 +35,18 @@ func configureUserQuotas(credentials [][]byte,limits []TrafficLimit)map[string]*
  for username,state:=range quotaRegistry.states{if !active[username]{state.revoked.Store(true)}}
  return result
 }
-func(q *userQuota)Add(n int64)bool{if q==nil{return false};if q.revoked.Load(){return true};if n>0{q.used.Add(n)};return q.Exceeded()}
+func(q *userQuota)Reserve(request int64)(int64,bool){
+ if request<=0{return 0,false}
+ if q==nil{return request,false}
+ if q.revoked.Load(){return 0,false}
+ for{
+  limit:=q.limit.Load()
+  if limit<=0{return request,false}
+  used:=q.used.Load();remaining:=limit-used
+  if remaining<=0{return 0,true}
+  grant:=request;if grant>remaining{grant=remaining}
+  if q.used.CompareAndSwap(used,used+grant){return grant,true}
+ }
+}
+func(q *userQuota)Refund(reserved,actual int64,tracked bool){if q!=nil&&tracked&&reserved>actual{q.used.Add(actual-reserved)}}
 func(q *userQuota)Exceeded()bool{if q==nil{return false};if q.revoked.Load(){return true};limit:=q.limit.Load();return limit>0&&q.used.Load()>=limit}

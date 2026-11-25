@@ -242,7 +242,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 	userID := ""
 	if h.AuthCredentials != nil {
 		authErr = h.checkCredentials(r)
-		if authErr == nil { userID = proxyUsername(r); if q:=h.quotas[userID]; q!=nil && q.Exceeded(){authErr=fmt.Errorf("proxy user is disabled or traffic limit is exhausted")} } else if r.Method == http.MethodConnect && h.logger != nil { remote:=r.RemoteAddr; if host,_,err:=net.SplitHostPort(remote);err==nil{remote=host}; h.logger.Warn("NAIVEPROXY_AUTH_FAILURE",zap.String("remote_ip",remote)) }
+		if authErr == nil { userID = proxyUsername(r); if q:=h.quotas[userID]; q!=nil && q.Exceeded(){authErr=ErrTrafficQuotaExceeded} } else if r.Method == http.MethodConnect && h.logger != nil { remote:=r.RemoteAddr; if host,_,err:=net.SplitHostPort(remote);err==nil{remote=host}; h.logger.Warn("NAIVEPROXY_AUTH_FAILURE",zap.String("remote_ip",remote)) }
 	}
 	if h.ProbeResistance != nil && len(h.ProbeResistance.Domain) > 0 && reqHost == h.ProbeResistance.Domain {
 		return serveHiddenPage(w, authErr)
@@ -612,10 +612,14 @@ func serveHijack(w http.ResponseWriter, targetConn net.Conn, username, trafficLo
 	if n := brw.Reader.Buffered(); n > 0 {
 		rbuf, peekErr := brw.Peek(n)
 		if peekErr != nil { return caddyhttp.Error(http.StatusBadGateway, fmt.Errorf("read buffered CONNECT data: %w", peekErr)) }
-		written, writeErr := writeFull(targetConn, rbuf)
+		reserved:=int64(len(rbuf));tracked:=false
+		if quota!=nil{reserved,tracked=quota.Reserve(int64(len(rbuf)));if reserved==0{return caddyhttp.Error(http.StatusTooManyRequests,ErrTrafficQuotaExceeded)}}
+		toWrite:=rbuf;if reserved<int64(len(rbuf)){toWrite=rbuf[:int(reserved)]}
+		written, writeErr := writeFull(targetConn, toWrite)
+		if quota!=nil{quota.Refund(reserved,int64(written),tracked)}
 		uploaded.Add(int64(written))
-		if quota!=nil&&quota.Add(int64(written)){return caddyhttp.Error(http.StatusTooManyRequests,fmt.Errorf("user traffic limit reached"))}
 		if writeErr != nil { return caddyhttp.Error(http.StatusBadGateway, fmt.Errorf("forward buffered CONNECT data: %w", writeErr)) }
+		if reserved<int64(len(rbuf)){return caddyhttp.Error(http.StatusTooManyRequests,ErrTrafficQuotaExceeded)}
 	}
 	if err := brw.Flush(); err != nil { return caddyhttp.Error(http.StatusInternalServerError, fmt.Errorf("failed to flush to client: %v", err)) }
 	return dualStream(targetConn, countedClient, countedClient)
@@ -639,13 +643,33 @@ func dualStream(target net.Conn, clientReader io.ReadCloser, clientWriter io.Wri
 }
 type countingConn struct { net.Conn; readCounter *atomic.Int64; writeCounter *atomic.Int64; quota *userQuota; closeOnce sync.Once }
 func(c *countingConn) account(n int){if n>0&&c.quota!=nil&&c.quota.Add(int64(n)){c.closeOnce.Do(func(){_ = c.Conn.Close()})}}
-func(c *countingConn) Read(p []byte)(int,error){n,e:=c.Conn.Read(p);if n>0&&c.readCounter!=nil{c.readCounter.Add(int64(n))};c.account(n);return n,e}
-func(c *countingConn) Write(p []byte)(int,error){n,e:=c.Conn.Write(p);if n>0&&c.writeCounter!=nil{c.writeCounter.Add(int64(n))};c.account(n);return n,e}
+func(c *countingConn) Read(p []byte)(int,error){
+ reserved,tracked:=int64(len(p)),false
+ if c.quota!=nil{reserved,tracked=c.quota.Reserve(int64(len(p)));if reserved==0{c.closeOnce.Do(func(){_ = c.Conn.Close()});return 0,ErrTrafficQuotaExceeded};if reserved<int64(len(p)){p=p[:int(reserved)]}}
+ n,e:=c.Conn.Read(p);if c.quota!=nil{c.quota.Refund(reserved,int64(n),tracked);if c.quota.Exceeded(){c.closeOnce.Do(func(){_ = c.Conn.Close()})}}
+ if n>0&&c.readCounter!=nil{c.readCounter.Add(int64(n))};return n,e
+}
+func(c *countingConn) Write(p []byte)(int,error){
+ reserved,tracked:=int64(len(p)),false
+ if c.quota!=nil{reserved,tracked=c.quota.Reserve(int64(len(p)));if reserved==0{c.closeOnce.Do(func(){_ = c.Conn.Close()});return 0,ErrTrafficQuotaExceeded};if reserved<int64(len(p)){p=p[:int(reserved)]}}
+ n,e:=c.Conn.Write(p);if c.quota!=nil{c.quota.Refund(reserved,int64(n),tracked);if c.quota.Exceeded(){c.closeOnce.Do(func(){_ = c.Conn.Close()})}}
+ if n>0&&c.writeCounter!=nil{c.writeCounter.Add(int64(n))};return n,e
+}
 func(c *countingConn) CloseWrite()error{if cw,ok:=c.Conn.(interface{CloseWrite()error});ok{return cw.CloseWrite()};return nil}
 type countingReadCloser struct{io.ReadCloser;counter *atomic.Int64;quota *userQuota;closer io.Closer}
-func(c *countingReadCloser) Read(p []byte)(int,error){n,e:=c.ReadCloser.Read(p);if n>0{c.counter.Add(int64(n));if c.quota!=nil&&c.quota.Add(int64(n)){_ = c.ReadCloser.Close();if c.closer!=nil{_ = c.closer.Close()}}};return n,e}
+func(c *countingReadCloser) Read(p []byte)(int,error){
+ reserved,tracked:=int64(len(p)),false
+ if c.quota!=nil{reserved,tracked=c.quota.Reserve(int64(len(p)));if reserved==0{if c.closer!=nil{_ = c.closer.Close()};_ = c.ReadCloser.Close();return 0,ErrTrafficQuotaExceeded};if reserved<int64(len(p)){p=p[:int(reserved)]}}
+ n,e:=c.ReadCloser.Read(p);if c.quota!=nil{c.quota.Refund(reserved,int64(n),tracked);if c.quota.Exceeded(){if c.closer!=nil{_ = c.closer.Close()};_ = c.ReadCloser.Close()}}
+ if n>0{c.counter.Add(int64(n))};return n,e
+}
 type countingWriter struct{io.Writer;counter *atomic.Int64;quota *userQuota;closer io.Closer}
-func(c *countingWriter) Write(p []byte)(int,error){n,e:=c.Writer.Write(p);if n>0{c.counter.Add(int64(n));if c.quota!=nil&&c.quota.Add(int64(n))&&c.closer!=nil{_ = c.closer.Close()}};return n,e}
+func(c *countingWriter) Write(p []byte)(int,error){
+ reserved,tracked:=int64(len(p)),false
+ if c.quota!=nil{reserved,tracked=c.quota.Reserve(int64(len(p)));if reserved==0{if c.closer!=nil{_ = c.closer.Close()};return 0,ErrTrafficQuotaExceeded};if reserved<int64(len(p)){p=p[:int(reserved)]}}
+ n,e:=c.Writer.Write(p);if c.quota!=nil{c.quota.Refund(reserved,int64(n),tracked);if c.quota.Exceeded()&&c.closer!=nil{_ = c.closer.Close()}}
+ if n>0{c.counter.Add(int64(n))};return n,e
+}
 func proxyUsername(r *http.Request)string{parts:=strings.SplitN(r.Header.Get("Proxy-Authorization")," ",2);if len(parts)!=2{return ""};raw,e:=base64.StdEncoding.DecodeString(parts[1]);if e!=nil{return ""};i:=bytes.IndexByte(raw,':');if i<=0{return ""};return string(raw[:i])}
 func recordTraffic(path,username string,uploaded,downloaded int64,logger *zap.Logger){
 	if path==""||username==""||(uploaded==0&&downloaded==0){return}
