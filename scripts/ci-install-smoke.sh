@@ -92,8 +92,8 @@ curl -fsS http://127.0.0.1:8787/ | grep -q "NaiveProxy Manager"
 token="$(sed -n "s/^NAIVEPROXY_ADMIN_TOKEN=//p" /etc/naiveproxy/manager.env)"
 [[ ${#token} -ge 32 ]]
 NAIVEPROXY_PANEL_DOMAIN=panel.example.test /opt/naiveproxy/bin/npmgr -db /opt/naiveproxy/data/manager.db caddy-config >/dev/null
-grep -Fq 'panel.example.test {' /opt/naiveproxy/data/Caddyfile
-grep -Fq 'reverse_proxy 127.0.0.1:8787' /opt/naiveproxy/data/Caddyfile
+grep -Fq "panel.example.test {" /opt/naiveproxy/data/Caddyfile
+grep -Fq "reverse_proxy 127.0.0.1:8787" /opt/naiveproxy/data/Caddyfile
 env -u NAIVEPROXY_PANEL_DOMAIN /opt/naiveproxy/bin/npmgr -db /opt/naiveproxy/data/manager.db caddy-config >/dev/null
 created="$(curl -fsS -H "Authorization: Bearer $token" -H "Content-Type: application/json" -d "{\"username\":\"ci-user\",\"password\":\"ci-password-for-install-smoke\"}" http://127.0.0.1:8787/api/v1/users)"
 [[ "$created" == *"ci-user"* ]]
@@ -137,10 +137,10 @@ assert_same() {
   local label="$1" path="$2" expected="$3" actual
   actual="$(sha256sum "$path")"
   if [[ "$actual" != "$expected" ]]; then
-    printf 'rollback verification failed for %s\\nexpected: %s\\nactual:   %s\\n' "$label" "$expected" "$actual" >&2
+    printf "rollback verification failed for %s\\nexpected: %s\\nactual:   %s\\n" "$label" "$expected" "$actual" >&2
     exit 1
   fi
-  printf 'rollback verification passed: %s\\n' "$label"
+  printf "rollback verification passed: %s\\n" "$label"
 }
 [[ "$rollback_status" -ne 0 ]] || { echo "forced failure unexpectedly succeeded" >&2; exit 1; }
 grep -q "Тестовый отказ после развёртывания" /tmp/naiveproxy-rollback-install.log
