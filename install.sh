@@ -204,7 +204,7 @@ if [[ -L "$CONFIG_DIR/panel.env" ]]; then
 fi
 PANEL_ENV_TMP="$(mktemp "$CONFIG_DIR/.panel.env.XXXXXX")"
 if [[ "$SKIP_DOMAIN_SETUP" != "1" ]]; then
- printf 'NAIVEPROXY_PANEL_DOMAIN=%s\\n' "$PANEL_DOMAIN" > "$PANEL_ENV_TMP"
+ printf 'NAIVEPROXY_PANEL_DOMAIN=%s\n' "$PANEL_DOMAIN" > "$PANEL_ENV_TMP"
 elif [[ -e "$CONFIG_DIR/panel.env" ]]; then
  cp -- "$CONFIG_DIR/panel.env" "$PANEL_ENV_TMP"
 fi
