@@ -48,6 +48,7 @@ jobs:
       - run: /tmp/caddy validate --config testdata/Caddyfile.multi --adapter caddyfile
       - run: openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/np-key-one.pem -out /tmp/np-cert-one.pem -days 1 -subj "/CN=proxy-one.example.com" -addext "subjectAltName=DNS:proxy-one.example.com,DNS:gate-one.example.com"
       - run: openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/np-key-two.pem -out /tmp/np-cert-two.pem -days 1 -subj "/CN=proxy-two.example.net" -addext "subjectAltName=DNS:proxy-two.example.net,DNS:gate-two.example.net"
+      - run: install -d /tmp/np-site-one /tmp/np-site-two && cp sites/site-one/index.html /tmp/np-site-one/index.html && cp sites/site-two/index.html /tmp/np-site-two/index.html
       - run: /tmp/caddy validate --config testdata/Caddyfile.multi.custom --adapter caddyfile
       - name: Start multi-profile SNI proxy smoke server
         run: |
@@ -73,6 +74,14 @@ jobs:
             sleep 1
           done
           if [ "$caddy_ready" -ne 1 ]; then cat /tmp/caddy-multi.log; exit 1; fi
+          if ! curl --silent --show-error --fail --cacert /tmp/np-cert-one.pem --resolve proxy-one.example.com:8443:127.0.0.1 https://proxy-one.example.com:8443/ --max-time 10 | grep -q "Northstar Digital"; then
+            cat /tmp/caddy-multi.log
+            exit 1
+          fi
+          if ! curl --silent --show-error --fail --cacert /tmp/np-cert-one.pem --resolve gate-one.example.com:8443:127.0.0.1 https://gate-one.example.com:8443/ --max-time 10 | grep -q "Fieldnotes"; then
+            cat /tmp/caddy-multi.log
+            exit 1
+          fi
           if ! curl --silent --show-error --fail --connect-timeout 3 --proxy https://proxy-one.example.com:8443 --proxy-cacert /tmp/np-cert-one.pem --proxy-basic --proxy-user ci-user:ci-test-password-not-for-production --resolve proxy-one.example.com:8443:127.0.0.1 https://target.example.com:8444/ --cacert /tmp/target-cert.pem --max-time 15 -o /dev/null; then
             cat /tmp/caddy-multi.log
             exit 1
@@ -81,7 +90,7 @@ jobs:
             cat /tmp/caddy-multi.log
             exit 1
           fi
-          if ! curl --silent --show-error --cacert /tmp/np-cert-two.pem --resolve gate-two.example.net:8443:127.0.0.1 https://gate-two.example.net:8443/ --max-time 10 | grep -q "Hidden Proxy Page!"; then
+          if ! curl --silent --show-error --cacert /tmp/np-cert-two.pem --resolve gate-two.example.net:8443:127.0.0.1 https://gate-two.example.net:8443/ --max-time 10 | grep -q "Fieldnotes"; then
             cat /tmp/caddy-multi.log
             exit 1
           fi
