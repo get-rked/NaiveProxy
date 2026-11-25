@@ -43,7 +43,9 @@ if [[ "$SKIP_DOMAIN_SETUP" != "1" ]]; then
   [[ "$DOMAIN_HOSTNAME" =~ $DOMAIN_RE ]] || die "Некорректный домен подключения: $DOMAIN_HOSTNAME"
   [[ "$PROBE_DOMAIN" =~ $DOMAIN_RE ]] || die "Некорректный probe-домен: $PROBE_DOMAIN"
   [[ "$DOMAIN_HOSTNAME" != "$PROBE_DOMAIN" ]] || die "Домен подключения и probe-домен должны различаться"
-  log "Домены приняты: $DOMAIN_HOSTNAME (подключение), $PROBE_DOMAIN (probe). DNS A/AAAA будут проверены до настройки Caddy и сертификатов."
+  log "Ранняя проверка DNS A/AAAA для всех доменов до установки пакетов и настройки сервисов"
+  bash "$SCRIPT_DIR/scripts/domain-precheck.sh" "$DOMAIN_HOSTNAME" "$PROBE_DOMAIN" "$EXPECTED_SERVER_IPS"
+  log "Домены и все полученные DNS-записи проверены."
 fi
 
 [[ -r /etc/os-release ]] || die "Не удалось определить ОС"
