@@ -30,3 +30,25 @@ func TestUnlimitedQuotaDoesNotReserveUsage(t *testing.T){
  name:="quota-unlimited-user";q:=configureUserQuotas([][]byte{EncodeAuthCredentials(name,"password-123456")},nil)[name]
  n,tracked:=q.Reserve(500);if n!=500||tracked||q.Exceeded(){t.Fatalf("unexpected unlimited reservation: n=%d tracked=%v",n,tracked)}
 }
+
+func TestDeletedAndRecreatedUsernameStartsFreshQuota(t *testing.T) {
+ name := "quota-recreate-user"
+ firstAuth := [][]byte{EncodeAuthCredentials(name, "old-password-123")}
+ first := configureUserQuotas(firstAuth, []TrafficLimit{{Username:name, UserID:"old-user-id", LimitBytes:100}})[name]
+ if _, tracked := first.Reserve(50); !tracked { t.Fatal("expected tracked reservation") }
+ configureUserQuotas(nil, nil)
+ secondAuth := [][]byte{EncodeAuthCredentials(name, "new-password-123")}
+ second := configureUserQuotas(secondAuth, []TrafficLimit{{Username:name, UserID:"new-user-id", LimitBytes:100}})[name]
+ if second == first { t.Fatal("recreated account reused deleted user's quota state") }
+ if got := second.used.Load(); got != 0 { t.Fatalf("recreated account inherited %d bytes, want 0", got) }
+ if !first.Exceeded() { t.Fatal("deleted user's quota state was not revoked") }
+}
+
+func TestPasswordRotationPreservesQuotaForSameUserID(t *testing.T) {
+ name := "quota-rotate-same-id"
+ first := configureUserQuotas([][]byte{EncodeAuthCredentials(name, "old-password-123")}, []TrafficLimit{{Username:name, UserID:"stable-user-id", LimitBytes:100}})[name]
+ if _, tracked := first.Reserve(50); !tracked { t.Fatal("expected tracked reservation") }
+ second := configureUserQuotas([][]byte{EncodeAuthCredentials(name, "new-password-123")}, []TrafficLimit{{Username:name, UserID:"stable-user-id", LimitBytes:100}})[name]
+ if second == first { t.Fatal("password rotation must revoke old connection state") }
+ if got := second.used.Load(); got != 50 { t.Fatalf("password rotation lost used quota: %d", got) }
+}
