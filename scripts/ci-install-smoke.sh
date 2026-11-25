@@ -47,6 +47,7 @@ fi
 
 git checkout -b ci-install-smoke "$GITHUB_SHA"
 docker cp . "$container:/root/NaiveProxy"
+docker exec "$container" chown -R root:root /root/NaiveProxy
 
 docker exec "$container" bash -lc \
   'cd /root/NaiveProxy && NAIVEPROXY_REPO_URL=file:///root/NaiveProxy NAIVEPROXY_BRANCH=ci-install-smoke bash install.sh'
