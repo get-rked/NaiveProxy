@@ -2,41 +2,50 @@
 
 Автономный менеджер NaiveProxy для Linux.
 
-## Принятая архитектура
-- Развёртывание: native Linux + systemd.
-- Runtime: Caddy с модулем `github.com/caddyserver/forwardproxy`.
-- Backend: Go; frontend: React + TypeScript + Ant Design; DB: SQLite.
-- TLS: автоматическое управление Caddy/ACME.
-- Self-SNI и дополнительные экземпляры будут реализованы следующими этапами.
+## Архитектура
+- Native Linux + systemd.
+- Caddy с модулем github.com/caddyserver/forwardproxy.
+- Go backend, React + TypeScript + Ant Design, SQLite.
+- TLS через Caddy ACME.
 
-> Важно: upstream-модуль Caddy forwardproxy помечен авторами как экспериментальный. Не используйте его как единственный канал связи для задач, где отказ или обнаружение могут угрожать безопасности. Перед реальным развёртыванием обязательно проверяйте совместимость конкретных клиентов и сетей.
+Важно: upstream forwardproxy помечен авторами как экспериментальный. Проверяйте совместимость клиентов и не полагайтесь на него как на единственный канал для критически важных задач.
 
 ## Реализовано
-- Core: приложение Go, SQLite, миграция схемы.
-- User Manager core: CRUD сервис, Argon2id, CLI-команды, тесты.
-- Caddy runtime core: безопасная генерация Caddyfile, команды validate/reload.
-- Web UI shell: начальная React-панель.
-- CI: Go vet, Go tests, race detector, Go build, frontend typecheck/build и сборка Caddy с forwardproxy для проверки конфигурации.
+- Core и SQLite migrations.
+- Caddyfile generator, Caddy validate/reload.
+- User Manager: CRUD, Argon2id, AES-256-GCM ciphertext, expiry, traffic limits.
+- HTTP API с Bearer token.
+- CLI с вводом пароля без отображения символов.
+- CI: Go vet, tests, race, build, frontend build, Caddy plugin build и Caddyfile validation.
 
-## В разработке
-- Persistent Instance Manager и systemd units.
-- TLS/Self-SNI manager.
-- Traffic accounting.
-- Authenticated HTTP API и полноценный User Manager UI.
-- Security hardening, backup/restore и installer.
+## API
+Токен должен быть не короче 32 символов. API по умолчанию слушает loopback.
+~~~sh
+export NAIVEPROXY_ADMIN_TOKEN="$(openssl rand -hex 32)"
+go run ./cmd/npmgr -db ./data/manager.db serve -listen 127.0.0.1:8787
+~~~
+Публично не выставляйте API напрямую.
 
-## Разработка
-```sh
+## CLI
+~~~sh
+go run ./cmd/npmgr -db ./data/manager.db init-db
+go run ./cmd/npmgr -db ./data/manager.db user-create -username alice
+go run ./cmd/npmgr -db ./data/manager.db user-list
+~~~
+
+## Проверки
+~~~sh
+go vet ./...
 go test ./...
 go test -race ./...
-go vet ./...
 go build ./cmd/npmgr
 cd frontend && npm install && npm run typecheck && npm run build
-```
+~~~
 
 ## Безопасность
-- Пароли пользователей хешируются Argon2id.
-- SQL-запросы параметризованы.
-- Caddyfile генерируется только после проверки доменов, портов и credentials.
+- Argon2id для хеширования паролей.
+- AES-256-GCM для хранения proxy credentials.
+- Ключ шифрования 32 байта, права 0600; при небезопасных правах приложение отказывается его использовать.
+- Каталог данных ограничивается правами 0700.
+- Административный API требует Bearer token.
 - Caddy admin API привязывается к loopback.
-- Не передавайте production-пароли через аргументы командной строки.

@@ -1,0 +1,20 @@
+package api
+import("crypto/subtle";"encoding/json";"errors";"fmt";"io";"net/http";"strings";"github.com/get-rked/NaiveProxy/internal/users")
+type Server struct{users *users.Service;token string}
+func New(s *users.Service,token string)(*Server,error){if s==nil{return nil,fmt.Errorf("users service не настроен")};if len(token)<32{return nil,fmt.Errorf("токен должен содержать не менее 32 символов")};return &Server{s,token},nil}
+func(s *Server)Handler()http.Handler{return http.HandlerFunc(s.serve)}
+func(s *Server)serve(w http.ResponseWriter,r *http.Request){
+ if r.URL.Path=="/api/health"&&r.Method==http.MethodGet{jsonOut(w,200,map[string]string{"status":"ok"});return}
+ auth:=strings.TrimPrefix(r.Header.Get("Authorization"),"Bearer ");if subtle.ConstantTimeCompare([]byte(auth),[]byte(s.token))!=1{w.Header().Set("WWW-Authenticate",`Bearer realm="NaiveProxy Manager"`);errOut(w,401,"требуется административный токен");return}
+ if r.URL.Path=="/api/v1/users"{switch r.Method{case http.MethodGet:v,e:=s.users.List();if e!=nil{errOut(w,500,"ошибка чтения");return};jsonOut(w,200,v);case http.MethodPost:var in struct{Username string `json:"username"`;Password string `json:"password"`;ExpiresAt string `json:"expires_at"`;TrafficLimitBytes int64 `json:"traffic_limit_bytes"`};if e:=decode(w,r,&in);e!=nil{errOut(w,400,e.Error());return};u,e:=s.users.Create(in.Username,in.Password,in.ExpiresAt,in.TrafficLimitBytes);if e!=nil{errOut(w,400,e.Error());return};jsonOut(w,201,u);default:method(w)};return}
+ if !strings.HasPrefix(r.URL.Path,"/api/v1/users/"){http.NotFound(w,r);return};p:=strings.Split(strings.TrimPrefix(r.URL.Path,"/api/v1/users/"),"/");if len(p)<1||p[0]==""||len(p)>2{http.NotFound(w,r);return};id:=p[0]
+ if len(p)==1{switch r.Method{case http.MethodGet:u,e:=s.users.Get(id);if e!=nil{errOut(w,404,"пользователь не найден");return};jsonOut(w,200,u);case http.MethodDelete:if e:=s.users.Delete(id);e!=nil{errOut(w,404,"пользователь не найден");return};w.WriteHeader(204);default:method(w)};return}
+ switch p[1]{case "status":if r.Method!=http.MethodPatch{method(w);return};var in struct{Status string `json:"status"`};if e:=decode(w,r,&in);e!=nil{errOut(w,400,e.Error());return};if e:=s.users.SetStatus(id,in.Status);e!=nil{errOut(w,400,e.Error());return};jsonOut(w,200,map[string]string{"status":in.Status})
+ case "password":if r.Method!=http.MethodPut{method(w);return};var in struct{Password string `json:"password"`};if e:=decode(w,r,&in);e!=nil{errOut(w,400,e.Error());return};if e:=s.users.ChangePassword(id,in.Password);e!=nil{errOut(w,400,e.Error());return};w.WriteHeader(204)
+ case "traffic-limit":if r.Method!=http.MethodPut{method(w);return};var in struct{Limit int64 `json:"limit_bytes"`};if e:=decode(w,r,&in);e!=nil{errOut(w,400,e.Error());return};if e:=s.users.SetTrafficLimit(id,in.Limit);e!=nil{errOut(w,400,e.Error());return};w.WriteHeader(204)
+ default:http.NotFound(w,r)}
+}
+func decode(w http.ResponseWriter,r *http.Request,dst any)error{r.Body=http.MaxBytesReader(w,r.Body,64*1024);d:=json.NewDecoder(r.Body);d.DisallowUnknownFields();if e:=d.Decode(dst);e!=nil{return fmt.Errorf("некорректный JSON: %w",e)};var extra any;if e:=d.Decode(&extra);e!=io.EOF{return errors.New("ожидается один JSON-объект")};return nil}
+func jsonOut(w http.ResponseWriter,code int,v any){w.Header().Set("Content-Type","application/json; charset=utf-8");w.WriteHeader(code);_ = json.NewEncoder(w).Encode(v)}
+func errOut(w http.ResponseWriter,code int,msg string){jsonOut(w,code,map[string]string{"error":msg})}
+func method(w http.ResponseWriter){errOut(w,405,"метод не поддерживается")}

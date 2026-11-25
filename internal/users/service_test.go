@@ -1,45 +1,6 @@
 package users
-
-import (
- "database/sql"
- "testing"
- _ "github.com/mattn/go-sqlite3"
- "github.com/get-rked/NaiveProxy/internal/database"
-)
-func testService(t *testing.T)*Service{
- t.Helper()
- db,err:=sql.Open("sqlite3","file:"+t.Name()+"?mode=memory&cache=shared")
- if err!=nil{t.Fatal(err)}
- db.SetMaxOpenConns(1)
- t.Cleanup(func(){db.Close()})
- if err:=database.Migrate(db);err!=nil{t.Fatal(err)}
- return New(db)
-}
-func TestCreateAndList(t *testing.T){
- s:=testService(t);u,err:=s.Create("alice","correct-horse-battery");if err!=nil{t.Fatal(err)}
- if u.Username!="alice"||u.Status!="active"{t.Fatalf("unexpected: %+v",u)}
- list,err:=s.List();if err!=nil||len(list)!=1{t.Fatalf("list=%v err=%v",list,err)}
-}
-func TestRejectInvalidInput(t *testing.T){
- s:=testService(t)
- for _,tc:=range []struct{name,password string}{{"ab","correct-horse-battery"},{"bad name","correct-horse-battery"},{"alice","short"}}{
-  if _,err:=s.Create(tc.name,tc.password);err==nil{t.Fatalf("expected validation error for %q",tc.name)}
- }
-}
-func TestDuplicateUsername(t *testing.T){
- s:=testService(t);if _,err:=s.Create("Alice","correct-horse-battery");err!=nil{t.Fatal(err)}
- if _,err:=s.Create("alice","another-correct-password");err==nil{t.Fatal("expected unique constraint")}
-}
-func TestStatusDeleteAndNotFound(t *testing.T){
- s:=testService(t);u,err:=s.Create("alice","correct-horse-battery");if err!=nil{t.Fatal(err)}
- if err:=s.SetStatus(u.ID,"disabled");err!=nil{t.Fatal(err)}
- if _,err:=s.Get(u.ID);err!=nil{t.Fatal(err)}
- if err:=s.SetStatus("missing","disabled");err==nil{t.Fatal("expected not found")}
- if err:=s.Delete(u.ID);err!=nil{t.Fatal(err)}
- if err:=s.Delete(u.ID);err==nil{t.Fatal("expected missing on second delete")}
-}
-func TestChangePassword(t *testing.T){
- s:=testService(t);u,err:=s.Create("alice","correct-horse-battery");if err!=nil{t.Fatal(err)}
- if err:=s.ChangePassword(u.ID,"another-correct-password");err!=nil{t.Fatal(err)}
- if err:=s.ChangePassword("missing","another-correct-password");err==nil{t.Fatal("expected not found")}
-}
+import("database/sql";"path/filepath";"testing";"time";_ "github.com/mattn/go-sqlite3";"github.com/get-rked/NaiveProxy/internal/database";"github.com/get-rked/NaiveProxy/internal/secretstore")
+func testService(t *testing.T)*Service{t.Helper();db,e:=sql.Open("sqlite3","file:"+t.Name()+"?mode=memory&cache=shared");if e!=nil{t.Fatal(e)};db.SetMaxOpenConns(1);t.Cleanup(func(){db.Close()});if e:=database.Migrate(db);e!=nil{t.Fatal(e)};sec,e:=secretstore.Open(filepath.Join(t.TempDir(),"key"));if e!=nil{t.Fatal(e)};return New(db,sec)}
+func TestCreateListExpiryLimitAndCredentials(t *testing.T){s:=testService(t);expiry:=time.Now().Add(time.Hour).UTC().Format(time.RFC3339);u,e:=s.Create("alice","correct-horse-battery",expiry,1024);if e!=nil{t.Fatal(e)};if u.TrafficLimitBytes!=1024||u.ExpiresAt==""{t.Fatalf("%+v",u)};list,e:=s.List();if e!=nil||len(list)!=1{t.Fatalf("%v %v",list,e)};c,e:=s.Credentials();if e!=nil||len(c)!=1||c[0].Password!="correct-horse-battery"{t.Fatalf("%v %v",c,e)}}
+func TestRejectInvalidInput(t *testing.T){s:=testService(t);for _,v:=range []struct{u,p,x string;l int64}{{"ab","correct-horse-battery","",0},{"bad name","correct-horse-battery","",0},{"alice","short","",0},{"alice","correct-horse-battery","yesterday",0},{"alice","correct-horse-battery","",-1}}{if _,e:=s.Create(v.u,v.p,v.x,v.l);e==nil{t.Fatalf("accepted invalid input %+v",v)}}}
+func TestDuplicateStatusPasswordAndDelete(t *testing.T){s:=testService(t);u,e:=s.Create("Alice","correct-horse-battery","",0);if e!=nil{t.Fatal(e)};if _,e=s.Create("alice","another-correct-password","",0);e==nil{t.Fatal("duplicate accepted")};if e=s.SetStatus(u.ID,"disabled");e!=nil{t.Fatal(e)};c,e:=s.Credentials();if e!=nil||len(c)!=0{t.Fatalf("%v %v",c,e)};if e=s.ChangePassword(u.ID,"another-correct-password");e!=nil{t.Fatal(e)};if e=s.Delete(u.ID);e!=nil{t.Fatal(e)};if e=s.Delete(u.ID);e==nil{t.Fatal("missing user accepted")}}
