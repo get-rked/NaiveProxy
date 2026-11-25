@@ -5,6 +5,7 @@ import (
  "os"
  "path/filepath"
  _ "github.com/mattn/go-sqlite3"
+ "github.com/get-rked/NaiveProxy/internal/caddy"
  "github.com/get-rked/NaiveProxy/internal/database"
  "github.com/get-rked/NaiveProxy/internal/domains"
  "github.com/get-rked/NaiveProxy/internal/secretstore"
@@ -18,11 +19,13 @@ type App struct {
  Domains *domains.Service
  TLS *tlsmanager.Service
  Traffic *traffic.Collector
+ Caddy *caddy.Manager
 }
 func Open(path string) (*App,error) {
  if path=="" { return nil,fmt.Errorf("путь к базе не задан") }
+ absolute,err:=filepath.Abs(path);if err!=nil{return nil,err};path=absolute
  dir:=filepath.Clean(filepath.Dir(path))
- if dir=="." || dir==string(filepath.Separator) { return nil,fmt.Errorf("база должна находиться в отдельном приватном каталоге") }
+ if dir==string(filepath.Separator){return nil,fmt.Errorf("база должна находиться в отдельном приватном каталоге")}
  if err:=os.MkdirAll(dir,0700);err!=nil{return nil,fmt.Errorf("создать каталог данных: %w",err)}
  info,err:=os.Stat(dir);if err!=nil{return nil,fmt.Errorf("проверить каталог данных: %w",err)}
  if !info.IsDir()||info.Mode().Perm()&0077!=0{return nil,fmt.Errorf("каталог данных должен иметь права 0700")}
@@ -33,7 +36,11 @@ func Open(path string) (*App,error) {
  if err:=database.Migrate(db);err!=nil{db.Close();return nil,err}
  secrets,err:=secretstore.Open(path+".key");if err!=nil{db.Close();return nil,err}
  tlsSvc,err:=tlsmanager.New(db,filepath.Join(dir,"certificates"));if err!=nil{db.Close();return nil,err}
- trafficSvc,err:=traffic.New(db,filepath.Join(dir,"traffic","events.jsonl"));if err!=nil{db.Close();return nil,err}
- return &App{db:db,Users:users.New(db,secrets),Domains:domains.New(db,nil),TLS:tlsSvc,Traffic:trafficSvc},nil
+ trafficPath:=filepath.Join(dir,"traffic","events.jsonl")
+ trafficSvc,err:=traffic.New(db,trafficPath);if err!=nil{db.Close();return nil,err}
+ userSvc:=users.New(db,secrets)
+ domainSvc:=domains.New(db,nil)
+ caddySvc:=&caddy.Manager{Users:userSvc,Domains:domainSvc,TLS:tlsSvc,Runtime:caddy.Runtime{Binary:"caddy"},ConfigPath:filepath.Join(dir,"Caddyfile"),Port:443,AdminPort:2019,TrafficLogPath:trafficPath}
+ return &App{db:db,Users:userSvc,Domains:domainSvc,TLS:tlsSvc,Traffic:trafficSvc,Caddy:caddySvc},nil
 }
 func(a *App)Close()error{return a.db.Close()}
