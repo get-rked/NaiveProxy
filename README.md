@@ -15,12 +15,12 @@
 - Один управляемый Caddy runtime с несколькими доменными профилями; Caddyfile generator, validate и reload.
 - Self-SNI доменные профили с проверкой DNS A/AAAA и ожидаемых IP.
 - TLS Manager: Caddy ACME и импорт PEM certificate/key с проверкой SAN, срока действия и соответствия пары.
-- User Manager: CRUD, Argon2id, AES-256-GCM ciphertext, expiry, traffic limits и завершение активных туннелей при достижении лимита.
+- User Manager: CRUD, Argon2id, AES-256-GCM ciphertext, редактирование срока действия, traffic limits, завершение активных туннелей при достижении лимита и защищённая генерация персональных NaiveProxy-ссылок.
 - HTTP API с Bearer token и web UI.
 - CLI с вводом пароля без отображения символов.
 - Резервные копии базы, ключа, сертификатов, Caddy state, Caddyfile и traffic log; безопасное восстановление с предварительной копией.
 - systemd hardening и Fail2ban filters.
-- CI: Go vet, unit tests, race, build, frontend typecheck/build, custom Caddy plugin build, Caddyfile validation, ShellCheck и Fail2ban regex checks.
+- CI: Go vet, unit tests, race, build, frontend typecheck/build, custom Caddy plugin build, HTTP/1.1 и HTTP/2 CONNECT smoke tests, installer smoke test в Ubuntu/systemd контейнере, Caddyfile validation, ShellCheck и Fail2ban regex checks.
 
 ## API
 Токен должен быть не короче 32 символов. API по умолчанию слушает loopback.
