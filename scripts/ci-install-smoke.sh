@@ -9,7 +9,10 @@ image="naiveproxy-systemd-smoke:${suffix}"
 cleanup() {
   status=$?
   if [[ "$status" -ne 0 ]] && docker inspect "$container" >/dev/null 2>&1; then
-    docker exec "$container" journalctl -u naiveproxy-caddy.service -u naiveproxy-manager.service -u fail2ban.service --no-pager -n 100 || true
+    docker logs "$container" || true
+    if [[ "$(docker inspect -f '{{.State.Running}}' "$container" 2>/dev/null || true)" == "true" ]]; then
+      docker exec "$container" journalctl -u naiveproxy-caddy.service -u naiveproxy-manager.service -u fail2ban.service --no-pager -n 100 || true
+    fi
   fi
   docker rm -f "$container" "$base_container" >/dev/null 2>&1 || true
   docker image rm "$image" >/dev/null 2>&1 || true
@@ -22,14 +25,16 @@ docker run --name "$base_container" ubuntu:24.04 bash -lc \
 docker commit "$base_container" "$image" >/dev/null
 docker rm "$base_container" >/dev/null
 
-docker run --privileged --detach --name "$container" \
+docker run --privileged --cgroupns=host --detach --name "$container" \
+  --env container=docker \
   --tmpfs /run --tmpfs /run/lock \
   --volume /sys/fs/cgroup:/sys/fs/cgroup:rw \
   "$image" /sbin/init >/dev/null
 
 booted=0
 for _ in $(seq 1 30); do
-  if docker exec "$container" test "$(docker exec "$container" ps -p 1 -o comm= | tr -d '[:space:]')" = systemd; then
+  pid1="$(docker exec "$container" ps -p 1 -o comm= 2>/dev/null | tr -d '[:space:]' || true)"
+  if [[ "$pid1" == "systemd" ]]; then
     booted=1
     break
   fi
