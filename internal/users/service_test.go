@@ -34,3 +34,17 @@ func TestProxyURLSafelyEncodesCredentialsAndRejectsDisabledUser(t *testing.T) {
  if err:=s.SetStatus(user.ID,"disabled");err!=nil{t.Fatal(err)}
  if _,err:=s.ProxyURL(user.ID,"proxy.example.com");err==nil{t.Fatal("disabled user received a proxy URL")}
 }
+
+func TestSetExpiryUpdatesAndClearsExpiration(t *testing.T) {
+ s:=testService(t)
+ u,err:=s.Create("alice","correct-horse-battery","",0);if err!=nil{t.Fatal(err)}
+ future:=time.Now().Add(2*time.Hour).UTC().Format(time.RFC3339)
+ if err:=s.SetExpiry(u.ID,future);err!=nil{t.Fatal(err)}
+ got,err:=s.Get(u.ID);if err!=nil{t.Fatal(err)}
+ if got.ExpiresAt!=future{t.Fatalf("expiry=%q want %q",got.ExpiresAt,future)}
+ if err:=s.SetExpiry(u.ID,"");err!=nil{t.Fatal(err)}
+ got,err=s.Get(u.ID);if err!=nil{t.Fatal(err)}
+ if got.ExpiresAt!=""{t.Fatalf("expiry was not cleared: %q",got.ExpiresAt)}
+ if err:=s.SetExpiry(u.ID,time.Now().Add(-time.Hour).UTC().Format(time.RFC3339));err==nil{t.Fatal("past expiry accepted")}
+ if err:=s.SetExpiry("missing",future);err==nil{t.Fatal("missing user accepted")}
+}
