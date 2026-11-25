@@ -47,7 +47,7 @@ func Render(cfg Config) (string, error) {
 	seen := make(map[string]struct{}, len(cfg.Users))
 	var b strings.Builder
 	fmt.Fprintf(&b, "{\n\tadmin 127.0.0.1:%d\n}\n\n", cfg.AdminPort)
-	fmt.Fprintf(&b, ":%d, %s {\n\troute {\n\t\tforward_proxy {\n", cfg.Port, domain)
+	fmt.Fprintf(&b, ":%d, %s, %s {\n\troute {\n\t\tforward_proxy {\n", cfg.Port, domain, probe)
 	for _, user := range cfg.Users {
 		if !usernamePattern.MatchString(user.Username) || strings.Contains(user.Username, ":") {
 			return "", fmt.Errorf("недопустимый логин %q", user.Username)
