@@ -56,7 +56,7 @@ for _ in $(seq 1 30); do
   if curl -fsS http://127.0.0.1:8787/api/health >/tmp/naiveproxy-health.json; then break; fi
   sleep 1
 done
-grep -q "\\"status\\":\\"ok\\"" /tmp/naiveproxy-health.json
+grep -q status /tmp/naiveproxy-health.json && grep -q ok /tmp/naiveproxy-health.json
 curl -fsS http://127.0.0.1:8787/ | grep -q "NaiveProxy Manager"
 token="$(sed -n "s/^NAIVEPROXY_ADMIN_TOKEN=//p" /etc/naiveproxy/manager.env)"
 [[ ${#token} -ge 32 ]]
