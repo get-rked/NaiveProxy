@@ -13,7 +13,7 @@ var (
  dnsLabel=regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
  usernamePattern=regexp.MustCompile(`^[a-zA-Z0-9_.@-]{3,64}$`)
 )
-type Credential struct { Username string; Password string; TrafficLimitBytes int64; TrafficUsedBytes int64 }
+type Credential struct { ID string; Username string; Password string; TrafficLimitBytes int64; TrafficUsedBytes int64 }
 type Config struct { Domain string; ProbeDomain string; Port int; AdminPort int; Users []Credential; TLSCertPath string; TLSKeyPath string; TrafficLogPath string }
 
 // Render builds one Caddy site. Values are validated and quoted before entering Caddyfile.
@@ -54,7 +54,7 @@ func RenderMany(configs []Config)(string,error){
    if len(user.Password)<12||len(user.Password)>1024{return "",fmt.Errorf("пароль пользователя %q должен содержать от 12 до 1024 байт",user.Username)}
    fmt.Fprintf(&out,"\t\t\tbasic_auth %s %s\n",strconv.Quote(user.Username),strconv.Quote(user.Password))
    if user.TrafficLimitBytes<0||user.TrafficUsedBytes<0{return "",fmt.Errorf("traffic counters cannot be negative")}
-   fmt.Fprintf(&out,"\t\t\ttraffic_limit %s %d %d\n",strconv.Quote(user.Username),user.TrafficLimitBytes,user.TrafficUsedBytes)
+   if user.ID!=""{fmt.Fprintf(&out,"\t\t\ttraffic_limit %s %s %d %d\n",strconv.Quote(user.Username),strconv.Quote(user.ID),user.TrafficLimitBytes,user.TrafficUsedBytes)}else{fmt.Fprintf(&out,"\t\t\ttraffic_limit %s %d %d\n",strconv.Quote(user.Username),user.TrafficLimitBytes,user.TrafficUsedBytes)}
   }
   fmt.Fprintf(&out,"\t\t\tprobe_resistance %s\n",probe)
   if cfg.TrafficLogPath!=""{fmt.Fprintf(&out,"\t\t\ttraffic_log %s\n",strconv.Quote(cfg.TrafficLogPath))}
