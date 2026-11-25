@@ -1,11 +1,6 @@
 package users
 
-import (
- "database/sql"
- "testing"
- _ "github.com/mattn/go-sqlite3"
- "github.com/get-rked/NaiveProxy/internal/database"
-)
+import("database/sql";"testing";_ "github.com/mattn/go-sqlite3";"github.com/get-rked/NaiveProxy/internal/database")
 func testService(t *testing.T)*Service{
  t.Helper();db,err:=sql.Open("sqlite3",":memory:");if err!=nil{t.Fatal(err)}
  db.SetMaxOpenConns(1);t.Cleanup(func(){db.Close()})
@@ -13,7 +8,7 @@ func testService(t *testing.T)*Service{
 }
 func TestCreateAndList(t *testing.T){
  s:=testService(t);u,err:=s.Create("alice","correct-horse-battery");if err!=nil{t.Fatal(err)}
- if u.Username!="alice"||u.Status!="active"{t.Fatalf("unexpected user: %+v",u)}
+ if u.Username!="alice"||u.Status!="active"{t.Fatalf("unexpected: %+v",u)}
  list,err:=s.List();if err!=nil||len(list)!=1{t.Fatalf("list=%v err=%v",list,err)}
 }
 func TestRejectInvalidInput(t *testing.T){
@@ -24,7 +19,7 @@ func TestRejectInvalidInput(t *testing.T){
 }
 func TestDuplicateUsername(t *testing.T){
  s:=testService(t);if _,err:=s.Create("Alice","correct-horse-battery");err!=nil{t.Fatal(err)}
- if _,err:=s.Create("alice","another-correct-password");err==nil{t.Fatal("expected unique username constraint")}
+ if _,err:=s.Create("alice","another-correct-password");err==nil{t.Fatal("expected unique constraint")}
 }
 func TestStatusDeleteAndNotFound(t *testing.T){
  s:=testService(t);u,err:=s.Create("alice","correct-horse-battery");if err!=nil{t.Fatal(err)}
@@ -32,7 +27,7 @@ func TestStatusDeleteAndNotFound(t *testing.T){
  if _,err:=s.Get(u.ID);err!=nil{t.Fatal(err)}
  if err:=s.SetStatus("missing","disabled");err==nil{t.Fatal("expected not found")}
  if err:=s.Delete(u.ID);err!=nil{t.Fatal(err)}
- if err:=s.Delete(u.ID);err==nil{t.Fatal("expected not found on second delete")}
+ if err:=s.Delete(u.ID);err==nil{t.Fatal("expected missing on second delete")}
 }
 func TestChangePassword(t *testing.T){
  s:=testService(t);u,err:=s.Create("alice","correct-horse-battery");if err!=nil{t.Fatal(err)}
