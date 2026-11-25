@@ -27,6 +27,7 @@ type Config struct {
 	Users       []Credential
 	TLSCertPath string
 	TLSKeyPath string
+	TrafficLogPath string
 }
 
 func Render(cfg Config) (string, error) {
@@ -71,6 +72,7 @@ b.WriteString("\troute {\n\t\tforward_proxy {\n")
 		fmt.Fprintf(&b, "\t\t\tbasic_auth %s %s\n", strconv.Quote(user.Username), strconv.Quote(user.Password))
 	}
 	fmt.Fprintf(&b, "\t\t\tprobe_resistance %s\n", probe)
+	if cfg.TrafficLogPath != "" { if !filepath.IsAbs(cfg.TrafficLogPath) { return "", fmt.Errorf("путь traffic log должен быть абсолютным") }; fmt.Fprintf(&b, "\t\t\ttraffic_log %s\n", strconv.Quote(cfg.TrafficLogPath)) }
 	b.WriteString("\t\t\thide_ip\n\t\t\thide_via\n\t\t\tports 80 443\n")
 	b.WriteString("\t\t}\n\t}\n}\n")
 	return b.String(), nil

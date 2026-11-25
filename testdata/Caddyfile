@@ -7,6 +7,7 @@
 		forward_proxy {
 			basic_auth "ci-user" "ci-test-password-not-for-production"
 			probe_resistance gate.example.com
+			traffic_log /opt/naiveproxy/data/traffic.jsonl
 			hide_ip
 			hide_via
 			ports 80 443
