@@ -40,7 +40,7 @@ func(s *Service)CreateDefault(ctx context.Context)(string,error){
  if e:=s.ensureBackupDir();e!=nil{return "",e}
  name:="naiveproxy-"+time.Now().UTC().Format("20060102-150405.000000000")+".tar.gz"
  dst:=filepath.Join(s.backupDir,name)
- if e:=s.Create(ctx,dst);e!=nil{return "",e};return dst,nil
+ if e:=s.Create(ctx,dst);e!=nil{return "",e};if e:=chownToDataDirOwner(dst,s.dataDir);e!=nil{return "",e};return dst,nil
 }
 func(s *Service)Create(ctx context.Context,destination string)error{
  destination,e:=filepath.Abs(destination);if e!=nil{return e}
@@ -204,4 +204,13 @@ func chownExtracted(root string,uid,gid int)error{
   if e!=nil{return e}
  }
  return nil
+}
+
+func chownToDataDirOwner(path,dataDir string)error{
+ dirInfo,err:=os.Stat(dataDir);if err!=nil{return err}
+ dirStat,ok:=dirInfo.Sys().(*syscall.Stat_t);if !ok{return fmt.Errorf("cannot determine data directory owner")}
+ fileInfo,err:=os.Stat(path);if err!=nil{return err}
+ fileStat,ok:=fileInfo.Sys().(*syscall.Stat_t);if !ok{return fmt.Errorf("cannot determine backup owner")}
+ if fileStat.Uid==dirStat.Uid&&fileStat.Gid==dirStat.Gid{return nil}
+ return os.Chown(path,int(dirStat.Uid),int(dirStat.Gid))
 }
