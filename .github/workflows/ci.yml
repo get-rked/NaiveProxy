@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: naiveproxy-ci-final-${{ github.ref }}
+  group: naiveproxy-ci-release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
