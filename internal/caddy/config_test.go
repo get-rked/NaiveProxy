@@ -13,7 +13,7 @@ func TestRenderProducesAuthenticatedForwardProxy(t *testing.T) {
 	})
 	if err != nil { t.Fatal(err) }
 	for _, want := range []string{
-		"admin 127.0.0.1:2019", ":443, proxy.example.com", "forward_proxy",
+		"admin 127.0.0.1:2019", ":443, proxy.example.com, gate.example.com", "forward_proxy",
 		"basic_auth \"alice\" \"long-secret-password\"", "probe_resistance gate.example.com",
 		"hide_ip", "hide_via", "ports 80 443",
 	} {
