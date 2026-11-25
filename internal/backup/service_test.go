@@ -11,7 +11,7 @@ import(
  _ "github.com/mattn/go-sqlite3"
 )
 func TestCreateAndRestore(t *testing.T){
- dir:=t.TempDir();dbPath:=filepath.Join(dir,"manager.db");db,e:=sql.Open("sqlite3",dbPath);if e!=nil{t.Fatal(e)}
+ dir:=t.TempDir();if e:=os.Chmod(dir,0700);e!=nil{t.Fatal(e)};dbPath:=filepath.Join(dir,"manager.db");db,e:=sql.Open("sqlite3",dbPath);if e!=nil{t.Fatal(e)}
  if _,e=db.Exec("CREATE TABLE sample(value TEXT); INSERT INTO sample(value) VALUES('before')");e!=nil{t.Fatal(e)}
  if e=os.WriteFile(dbPath+".key",make([]byte,32),0600);e!=nil{t.Fatal(e)}
  for _,name:=range []string{"certificates","traffic","caddy"}{if e=os.MkdirAll(filepath.Join(dir,name),0700);e!=nil{t.Fatal(e)}}
