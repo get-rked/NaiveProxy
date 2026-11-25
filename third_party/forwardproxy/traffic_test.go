@@ -12,11 +12,11 @@ import (
 )
 func TestTrafficLogRecordsPerUserBytes(t *testing.T) {
  path:=filepath.Join(t.TempDir(),"private","events.jsonl")
- recordTraffic(path,"alice",123,456,nil)
+ recordTraffic(path,"alice","user-id-123",123,456,nil)
  data,err:=os.ReadFile(path);if err!=nil{t.Fatal(err)}
  var event map[string]any
  if err:=json.Unmarshal(bytes.TrimSpace(data),&event);err!=nil{t.Fatal(err)}
- if event["username"]!="alice"||event["upload_bytes"].(float64)!=123||event["download_bytes"].(float64)!=456{t.Fatalf("unexpected event: %#v",event)}
+ if event["username"]!="alice"||event["user_id"]!="user-id-123"||event["upload_bytes"].(float64)!=123||event["download_bytes"].(float64)!=456{t.Fatalf("unexpected event: %#v",event)}
  info,err:=os.Stat(path);if err!=nil{t.Fatal(err)};if info.Mode().Perm()!=0600{t.Fatalf("log permissions: %o",info.Mode().Perm())}
  dir,err:=os.Stat(filepath.Dir(path));if err!=nil{t.Fatal(err)};if dir.Mode().Perm()!=0700{t.Fatalf("directory permissions: %o",dir.Mode().Perm())}
 }
