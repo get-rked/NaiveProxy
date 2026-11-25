@@ -10,7 +10,7 @@ import (
 func TestGeneratedMultiProfileCaddyfileValidates(t *testing.T) {
  binary := os.Getenv("CADDY_BIN")
  if binary == "" { t.Skip("CADDY_BIN is not set; run through the Caddy integration workflow") }
- users := []Credential{{Username:"ci-user",Password:"ci-test-password-not-for-production"}}
+ users := []Credential{{ID:"ci-user-stable-id",Username:"ci-user",Password:"ci-test-password-not-for-production"}}
  rendered,err := RenderAll([]Config{
   {Domain:"proxy-one.example.com",ProbeDomain:"gate-one.example.com",Port:443,AdminPort:2019,Users:users},
   {Domain:"proxy-two.example.net",ProbeDomain:"gate-two.example.net",Port:443,AdminPort:2019,Users:users},
