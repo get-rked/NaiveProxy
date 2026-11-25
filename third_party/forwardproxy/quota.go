@@ -13,6 +13,7 @@ var ErrTrafficQuotaExceeded=errors.New("proxy traffic quota exhausted or user re
 
 type TrafficLimit struct{
  Username string `json:"username"`
+ UserID string `json:"user_id,omitempty"`
  LimitBytes int64 `json:"limit_bytes"`
  UsedBytes int64 `json:"used_bytes"`
 }
@@ -24,15 +25,17 @@ func configureUserQuotas(credentials [][]byte,limits []TrafficLimit)map[string]*
  active:=make(map[string]bool,len(credentials));result:=make(map[string]*userQuota,len(credentials))
  for _,encoded:=range credentials{
   raw,err:=base64.StdEncoding.DecodeString(string(encoded));if err!=nil{continue};split:=bytes.IndexByte(raw,':');if split<=0{continue}
-  username:=string(raw[:split]);active[username]=true;hash:=sha256.Sum256(raw);cfg:=configs[username];state:=quotaRegistry.states[username]
+  username:=string(raw[:split]);hash:=sha256.Sum256(raw);cfg:=configs[username]
+  identity:=cfg.UserID;if identity==""{identity=username}
+  active[identity]=true;state:=quotaRegistry.states[identity]
   if state==nil||state.revoked.Load()||state.credentialHash!=hash{
    previousUsed:=int64(0);if state!=nil{previousUsed=state.used.Load();state.revoked.Store(true)}
    state=&userQuota{credentialHash:hash};if cfg.UsedBytes>previousUsed{previousUsed=cfg.UsedBytes}
-   state.used.Store(previousUsed);state.limit.Store(cfg.LimitBytes);quotaRegistry.states[username]=state
+   state.used.Store(previousUsed);state.limit.Store(cfg.LimitBytes);quotaRegistry.states[identity]=state
   }else{if cfg.UsedBytes>state.used.Load(){state.used.Store(cfg.UsedBytes)};state.limit.Store(cfg.LimitBytes)}
   result[username]=state
  }
- for username,state:=range quotaRegistry.states{if !active[username]{state.revoked.Store(true)}}
+ for identity,state:=range quotaRegistry.states{if !active[identity]{state.revoked.Store(true);delete(quotaRegistry.states,identity)}}
  return result
 }
 func(q *userQuota)Reserve(request int64)(int64,bool){
