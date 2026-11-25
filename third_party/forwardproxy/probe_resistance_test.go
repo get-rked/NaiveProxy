@@ -26,6 +26,7 @@ func TestProbeSNIRejectsAuthenticatedCONNECT(t *testing.T) {
  req.TLS = &tls.ConnectionState{ServerName:"probe.example.com"}
  req = req.WithContext(context.WithValue(req.Context(),caddy.ReplacerCtxKey,caddy.NewReplacer()))
  req.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(username+":"+password)))
+ req = req.WithContext(context.WithValue(req.Context(), caddy.ReplacerCtxKey, caddy.NewReplacer()))
 
  h := &Handler{
   AuthCredentials: [][]byte{EncodeAuthCredentials(username,password)},
