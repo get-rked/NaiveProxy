@@ -18,7 +18,7 @@ func TestManagerApplyRollsBackWhenReloadFails(t *testing.T){
  if rt.reloadCalls<2{t.Fatalf("expected failed reload and rollback reload; got %d",rt.reloadCalls)}
 }
 func TestManagerApplyValidatesBeforeReplacing(t *testing.T){
- m,rt:=setupManager(t);old:=[]byte("old-config");if e:=os.WriteFile(m.ConfigPath,old,0600);e!=nil{t.Fatal(e)}
+ m,rt:=setupManager(t);if e:=os.MkdirAll(filepath.Dir(m.ConfigPath),0700);e!=nil{t.Fatal(e)};old:=[]byte("old-config");if e:=os.WriteFile(m.ConfigPath,old,0600);e!=nil{t.Fatal(e)}
  rt.validateErr=fmt.Errorf("invalid caddyfile")
  if e:=m.Apply(context.Background());e==nil{t.Fatal("expected validation error")}
  got,e:=os.ReadFile(m.ConfigPath);if e!=nil{t.Fatal(e)}

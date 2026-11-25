@@ -67,10 +67,10 @@ func(m *Manager)Apply(ctx context.Context)error{
  content,err:=m.Render();if err!=nil{return err}
  tmp,err:=m.writeTemp(content);if err!=nil{return err};defer os.Remove(tmp)
  if err=m.Runtime.Validate(ctx,tmp);err!=nil{return fmt.Errorf("Caddyfile не прошёл проверку: %w",err)}
+ if info,e:=os.Lstat(m.ConfigPath);e==nil&&(info.Mode()&os.ModeSymlink!=0||!info.Mode().IsRegular()){return fmt.Errorf("Caddyfile должен быть обычным файлом")}else if e!=nil&&!os.IsNotExist(e){return e}
  previous,readErr:=os.ReadFile(m.ConfigPath);hadPrevious:=readErr==nil
  if readErr!=nil&&!os.IsNotExist(readErr){return readErr}
  if err=os.Rename(tmp,m.ConfigPath);err!=nil{return fmt.Errorf("атомарная замена Caddyfile: %w",err)}
- if err=os.Chmod(m.ConfigPath,0600);err!=nil{return err}
  applyCtx,cancel:=context.WithTimeout(ctx,30*time.Second);defer cancel()
  if err=m.Runtime.Reload(applyCtx,m.ConfigPath);err!=nil{
   var rollbackErr error
@@ -84,8 +84,8 @@ func(m *Manager)Apply(ctx context.Context)error{
     if rollbackErr==nil{rollbackErr=os.Rename(rollback.Name(),m.ConfigPath)}
     if rollbackErr!=nil{_ = os.Remove(rollback.Name())}
    }
-  }else{rollbackErr=os.Remove(m.ConfigPath);if os.IsNotExist(rollbackErr){rollbackErr=nil}}
-  if rollbackErr==nil{rollbackErr=m.Runtime.Reload(context.Background(),m.ConfigPath)}
+  }else{rollbackErr=nil}
+  if rollbackErr==nil&&hadPrevious{rollbackCtx,rollbackCancel:=context.WithTimeout(context.Background(),10*time.Second);rollbackErr=m.Runtime.Reload(rollbackCtx,m.ConfigPath);rollbackCancel()}
   if rollbackErr!=nil{return fmt.Errorf("Caddy reload failed (%v); rollback/reload failed: %w",err,rollbackErr)}
   return fmt.Errorf("Caddy reload failed; previous config restored: %w",err)
  }
