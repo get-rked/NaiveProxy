@@ -4,7 +4,7 @@
 
 ## Архитектура
 - Native Linux + systemd.
-- Caddy с модулем github.com/caddyserver/forwardproxy.
+- Caddy v2.11.9 с xcaddy v0.4.7 и локальным модулем github.com/caddyserver/forwardproxy.
 - Go backend, React + TypeScript + Ant Design, SQLite.
 - TLS через Caddy ACME; поддерживается импорт custom PEM certificate/key с проверкой SAN, срока и соответствия пары.
 

@@ -9,6 +9,8 @@ BIN_DIR="$INSTALL_ROOT/bin"
 WEB_DIR="$INSTALL_ROOT/web"
 CONFIG_DIR="/etc/naiveproxy"
 GO_VERSION="${NAIVEPROXY_GO_VERSION:-1.23.12}"
+XCADDY_VERSION="${NAIVEPROXY_XCADDY_VERSION:-v0.4.7}"
+CADDY_VERSION="${NAIVEPROXY_CADDY_VERSION:-v2.11.9}"
 NODE_MAJOR=22
 SKIP_FAIL2BAN="${NAIVEPROXY_SKIP_FAIL2BAN:-0}"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -102,7 +104,7 @@ mkdir -p "$BUILD_DIR/output"
 CGO_ENABLED=1 go build -trimpath -ldflags='-s -w' -o "$BUILD_DIR/output/npmgr" ./cmd/npmgr
 
 log "Сборка Caddy с локальным forwardproxy и учётом трафика"
-go run github.com/caddyserver/xcaddy/cmd/xcaddy@latest build --with github.com/caddyserver/forwardproxy=./third_party/forwardproxy --output "$BUILD_DIR/output/caddy"
+go run github.com/caddyserver/xcaddy/cmd/xcaddy@${XCADDY_VERSION} build ${CADDY_VERSION} --with github.com/caddyserver/forwardproxy=./third_party/forwardproxy --output "$BUILD_DIR/output/caddy"
 
 log "Сборка web UI"
 cd "$BUILD_DIR/source/frontend"

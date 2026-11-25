@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.23.x"
+          go-version: "1.23.12"
       - run: go mod tidy
       - run: gofmt -w $(find . -name '*.go')
       - run: go vet ./...
@@ -38,9 +38,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.23.x"
+          go-version: "1.23.12"
       - run: go mod tidy
-      - run: go run github.com/caddyserver/xcaddy/cmd/xcaddy@latest build --with github.com/caddyserver/forwardproxy=./third_party/forwardproxy --output /tmp/caddy
+      - run: go run github.com/caddyserver/xcaddy/cmd/xcaddy@v0.4.7 build v2.11.9 --with github.com/caddyserver/forwardproxy=./third_party/forwardproxy --output /tmp/caddy
       - run: /tmp/caddy version
       - run: /tmp/caddy validate --config testdata/Caddyfile --adapter caddyfile
       - run: openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/naiveproxy-test-key.pem -out /tmp/naiveproxy-test-cert.pem -days 1 -subj "/CN=proxy.example.com" -addext "subjectAltName=DNS:proxy.example.com,DNS:gate.example.com"
@@ -111,7 +111,6 @@ jobs:
         run: |
           if [ -f /tmp/target-server.pid ]; then kill "$(cat /tmp/target-server.pid)" || true; fi
           sudo ip addr del 8.8.8.8/32 dev lo 2>/dev/null || true
-      - run: go mod tidy
       - run: CADDY_BIN=/tmp/caddy go test ./internal/caddy -run TestGeneratedMultiProfileCaddyfileValidates -count=1
       - run: /tmp/caddy validate --config testdata/Caddyfile.empty --adapter caddyfile
 
