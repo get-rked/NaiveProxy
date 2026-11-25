@@ -17,7 +17,7 @@ type TrafficLimit struct{
  LimitBytes int64 `json:"limit_bytes"`
  UsedBytes int64 `json:"used_bytes"`
 }
-type userQuota struct{used atomic.Int64;limit atomic.Int64;revoked atomic.Bool;credentialHash [32]byte}
+type userQuota struct{used atomic.Int64;limit atomic.Int64;revoked atomic.Bool;credentialHash [32]byte;userID string}
 var quotaRegistry=struct{sync.Mutex;states map[string]*userQuota}{states:map[string]*userQuota{}}
 func configureUserQuotas(credentials [][]byte,limits []TrafficLimit)map[string]*userQuota{
  quotaRegistry.Lock();defer quotaRegistry.Unlock()
@@ -30,7 +30,7 @@ func configureUserQuotas(credentials [][]byte,limits []TrafficLimit)map[string]*
   active[identity]=true;state:=quotaRegistry.states[identity]
   if state==nil||state.revoked.Load()||state.credentialHash!=hash{
    previousUsed:=int64(0);if state!=nil{previousUsed=state.used.Load();state.revoked.Store(true)}
-   state=&userQuota{credentialHash:hash};if cfg.UsedBytes>previousUsed{previousUsed=cfg.UsedBytes}
+   state=&userQuota{credentialHash:hash,userID:cfg.UserID};if cfg.UsedBytes>previousUsed{previousUsed=cfg.UsedBytes}
    state.used.Store(previousUsed);state.limit.Store(cfg.LimitBytes);quotaRegistry.states[identity]=state
   }else{if cfg.UsedBytes>state.used.Load(){state.used.Store(cfg.UsedBytes)};state.limit.Store(cfg.LimitBytes)}
   result[username]=state
