@@ -50,16 +50,25 @@ jobs:
       - run: /tmp/caddy validate --config testdata/Caddyfile.multi.custom --adapter caddyfile
       - name: Start multi-profile SNI proxy smoke server
         run: |
+          sudo ip addr add 8.8.8.8/32 dev lo 2>/dev/null || true
+          echo "8.8.8.8 target.example.com" | sudo tee -a /etc/hosts >/dev/null
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/target-key.pem -out /tmp/target-cert.pem -days 1 -subj "/CN=target.example.com" -addext "subjectAltName=DNS:target.example.com"
+          openssl s_server -quiet -accept 8.8.8.8:8444 -cert /tmp/target-cert.pem -key /tmp/target-key.pem -www >/tmp/target-server.log 2>&1 &
+          echo $! >/tmp/target-server.pid
+          for i in $(seq 1 10); do
+            if curl --silent --show-error --fail --cacert /tmp/target-cert.pem --resolve target.example.com:8444:8.8.8.8 https://target.example.com:8444/ --max-time 2 -o /dev/null; then break; fi
+            sleep 1
+          done
           awk '/^:443,/ { print ":8443 {"; next } { print }' testdata/Caddyfile.multi.custom > /tmp/Caddyfile.multi.smoke
           grep -Fqx ":8443 {" /tmp/Caddyfile.multi.smoke
           /tmp/caddy validate --config /tmp/Caddyfile.multi.smoke --adapter caddyfile
           XDG_DATA_HOME=/tmp/naiveproxy-multi-data XDG_CONFIG_HOME=/tmp/naiveproxy-multi-config /tmp/caddy run --config /tmp/Caddyfile.multi.smoke --adapter caddyfile >/tmp/caddy-multi.log 2>&1 &
           echo $! >/tmp/caddy-multi.pid
           for i in $(seq 1 30); do
-            if curl --silent --show-error --fail --proxy https://proxy-one.example.com:8443 --proxy-cacert /tmp/np-cert-one.pem --proxy-basic --proxy-user ci-user:ci-test-password-not-for-production --resolve proxy-one.example.com:8443:127.0.0.1 https://example.com/ --max-time 10 -o /dev/null &&
-               curl --silent --show-error --fail --proxy-http2 --proxy https://proxy-two.example.net:8443 --proxy-cacert /tmp/np-cert-two.pem --proxy-basic --proxy-user ci-user:ci-test-password-not-for-production --resolve proxy-two.example.net:8443:127.0.0.1 https://example.com/ --max-time 10 -o /dev/null; then
+            if curl --silent --show-error --fail --proxy https://proxy-one.example.com:8443 --proxy-cacert /tmp/np-cert-one.pem --proxy-basic --proxy-user ci-user:ci-test-password-not-for-production --resolve proxy-one.example.com:8443:127.0.0.1 https://target.example.com:8444/ --cacert /tmp/target-cert.pem --max-time 10 -o /dev/null &&
+               curl --silent --show-error --fail --proxy-http2 --proxy https://proxy-two.example.net:8443 --proxy-cacert /tmp/np-cert-two.pem --proxy-basic --proxy-user ci-user:ci-test-password-not-for-production --resolve proxy-two.example.net:8443:127.0.0.1 https://target.example.com:8444/ --cacert /tmp/target-cert.pem --max-time 10 -o /dev/null; then
               curl --silent --show-error --cacert /tmp/np-cert-two.pem --resolve gate-two.example.net:8443:127.0.0.1 https://gate-two.example.net:8443/ --max-time 10 | grep -q "Hidden Proxy Page!"
-              if curl --silent --show-error --fail --proxy-http2 --proxy https://gate-two.example.net:8443 --proxy-cacert /tmp/np-cert-two.pem --proxy-basic --proxy-user ci-user:ci-test-password-not-for-production --resolve gate-two.example.net:8443:127.0.0.1 https://example.com/ --max-time 10 -o /dev/null; then
+              if curl --silent --show-error --fail --proxy-http2 --proxy https://gate-two.example.net:8443 --proxy-cacert /tmp/np-cert-two.pem --proxy-basic --proxy-user ci-user:ci-test-password-not-for-production --resolve gate-two.example.net:8443:127.0.0.1 https://target.example.com:8444/ --cacert /tmp/target-cert.pem --max-time 10 -o /dev/null; then
                 echo "Probe SNI unexpectedly accepted an authenticated CONNECT"
                 exit 1
               fi
@@ -76,7 +85,7 @@ jobs:
           XDG_DATA_HOME=/tmp/naiveproxy-smoke-data XDG_CONFIG_HOME=/tmp/naiveproxy-smoke-config /tmp/caddy run --config testdata/Caddyfile.proxy-smoke --adapter caddyfile >/tmp/caddy-smoke.log 2>&1 &
           echo $! >/tmp/caddy-smoke.pid
           for i in $(seq 1 30); do
-            if curl --silent --show-error --fail --proxy https://proxy.example.com:8443 --proxy-cacert /tmp/naiveproxy-test-cert.pem --proxy-basic --proxy-user ci-user:ci-test-password-not-for-production --resolve proxy.example.com:8443:127.0.0.1 https://example.com/ --max-time 10 -o /dev/null; then
+            if curl --silent --show-error --fail --proxy https://proxy.example.com:8443 --proxy-cacert /tmp/naiveproxy-test-cert.pem --proxy-basic --proxy-user ci-user:ci-test-password-not-for-production --resolve proxy.example.com:8443:127.0.0.1 https://target.example.com:8444/ --cacert /tmp/target-cert.pem --max-time 10 -o /dev/null; then
               exit 0
             fi
             sleep 1
@@ -84,6 +93,11 @@ jobs:
           cat /tmp/caddy-smoke.log
           exit 1
       - run: kill "$(cat /tmp/caddy-smoke.pid)" || true
+      - name: Clean up local proxy target
+        if: always()
+        run: |
+          if [ -f /tmp/target-server.pid ]; then kill "$(cat /tmp/target-server.pid)" || true; fi
+          sudo ip addr del 8.8.8.8/32 dev lo 2>/dev/null || true
       - run: CADDY_BIN=/tmp/caddy go test ./internal/caddy -run TestGeneratedMultiProfileCaddyfileValidates -count=1
       - run: /tmp/caddy validate --config testdata/Caddyfile.empty --adapter caddyfile
 
