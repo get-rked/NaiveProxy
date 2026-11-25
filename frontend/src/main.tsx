@@ -17,7 +17,7 @@ import "./style.css";
 
 type User = {id:string;username:string;status:string;expires_at?:string;traffic_limit_bytes:number;traffic_used_bytes:number;created_at:string;updated_at:string};
 type Domain = {id:string;hostname:string;probe_domain:string;expected_ips:string[];resolved_ips:string[];probe_resolved_ips:string[];status:string;created_at:string};
-type Certificate = {id:string;name:string;domains:string[];not_before:string;not_after:string;fingerprint_sha256:string;created_at:string};
+type Certificate = {id:string;name:string;domains:string[];not_before:string;not_after:string;fingerprint_sha256:string;created_at:string};\ntype BackupArchive = {name:string;size:number;modified_at:string};
 const {Header,Sider,Content}=Layout;
 
 function App(){
@@ -28,7 +28,7 @@ function App(){
  const [loading,setLoading]=useState(false);
  const [users,setUsers]=useState<User[]>([]);
  const [domains,setDomains]=useState<Domain[]>([]);
- const [certificates,setCertificates]=useState<Certificate[]>([]);
+ const [certificates,setCertificates]=useState<Certificate[]>([]);\n const [backups,setBackups]=useState<BackupArchive[]>([]);
  const [domainCerts,setDomainCerts]=useState<Record<string,Certificate|null>>({});
  const [userOpen,setUserOpen]=useState(false);
  const [domainOpen,setDomainOpen]=useState(false);
@@ -58,12 +58,12 @@ function App(){
  async function refresh(){
   setLoading(true);
   try{
-   const [u,d,c]=await Promise.all([
+   const [u,d,c,b]=await Promise.all([
     request<User[]>("/api/v1/users"),
     request<Domain[]>("/api/v1/domains"),
-    request<Certificate[]>("/api/v1/tls/certificates")
+    request<Certificate[]>("/api/v1/tls/certificates"),\n    request<BackupArchive[]>("/api/v1/backups")
    ]);
-   setUsers(u);setDomains(d);setCertificates(c);
+   setUsers(u);setDomains(d);setCertificates(c);setBackups(b);
    const assignments:Record<string,Certificate|null>={};
    await Promise.all(d.map(async item=>{
     try{assignments[item.id]=await request<Certificate>(`/api/v1/domains/${item.id}/tls`);}
@@ -87,7 +87,7 @@ function App(){
   }catch(e){message.error(e instanceof Error?e.message:"Ошибка авторизации");}
  }
 
- function logout(){setAuthorized(false);setToken("");setLoginToken("");setUsers([]);setDomains([]);setCertificates([]);setDomainCerts({});}
+ function logout(){setAuthorized(false);setToken("");setLoginToken("");setUsers([]);setDomains([]);setCertificates([]);setBackups([]);setDomainCerts({});}
 
  async function createUser(values:any){
   try{await request("/api/v1/users","POST",{username:values.username,password:values.password,expires_at:values.expires_at?.trim()||"",traffic_limit_bytes:Number(values.traffic_limit_bytes||0)});message.success("Пользователь создан");setUserOpen(false);userForm.resetFields();await refresh();}
@@ -140,6 +140,14 @@ function App(){
  async function deleteCertificate(cert:Certificate){
   try{await request(`/api/v1/tls/certificates/${cert.id}`,"DELETE");message.success("Сертификат удалён");await refresh();}
   catch(e){message.error(e instanceof Error?e.message:"Не удалось удалить сертификат");}
+ }
+ async function createBackup(){
+  try{const item=await request<BackupArchive>("/api/v1/backups","POST");message.success(`Резервная копия создана: ${item.name}`);await refresh();}
+  catch(e){message.error(e instanceof Error?e.message:"Не удалось создать резервную копию");}
+ }
+ async function deleteBackup(item:BackupArchive){
+  try{await request(`/api/v1/backups/${encodeURIComponent(item.name)}`,"DELETE");message.success("Резервная копия удалена");await refresh();}
+  catch(e){message.error(e instanceof Error?e.message:"Не удалось удалить архив");}
  }
  async function runtimeAction(action:"validate"|"apply"){
   try{await request(`/api/v1/runtime/${action}`,"POST");message.success(action==="validate"?"Конфигурация Caddy корректна":"Конфигурация Caddy применена");}
@@ -200,7 +208,7 @@ function App(){
   {key:"overview",icon:<AppstoreOutlined/>,label:"Обзор"},
   {key:"users",icon:<TeamOutlined/>,label:"Пользователи"},
   {key:"domains",icon:<GlobalOutlined/>,label:"Домены и Self-SNI"},
-  {key:"tls",icon:<SafetyCertificateOutlined/>,label:"TLS и сертификаты"}
+  {key:"tls",icon:<SafetyCertificateOutlined/>,label:"TLS и сертификаты"},\n  {key:"backups",icon:<FileProtectOutlined/>,label:"Резервные копии"}
  ];
  const title=menuItems.find(x=>x.key===active)?.label||"Обзор";
 
@@ -240,7 +248,7 @@ function App(){
       <Alert type="info" showIcon className="section-alert" message="Оба DNS-имени должны разрешаться в IP этого сервера." description="Укажите домен подключения и отдельный probe-домен. Проверка A/AAAA выполняется при сохранении профиля."/>
       <Card><Table rowKey="id" columns={domainColumns} dataSource={domains} loading={loading} scroll={{x:1000}} pagination={{pageSize:10,showSizeChanger:false}}/></Card>
      </div>}
-     {active==="tls"&&<div>
+     {active==="backups"&&<div>\n      <div className="page-heading"><div><Typography.Title level={3}>Резервные копии</Typography.Title><Typography.Text type="secondary">Снимок базы, ключа, сертификатов, Caddy и журнала трафика</Typography.Text></div><Button type="primary" icon={<PlusOutlined/>} onClick={()=>void createBackup()}>Создать копию</Button></div>\n      <Alert type="warning" showIcon className="section-alert" message="Архив содержит приватный ключ и конфигурацию прокси." description="Файлы хранятся с правами 0600 в каталоге 0700. Перед переносом архива на другой сервер дополнительно защитите его шифрованием."/>\n      <Card><Table rowKey="name" dataSource={backups} loading={loading} pagination={{pageSize:10,showSizeChanger:false}} columns={[{title:"Архив",dataIndex:"name",key:"name"},{title:"Размер",dataIndex:"size",key:"size",render:(v:number)=>`${(v/1024/1024).toFixed(2)} MB`},{title:"Создан",dataIndex:"modified_at",key:"date",render:(v:string)=>new Date(v).toLocaleString("ru-RU")},{title:"Действия",key:"actions",render:(_:unknown,item:BackupArchive)=><Popconfirm title="Удалить архив?" onConfirm={()=>void deleteBackup(item)}><Button danger size="small" icon={<DeleteOutlined/>}/></Popconfirm>}]}/></Card>\n      <Card className="cert-note" title="Восстановление"><Typography.Paragraph>Для восстановления остановите сервисы и выполните команду на сервере. После восстановления запустите сервисы снова.</Typography.Paragraph><Typography.Paragraph code>sudo systemctl stop naiveproxy-manager naiveproxy-caddy</Typography.Paragraph><Typography.Paragraph code>sudo -u naiveproxy /opt/naiveproxy/bin/npmgr -db /var/lib/naiveproxy/manager.db restore -file /var/lib/naiveproxy/backups/ИМЯ_АРХИВА.tar.gz</Typography.Paragraph><Typography.Paragraph code>sudo systemctl start naiveproxy-caddy naiveproxy-manager</Typography.Paragraph></Card>\n     </div>}\n     {active==="tls"&&<div>
       <div className="page-heading"><div><Typography.Title level={3}>TLS и сертификаты</Typography.Title><Typography.Text type="secondary">Централизованное хранилище собственных сертификатов</Typography.Text></div><Button type="primary" icon={<PlusOutlined/>} onClick={()=>setCertOpen(true)}>Импортировать сертификат</Button></div>
       <Alert type="info" showIcon className="section-alert" message="ACME / Let's Encrypt работает автоматически, если сертификат не назначен вручную."/>
       <Card><Table rowKey="id" columns={certColumns} dataSource={certificates} loading={loading} scroll={{x:900}} pagination={{pageSize:10,showSizeChanger:false}}/></Card>

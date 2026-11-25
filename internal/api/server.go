@@ -1,13 +1,16 @@
 package api
-import("context";"crypto/subtle";"crypto/sha256";"os";"path/filepath";"encoding/json";"errors";"fmt";"io";"net/http"
+import("context";
+ "path/filepath";
+ "github.com/get-rked/NaiveProxy/internal/backup";"crypto/subtle";"crypto/sha256";"os";"path/filepath";"encoding/json";"errors";"fmt";"io";"net/http"
 	"net";"strings";"time";"github.com/get-rked/NaiveProxy/internal/domains";"github.com/get-rked/NaiveProxy/internal/users"
 	"github.com/get-rked/NaiveProxy/internal/tlsmanager")
 type RuntimeManager interface{Apply(context.Context)error;Validate(context.Context)error;ConfigPreview()(string,error)}
-type Server struct{users *users.Service;domains *domains.Service;tls *tlsmanager.Service;tokenHash [32]byte;runtime RuntimeManager;webDir string}
+type Server struct{users *users.Service;domains *domains.Service;tls *tlsmanager.Service;tokenHash [32]byte;runtime RuntimeManager;backups *backup.Service;webDir string}
 func New(s *users.Service,token string)(*Server,error){if s==nil{return nil,fmt.Errorf("users service не настроен")};if len(token)<32{return nil,fmt.Errorf("токен должен содержать не менее 32 символов")};return &Server{users:s,tokenHash:sha256.Sum256([]byte(token))},nil}
 func(s *Server)WithDomains(d *domains.Service)*Server{s.domains=d;return s}
 func(s *Server)WithTLS(t *tlsmanager.Service)*Server{s.tls=t;return s}
 func(s *Server)WithRuntime(r RuntimeManager)*Server{s.runtime=r;return s}
+func(s *Server)WithBackups(b *backup.Service)*Server{s.backups=b;return s}
 func(s *Server)WithWebDir(dir string)*Server{s.webDir=dir;return s}
 func(s *Server)Handler()http.Handler{return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
  w.Header().Set("X-Content-Type-Options","nosniff");w.Header().Set("X-Frame-Options","DENY");w.Header().Set("Referrer-Policy","no-referrer");w.Header().Set("Cache-Control","no-store")
@@ -23,6 +26,7 @@ func(s *Server)serve(w http.ResponseWriter,r *http.Request){
  scheme,auth,ok:=strings.Cut(r.Header.Get("Authorization")," ");candidate:=sha256.Sum256([]byte(auth));if !ok||!strings.EqualFold(scheme,"Bearer")||auth==""||strings.ContainsAny(auth," \t")||subtle.ConstantTimeCompare(candidate[:],s.tokenHash[:])!=1{remote:=r.RemoteAddr;if host,_,err:=net.SplitHostPort(remote);err==nil{remote=host};fmt.Fprintf(os.Stderr,"NAIVEPROXY_ADMIN_AUTH_FAILURE remote_ip=%s\n",remote);w.Header().Set("WWW-Authenticate","Bearer realm=\"NaiveProxy Manager\"");errOut(w,401,"требуется административный токен");return}
  if strings.HasPrefix(r.URL.Path,"/api/v1/domains"){s.serveDomains(w,r);return}
  if strings.HasPrefix(r.URL.Path,"/api/v1/runtime/"){s.serveRuntime(w,r);return}
+ if strings.HasPrefix(r.URL.Path,"/api/v1/backups"){s.serveBackups(w,r);return}
 	if strings.HasPrefix(r.URL.Path,"/api/v1/tls/certificates"){s.serveTLS(w,r);return}
  if r.URL.Path=="/api/v1/users"{switch r.Method{case http.MethodGet:v,e:=s.users.List();if e!=nil{errOut(w,500,"ошибка чтения");return};jsonOut(w,200,v);case http.MethodPost:var in struct{Username string `json:"username"`;Password string `json:"password"`;ExpiresAt string `json:"expires_at"`;TrafficLimitBytes int64 `json:"traffic_limit_bytes"`};if e:=decode(w,r,&in);e!=nil{errOut(w,400,e.Error());return};u,e:=s.users.Create(in.Username,in.Password,in.ExpiresAt,in.TrafficLimitBytes);if e!=nil{errOut(w,400,e.Error());return};if e:=s.applyRuntime(r.Context());e!=nil{errOut(w,503,"пользователь сохранён, но Caddy не обновлён: "+e.Error());return};jsonOut(w,201,u);default:method(w)};return}
  if !strings.HasPrefix(r.URL.Path,"/api/v1/users/"){http.NotFound(w,r);return};p:=strings.Split(strings.TrimPrefix(r.URL.Path,"/api/v1/users/"),"/");if len(p)<1||p[0]==""||len(p)>2{http.NotFound(w,r);return};id:=p[0]
@@ -79,5 +83,20 @@ func(s *Server)serveRuntime(w http.ResponseWriter,r *http.Request){
  case "/api/v1/runtime/validate":if r.Method!=http.MethodPost{method(w);return};ctx,cancel:=context.WithTimeout(r.Context(),30*time.Second);defer cancel();if e:=s.runtime.Validate(ctx);e!=nil{errOut(w,400,e.Error());return};jsonOut(w,200,map[string]string{"status":"valid"})
  case "/api/v1/runtime/apply":if r.Method!=http.MethodPost{method(w);return};ctx,cancel:=context.WithTimeout(r.Context(),30*time.Second);defer cancel();if e:=s.runtime.Apply(ctx);e!=nil{errOut(w,400,e.Error());return};jsonOut(w,200,map[string]string{"status":"applied"})
  default:http.NotFound(w,r)
+ }
+}
+
+func(s *Server)serveBackups(w http.ResponseWriter,r *http.Request){
+ if s.backups==nil{errOut(w,503,"backup manager не инициализирован");return}
+ switch r.URL.Path{
+ case "/api/v1/backups":
+  if r.Method==http.MethodGet{items,e:=s.backups.List();if e!=nil{errOut(w,500,e.Error());return};jsonOut(w,200,items);return}
+  if r.Method==http.MethodPost{ctx,cancel:=context.WithTimeout(r.Context(),2*time.Minute);defer cancel();name,e:=s.backups.CreateDefault(ctx);if e!=nil{errOut(w,500,e.Error());return};items,e:=s.backups.List();if e!=nil{errOut(w,500,e.Error());return};for _,item:=range items{if item.Name==filepath.Base(name){jsonOut(w,201,item);return}};jsonOut(w,201,map[string]string{"name":filepath.Base(name)});return}
+  method(w);return
+ default:
+  if !strings.HasPrefix(r.URL.Path,"/api/v1/backups/")||r.Method!=http.MethodDelete{http.NotFound(w,r);return}
+  name:=strings.TrimPrefix(r.URL.Path,"/api/v1/backups/")
+  if strings.Contains(name,"/"){errOut(w,400,"invalid backup name");return}
+  if e:=s.backups.Delete(name);e!=nil{errOut(w,404,e.Error());return};w.WriteHeader(204)
  }
 }
