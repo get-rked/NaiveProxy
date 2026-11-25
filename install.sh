@@ -227,7 +227,11 @@ printf '\nПанель управления доступна локально н
 printf 'Для доступа с компьютера создайте SSH-туннель:\n  ssh -L 8787:127.0.0.1:8787 USER@SERVER\n'
 printf 'Затем откройте http://127.0.0.1:8787 в браузере.\n'
 printf '\nАдминистративный токен (сохраните его):\n%s\n' "$TOKEN"
-printf '\nДалее добавьте домен подключения, отдельный probe-домен и пользователя через панель.\n'
+if [[ "$SKIP_DOMAIN_SETUP" == "1" ]]; then
+ printf '\nДоменный профиль не создавался (тестовый режим). Добавьте его через панель.\n'
+else
+ printf '\nДоменный профиль и DNS A/AAAA проверены и сохранены. Создайте пользователя через панель.\n'
+fi
 printf 'Порты TCP 80/443 и UDP 443 должны быть доступны извне. Установщик не меняет правила firewall.\n'
 printf '\nЛоги: journalctl -u naiveproxy-caddy -u naiveproxy-manager -f\n'
 
@@ -386,6 +390,9 @@ if ss -H -lun "sport = :443" | grep -q .; then die "UDP порт 443 уже за
 
 log "Инициализация базы и первичного Caddyfile"
 runuser -u naiveproxy -- "$BIN_DIR/npmgr" -db "$DATA_DIR/manager.db" init-db
+if [[ "$SKIP_DOMAIN_SETUP" != "1" ]]; then
+ runuser -u naiveproxy -- "$BIN_DIR/npmgr" -db "$DATA_DIR/manager.db" domain-add -hostname "$DOMAIN_HOSTNAME" -probe-domain "$PROBE_DOMAIN" -expected-ips "$EXPECTED_SERVER_IPS"
+fi
 runuser -u naiveproxy -- env PATH="$PATH" "$BIN_DIR/npmgr" -db "$DATA_DIR/manager.db" caddy-config
 
 systemctl daemon-reload
@@ -415,6 +422,10 @@ printf '\nПанель управления доступна локально н
 printf 'Для доступа с компьютера создайте SSH-туннель:\n  ssh -L 8787:127.0.0.1:8787 USER@SERVER\n'
 printf 'Затем откройте http://127.0.0.1:8787 в браузере.\n'
 printf '\nАдминистративный токен (сохраните его):\n%s\n' "$TOKEN"
-printf '\nДалее добавьте домен подключения, отдельный probe-домен и пользователя через панель.\n'
+if [[ "$SKIP_DOMAIN_SETUP" == "1" ]]; then
+ printf '\nДоменный профиль не создавался (тестовый режим). Добавьте его через панель.\n'
+else
+ printf '\nДоменный профиль и DNS A/AAAA проверены и сохранены. Создайте пользователя через панель.\n'
+fi
 printf 'Порты TCP 80/443 и UDP 443 должны быть доступны извне. Установщик не меняет правила firewall.\n'
 printf '\nЛоги: journalctl -u naiveproxy-caddy -u naiveproxy-manager -f\n'
