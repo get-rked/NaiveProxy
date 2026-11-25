@@ -6,7 +6,7 @@
 - Native Linux + systemd.
 - Caddy с модулем github.com/caddyserver/forwardproxy.
 - Go backend, React + TypeScript + Ant Design, SQLite.
-- TLS через Caddy ACME.
+- TLS через Caddy ACME; поддерживается импорт custom PEM certificate/key с проверкой SAN, срока и соответствия пары.
 
 Важно: upstream forwardproxy помечен авторами как экспериментальный. Проверяйте совместимость клиентов и не полагайтесь на него как на единственный канал для критически важных задач.
 

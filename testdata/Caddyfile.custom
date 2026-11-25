@@ -1,0 +1,16 @@
+{
+	admin 127.0.0.1:2020
+}
+
+:8443, proxy.example.com, gate.example.com {
+	tls /tmp/naiveproxy-test-cert.pem /tmp/naiveproxy-test-key.pem
+	route {
+		forward_proxy {
+			basic_auth "ci-user" "ci-test-password-not-for-production"
+			probe_resistance gate.example.com
+			hide_ip
+			hide_via
+			ports 80 443
+		}
+	}
+}

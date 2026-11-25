@@ -27,9 +27,19 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.23.x"
-      - run: go run github.com/caddyserver/xcaddy/cmd/xcaddy@latest build --with github.com/caddyserver/forwardproxy@master --output /tmp/caddy
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ runner.os }}-caddy-${{ hashFiles('go.mod') }}-forwardproxy-0aab84d
+          restore-keys: |
+            ${{ runner.os }}-caddy-${{ hashFiles('go.mod') }}-
+      - run: go run github.com/caddyserver/xcaddy/cmd/xcaddy@latest build --with github.com/caddyserver/forwardproxy@0aab84dad4fc2830789f34e27b4d7bc22a40889e --output /tmp/caddy
       - run: /tmp/caddy version
       - run: /tmp/caddy validate --config testdata/Caddyfile --adapter caddyfile
+      - run: openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/naiveproxy-test-key.pem -out /tmp/naiveproxy-test-cert.pem -days 1 -subj "/CN=proxy.example.com" -addext "subjectAltName=DNS:proxy.example.com,DNS:gate.example.com"
+      - run: /tmp/caddy validate --config testdata/Caddyfile.custom --adapter caddyfile
   frontend:
     runs-on: ubuntu-latest
     defaults:
