@@ -14,7 +14,7 @@ var (
  usernamePattern=regexp.MustCompile(`^[a-zA-Z0-9_.@-]{3,64}$`)
 )
 type Credential struct { ID string; Username string; Password string; TrafficLimitBytes int64; TrafficUsedBytes int64 }
-type Config struct { Domain string; ProbeDomain string; Port int; AdminPort int; Users []Credential; TLSCertPath string; TLSKeyPath string; TrafficLogPath string; ProxySiteDir string; ProbeSiteDir string }
+type Config struct { Domain string; ProbeDomain string; PanelDomain string; Port int; AdminPort int; Users []Credential; TLSCertPath string; TLSKeyPath string; TrafficLogPath string; ProxySiteDir string; ProbeSiteDir string }
 
 // Render builds one Caddy site. Values are validated and quoted before entering Caddyfile.
 func Render(cfg Config)(string,error){return RenderMany([]Config{cfg})}
@@ -28,13 +28,17 @@ func RenderMany(configs []Config)(string,error){
  if port<1||port>65535||port==adminPort{return "",fmt.Errorf("некорректные порты Caddy")}
  var hosts []string
  seen:=map[string]bool{}
+ panelDomain:=strings.ToLower(strings.TrimSpace(configs[0].PanelDomain))
+ if panelDomain!="" { if err:=validateDomain(panelDomain);err!=nil{return "",fmt.Errorf("домен панели: %w",err)} }
  for _,cfg:=range configs{
+  if candidate:=strings.ToLower(strings.TrimSpace(cfg.PanelDomain));candidate!=""&&candidate!=panelDomain{return "",fmt.Errorf("все профили должны использовать один домен панели")}
   if cfg.AdminPort!=adminPort||cfg.Port!=port{return "",fmt.Errorf("все SNI-профили должны использовать одинаковые порты")}
   domain:=strings.ToLower(strings.TrimSpace(cfg.Domain));probe:=strings.ToLower(strings.TrimSpace(cfg.ProbeDomain))
   if err:=validateDomain(domain);err!=nil{return "",fmt.Errorf("домен подключения: %w",err)}
   if err:=validateDomain(probe);err!=nil{return "",fmt.Errorf("probe-домен: %w",err)}
   if domain==probe{return "",fmt.Errorf("домен подключения и probe-домен должны различаться")}
   for _,host:=range []string{domain,probe}{if seen[host]{return "",fmt.Errorf("домен %s повторяется в SNI-профилях",host)};seen[host]=true;hosts=append(hosts,host)}
+  if panelDomain!=""&&(panelDomain==domain||panelDomain==probe){return "",fmt.Errorf("домен панели должен отличаться от доменов подключения и probe")}
   if len(cfg.Users)==0{return "",fmt.Errorf("нельзя создавать прокси без пользователей")}
   if (cfg.TLSCertPath=="")!=(cfg.TLSKeyPath==""){return "",fmt.Errorf("нужно указать оба пути TLS certificate и key")}
   if cfg.TLSCertPath!=""&&(!filepath.IsAbs(cfg.TLSCertPath)||!filepath.IsAbs(cfg.TLSKeyPath)){return "",fmt.Errorf("пути TLS должны быть абсолютными")}
@@ -73,6 +77,7 @@ func RenderMany(configs []Config)(string,error){
   out.WriteString("\t\t\t\thide_ip\n\t\t\t\thide_via\n\t\t\t\tports 80 443\n\t\t\t}\n\t\t}\n\t}\n")
  }
  out.WriteString("}\n")
+ if panelDomain!="" { fmt.Fprintf(&out,"\n%s {\n\treverse_proxy 127.0.0.1:8787\n}\n",panelDomain) }
  return out.String(),nil
 }
 func validateDomain(domain string)error{
@@ -82,7 +87,11 @@ func validateDomain(domain string)error{
 }
 
 func RenderAll(configs []Config)(string,error){return RenderMany(configs)}
-func RenderAdminOnly(adminPort int)(string,error){
+func RenderAdminOnly(adminPort int)(string,error){ return RenderAdminOnlyWithPanel(adminPort,"") }
+func RenderAdminOnlyWithPanel(adminPort int,panelDomain string)(string,error){
  if adminPort<1||adminPort>65535{return "",fmt.Errorf("некорректный порт административного API Caddy")}
- return fmt.Sprintf("{\n\tadmin 127.0.0.1:%d\n}\n",adminPort),nil
+ var out strings.Builder
+ fmt.Fprintf(&out,"{\n\tadmin 127.0.0.1:%d\n}\n",adminPort)
+ if panelDomain!="" { panelDomain=strings.ToLower(strings.TrimSpace(panelDomain));if err:=validateDomain(panelDomain);err!=nil{return "",fmt.Errorf("домен панели: %w",err)};fmt.Fprintf(&out,"\n%s {\n\treverse_proxy 127.0.0.1:8787\n}\n",panelDomain) }
+ return out.String(),nil
 }

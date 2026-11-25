@@ -37,24 +37,29 @@ need_root
 SKIP_DOMAIN_SETUP="${NAIVEPROXY_SKIP_DOMAIN_SETUP:-0}"
 DOMAIN_HOSTNAME="${NAIVEPROXY_DOMAIN:-}"
 PROBE_DOMAIN="${NAIVEPROXY_PROBE_DOMAIN:-}"
+PANEL_DOMAIN="${NAIVEPROXY_PANEL_DOMAIN:-}"
 EXPECTED_SERVER_IPS="${NAIVEPROXY_SERVER_IPS:-}"
 if [[ "$SKIP_DOMAIN_SETUP" != "1" ]]; then
   if [[ -t 0 ]]; then
-    printf '\nНастройка доменов (оба имени должны указывать на IP этого сервера).\n'
+    printf '\nНастройка доменов (все три имени должны указывать на IP этого сервера).\n'
     [[ -n "$DOMAIN_HOSTNAME" ]] || read -r -p "Домен подключения: " DOMAIN_HOSTNAME
     [[ -n "$PROBE_DOMAIN" ]] || read -r -p "Отдельный probe-домен: " PROBE_DOMAIN
+    [[ -n "$PANEL_DOMAIN" ]] || read -r -p "Домен веб-панели (например, panel.example.com): " PANEL_DOMAIN
     [[ -n "$EXPECTED_SERVER_IPS" ]] || read -r -p "Публичные IPv4/IPv6 адреса сервера (через пробел или запятую): " EXPECTED_SERVER_IPS
   else
-    [[ -n "$DOMAIN_HOSTNAME" && -n "$PROBE_DOMAIN" && -n "$EXPECTED_SERVER_IPS" ]] || die "Для неинтерактивной установки задайте NAIVEPROXY_DOMAIN, NAIVEPROXY_PROBE_DOMAIN и NAIVEPROXY_SERVER_IPS"
+    [[ -n "$DOMAIN_HOSTNAME" && -n "$PROBE_DOMAIN" && -n "$PANEL_DOMAIN" && -n "$EXPECTED_SERVER_IPS" ]] || die "Для неинтерактивной установки задайте NAIVEPROXY_DOMAIN, NAIVEPROXY_PROBE_DOMAIN, NAIVEPROXY_PANEL_DOMAIN и NAIVEPROXY_SERVER_IPS"
   fi
   DOMAIN_HOSTNAME="${DOMAIN_HOSTNAME,,}"
   PROBE_DOMAIN="${PROBE_DOMAIN,,}"
+  PANEL_DOMAIN="${PANEL_DOMAIN,,}"
   DOMAIN_RE='^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'
   [[ "$DOMAIN_HOSTNAME" =~ $DOMAIN_RE ]] || die "Некорректный домен подключения: $DOMAIN_HOSTNAME"
   [[ "$PROBE_DOMAIN" =~ $DOMAIN_RE ]] || die "Некорректный probe-домен: $PROBE_DOMAIN"
+  [[ "$PANEL_DOMAIN" =~ $DOMAIN_RE ]] || die "Некорректный домен веб-панели: $PANEL_DOMAIN"
   [[ "$DOMAIN_HOSTNAME" != "$PROBE_DOMAIN" ]] || die "Домен подключения и probe-домен должны различаться"
+  [[ "$PANEL_DOMAIN" != "$DOMAIN_HOSTNAME" && "$PANEL_DOMAIN" != "$PROBE_DOMAIN" ]] || die "Домен веб-панели должен отличаться от доменов подключения и probe"
   log "Ранняя проверка DNS A/AAAA для всех доменов до установки пакетов и настройки сервисов"
-  bash "$SCRIPT_DIR/scripts/domain-precheck.sh" "$DOMAIN_HOSTNAME" "$PROBE_DOMAIN" "$EXPECTED_SERVER_IPS"
+  bash "$SCRIPT_DIR/scripts/domain-precheck.sh" "$DOMAIN_HOSTNAME" "$PROBE_DOMAIN" "$PANEL_DOMAIN" "$EXPECTED_SERVER_IPS"
   log "Домены и все полученные DNS-записи проверены."
 fi
 
@@ -194,6 +199,16 @@ chmod 0600 "$CONFIG_DIR/manager.env"
 chown root:root "$CONFIG_DIR/manager.env"
 TOKEN="$(sed -n 's/^NAIVEPROXY_ADMIN_TOKEN=//p' "$CONFIG_DIR/manager.env" | head -n1)"
 [[ "$TOKEN" =~ ^[a-f0-9]{64}$ ]] || die "В manager.env отсутствует корректный 64-символьный hex-токен"
+if [[ "$SKIP_DOMAIN_SETUP" != "1" ]]; then
+  ENV_TMP="$(mktemp "$CONFIG_DIR/.manager.env.XXXXXX")"
+  if grep -q '^NAIVEPROXY_PANEL_DOMAIN=' "$CONFIG_DIR/manager.env"; then
+    awk -v value="$PANEL_DOMAIN" '/^NAIVEPROXY_PANEL_DOMAIN=/ { print "NAIVEPROXY_PANEL_DOMAIN=" value; next } { print }' "$CONFIG_DIR/manager.env" > "$ENV_TMP"
+  else
+    cat "$CONFIG_DIR/manager.env" > "$ENV_TMP"
+    printf 'NAIVEPROXY_PANEL_DOMAIN=%s\n' "$PANEL_DOMAIN" >> "$ENV_TMP"
+  fi
+  chown root:root "$ENV_TMP"; chmod 0600 "$ENV_TMP"; mv -f "$ENV_TMP" "$CONFIG_DIR/manager.env"
+fi
 
 
 log "Установка systemd и Fail2ban конфигураций"
@@ -217,7 +232,7 @@ runuser -u naiveproxy -- "$BIN_DIR/npmgr" -db "$DATA_DIR/manager.db" init-db
 if [[ "$SKIP_DOMAIN_SETUP" != "1" ]]; then
  runuser -u naiveproxy -- "$BIN_DIR/npmgr" -db "$DATA_DIR/manager.db" domain-add -hostname "$DOMAIN_HOSTNAME" -probe-domain "$PROBE_DOMAIN" -expected-ips "$EXPECTED_SERVER_IPS"
 fi
-runuser -u naiveproxy -- env PATH="$PATH" "$BIN_DIR/npmgr" -db "$DATA_DIR/manager.db" caddy-config
+runuser -u naiveproxy -- env PATH="$PATH" NAIVEPROXY_PANEL_DOMAIN="${PANEL_DOMAIN:-}" "$BIN_DIR/npmgr" -db "$DATA_DIR/manager.db" caddy-config
 
 systemctl daemon-reload
 
@@ -260,14 +275,18 @@ TRANSACTION_DIR=""
 
 TOKEN="$(sed -n 's/^NAIVEPROXY_ADMIN_TOKEN=//p' "$CONFIG_DIR/manager.env" | head -n1)"
 log "Установка завершена"
-printf '\nПанель управления доступна локально на сервере: http://127.0.0.1:8787\n'
-printf 'Для доступа с компьютера создайте SSH-туннель:\n  ssh -L 8787:127.0.0.1:8787 USER@SERVER\n'
-printf 'Затем откройте http://127.0.0.1:8787 в браузере.\n'
+if [[ -n "${PANEL_DOMAIN:-}" && "$SKIP_DOMAIN_SETUP" != "1" ]]; then
+  printf '\nВеб-панель: https://%s\n' "$PANEL_DOMAIN"
+  printf 'Панель опубликована через Caddy с автоматическим TLS; API остаётся привязанным к 127.0.0.1:8787.\n'
+else
+  printf '\nПанель управления доступна локально: http://127.0.0.1:8787\n'
+  printf 'Для доступа создайте SSH-туннель: ssh -L 8787:127.0.0.1:8787 USER@SERVER\n'
+fi
 printf '\nАдминистративный токен (сохраните его):\n%s\n' "$TOKEN"
 if [[ "$SKIP_DOMAIN_SETUP" == "1" ]]; then
  printf '\nДоменный профиль не создавался (тестовый режим). Добавьте его через панель.\n'
 else
- printf '\nДоменный профиль и DNS A/AAAA проверены и сохранены. Создайте пользователя через панель.\n'
+ printf '\nДомены подключения, probe и панели проверены по DNS A/AAAA. Профиль сохранён; создайте пользователя через веб-панель.\n'
 fi
 printf 'Порты TCP 80/443 и UDP 443 должны быть доступны извне. Установщик не меняет правила firewall.\n'
 printf '\nЛоги: journalctl -u naiveproxy-caddy -u naiveproxy-manager -f\n'

@@ -15,19 +15,19 @@ import(
 
 type RuntimeController interface{Validate(context.Context,string)error;Reload(context.Context,string)error}
 type RuntimeHealthChecker interface{HealthCheck(context.Context)error}
-type Manager struct{Users *users.Service;Domains *domains.Service;TLS *tlsmanager.Service;Runtime RuntimeController;ConfigPath string;Port int;AdminPort int;TrafficLogPath string}
+type Manager struct{Users *users.Service;Domains *domains.Service;TLS *tlsmanager.Service;Runtime RuntimeController;ConfigPath string;Port int;AdminPort int;TrafficLogPath string;PanelDomain string}
 
 func(m *Manager)Render()(string,error){
  if m.Users==nil||m.Domains==nil{return "",fmt.Errorf("Caddy manager: users и domains обязательны")}
  if m.Port<1||m.Port>65535||m.AdminPort<1||m.AdminPort>65535||m.Port==m.AdminPort{return "",fmt.Errorf("Caddy manager: некорректные порты")}
  profiles,err:=m.Domains.List();if err!=nil{return "",err}
  creds,err:=m.Users.Credentials();if err!=nil{return "",err}
- if len(profiles)==0{return RenderAdminOnly(m.AdminPort)}
+ if len(profiles)==0{return RenderAdminOnlyWithPanel(m.AdminPort,m.PanelDomain)}
  if len(creds)==0{creds=[]users.Credential{{Username:"np-disabled",Password:"disabled-proxy-account-never-valid",TrafficLimitBytes:1,TrafficUsedBytes:1}}}
  configs:=make([]Config,0,len(profiles))
  for _,p:=range profiles{
   if p.Status!="ready"{continue}
-  cfg:=Config{Domain:p.Hostname,ProbeDomain:p.ProbeDomain,Port:m.Port,AdminPort:m.AdminPort,TrafficLogPath:m.TrafficLogPath}
+  cfg:=Config{Domain:p.Hostname,ProbeDomain:p.ProbeDomain,PanelDomain:m.PanelDomain,Port:m.Port,AdminPort:m.AdminPort,TrafficLogPath:m.TrafficLogPath}
   if m.TrafficLogPath!="" {
    dataDir:=filepath.Dir(filepath.Dir(m.TrafficLogPath))
    cfg.ProxySiteDir=filepath.Join(dataDir,"sites","site-one")
@@ -37,7 +37,7 @@ func(m *Manager)Render()(string,error){
   if m.TLS!=nil{cert,key,e:=m.TLS.PathsForDomain(p.ID);if e==nil{cfg.TLSCertPath=cert;cfg.TLSKeyPath=key}else if e!=tlsmanager.ErrNoAssignedCertificate{return "",e}}
   configs=append(configs,cfg)
  }
- if len(configs)==0{return RenderAdminOnly(m.AdminPort)}
+ if len(configs)==0{return RenderAdminOnlyWithPanel(m.AdminPort,m.PanelDomain)}
  return RenderAll(configs)
 }
 func(m *Manager)ConfigPreview()(string,error){

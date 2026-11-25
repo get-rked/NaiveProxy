@@ -1,6 +1,6 @@
 # NaiveProxy Manager
 
-Автономный менеджер NaiveProxy для Linux.
+Автономный менеджер NaiveProxy для Linux. Установщик настраивает отдельный публичный домен веб-панели через Caddy reverse proxy и автоматически получает для него TLS-сертификат.
 
 ## Архитектура
 - Native Linux + systemd.
@@ -22,6 +22,12 @@
 - Резервные копии базы, ключа, сертификатов, Caddy state, Caddyfile и traffic log; безопасное восстановление с предварительной копией.
 - systemd hardening и Fail2ban filters.
 - CI: Go vet, unit tests, race, build, frontend typecheck/build, custom Caddy plugin build, HTTP/1.1 и HTTP/2 CONNECT smoke tests, installer smoke test в Ubuntu/systemd контейнере, Caddyfile validation, ShellCheck и Fail2ban regex checks.
+
+## Установка
+
+Интерактивный установщик запрашивает три DNS-имени: домен подключения, probe-домен и отдельный домен веб-панели. Все три должны иметь A/AAAA-записи на публичные IP сервера. Установщик проверяет DNS до установки пакетов, записывает домен панели в `/etc/naiveproxy/manager.env` и публикует панель по HTTPS через Caddy. Caddy автоматически получает TLS-сертификат для панели. Порты TCP 80 и 443 должны быть доступны извне; API и административный endpoint Caddy остаются привязаны к loopback.
+
+Для неинтерактивной установки задайте `NAIVEPROXY_DOMAIN`, `NAIVEPROXY_PROBE_DOMAIN`, `NAIVEPROXY_PANEL_DOMAIN` и `NAIVEPROXY_SERVER_IPS`.
 
 ## API
 Токен должен быть не короче 32 символов. API по умолчанию слушает loopback.

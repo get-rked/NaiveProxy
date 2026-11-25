@@ -60,6 +60,7 @@ exit "$install_status"
 
 docker exec "$container" bash -lc '
 set -Eeuo pipefail
+cd /root/NaiveProxy
 on_failure() {
   local status=$?
   printf "install smoke failed at command: %s (status %s)\\n" "$BASH_COMMAND" "$status" >&2

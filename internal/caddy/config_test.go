@@ -99,3 +99,18 @@ func TestRenderRejectsOnlyOneDecoySiteDirectory(t *testing.T) {
  cfg:=Config{Domain:"proxy.example.com",ProbeDomain:"gate.example.com",Port:443,AdminPort:2019,ProxySiteDir:"/opt/site-one",Users:[]Credential{{Username:"alice",Password:"long-secret-password"}}}
  if _,err:=Render(cfg);err==nil{t.Fatal("one-sided decoy site configuration accepted")}
 }
+
+func TestRenderPublishesPanelThroughTLSReverseProxy(t *testing.T) {
+ got,err:=Render(Config{Domain:"proxy.example.com",ProbeDomain:"gate.example.com",PanelDomain:"panel.example.com",Port:443,AdminPort:2019,Users:[]Credential{{Username:"alice",Password:"long-secret-password"}}})
+ if err!=nil{t.Fatal(err)}
+ for _,want:=range []string{"panel.example.com {","reverse_proxy 127.0.0.1:8787","proxy.example.com, gate.example.com"} { if !strings.Contains(got,want){t.Fatalf("panel route missing %q: %s",want,got)} }
+}
+func TestRenderRejectsPanelDomainCollision(t *testing.T) {
+ cfg:=Config{Domain:"proxy.example.com",ProbeDomain:"gate.example.com",PanelDomain:"gate.example.com",Port:443,AdminPort:2019,Users:[]Credential{{Username:"alice",Password:"long-secret-password"}}}
+ if _,err:=Render(cfg);err==nil{t.Fatal("panel/probe hostname collision accepted")}
+}
+func TestRenderAdminOnlyCanPublishPanel(t *testing.T) {
+ got,err:=RenderAdminOnlyWithPanel(2019,"panel.example.com")
+ if err!=nil{t.Fatal(err)}
+ if !strings.Contains(got,"panel.example.com {")||!strings.Contains(got,"reverse_proxy 127.0.0.1:8787"){t.Fatalf("admin-only panel route missing: %s",got)}
+}

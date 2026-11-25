@@ -64,7 +64,7 @@ func open(path string,exclusive bool)(result *App,retErr error){
  trafficSvc,err:=traffic.New(db,trafficPath);if err!=nil{_ = db.Close();return nil,err}
  userSvc:=users.New(db,secrets)
  domainSvc:=domains.New(db,nil)
- caddySvc:=&caddy.Manager{Users:userSvc,Domains:domainSvc,TLS:tlsSvc,Runtime:caddy.Runtime{Binary:"caddy"},ConfigPath:filepath.Join(dir,"Caddyfile"),Port:443,AdminPort:2019,TrafficLogPath:trafficPath}
+ caddySvc:=&caddy.Manager{Users:userSvc,Domains:domainSvc,TLS:tlsSvc,Runtime:caddy.Runtime{Binary:"caddy"},ConfigPath:filepath.Join(dir,"Caddyfile"),Port:443,AdminPort:2019,TrafficLogPath:trafficPath,PanelDomain:os.Getenv("NAIVEPROXY_PANEL_DOMAIN")}
  backupSvc,err:=backup.New(db,path,dir);if err!=nil{_ = db.Close();return nil,err}
  result=&App{db:db,lock:lock,Users:userSvc,Domains:domainSvc,TLS:tlsSvc,Traffic:trafficSvc,Caddy:caddySvc,Backups:backupSvc}
  lock=nil
