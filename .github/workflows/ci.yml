@@ -40,6 +40,20 @@ jobs:
       - run: openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/np-key-one.pem -out /tmp/np-cert-one.pem -days 1 -subj "/CN=proxy-one.example.com" -addext "subjectAltName=DNS:proxy-one.example.com,DNS:gate-one.example.com"
       - run: openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/np-key-two.pem -out /tmp/np-cert-two.pem -days 1 -subj "/CN=proxy-two.example.net" -addext "subjectAltName=DNS:proxy-two.example.net,DNS:gate-two.example.net"
       - run: /tmp/caddy validate --config testdata/Caddyfile.multi.custom --adapter caddyfile
+      - run: /tmp/caddy validate --config testdata/Caddyfile.proxy-smoke --adapter caddyfile
+      - name: Start Caddy proxy smoke server
+        run: |
+          XDG_DATA_HOME=/tmp/naiveproxy-smoke-data XDG_CONFIG_HOME=/tmp/naiveproxy-smoke-config /tmp/caddy run --config testdata/Caddyfile.proxy-smoke --adapter caddyfile >/tmp/caddy-smoke.log 2>&1 &
+          echo $! >/tmp/caddy-smoke.pid
+          for i in $(seq 1 30); do
+            if curl --silent --show-error --fail --proxy https://proxy.example.com:8443 --proxy-cacert /tmp/naiveproxy-test-cert.pem --proxy-user ci-user:ci-test-password-not-for-production --resolve proxy.example.com:8443:127.0.0.1 https://example.com/ --max-time 10 -o /dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/caddy-smoke.log
+          exit 1
+      - run: kill "$(cat /tmp/caddy-smoke.pid)" || true
       - run: /tmp/caddy validate --config testdata/Caddyfile.empty --adapter caddyfile
   frontend:
     runs-on: ubuntu-latest

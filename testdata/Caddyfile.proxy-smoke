@@ -1,0 +1,17 @@
+{
+ admin 127.0.0.1:2022
+}
+:8443, proxy.example.com, gate.example.com {
+ tls /tmp/naiveproxy-test-cert.pem /tmp/naiveproxy-test-key.pem
+ @np_profile_0 expression "{http.request.tls.server_name} == \"proxy.example.com\" || {http.request.tls.server_name} == \"gate.example.com\""
+ route @np_profile_0 {
+  forward_proxy {
+   basic_auth "ci-user" "ci-test-password-not-for-production"
+   probe_resistance gate.example.com
+   traffic_log /tmp/naiveproxy-smoke-traffic/events.jsonl
+   hide_ip
+   hide_via
+   ports 80 443
+  }
+ }
+}

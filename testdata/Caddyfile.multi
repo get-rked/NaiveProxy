@@ -3,7 +3,7 @@
 }
 
 :443, proxy-one.example.com, gate-one.example.com, proxy-two.example.net, gate-two.example.net {
- @np_profile_0 host proxy-one.example.com gate-one.example.com
+ @np_profile_0 expression "{http.request.tls.server_name} == \"proxy-one.example.com\" || {http.request.tls.server_name} == \"gate-one.example.com\""
  route @np_profile_0 {
   forward_proxy {
    basic_auth "ci-user" "ci-test-password-not-for-production"
@@ -15,7 +15,7 @@
    ports 80 443
   }
  }
- @np_profile_1 host proxy-two.example.net gate-two.example.net
+ @np_profile_1 expression "{http.request.tls.server_name} == \"proxy-two.example.net\" || {http.request.tls.server_name} == \"gate-two.example.net\""
  route @np_profile_1 {
   forward_proxy {
    basic_auth "ci-user" "ci-test-password-not-for-production"

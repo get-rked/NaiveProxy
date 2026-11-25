@@ -45,7 +45,8 @@ func RenderMany(configs []Config)(string,error){
  for _,cfg:=range configs{if cfg.TLSCertPath!=""{fmt.Fprintf(&out,"\ttls %s %s\n",strconv.Quote(cfg.TLSCertPath),strconv.Quote(cfg.TLSKeyPath))}}
  for i,cfg:=range configs{
   domain:=strings.ToLower(strings.TrimSpace(cfg.Domain));probe:=strings.ToLower(strings.TrimSpace(cfg.ProbeDomain))
-  fmt.Fprintf(&out,"\t@np_profile_%d host %s %s\n\troute @np_profile_%d {\n\t\tforward_proxy {\n",i,domain,probe,i)
+  expr:=fmt.Sprintf("{http.request.tls.server_name} == %s || {http.request.tls.server_name} == %s",strconv.Quote(domain),strconv.Quote(probe))
+  fmt.Fprintf(&out,"\t@np_profile_%d expression %s\n\troute @np_profile_%d {\n\t\tforward_proxy {\n",i,strconv.Quote(expr),i)
   localUsers:=map[string]bool{}
   for _,user:=range cfg.Users{
    if !usernamePattern.MatchString(user.Username)||strings.Contains(user.Username,":"){return "",fmt.Errorf("недопустимый логин %q",user.Username)}

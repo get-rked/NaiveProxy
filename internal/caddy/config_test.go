@@ -66,7 +66,7 @@ func TestRenderAllSupportsMultipleDomainProfiles(t *testing.T){
  })
  if err!=nil{t.Fatal(err)}
  if strings.Count(got,"admin 127.0.0.1:2019")!=1||strings.Count(got,"forward_proxy")!=2{t.Fatalf("unexpected multi-domain config: %s",got)}
- if !strings.Contains(got,"@np_profile_1 host proxy-two.example.com gate-two.example.com"){t.Fatalf("second profile missing: %s",got)}
+ if !strings.Contains(got,"@np_profile_1 expression")||!strings.Contains(got,`{http.request.tls.server_name} == "proxy-two.example.com"`)||!strings.Contains(got,`{http.request.tls.server_name} == "gate-two.example.com"`){t.Fatalf("second SNI profile missing or not matched by TLS SNI: %s",got)}
 }
 func TestRenderAllRejectsDuplicateHosts(t *testing.T){
  users:=[]Credential{{Username:"alice",Password:"long-secret-password"}}
