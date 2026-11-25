@@ -9,14 +9,14 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/get-rked/NaiveProxy/internal/database"
 	"github.com/get-rked/NaiveProxy/internal/domains"
-	"github.com/get-rked/NaiveProxy/internal/secretstore"
+	"github.com/get-rked/NaiveProxy/internal/secretstore"\n\t"github.com/get-rked/NaiveProxy/internal/tlsmanager"
 	"github.com/get-rked/NaiveProxy/internal/users"
 )
 
 type App struct {
 	db *sql.DB
 	Users *users.Service
-	Domains *domains.Service
+	Domains *domains.Service\n\tTLS *tlsmanager.Service
 }
 
 func Open(path string) (*App,error) {
@@ -43,7 +43,7 @@ func Open(path string) (*App,error) {
 	if err:=os.Chmod(path,0600);err!=nil{db.Close();return nil,fmt.Errorf("защитить файл базы: %w",err)}
 	if err:=database.Migrate(db);err!=nil{db.Close();return nil,err}
 	secrets,err:=secretstore.Open(path+".key");if err!=nil{db.Close();return nil,err}
-	return &App{db:db,Users:users.New(db,secrets),Domains:domains.New(db,nil)},nil
+	tlsSvc,err:=tlsmanager.New(db,filepath.Join(dir,"certificates"));if err!=nil{db.Close();return nil,err}\n\treturn &App{db:db,Users:users.New(db,secrets),Domains:domains.New(db,nil),TLS:tlsSvc},nil
 }
 
 func(a *App)Close()error{return a.db.Close()}
