@@ -4,7 +4,7 @@ var usernamePattern=regexp.MustCompile("^[a-zA-Z0-9_.@-]{3,64}$")
 type Service struct{db *sql.DB;secrets *secretstore.Store}
 func New(db *sql.DB,secrets *secretstore.Store)*Service{return &Service{db:db,secrets:secrets}}
 func(s *Service)Create(username,password,expiresAt string,limit int64)(User,error){
- username=strings.TrimSpace(username);if len(username)<3||len(username)>64||strings.ContainsAny(username," \t\r\n:"){return User{},fmt.Errorf("недопустимый логин")}
+ username=strings.TrimSpace(username);if !usernamePattern.MatchString(username){return User{},fmt.Errorf("недопустимый логин")}
  if len(password)<12||len(password)>1024{return User{},fmt.Errorf("пароль должен содержать от 12 до 1024 байт")}
  if limit<0{return User{},fmt.Errorf("лимит не может быть отрицательным")}
  if expiresAt!=""{t,e:=time.Parse(time.RFC3339,expiresAt);if e!=nil||!t.After(time.Now()){return User{},fmt.Errorf("срок должен быть будущей датой RFC3339")}}
