@@ -91,6 +91,10 @@ grep -q status /tmp/naiveproxy-health.json && grep -q ok /tmp/naiveproxy-health.
 curl -fsS http://127.0.0.1:8787/ | grep -q "NaiveProxy Manager"
 token="$(sed -n "s/^NAIVEPROXY_ADMIN_TOKEN=//p" /etc/naiveproxy/manager.env)"
 [[ ${#token} -ge 32 ]]
+NAIVEPROXY_PANEL_DOMAIN=panel.example.test /opt/naiveproxy/bin/npmgr -db /opt/naiveproxy/data/manager.db caddy-config >/dev/null
+grep -Fq 'panel.example.test {' /opt/naiveproxy/data/Caddyfile
+grep -Fq 'reverse_proxy 127.0.0.1:8787' /opt/naiveproxy/data/Caddyfile
+env -u NAIVEPROXY_PANEL_DOMAIN /opt/naiveproxy/bin/npmgr -db /opt/naiveproxy/data/manager.db caddy-config >/dev/null
 created="$(curl -fsS -H "Authorization: Bearer $token" -H "Content-Type: application/json" -d "{\"username\":\"ci-user\",\"password\":\"ci-password-for-install-smoke\"}" http://127.0.0.1:8787/api/v1/users)"
 [[ "$created" == *"ci-user"* ]]
 [[ "$created" != *"ci-password-for-install-smoke"* ]]
@@ -123,25 +127,41 @@ old_panel_env="$(sha256sum /etc/naiveproxy/panel.env)"
 old_key="$(sha256sum /opt/naiveproxy/data/manager.db.key)"
 old_caddyfile="$(sha256sum /opt/naiveproxy/data/Caddyfile)"
 trap - ERR
-set +e
-NAIVEPROXY_SKIP_DOMAIN_SETUP=1 NAIVEPROXY_TEST_FAIL_AFTER_DEPLOY=1 bash install.sh >/tmp/naiveproxy-rollback-install.log 2>&1
-rollback_status=$?
-set -e
+if NAIVEPROXY_SKIP_DOMAIN_SETUP=1 NAIVEPROXY_TEST_FAIL_AFTER_DEPLOY=1 bash install.sh >/tmp/naiveproxy-rollback-install.log 2>&1; then
+  rollback_status=0
+else
+  rollback_status=$?
+fi
 trap on_failure ERR
-[[ "$rollback_status" -ne 0 ]]
+assert_same() {
+  local label="$1" path="$2" expected="$3" actual
+  actual="$(sha256sum "$path")"
+  if [[ "$actual" != "$expected" ]]; then
+    printf 'rollback verification failed for %s\\nexpected: %s\\nactual:   %s\\n' "$label" "$expected" "$actual" >&2
+    exit 1
+  fi
+  printf 'rollback verification passed: %s\\n' "$label"
+}
+[[ "$rollback_status" -ne 0 ]] || { echo "forced failure unexpectedly succeeded" >&2; exit 1; }
 grep -q "Тестовый отказ после развёртывания" /tmp/naiveproxy-rollback-install.log
 grep -q "выполняется восстановление предыдущего состояния" /tmp/naiveproxy-rollback-install.log
-[[ "$(sha256sum /opt/naiveproxy/bin/npmgr)" == "$old_npmgr" ]]
-[[ "$(sha256sum /opt/naiveproxy/bin/caddy)" == "$old_caddy" ]]
-[[ "$(sha256sum /opt/naiveproxy/web/index.html)" == "$old_web" ]]
-[[ "$(sha256sum /etc/naiveproxy/manager.env)" == "$old_env" ]]
-[[ "$(sha256sum /etc/naiveproxy/panel.env)" == "$old_panel_env" ]]
-[[ "$(sha256sum /opt/naiveproxy/data/manager.db.key)" == "$old_key" ]]
-[[ "$(sha256sum /opt/naiveproxy/data/Caddyfile)" == "$old_caddyfile" ]]
+assert_same "npmgr binary" /opt/naiveproxy/bin/npmgr "$old_npmgr"
+assert_same "Caddy binary" /opt/naiveproxy/bin/caddy "$old_caddy"
+assert_same "web UI" /opt/naiveproxy/web/index.html "$old_web"
+assert_same "manager environment" /etc/naiveproxy/manager.env "$old_env"
+assert_same "panel environment" /etc/naiveproxy/panel.env "$old_panel_env"
+assert_same "database key" /opt/naiveproxy/data/manager.db.key "$old_key"
+assert_same "Caddyfile" /opt/naiveproxy/data/Caddyfile "$old_caddyfile"
 systemctl is-active --quiet naiveproxy-caddy.service
 systemctl is-active --quiet naiveproxy-manager.service
 systemctl is-active --quiet fail2ban.service
-curl -fsS http://127.0.0.1:8787/api/health | grep -q ok
+health_ready=0
+for _ in $(seq 1 30); do
+  if curl -fsS http://127.0.0.1:8787/api/health >/tmp/naiveproxy-health-after-rollback.json; then health_ready=1; break; fi
+  sleep 1
+done
+[[ "$health_ready" -eq 1 ]]
+grep -q ok /tmp/naiveproxy-health-after-rollback.json
 listed_after_rollback="$(curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:8787/api/v1/users)"
 [[ "$listed_after_rollback" == *"ci-user"* ]]
 if find /var/backups/naiveproxy -maxdepth 1 -type d -name "install.*" -print -quit | grep -q .; then
