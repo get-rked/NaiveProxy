@@ -62,6 +62,7 @@ func(m *Manager)Prepare(ctx context.Context)(string,error){
  return m.ConfigPath,nil
 }
 func(m *Manager)Apply(ctx context.Context)error{
+ if m.ConfigPath==""||!filepath.IsAbs(m.ConfigPath){return fmt.Errorf("путь Caddyfile должен быть абсолютным")}
  if m.Runtime==nil{return fmt.Errorf("Caddy runtime не настроен")}
  content,err:=m.Render();if err!=nil{return err}
  tmp,err:=m.writeTemp(content);if err!=nil{return err};defer os.Remove(tmp)
@@ -72,9 +73,21 @@ func(m *Manager)Apply(ctx context.Context)error{
  if err=os.Chmod(m.ConfigPath,0600);err!=nil{return err}
  applyCtx,cancel:=context.WithTimeout(ctx,30*time.Second);defer cancel()
  if err=m.Runtime.Reload(applyCtx,m.ConfigPath);err!=nil{
-  if hadPrevious{rollback,e:=os.CreateTemp(filepath.Dir(m.ConfigPath),".Caddyfile-rollback-*");if e==nil{_ = rollback.Chmod(0600);_,_=rollback.Write(previous);_ = rollback.Sync();_ = rollback.Close();_ = os.Rename(rollback.Name(),m.ConfigPath)}}else{_ = os.Remove(m.ConfigPath)}
-  _ = m.Runtime.Reload(context.Background(),m.ConfigPath)
-  return fmt.Errorf("перезагрузка Caddy не удалась; предыдущая конфигурация восстановлена: %w",err)
+  var rollbackErr error
+  if hadPrevious{
+   rollback,createErr:=os.CreateTemp(filepath.Dir(m.ConfigPath),".Caddyfile-rollback-*")
+   if createErr!=nil{rollbackErr=createErr}else{
+    if chmodErr:=rollback.Chmod(0600);chmodErr!=nil{rollbackErr=chmodErr}
+    if rollbackErr==nil{_,rollbackErr=rollback.Write(previous)}
+    if syncErr:=rollback.Sync();rollbackErr==nil{rollbackErr=syncErr}
+    closeErr:=rollback.Close();if rollbackErr==nil{rollbackErr=closeErr}
+    if rollbackErr==nil{rollbackErr=os.Rename(rollback.Name(),m.ConfigPath)}
+    if rollbackErr!=nil{_ = os.Remove(rollback.Name())}
+   }
+  }else{rollbackErr=os.Remove(m.ConfigPath);if os.IsNotExist(rollbackErr){rollbackErr=nil}}
+  if rollbackErr==nil{rollbackErr=m.Runtime.Reload(context.Background(),m.ConfigPath)}
+  if rollbackErr!=nil{return fmt.Errorf("Caddy reload failed (%v); rollback/reload failed: %w",err,rollbackErr)}
+  return fmt.Errorf("Caddy reload failed; previous config restored: %w",err)
  }
  return nil
 }
