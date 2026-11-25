@@ -29,15 +29,22 @@ func New(db *sql.DB,dbPath,dataDir string)(*Service,error){
  if filepath.Dir(absDB)!=absDir{return nil,fmt.Errorf("database must be directly inside data directory")}
  return &Service{db:db,dbPath:absDB,dataDir:absDir,backupDir:filepath.Join(absDir,"backups")},nil
 }
+func(s *Service)ensureBackupDir()error{
+ if e:=os.MkdirAll(s.backupDir,0700);e!=nil{return e}
+ info,e:=os.Lstat(s.backupDir);if e!=nil{return e}
+ if !info.IsDir()||info.Mode()&os.ModeSymlink!=0||info.Mode().Perm()&0077!=0{return fmt.Errorf("backup directory must be private (0700)")}
+ return nil
+}
 func(s *Service)CreateDefault(ctx context.Context)(string,error){
- if e:=os.MkdirAll(s.backupDir,0700);e!=nil{return "",e}
- name:="naiveproxy-"+time.Now().UTC().Format("20060102-150405")+".tar.gz"
+ if e:=s.ensureBackupDir();e!=nil{return "",e}
+ name:="naiveproxy-"+time.Now().UTC().Format("20060102-150405.000000000")+".tar.gz"
  dst:=filepath.Join(s.backupDir,name)
  if e:=s.Create(ctx,dst);e!=nil{return "",e};return dst,nil
 }
 func(s *Service)Create(ctx context.Context,destination string)error{
  destination,e:=filepath.Abs(destination);if e!=nil{return e}
  parent:=filepath.Dir(destination);if e=os.MkdirAll(parent,0700);e!=nil{return e}
+ if _,e=os.Lstat(destination);e==nil{return fmt.Errorf("backup destination already exists")}else if !os.IsNotExist(e){return e}
  info,e:=os.Lstat(parent);if e!=nil{return e};if !info.IsDir()||info.Mode()&os.ModeSymlink!=0||info.Mode().Perm()&0077!=0{return fmt.Errorf("backup destination directory must be private (0700)")}
  snapshotDir,e:=os.MkdirTemp(s.dataDir,".backup-snapshot-*");if e!=nil{return e};defer os.RemoveAll(snapshotDir)
  snapshot:=filepath.Join(snapshotDir,filepath.Base(s.dbPath))
@@ -66,7 +73,7 @@ func(s *Service)Create(ctx context.Context,destination string)error{
  return os.Chmod(destination,0600)
 }
 func(s *Service)List()([]Archive,error){
- if e:=os.MkdirAll(s.backupDir,0700);e!=nil{return nil,e}
+ if e:=s.ensureBackupDir();e!=nil{return nil,e}
  entries,e:=os.ReadDir(s.backupDir);if e!=nil{return nil,e}
  result:=make([]Archive,0)
  for _,entry:=range entries{
@@ -78,6 +85,7 @@ func(s *Service)List()([]Archive,error){
  return result,nil
 }
 func(s *Service)Delete(name string)error{
+ if e:=s.ensureBackupDir();e!=nil{return e}
  if name==""||filepath.Base(name)!=name||!strings.HasSuffix(name,".tar.gz"){return fmt.Errorf("invalid backup name")}
  target:=filepath.Join(s.backupDir,name);info,e:=os.Lstat(target);if os.IsNotExist(e){return fmt.Errorf("backup not found")};if e!=nil{return e}
  if !info.Mode().IsRegular()||info.Mode()&os.ModeSymlink!=0{return fmt.Errorf("backup is not a regular file")}
@@ -88,6 +96,15 @@ func Restore(archivePath,dbPath,dataDir string)error{
  dbName:=filepath.Base(dbPath);if filepath.Dir(dbPath)!=dataDir||dbName=="."||dbName==string(filepath.Separator){return fmt.Errorf("database must be directly inside data directory")}
  if e=os.MkdirAll(dataDir,0700);e!=nil{return e}
  info,e:=os.Lstat(dataDir);if e!=nil{return e};if !info.IsDir()||info.Mode()&os.ModeSymlink!=0||info.Mode().Perm()&0077!=0{return fmt.Errorf("data directory must be private (0700)")}
+ lockPath:=filepath.Join(dataDir,".manager.lock")
+ if li,le:=os.Lstat(lockPath);le==nil&&li.Mode()&os.ModeSymlink!=0{return fmt.Errorf("manager lock path is a symlink")}else if le!=nil&&!os.IsNotExist(le){return le}
+ lock,e:=os.OpenFile(lockPath,os.O_CREATE|os.O_RDWR,0600);if e!=nil{return e};defer lock.Close()
+ if e=syscall.Flock(int(lock.Fd()),syscall.LOCK_EX|syscall.LOCK_NB);e!=nil{return fmt.Errorf("manager is running; stop naiveproxy-manager before restore")}
+ defer syscall.Flock(int(lock.Fd()),syscall.LOCK_UN)
+ if _,dbErr:=os.Stat(dbPath);dbErr==nil{if _,keyErr:=os.Stat(dbPath+".key");keyErr==nil&&checkDatabase(dbPath)==nil{
+  current,openErr:=sql.Open("sqlite3",dbPath+"?_foreign_keys=on&_journal_mode=WAL")
+  if openErr==nil{if pingErr:=current.Ping();pingErr==nil{svc,newErr:=New(current,dbPath,dataDir);if newErr==nil{_,newErr=svc.CreateDefault(context.Background())};_ = current.Close();if newErr!=nil{return fmt.Errorf("create pre-restore backup: %w",newErr)}}else{_ = current.Close()}}
+ }}
  stage,e:=os.MkdirTemp(dataDir,".restore-stage-*");if e!=nil{return e};defer os.RemoveAll(stage)
  if e=extractSafe(archivePath,stage,dbName);e!=nil{return e}
  var manifest Manifest

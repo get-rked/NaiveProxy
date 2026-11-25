@@ -31,7 +31,7 @@ func run(args []string)error{
   absDB,err:=filepath.Abs(*dbPath);if err!=nil{return err}
   return backup.Restore(*archive,absDB,filepath.Dir(absDB))
  }
- a,err:=app.Open(*dbPath);if err!=nil{return err};defer a.Close()
+ var a *app.App;var err error;if fs.Arg(0)=="serve"{a,err=app.OpenLocked(*dbPath)}else{a,err=app.Open(*dbPath)};if err!=nil{return err};defer a.Close()
  apply:=func()error{ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second);defer cancel();return a.Caddy.Apply(ctx)}
  switch fs.Arg(0){
  case "init-db":fmt.Println("База данных и ключ шифрования готовы");return nil
