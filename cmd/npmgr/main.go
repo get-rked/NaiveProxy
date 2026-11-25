@@ -24,7 +24,7 @@ func readPassword()(string,error){
 func run(args []string)error{
  fs:=flag.NewFlagSet("npmgr",flag.ContinueOnError);dbPath:=fs.String("db","data/manager.db","путь к SQLite")
  if err:=fs.Parse(args);err!=nil{return err}
- if fs.NArg()==0{return fmt.Errorf("команды: init-db, serve, apply, runtime-validate, traffic-process, caddy-config, caddy-reload, backup, backup-list, backup-delete, restore, user-create, user-list, user-show, user-disable, user-enable, user-password, user-delete")}
+ if fs.NArg()==0{return fmt.Errorf("команды: init-db, serve, apply, runtime-validate, traffic-process, caddy-config, caddy-prepare, caddy-reload, backup, backup-list, backup-delete, restore, user-create, user-list, user-show, user-disable, user-enable, user-password, user-delete")}
  if fs.Arg(0)=="restore"{
   cmd:=flag.NewFlagSet("restore",flag.ContinueOnError);archive:=cmd.String("file","","путь к архиву резервной копии")
   if err:=cmd.Parse(fs.Args()[1:]);err!=nil{return err};if *archive==""{return fmt.Errorf("укажите -file")}
@@ -64,6 +64,10 @@ func run(args []string)error{
   changed,err:=a.Traffic.ProcessAvailable();if err!=nil{return err}
   if changed||expired>0{fmt.Println("Обработаны трафик и сроки действия; применяю обновлённые статусы");return apply()}
   fmt.Println("Журнал обработан; изменений доступа нет");return nil
+ case "caddy-prepare":
+  if _,err:=a.Users.ExpireDue();err!=nil{return err}
+  if _,err:=a.Traffic.ProcessAvailable();err!=nil{return err}
+  ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second);defer cancel();path,err:=a.Caddy.Prepare(ctx);if err!=nil{return err};fmt.Println("Стартовый Caddyfile подготовлен:",path);return nil
  case "caddy-config":ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second);defer cancel();path,err:=a.Caddy.Prepare(ctx);if err!=nil{return err};fmt.Println("Caddyfile проверен:",path);return nil
  case "caddy-reload":return apply()
  case "user-list":
