@@ -1,5 +1,5 @@
 package api
-import("bytes";"context";"crypto/ecdsa";"crypto/elliptic";"crypto/rand";"crypto/x509";"crypto/x509/pkix";"database/sql";"encoding/json";"encoding/pem";"math/big";"net";"net/http";"net/http/httptest";"path/filepath";"testing";"time";_ "github.com/mattn/go-sqlite3";"github.com/get-rked/NaiveProxy/internal/database";"github.com/get-rked/NaiveProxy/internal/domains";"github.com/get-rked/NaiveProxy/internal/secretstore";"github.com/get-rked/NaiveProxy/internal/users";"github.com/get-rked/NaiveProxy/internal/tlsmanager")
+import("bytes";"context";"crypto/ecdsa";"crypto/elliptic";"crypto/rand";"crypto/x509";"crypto/x509/pkix";"database/sql";"encoding/json";"encoding/pem";"math/big";"net";"net/http";"net/http/httptest";"os";"path/filepath";"testing";"time";_ "github.com/mattn/go-sqlite3";"github.com/get-rked/NaiveProxy/internal/database";"github.com/get-rked/NaiveProxy/internal/backup";"github.com/get-rked/NaiveProxy/internal/domains";"github.com/get-rked/NaiveProxy/internal/secretstore";"github.com/get-rked/NaiveProxy/internal/users";"github.com/get-rked/NaiveProxy/internal/tlsmanager")
 type apiResolver struct{}
 func(apiResolver)LookupIP(context.Context,string,string)([]net.IP,error){return []net.IP{net.ParseIP("192.0.2.10")},nil}
 func testHandler(t *testing.T)http.Handler{t.Helper();db,e:=sql.Open("sqlite3","file:"+t.Name()+"?mode=memory&cache=shared");if e!=nil{t.Fatal(e)};db.SetMaxOpenConns(1);t.Cleanup(func(){db.Close()});if e:=database.Migrate(db);e!=nil{t.Fatal(e)};sec,e:=secretstore.Open(filepath.Join(t.TempDir(),"key"));if e!=nil{t.Fatal(e)};d:=domains.New(db,apiResolver{});s,e:=New(users.New(db,sec),"test-admin-token-should-be-at-least-32-bytes");if e!=nil{t.Fatal(e)};tlsSvc,e:=tlsmanager.New(db,filepath.Join(t.TempDir(),"certs"));if e!=nil{t.Fatal(e)};return s.WithDomains(d).WithTLS(tlsSvc).Handler()}
@@ -34,4 +34,21 @@ func TestAuthorizationRequiresBearerScheme(t *testing.T){
  h:=testHandler(t);r:=httptest.NewRequest(http.MethodGet,"/api/v1/users",nil)
  r.Header.Set("Authorization","test-admin-token-should-be-at-least-32-bytes")
  w:=httptest.NewRecorder();h.ServeHTTP(w,r);if w.Code!=http.StatusUnauthorized{t.Fatalf("raw token accepted: %d",w.Code)}
+}
+
+func TestBackupAPIListCreateDelete(t *testing.T){
+ dir:=t.TempDir();if e:=os.Chmod(dir,0700);e!=nil{t.Fatal(e)}
+ dbPath:=filepath.Join(dir,"manager.db");db,e:=sql.Open("sqlite3",dbPath);if e!=nil{t.Fatal(e)};defer db.Close()
+ db.SetMaxOpenConns(1);if e:=database.Migrate(db);e!=nil{t.Fatal(e)}
+ secrets,e:=secretstore.Open(dbPath+".key");if e!=nil{t.Fatal(e)}
+ backups,e:=backup.New(db,dbPath,dir);if e!=nil{t.Fatal(e)}
+ token:="backup-api-test-token-at-least-32-bytes"
+ server,e:=New(users.New(db,secrets),token);if e!=nil{t.Fatal(e)}
+ h:=server.WithBackups(backups).Handler()
+ if w:=req(h,"GET","/api/v1/backups","","");w.Code!=401{t.Fatalf("unauthenticated list: %d",w.Code)}
+ created:=req(h,"POST","/api/v1/backups","",token);if created.Code!=201{t.Fatalf("create backup: %d %s",created.Code,created.Body.String())}
+ var item backup.Archive;if e:=json.Unmarshal(created.Body.Bytes(),&item);e!=nil{t.Fatal(e)};if item.Name==""{t.Fatal("backup name missing")}
+ listed:=req(h,"GET","/api/v1/backups","",token);if listed.Code!=200{t.Fatalf("list: %d %s",listed.Code,listed.Body.String())}
+ deleted:=req(h,"DELETE","/api/v1/backups/"+item.Name,"",token);if deleted.Code!=204{t.Fatalf("delete: %d %s",deleted.Code,deleted.Body.String())}
+ after:=req(h,"GET","/api/v1/backups","",token);if after.Code!=200||after.Body.String()!="[]\n"{t.Fatalf("list after delete: %d %s",after.Code,after.Body.String())}
 }
