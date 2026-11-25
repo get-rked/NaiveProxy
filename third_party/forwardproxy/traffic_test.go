@@ -35,3 +35,9 @@ func TestProxyUsernameExtractsOnlyUsername(t *testing.T) {
  req.Header.Set("Proxy-Authorization","Basic "+base64.StdEncoding.EncodeToString([]byte("alice:private-password")))
  if got:=proxyUsername(req);got!="alice"{t.Fatalf("got %q",got)}
 }
+type partialWriter struct{max int;data []byte}
+func(p *partialWriter)Write(b []byte)(int,error){n:=len(b);if n>p.max{n=p.max};p.data=append(p.data,b[:n]...);return n,nil}
+func TestWriteFullHandlesPartialWrites(t *testing.T){
+ w:=&partialWriter{max:2};input:=[]byte("abcdef");n,err:=writeFull(w,input)
+ if err!=nil||n!=len(input)||string(w.data)!="abcdef"{t.Fatalf("n=%d err=%v data=%q",n,err,w.data)}
+}

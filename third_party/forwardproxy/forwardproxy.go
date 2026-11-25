@@ -147,31 +147,11 @@ func (h *Handler) Provision(ctx caddy.Context) error {
 		TLSHandshakeTimeout: 10 * time.Second,
 	}
 
-	// access control lists
-	for _, rule := range h.ACL {
-		for _, subj := range rule.Subjects {
-			ar, err := newACLRule(subj, rule.Allow)
-			if err != nil {
-				return err
-			}
-			h.aclRules = append(h.aclRules, ar)
-		}
-	}
-	for _, ipDeny := range []string{
-		"10.0.0.0/8",
-		"127.0.0.0/8",
-		"172.16.0.0/12",
-		"192.168.0.0/16",
-		"::1/128",
-		"fe80::/10",
-	} {
-		ar, err := newACLRule(ipDeny, false)
-		if err != nil {
-			return err
-		}
-		h.aclRules = append(h.aclRules, ar)
-	}
-	h.aclRules = append(h.aclRules, &aclAllRule{allow: true})
+	// Default private/reserved IP blocks are evaluated before user ACL rules.
+	// An explicit "allow all" must never override SSRF protection.
+	aclRules, err := buildACLRules(h.ACL)
+	if err != nil { return err }
+	h.aclRules = aclRules
 
 	if h.ProbeResistance != nil {
 		if h.AuthCredentials == nil {
@@ -624,12 +604,17 @@ func serveHijack(w http.ResponseWriter, targetConn net.Conn, username, trafficLo
 	defer clientConn.Close()
 	uploaded := &atomic.Int64{}
 	downloaded := &atomic.Int64{}
+	defer func(){ recordTraffic(trafficLogPath, username, uploaded.Load(), downloaded.Load(), logger) }()
 	countedClient := &countingConn{Conn: clientConn, readCounter: uploaded, writeCounter: downloaded}
-	if n := brw.Reader.Buffered(); n > 0 { rbuf, _ := brw.Peek(n); written, _ := targetConn.Write(rbuf); uploaded.Add(int64(written)) }
+	if n := brw.Reader.Buffered(); n > 0 {
+		rbuf, peekErr := brw.Peek(n)
+		if peekErr != nil { return caddyhttp.Error(http.StatusBadGateway, fmt.Errorf("read buffered CONNECT data: %w", peekErr)) }
+		written, writeErr := writeFull(targetConn, rbuf)
+		uploaded.Add(int64(written))
+		if writeErr != nil { return caddyhttp.Error(http.StatusBadGateway, fmt.Errorf("forward buffered CONNECT data: %w", writeErr)) }
+	}
 	if err := brw.Flush(); err != nil { return caddyhttp.Error(http.StatusInternalServerError, fmt.Errorf("failed to flush to client: %v", err)) }
-	err = dualStream(targetConn, countedClient, countedClient)
-	recordTraffic(trafficLogPath, username, uploaded.Load(), downloaded.Load(), logger)
-	return err
+	return dualStream(targetConn, countedClient, countedClient)
 }
 // Copies data target->clientReader and clientWriter->target, and flushes as needed
 // Returns when clientWriter-> target stream is done.
@@ -808,3 +793,13 @@ var (
 	_ caddyhttp.MiddlewareHandler = (*Handler)(nil)
 	_ caddyfile.Unmarshaler       = (*Handler)(nil)
 )
+
+func writeFull(w io.Writer,data []byte)(int,error){
+ total:=0
+ for len(data)>0{
+  n,err:=w.Write(data);total+=n;data=data[n:]
+  if err!=nil{return total,err}
+  if n==0{return total,io.ErrShortWrite}
+ }
+ return total,nil
+}
