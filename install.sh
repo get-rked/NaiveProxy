@@ -199,6 +199,19 @@ chmod 0600 "$CONFIG_DIR/manager.env"
 chown root:root "$CONFIG_DIR/manager.env"
 TOKEN="$(sed -n 's/^NAIVEPROXY_ADMIN_TOKEN=//p' "$CONFIG_DIR/manager.env" | head -n1)"
 [[ "$TOKEN" =~ ^[a-f0-9]{64}$ ]] || die "В manager.env отсутствует корректный 64-символьный hex-токен"
+if [[ -L "$CONFIG_DIR/panel.env" ]]; then
+ die "Файл panel.env не должен быть символической ссылкой"
+fi
+PANEL_ENV_TMP="$(mktemp "$CONFIG_DIR/.panel.env.XXXXXX")"
+if [[ "$SKIP_DOMAIN_SETUP" != "1" ]]; then
+ printf 'NAIVEPROXY_PANEL_DOMAIN=%s\\n' "$PANEL_DOMAIN" > "$PANEL_ENV_TMP"
+elif [[ -e "$CONFIG_DIR/panel.env" ]]; then
+ cp -- "$CONFIG_DIR/panel.env" "$PANEL_ENV_TMP"
+fi
+chown root:root "$PANEL_ENV_TMP"
+chmod 0600 "$PANEL_ENV_TMP"
+mv -f "$PANEL_ENV_TMP" "$CONFIG_DIR/panel.env"
+
 if [[ "$SKIP_DOMAIN_SETUP" != "1" ]]; then
   ENV_TMP="$(mktemp "$CONFIG_DIR/.manager.env.XXXXXX")"
   if grep -q '^NAIVEPROXY_PANEL_DOMAIN=' "$CONFIG_DIR/manager.env"; then

@@ -11,10 +11,10 @@ WorkingDirectory=/opt/naiveproxy/data
 Environment=HOME=/opt/naiveproxy/data/caddy-home
 Environment=XDG_DATA_HOME=/opt/naiveproxy/data/caddy-data
 Environment=XDG_CONFIG_HOME=/opt/naiveproxy/data/caddy-config
-EnvironmentFile=-/etc/naiveproxy/manager.env
+EnvironmentFile=-/etc/naiveproxy/panel.env
 ExecStartPre=/usr/bin/flock --nonblock /opt/naiveproxy/data/.caddy.lock /opt/naiveproxy/bin/npmgr -db /opt/naiveproxy/data/manager.db caddy-prepare
 ExecStartPre=/opt/naiveproxy/bin/caddy validate --config /opt/naiveproxy/data/Caddyfile --adapter caddyfile
-ExecStart=/usr/bin/flock --nonblock --no-fork /opt/naiveproxy/data/.caddy.lock /opt/naiveproxy/bin/caddy run --environ --config /opt/naiveproxy/data/Caddyfile --adapter caddyfile
+ExecStart=/usr/bin/flock --nonblock --no-fork /opt/naiveproxy/data/.caddy.lock /opt/naiveproxy/bin/caddy run --config /opt/naiveproxy/data/Caddyfile --adapter caddyfile
 ExecReload=/opt/naiveproxy/bin/caddy reload --config /opt/naiveproxy/data/Caddyfile --adapter caddyfile
 Restart=on-failure
 RestartSec=5

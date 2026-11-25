@@ -119,12 +119,15 @@ old_npmgr="$(sha256sum /opt/naiveproxy/bin/npmgr)"
 old_caddy="$(sha256sum /opt/naiveproxy/bin/caddy)"
 old_web="$(sha256sum /opt/naiveproxy/web/index.html)"
 old_env="$(sha256sum /etc/naiveproxy/manager.env)"
+old_panel_env="$(sha256sum /etc/naiveproxy/panel.env)"
 old_key="$(sha256sum /opt/naiveproxy/data/manager.db.key)"
 old_caddyfile="$(sha256sum /opt/naiveproxy/data/Caddyfile)"
+trap - ERR
 set +e
 NAIVEPROXY_SKIP_DOMAIN_SETUP=1 NAIVEPROXY_TEST_FAIL_AFTER_DEPLOY=1 bash install.sh >/tmp/naiveproxy-rollback-install.log 2>&1
 rollback_status=$?
 set -e
+trap on_failure ERR
 [[ "$rollback_status" -ne 0 ]]
 grep -q "Тестовый отказ после развёртывания" /tmp/naiveproxy-rollback-install.log
 grep -q "выполняется восстановление предыдущего состояния" /tmp/naiveproxy-rollback-install.log
@@ -132,6 +135,7 @@ grep -q "выполняется восстановление предыдуще�
 [[ "$(sha256sum /opt/naiveproxy/bin/caddy)" == "$old_caddy" ]]
 [[ "$(sha256sum /opt/naiveproxy/web/index.html)" == "$old_web" ]]
 [[ "$(sha256sum /etc/naiveproxy/manager.env)" == "$old_env" ]]
+[[ "$(sha256sum /etc/naiveproxy/panel.env)" == "$old_panel_env" ]]
 [[ "$(sha256sum /opt/naiveproxy/data/manager.db.key)" == "$old_key" ]]
 [[ "$(sha256sum /opt/naiveproxy/data/Caddyfile)" == "$old_caddyfile" ]]
 systemctl is-active --quiet naiveproxy-caddy.service
