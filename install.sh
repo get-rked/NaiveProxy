@@ -11,6 +11,7 @@ CONFIG_DIR="/etc/naiveproxy"
 GO_VERSION="${NAIVEPROXY_GO_VERSION:-1.23.12}"
 NODE_MAJOR=22
 SKIP_FAIL2BAN="${NAIVEPROXY_SKIP_FAIL2BAN:-0}"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 BUILD_DIR=""
 cleanup(){ [[ -z "$BUILD_DIR" ]] || rm -rf "$BUILD_DIR"; }
 trap cleanup EXIT
@@ -82,8 +83,14 @@ fi
 node --version
 npm --version
 
-log "Загрузка исходников ${REPO_URL} (${BRANCH})"
-git clone --depth 1 --branch "$BRANCH" "$REPO_URL" "$BUILD_DIR/source"
+if [[ "${NAIVEPROXY_FORCE_REMOTE_SOURCE:-0}" != "1" && -f "$SCRIPT_DIR/go.mod" && -d "$SCRIPT_DIR/cmd/npmgr" && -d "$SCRIPT_DIR/frontend" ]]; then
+  log "Используется локальный checkout: $SCRIPT_DIR"
+  mkdir -p "$BUILD_DIR/source"
+  tar -C "$SCRIPT_DIR" --exclude=.git --exclude=node_modules --exclude=dist -cf - . | tar -C "$BUILD_DIR/source" -xf -
+else
+  log "Загрузка исходников ${REPO_URL} (${BRANCH})"
+  git clone --depth 1 --branch "$BRANCH" "$REPO_URL" "$BUILD_DIR/source"
+fi
 cd "$BUILD_DIR/source"
 
 log "Проверка и подготовка Go-зависимостей"
