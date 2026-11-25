@@ -93,8 +93,8 @@ func TestHTTP3ForwardProxyConnect(t *testing.T) {
 	payload := []byte("naiveproxy-http3-connect-smoke")
 	if _, err := writer.Write(payload); err != nil { t.Fatal(err) }
 	if err := writer.Close(); err != nil { t.Fatal(err) }
-	echoed, err := io.ReadAll(response.Body)
-	if err != nil { t.Fatalf("read tunneled HTTP/3 response: %v\nCaddy log:\n%s", err, caddyLog.String()) }
+	echoed := make([]byte, len(payload))
+	if _, err := io.ReadFull(response.Body, echoed); err != nil { t.Fatalf("read tunneled HTTP/3 response: %v\nCaddy log:\n%s", err, caddyLog.String()) }
 	if !bytes.Equal(echoed, payload) { t.Fatalf("HTTP/3 tunnel echo mismatch: got %q want %q", echoed, payload) }
 }
 

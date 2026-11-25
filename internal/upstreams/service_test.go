@@ -55,3 +55,11 @@ func TestAddRejectsDomainAlreadyUsedByProxyProfile(t *testing.T){
  if _,e:=s.Add(context.Background(),"app.example.com",port,[]string{"192.0.2.10"});e==nil{t.Fatal("domain collision accepted")}
 }
 func TestDiscoverPropagatesScannerError(t *testing.T){s:=testService(t,nil,testScanner{err:errors.New("ss unavailable")});if _,e:=s.Discover(context.Background());e==nil{t.Fatal("scanner error ignored")}}
+
+func TestEmptyDiscoveryAndListReturnEmptySlices(t *testing.T){
+ s:=testService(t,nil,testScanner{})
+ candidates,err:=s.Discover(context.Background());if err!=nil{t.Fatal(err)}
+ if candidates==nil||len(candidates)!=0{t.Fatalf("empty discovery should be an empty slice: %#v",candidates)}
+ items,err:=s.List();if err!=nil{t.Fatal(err)}
+ if items==nil||len(items)!=0{t.Fatalf("empty list should be an empty slice: %#v",items)}
+}

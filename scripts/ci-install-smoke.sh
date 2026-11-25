@@ -51,14 +51,10 @@ docker exec "$container" chown -R root:root /root/NaiveProxy
 
 docker exec "$container" bash -lc '
 set +e
-mkdir -p /tmp
 cd /root/NaiveProxy || { echo "NaiveProxy checkout is missing"; exit 99; }
 [[ -f install.sh ]] || { echo "install.sh is missing in /root/NaiveProxy"; ls -la; exit 99; }
-: > /tmp/naiveproxy-install.log
-NAIVEPROXY_SKIP_DOMAIN_SETUP=1 bash ./install.sh >/tmp/naiveproxy-install.log 2>&1
-install_status=$?
-if [[ ! -f /tmp/naiveproxy-install.log ]]; then echo "installer log file was not created"; exit 99; fi
-sed -E -e "s/^(NAIVEPROXY_ADMIN_TOKEN=)[a-f0-9]{64}$/\\1[REDACTED]/" -e "s/^([a-f0-9]{64})$/[ADMIN_TOKEN_REDACTED]/" /tmp/naiveproxy-install.log
+NAIVEPROXY_SKIP_DOMAIN_SETUP=1 bash ./install.sh 2>&1 | sed -E -e "s/^(NAIVEPROXY_ADMIN_TOKEN=)[a-f0-9]{64}$/\\1[REDACTED]/" -e "s/^([a-f0-9]{64})$/[ADMIN_TOKEN_REDACTED]/"
+install_status="${PIPESTATUS[0]}"
 exit "$install_status"
 '
 

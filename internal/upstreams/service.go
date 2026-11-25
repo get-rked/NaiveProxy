@@ -54,7 +54,7 @@ type Service struct{db *sql.DB;resolver Resolver;scanner PortScanner;client *htt
 var domainLabel=regexp.MustCompile("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 func New(db *sql.DB,r Resolver)*Service{if r==nil{r=netResolver{}};return &Service{db:db,resolver:r,scanner:ssScanner{},client:&http.Client{Timeout:3*time.Second,Transport:&http.Transport{Proxy:nil}}}}
 func(s *Service)Discover(ctx context.Context)([]Candidate,error){
- ports,e:=s.scanner.ListeningPorts(ctx);if e!=nil{return nil,e};seen:=map[int]bool{};var out []Candidate
+ ports,e:=s.scanner.ListeningPorts(ctx);if e!=nil{return nil,e};seen:=map[int]bool{};out:=make([]Candidate,0)
  for _,p:=range ports{if p<1024||p>65535||reservedPort(p)||seen[p]{continue};seen[p]=true;c:=Candidate{Port:p,URL:fmt.Sprintf("http://127.0.0.1:%d",p)};status,err:=s.checkHTTP(ctx,p);if err!=nil{c.Error=err.Error()}else{c.HTTPStatus=status;c.Healthy=status<500};out=append(out,c)}
  sort.Slice(out,func(i,j int)bool{return out[i].Port<out[j].Port});return out,nil
 }
@@ -72,7 +72,7 @@ func(s *Service)Add(ctx context.Context,host string,port int,expectedIPs []strin
  return Upstream{ID:id,Hostname:host,Port:port,TargetURL:fmt.Sprintf("http://127.0.0.1:%d",port),Status:state,HTTPStatus:status,ExpectedIPs:expected,ResolvedIPs:resolved,CreatedAt:now,UpdatedAt:now},nil
 }
 func(s *Service)List()([]Upstream,error){
- rows,e:=s.db.Query("SELECT id,hostname,port,expected_ips,resolved_ips,status,http_status,created_at,updated_at FROM public_upstreams ORDER BY created_at DESC");if e!=nil{return nil,e};defer rows.Close();var out []Upstream
+ rows,e:=s.db.Query("SELECT id,hostname,port,expected_ips,resolved_ips,status,http_status,created_at,updated_at FROM public_upstreams ORDER BY created_at DESC");if e!=nil{return nil,e};defer rows.Close();out:=make([]Upstream,0)
  for rows.Next(){var x Upstream;var ex,re string;if e:=rows.Scan(&x.ID,&x.Hostname,&x.Port,&ex,&re,&x.Status,&x.HTTPStatus,&x.CreatedAt,&x.UpdatedAt);e!=nil{return nil,e};if e:=json.Unmarshal([]byte(ex),&x.ExpectedIPs);e!=nil{return nil,e};if e:=json.Unmarshal([]byte(re),&x.ResolvedIPs);e!=nil{return nil,e};x.TargetURL=fmt.Sprintf("http://127.0.0.1:%d",x.Port);out=append(out,x)}
  return out,rows.Err()
 }
