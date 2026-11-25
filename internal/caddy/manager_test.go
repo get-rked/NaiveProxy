@@ -10,7 +10,7 @@ func TestManagerPrepareWritesPrivateMultiDomainConfig(t *testing.T){m,rt:=setupM
 func TestManagerReloadUsesValidatedConfig(t *testing.T){m,rt:=setupManager(t);if e:=m.Reload(context.Background());e!=nil{t.Fatal(e)};if rt.validated==""||rt.reloaded==""||rt.validated==rt.reloaded{t.Fatalf("expected temp validation then live reload; validate=%q reload=%q",rt.validated,rt.reloaded)}}
 
 func TestManagerApplyRollsBackWhenReloadFails(t *testing.T){
- m,rt:=setupManager(t);old:=[]byte("old-config");if e:=os.WriteFile(m.ConfigPath,old,0600);e!=nil{t.Fatal(e)}
+ m,rt:=setupManager(t);if e:=os.MkdirAll(filepath.Dir(m.ConfigPath),0700);e!=nil{t.Fatal(e)};old:=[]byte("old-config");if e:=os.WriteFile(m.ConfigPath,old,0600);e!=nil{t.Fatal(e)}
  rt.reloadErr=fmt.Errorf("caddy unavailable")
  if e:=m.Apply(context.Background());e==nil{t.Fatal("expected reload error")}
  got,e:=os.ReadFile(m.ConfigPath);if e!=nil{t.Fatal(e)}
