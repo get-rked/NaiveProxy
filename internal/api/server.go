@@ -20,7 +20,7 @@ func(s *Server)applyRuntime(ctx context.Context)error{if s.runtime==nil{return n
 
 func(s *Server)serve(w http.ResponseWriter,r *http.Request){
  if r.URL.Path=="/api/health"&&r.Method==http.MethodGet{jsonOut(w,200,map[string]string{"status":"ok"});return}
- scheme,auth,ok:=strings.Cut(r.Header.Get("Authorization")," ");candidate:=sha256.Sum256([]byte(auth));if !ok||!strings.EqualFold(scheme,"Bearer")||auth==""||strings.ContainsAny(auth," \t")||subtle.ConstantTimeCompare(candidate[:],s.tokenHash[:])!=1{remote:=r.RemoteAddr;if host,_,err:=net.SplitHostPort(remote);err==nil{remote=host};fmt.Fprintf(os.Stderr,"NAIVEPROXY_ADMIN_AUTH_FAILURE remote_ip=%s\\n",remote);w.Header().Set("WWW-Authenticate","Bearer realm=\"NaiveProxy Manager\"");errOut(w,401,"требуется административный токен");return}
+ scheme,auth,ok:=strings.Cut(r.Header.Get("Authorization")," ");candidate:=sha256.Sum256([]byte(auth));if !ok||!strings.EqualFold(scheme,"Bearer")||auth==""||strings.ContainsAny(auth," \t")||subtle.ConstantTimeCompare(candidate[:],s.tokenHash[:])!=1{remote:=r.RemoteAddr;if host,_,err:=net.SplitHostPort(remote);err==nil{remote=host};fmt.Fprintf(os.Stderr,"NAIVEPROXY_ADMIN_AUTH_FAILURE remote_ip=%s\n",remote);w.Header().Set("WWW-Authenticate","Bearer realm=\"NaiveProxy Manager\"");errOut(w,401,"требуется административный токен");return}
  if strings.HasPrefix(r.URL.Path,"/api/v1/domains"){s.serveDomains(w,r);return}
  if strings.HasPrefix(r.URL.Path,"/api/v1/runtime/"){s.serveRuntime(w,r);return}
 	if strings.HasPrefix(r.URL.Path,"/api/v1/tls/certificates"){s.serveTLS(w,r);return}

@@ -54,3 +54,15 @@ jobs:
       - run: npm install
       - run: npm run typecheck
       - run: npm run build
+
+  packaging:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y shellcheck fail2ban
+      - run: bash -n install.sh
+      - run: shellcheck install.sh
+      - run: printf '%s\n' '{"level":"warn","msg":"NAIVEPROXY_AUTH_FAILURE","remote_ip":"203.0.113.10"}' > /tmp/caddy-auth.log
+      - run: printf '%s\n' 'NAIVEPROXY_ADMIN_AUTH_FAILURE remote_ip=203.0.113.11' > /tmp/admin-auth.log
+      - run: fail2ban-regex /tmp/caddy-auth.log fail2ban/filter.d/naiveproxy-auth.conf
+      - run: fail2ban-regex /tmp/admin-auth.log fail2ban/filter.d/naiveproxy-admin.conf
