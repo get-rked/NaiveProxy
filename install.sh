@@ -67,7 +67,8 @@ if ! curl -fL --retry 3 --retry-all-errors --connect-timeout 20 --show-error "ht
  rm -rf /usr/local/go
  tar -C /usr/local -xzf "$BUILD_DIR/go.tar.gz"
 fi
-export PATH="/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin"
+export PATH="/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+command -v useradd >/dev/null 2>&1 || die "Не найдена команда useradd (проверьте пакет passwd)"
 go version
 
 NODE_INSTALLED=0
