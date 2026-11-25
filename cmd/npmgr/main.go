@@ -24,7 +24,7 @@ func readPassword()(string,error){
 func run(args []string)error{
  fs:=flag.NewFlagSet("npmgr",flag.ContinueOnError);dbPath:=fs.String("db","data/manager.db","путь к SQLite")
  if err:=fs.Parse(args);err!=nil{return err}
- if fs.NArg()==0{return fmt.Errorf("команды: init-db, serve, apply, runtime-validate, traffic-process, caddy-config, caddy-prepare, caddy-reload, backup, backup-list, backup-delete, restore, user-create, user-list, user-show, user-disable, user-enable, user-password, user-delete")}
+ if fs.NArg()==0{return fmt.Errorf("команды: init-db, domain-add, serve, apply, runtime-validate, traffic-process, caddy-config, caddy-prepare, caddy-reload, backup, backup-list, backup-delete, restore, user-create, user-list, user-show, user-disable, user-enable, user-password, user-delete")}
  if fs.Arg(0)=="restore"{
   cmd:=flag.NewFlagSet("restore",flag.ContinueOnError);archive:=cmd.String("file","","путь к архиву резервной копии")
   if err:=cmd.Parse(fs.Args()[1:]);err!=nil{return err};if *archive==""{return fmt.Errorf("укажите -file")}
@@ -35,6 +35,18 @@ func run(args []string)error{
  apply:=func()error{ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second);defer cancel();return a.Caddy.Apply(ctx)}
  switch fs.Arg(0){
  case "init-db":fmt.Println("База данных и ключ шифрования готовы");return nil
+ case "domain-add":
+  cmd:=flag.NewFlagSet("domain-add",flag.ContinueOnError)
+  hostname:=cmd.String("hostname","","домен подключения")
+  probe:=cmd.String("probe-domain","","probe-домен")
+  ips:=cmd.String("expected-ips","","ожидаемые IPv4/IPv6 адреса сервера через запятую")
+  if err:=cmd.Parse(fs.Args()[1:]);err!=nil{return err}
+  if *hostname==""||*probe==""||strings.TrimSpace(*ips)==""{return fmt.Errorf("укажите -hostname, -probe-domain и -expected-ips")}
+  expected:=strings.Fields(strings.ReplaceAll(*ips,","," "))
+  ctx,cancel:=context.WithTimeout(context.Background(),15*time.Second);defer cancel()
+  profile,err:=a.Domains.Add(ctx,*hostname,*probe,expected);if err!=nil{return err}
+  fmt.Printf("Доменный профиль создан: %s\\nПодключение: %s\\nProbe: %s\\nDNS A/AAAA: %s\\n",profile.ID,profile.Hostname,profile.ProbeDomain,strings.Join(profile.ResolvedIPs,", "))
+  return nil
  case "backup":
   cmd:=flag.NewFlagSet("backup",flag.ContinueOnError);file:=cmd.String("file","","путь для архива; пусто — каталог backups в data dir")
   if err:=cmd.Parse(fs.Args()[1:]);err!=nil{return err};ctx,cancel:=context.WithTimeout(context.Background(),10*time.Minute);defer cancel()
