@@ -15,6 +15,7 @@ func TestRenderProducesAuthenticatedForwardProxy(t *testing.T) {
 	for _, want := range []string{
 		"admin 127.0.0.1:2019", "proxy.example.com, gate.example.com", "forward_proxy",
 		"basic_auth \"alice\" \"long-secret-password\"", "probe_resistance gate.example.com",
+		"traffic_limit \"alice\" \"user-123\" 0 0",
 		"hide_ip", "hide_via", "ports 80 443",
 	} {
 		if !strings.Contains(got, want) { t.Errorf("rendered config does not contain %q:\n%s", want, got) }
