@@ -8,7 +8,7 @@ DATA_DIR="$INSTALL_ROOT/data"
 BIN_DIR="$INSTALL_ROOT/bin"
 WEB_DIR="$INSTALL_ROOT/web"
 CONFIG_DIR="/etc/naiveproxy"
-GO_VERSION="${NAIVEPROXY_GO_VERSION:-1.23.12}"
+GO_VERSION="${NAIVEPROXY_GO_VERSION:-1.26.11}"
 XCADDY_VERSION="${NAIVEPROXY_XCADDY_VERSION:-v0.4.7}"
 CADDY_VERSION="${NAIVEPROXY_CADDY_VERSION:-v2.11.9}"
 NODE_MAJOR=22
@@ -55,7 +55,7 @@ apt-get clean
 rm -rf /var/lib/apt/lists/*
 BUILD_DIR="$(mktemp -d /var/tmp/naiveproxy-build.XXXXXX)"
 
-if ! command -v go >/dev/null 2>&1 || ! go version | grep -Eq 'go1\.(2[3-9]|[3-9][0-9])'; then
+if ! command -v go >/dev/null 2>&1 || ! go version 2>/dev/null | grep -Fq "go${GO_VERSION} "; then
  log "Установка Go ${GO_VERSION}"
  mkdir -p "$BUILD_DIR"
 chmod 0700 "$BUILD_DIR"
@@ -71,6 +71,7 @@ if ! curl -fL --retry 3 --retry-all-errors --connect-timeout 20 --show-error "ht
 fi
 export PATH="/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 command -v useradd >/dev/null 2>&1 || die "Не найдена команда useradd (проверьте пакет passwd)"
+go version | grep -Fq "go${GO_VERSION} " || die "Требуется строго Go ${GO_VERSION}"
 go version
 
 NODE_INSTALLED=0
