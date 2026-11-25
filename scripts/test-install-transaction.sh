@@ -18,8 +18,14 @@ set -eu
 state="${NAIVEPROXY_TEST_SERVICE_STATE:?}"
 cmd="$1"; shift
 case "$cmd" in
- is-active) [[ "$(cat "$state/$1.active" 2>/dev/null || echo inactive)" == active ]] ;;
- is-enabled) [[ "$(cat "$state/$1.enabled" 2>/dev/null || echo disabled)" == enabled ]] ;;
+ is-active)
+  [[ "${1:-}" == --quiet ]] && shift
+  [[ "$(cat "$state/$1.active" 2>/dev/null || echo inactive)" == active ]]
+  ;;
+ is-enabled)
+  [[ "${1:-}" == --quiet ]] && shift
+  [[ "$(cat "$state/$1.enabled" 2>/dev/null || echo disabled)" == enabled ]]
+  ;;
  stop) echo inactive > "$state/$1.active" ;;
  start) echo active > "$state/$1.active" ;;
  enable) echo enabled > "$state/$1.enabled" ;;
