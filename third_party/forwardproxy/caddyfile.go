@@ -109,12 +109,17 @@ func (h *Handler) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 
 		case "traffic_limit":
 			args := d.RemainingArgs()
-			if len(args) != 3 { return d.ArgErr() }
-			if args[0]=="" || strings.Contains(args[0],":") { return d.Err("invalid traffic_limit username") }
-			limit,err:=strconv.ParseInt(args[1],10,64);if err!=nil||limit<0{return d.Err("traffic_limit bytes must be a non-negative integer")}
-			used,err:=strconv.ParseInt(args[2],10,64);if err!=nil||used<0{return d.Err("traffic_limit used bytes must be a non-negative integer")}
-			for _,existing:=range h.TrafficLimits{if existing.Username==args[0]{return d.Err("traffic_limit specified twice for user")}}
-			h.TrafficLimits=append(h.TrafficLimits,TrafficLimit{Username:args[0],LimitBytes:limit,UsedBytes:used})
+			if len(args) != 3 && len(args) != 4 { return d.ArgErr() }
+			if args[0] == "" || strings.Contains(args[0], ":") { return d.Err("invalid traffic_limit username") }
+			userID := ""
+			offset := 1
+			if len(args) == 4 { userID = args[1]; offset = 2 }
+			limit, err := strconv.ParseInt(args[offset], 10, 64)
+			if err != nil || limit < 0 { return d.Err("traffic_limit bytes must be a non-negative integer") }
+			used, err := strconv.ParseInt(args[offset+1], 10, 64)
+			if err != nil || used < 0 { return d.Err("traffic_limit used bytes must be a non-negative integer") }
+			for _, existing := range h.TrafficLimits { if existing.Username == args[0] { return d.Err("traffic_limit specified twice for user") } }
+			h.TrafficLimits = append(h.TrafficLimits, TrafficLimit{Username: args[0], UserID: userID, LimitBytes: limit, UsedBytes: used})
 
 		case "traffic_log":
 			args := d.RemainingArgs()
