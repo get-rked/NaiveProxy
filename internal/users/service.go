@@ -23,3 +23,16 @@ func(s *Service)SetStatus(id,status string)error{if status!="active"&&status!="d
 func(s *Service)Delete(id string)error{res,e:=s.db.Exec("DELETE FROM users WHERE id=?",id);if e!=nil{return e};n,e:=res.RowsAffected();if e!=nil{return e};if n==0{return fmt.Errorf("пользователь не найден")};return nil}
 func(s *Service)ChangePassword(id,password string)error{if len(password)<12||len(password)>1024{return fmt.Errorf("пароль должен содержать от 12 до 1024 байт")};salt:=make([]byte,16);if _,e:=rand.Read(salt);e!=nil{return e};hash:=argon2.IDKey([]byte(password),salt,3,64*1024,2,32);encoded:=fmt.Sprintf("$argon2id$v=19$m=65536,t=3,p=2$%s$%s",hex.EncodeToString(salt),hex.EncodeToString(hash));cipher,e:=s.secrets.Encrypt([]byte(password));if e!=nil{return e};res,e:=s.db.Exec("UPDATE users SET password_hash=?,password_ciphertext=?,updated_at=? WHERE id=?",encoded,cipher,time.Now().UTC().Format(time.RFC3339Nano),id);if e!=nil{return e};n,e:=res.RowsAffected();if e!=nil{return e};if n==0{return fmt.Errorf("пользователь не найден")};return nil}
 func(s *Service)SetTrafficLimit(id string,limit int64)error{if limit<0{return fmt.Errorf("лимит не может быть отрицательным")};res,e:=s.db.Exec("UPDATE users SET traffic_limit_bytes=?,status=CASE WHEN ?>0 AND traffic_used_bytes>=? THEN 'disabled' ELSE status END,updated_at=? WHERE id=?",limit,limit,limit,time.Now().UTC().Format(time.RFC3339Nano),id);if e!=nil{return e};n,e:=res.RowsAffected();if e!=nil{return e};if n==0{return fmt.Errorf("пользователь не найден")};return nil}
+
+func(s *Service)ExpireDue()(int64,error){
+ rows,err:=s.db.Query("SELECT id,expires_at FROM users WHERE status='active' AND expires_at IS NOT NULL")
+ if err!=nil{return 0,err}
+ now:=time.Now();expired:=make([]string,0)
+ for rows.Next(){var id,raw string;if err:=rows.Scan(&id,&raw);err!=nil{rows.Close();return 0,err};expiry,err:=time.Parse(time.RFC3339,raw);if err!=nil{rows.Close();return 0,fmt.Errorf("у пользователя %s некорректный срок действия: %w",id,err)};if !expiry.After(now){expired=append(expired,id)}}
+ if err:=rows.Err();err!=nil{rows.Close();return 0,err};rows.Close()
+ if len(expired)==0{return 0,nil}
+ tx,err:=s.db.Begin();if err!=nil{return 0,err};defer tx.Rollback()
+ nowText:=now.UTC().Format(time.RFC3339Nano);var count int64
+ for _,id:=range expired{res,err:=tx.Exec("UPDATE users SET status='disabled',updated_at=? WHERE id=? AND status='active'",nowText,id);if err!=nil{return count,err};n,err:=res.RowsAffected();if err!=nil{return count,err};count+=n}
+ if err:=tx.Commit();err!=nil{return count,err};return count,nil
+}

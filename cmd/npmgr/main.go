@@ -33,13 +33,19 @@ func run(args []string)error{
   h,err:=api.New(a.Users,os.Getenv("NAIVEPROXY_ADMIN_TOKEN"));if err!=nil{return err}
   h.WithDomains(a.Domains).WithTLS(a.TLS).WithRuntime(a.Caddy).WithWebDir(*webDir)
   srv:=&http.Server{Addr:*addr,Handler:h.Handler(),ReadHeaderTimeout:5*time.Second,ReadTimeout:15*time.Second,WriteTimeout:30*time.Second,IdleTimeout:60*time.Second,MaxHeaderBytes:16*1024}
+  ctx,cancel:=context.WithCancel(context.Background());defer cancel()
+  if _,err:=a.Users.ExpireDue();err!=nil{return err}
+  if _,err:=a.Traffic.ProcessAvailable();err!=nil{return err}
+  if err:=a.Caddy.Apply(ctx);err!=nil{return fmt.Errorf("применить стартовую конфигурацию Caddy: %w",err)}
+  go trafficWorker(ctx,a)
   fmt.Println("API и web UI слушают",*addr);err=srv.ListenAndServe();if err==http.ErrServerClosed{return nil};return err
  case "apply":return apply()
  case "runtime-validate":ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second);defer cancel();return a.Caddy.Validate(ctx)
  case "traffic-process":
+  expired,err:=a.Users.ExpireDue();if err!=nil{return err}
   changed,err:=a.Traffic.ProcessAvailable();if err!=nil{return err}
-  if changed{fmt.Println("Журнал обработан; применяю новые лимиты и статусы");return apply()}
-  fmt.Println("Новых событий трафика нет");return nil
+  if changed||expired>0{fmt.Println("Обработаны трафик и сроки действия; применяю обновлённые статусы");return apply()}
+  fmt.Println("Новых событий и истёкших сроков нет");return nil
  case "caddy-config":ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second);defer cancel();path,err:=a.Caddy.Prepare(ctx);if err!=nil{return err};fmt.Println("Caddyfile проверен:",path);return nil
  case "caddy-reload":return apply()
  case "user-list":
@@ -58,4 +64,13 @@ func run(args []string)error{
   cmd:=flag.NewFlagSet("user-delete",flag.ContinueOnError);id:=cmd.String("id","","ID");if err:=cmd.Parse(fs.Args()[1:]);err!=nil{return err};if err:=a.Users.Delete(*id);err!=nil{return err};return apply()
  default:return fmt.Errorf("неизвестная команда %q",fs.Arg(0))
  }
+}
+
+func trafficWorker(ctx context.Context,a *app.App){
+ ticker:=time.NewTicker(2*time.Second);defer ticker.Stop()
+ for{select{case <-ctx.Done():return;case <-ticker.C:
+  expired,err:=a.Users.ExpireDue();if err!=nil{fmt.Fprintln(os.Stderr,"ошибка проверки сроков пользователей:",err);continue}
+  changed,err:=a.Traffic.ProcessAvailable();if err!=nil{fmt.Fprintln(os.Stderr,"ошибка обработки трафика:",err);continue}
+  if changed||expired>0{applyCtx,cancel:=context.WithTimeout(ctx,30*time.Second);if err:=a.Caddy.Apply(applyCtx);err!=nil{fmt.Fprintln(os.Stderr,"ошибка обновления Caddy после изменения пользователей:",err)};cancel()}
+ }}
 }

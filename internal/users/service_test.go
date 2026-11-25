@@ -11,3 +11,13 @@ func TestTrafficLimitDisablesAlreadyOverLimitUser(t *testing.T){
  if e:=s.SetTrafficLimit(u.ID,100);e!=nil{t.Fatal(e)}
  got,e:=s.Get(u.ID);if e!=nil{t.Fatal(e)};if got.Status!="disabled"{t.Fatalf("status=%s",got.Status)}
 }
+
+func TestExpireDueDisablesExpiredUsers(t *testing.T){
+ s:=testService(t);expiry:=time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+ u,e:=s.Create("alice","correct-horse-battery",expiry,0);if e!=nil{t.Fatal(e)}
+ past:=time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)
+ if _,e=s.db.Exec("UPDATE users SET expires_at=? WHERE id=?",past,u.ID);e!=nil{t.Fatal(e)}
+ count,e:=s.ExpireDue();if e!=nil||count!=1{t.Fatalf("count=%d err=%v",count,e)}
+ got,e:=s.Get(u.ID);if e!=nil{t.Fatal(e)};if got.Status!="disabled"{t.Fatalf("status=%s",got.Status)}
+ count,e=s.ExpireDue();if e!=nil||count!=0{t.Fatalf("second run count=%d err=%v",count,e)}
+}
