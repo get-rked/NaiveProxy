@@ -1,22 +1,34 @@
 package api
-import("context";"crypto/subtle";"encoding/json";"errors";"fmt";"io";"net/http";"strings";"time";"github.com/get-rked/NaiveProxy/internal/domains";"github.com/get-rked/NaiveProxy/internal/users"
+import("context";"crypto/subtle";"crypto/sha256";"os";"path/filepath";"encoding/json";"errors";"fmt";"io";"net/http";"strings";"time";"github.com/get-rked/NaiveProxy/internal/domains";"github.com/get-rked/NaiveProxy/internal/users"
 	"github.com/get-rked/NaiveProxy/internal/tlsmanager")
-type Server struct{users *users.Service;domains *domains.Service;tls *tlsmanager.Service;token string}
-func New(s *users.Service,token string)(*Server,error){if s==nil{return nil,fmt.Errorf("users service не настроен")};if len(token)<32{return nil,fmt.Errorf("токен должен содержать не менее 32 символов")};return &Server{users:s,token:token},nil}
+type RuntimeManager interface{Apply(context.Context)error;Validate(context.Context)error;ConfigPreview()(string,error)}
+type Server struct{users *users.Service;domains *domains.Service;tls *tlsmanager.Service;tokenHash [32]byte;runtime RuntimeManager;webDir string}
+func New(s *users.Service,token string)(*Server,error){if s==nil{return nil,fmt.Errorf("users service не настроен")};if len(token)<32{return nil,fmt.Errorf("токен должен содержать не менее 32 символов")};return &Server{users:s,tokenHash:sha256.Sum256([]byte(token))},nil}
 func(s *Server)WithDomains(d *domains.Service)*Server{s.domains=d;return s}
 func(s *Server)WithTLS(t *tlsmanager.Service)*Server{s.tls=t;return s}
-func(s *Server)Handler()http.Handler{return http.HandlerFunc(s.serve)}
+func(s *Server)WithRuntime(r RuntimeManager)*Server{s.runtime=r;return s}
+func(s *Server)WithWebDir(dir string)*Server{s.webDir=dir;return s}
+func(s *Server)Handler()http.Handler{return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+ w.Header().Set("X-Content-Type-Options","nosniff");w.Header().Set("X-Frame-Options","DENY");w.Header().Set("Referrer-Policy","no-referrer");w.Header().Set("Cache-Control","no-store")
+ w.Header().Set("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+ if strings.HasPrefix(r.URL.Path,"/api/")||r.URL.Path=="/api"{s.serve(w,r);return}
+ if s.webDir!=""{if r.Method!=http.MethodGet&&r.Method!=http.MethodHead{method(w);return};clean:=filepath.Clean("/"+r.URL.Path);target:=filepath.Join(s.webDir,clean);if info,e:=os.Stat(target);e==nil&&!info.IsDir(){http.ServeFile(w,r,target);return};http.ServeFile(w,r,filepath.Join(s.webDir,"index.html"));return}
+ s.serve(w,r)
+})}
+func(s *Server)applyRuntime(ctx context.Context)error{if s.runtime==nil{return nil};return s.runtime.Apply(ctx)}
+
 func(s *Server)serve(w http.ResponseWriter,r *http.Request){
  if r.URL.Path=="/api/health"&&r.Method==http.MethodGet{jsonOut(w,200,map[string]string{"status":"ok"});return}
- auth:=strings.TrimPrefix(r.Header.Get("Authorization"),"Bearer ");if subtle.ConstantTimeCompare([]byte(auth),[]byte(s.token))!=1{w.Header().Set("WWW-Authenticate","Bearer realm=\"NaiveProxy Manager\"");errOut(w,401,"требуется административный токен");return}
+ scheme,auth,ok:=strings.Cut(r.Header.Get("Authorization")," ");candidate:=sha256.Sum256([]byte(auth));if !ok||!strings.EqualFold(scheme,"Bearer")||auth==""||strings.ContainsAny(auth," \t")||subtle.ConstantTimeCompare(candidate[:],s.tokenHash[:])!=1{w.Header().Set("WWW-Authenticate","Bearer realm=\"NaiveProxy Manager\"");errOut(w,401,"требуется административный токен");return}
  if strings.HasPrefix(r.URL.Path,"/api/v1/domains"){s.serveDomains(w,r);return}
+ if strings.HasPrefix(r.URL.Path,"/api/v1/runtime/"){s.serveRuntime(w,r);return}
 	if strings.HasPrefix(r.URL.Path,"/api/v1/tls/certificates"){s.serveTLS(w,r);return}
- if r.URL.Path=="/api/v1/users"{switch r.Method{case http.MethodGet:v,e:=s.users.List();if e!=nil{errOut(w,500,"ошибка чтения");return};jsonOut(w,200,v);case http.MethodPost:var in struct{Username string `json:"username"`;Password string `json:"password"`;ExpiresAt string `json:"expires_at"`;TrafficLimitBytes int64 `json:"traffic_limit_bytes"`};if e:=decode(w,r,&in);e!=nil{errOut(w,400,e.Error());return};u,e:=s.users.Create(in.Username,in.Password,in.ExpiresAt,in.TrafficLimitBytes);if e!=nil{errOut(w,400,e.Error());return};jsonOut(w,201,u);default:method(w)};return}
+ if r.URL.Path=="/api/v1/users"{switch r.Method{case http.MethodGet:v,e:=s.users.List();if e!=nil{errOut(w,500,"ошибка чтения");return};jsonOut(w,200,v);case http.MethodPost:var in struct{Username string `json:"username"`;Password string `json:"password"`;ExpiresAt string `json:"expires_at"`;TrafficLimitBytes int64 `json:"traffic_limit_bytes"`};if e:=decode(w,r,&in);e!=nil{errOut(w,400,e.Error());return};u,e:=s.users.Create(in.Username,in.Password,in.ExpiresAt,in.TrafficLimitBytes);if e!=nil{errOut(w,400,e.Error());return};if e:=s.applyRuntime(r.Context());e!=nil{errOut(w,503,"пользователь сохранён, но Caddy не обновлён: "+e.Error());return};jsonOut(w,201,u);default:method(w)};return}
  if !strings.HasPrefix(r.URL.Path,"/api/v1/users/"){http.NotFound(w,r);return};p:=strings.Split(strings.TrimPrefix(r.URL.Path,"/api/v1/users/"),"/");if len(p)<1||p[0]==""||len(p)>2{http.NotFound(w,r);return};id:=p[0]
- if len(p)==1{switch r.Method{case http.MethodGet:u,e:=s.users.Get(id);if e!=nil{errOut(w,404,"пользователь не найден");return};jsonOut(w,200,u);case http.MethodDelete:if e:=s.users.Delete(id);e!=nil{errOut(w,404,"пользователь не найден");return};w.WriteHeader(204);default:method(w)};return}
- switch p[1]{case "status":if r.Method!=http.MethodPatch{method(w);return};var in struct{Status string `json:"status"`};if e:=decode(w,r,&in);e!=nil{errOut(w,400,e.Error());return};if e:=s.users.SetStatus(id,in.Status);e!=nil{errOut(w,400,e.Error());return};jsonOut(w,200,map[string]string{"status":in.Status})
- case "password":if r.Method!=http.MethodPut{method(w);return};var in struct{Password string `json:"password"`};if e:=decode(w,r,&in);e!=nil{errOut(w,400,e.Error());return};if e:=s.users.ChangePassword(id,in.Password);e!=nil{errOut(w,400,e.Error());return};w.WriteHeader(204)
- case "traffic-limit":if r.Method!=http.MethodPut{method(w);return};var in struct{Limit int64 `json:"limit_bytes"`};if e:=decode(w,r,&in);e!=nil{errOut(w,400,e.Error());return};if e:=s.users.SetTrafficLimit(id,in.Limit);e!=nil{errOut(w,400,e.Error());return};w.WriteHeader(204)
+ if len(p)==1{switch r.Method{case http.MethodGet:u,e:=s.users.Get(id);if e!=nil{errOut(w,404,"пользователь не найден");return};jsonOut(w,200,u);case http.MethodDelete:if e:=s.users.Delete(id);e!=nil{errOut(w,404,"пользователь не найден");return};if e:=s.applyRuntime(r.Context());e!=nil{errOut(w,503,"пользователь удалён, но Caddy не обновлён: "+e.Error());return};w.WriteHeader(204);default:method(w)};return}
+ switch p[1]{case "status":if r.Method!=http.MethodPatch{method(w);return};var in struct{Status string `json:"status"`};if e:=decode(w,r,&in);e!=nil{errOut(w,400,e.Error());return};if e:=s.users.SetStatus(id,in.Status);e!=nil{errOut(w,400,e.Error());return};if e:=s.applyRuntime(r.Context());e!=nil{errOut(w,503,"статус сохранён, но Caddy не обновлён: "+e.Error());return};jsonOut(w,200,map[string]string{"status":in.Status})
+ case "password":if r.Method!=http.MethodPut{method(w);return};var in struct{Password string `json:"password"`};if e:=decode(w,r,&in);e!=nil{errOut(w,400,e.Error());return};if e:=s.users.ChangePassword(id,in.Password);e!=nil{errOut(w,400,e.Error());return};if e:=s.applyRuntime(r.Context());e!=nil{errOut(w,503,"пароль сохранён, но Caddy не обновлён: "+e.Error());return};w.WriteHeader(204)
+ case "traffic-limit":if r.Method!=http.MethodPut{method(w);return};var in struct{Limit int64 `json:"limit_bytes"`};if e:=decode(w,r,&in);e!=nil{errOut(w,400,e.Error());return};if e:=s.users.SetTrafficLimit(id,in.Limit);e!=nil{errOut(w,400,e.Error());return};if e:=s.applyRuntime(r.Context());e!=nil{errOut(w,503,"лимит сохранён, но Caddy не обновлён: "+e.Error());return};w.WriteHeader(204)
  default:http.NotFound(w,r)}
 }
 func(s *Server)serveDomains(w http.ResponseWriter,r *http.Request){
@@ -25,8 +37,8 @@ func(s *Server)serveDomains(w http.ResponseWriter,r *http.Request){
   parts:=strings.Split(strings.TrimPrefix(r.URL.Path,"/api/v1/domains/"),"/")
   if len(parts)==2&&parts[0]!=""&&parts[1]=="tls" {
    if s.tls==nil{errOut(w,503,"TLS manager не инициализирован");return}
-   if r.Method==http.MethodPut{var in struct{CertificateID string `json:"certificate_id"`};if e:=decode(w,r,&in);e!=nil{errOut(w,400,e.Error());return};if e:=s.tls.AssignToDomain(parts[0],in.CertificateID);e!=nil{errOut(w,400,e.Error());return};c,e:=s.tls.ForDomain(parts[0]);if e!=nil{errOut(w,500,"не удалось получить назначенный сертификат");return};jsonOut(w,200,c);return}
-   if r.Method==http.MethodDelete{if e:=s.tls.UnassignDomain(parts[0]);e!=nil{errOut(w,404,e.Error());return};w.WriteHeader(204);return}
+   if r.Method==http.MethodPut{var in struct{CertificateID string `json:"certificate_id"`};if e:=decode(w,r,&in);e!=nil{errOut(w,400,e.Error());return};if e:=s.tls.AssignToDomain(parts[0],in.CertificateID);e!=nil{errOut(w,400,e.Error());return};c,e:=s.tls.ForDomain(parts[0]);if e!=nil{errOut(w,500,"не удалось получить назначенный сертификат");return};if e:=s.applyRuntime(r.Context());e!=nil{errOut(w,503,"назначение сохранено, но Caddy не обновлён: "+e.Error());return};jsonOut(w,200,c);return}
+   if r.Method==http.MethodDelete{if e:=s.tls.UnassignDomain(parts[0]);e!=nil{errOut(w,404,e.Error());return};if e:=s.applyRuntime(r.Context());e!=nil{errOut(w,503,"назначение снято, но Caddy не обновлён: "+e.Error());return};w.WriteHeader(204);return}
    method(w);return
   }
  }
@@ -34,7 +46,7 @@ func(s *Server)serveDomains(w http.ResponseWriter,r *http.Request){
  if r.URL.Path=="/api/v1/domains"{switch r.Method{case http.MethodGet:v,e:=s.domains.List();if e!=nil{errOut(w,500,"ошибка чтения доменов");return};jsonOut(w,200,v)
  case http.MethodPost:var in struct{Hostname string `json:"hostname"`;ProbeDomain string `json:"probe_domain"`;ExpectedIPs []string `json:"expected_ips"`};if e:=decode(w,r,&in);e!=nil{errOut(w,400,e.Error());return};ctx,cancel:=context.WithTimeout(r.Context(),10*time.Second);defer cancel();p,e:=s.domains.Add(ctx,in.Hostname,in.ProbeDomain,in.ExpectedIPs);if e!=nil{errOut(w,400,e.Error());return};jsonOut(w,201,p)
  default:method(w)};return}
- if !strings.HasPrefix(r.URL.Path,"/api/v1/domains/")||r.Method!=http.MethodDelete{http.NotFound(w,r);return};id:=strings.TrimPrefix(r.URL.Path,"/api/v1/domains/");if id==""||strings.Contains(id,"/"){http.NotFound(w,r);return};if e:=s.domains.Delete(id);e!=nil{errOut(w,404,"профиль домена не найден");return};w.WriteHeader(204)
+ if !strings.HasPrefix(r.URL.Path,"/api/v1/domains/")||r.Method!=http.MethodDelete{http.NotFound(w,r);return};id:=strings.TrimPrefix(r.URL.Path,"/api/v1/domains/");if id==""||strings.Contains(id,"/"){http.NotFound(w,r);return};if e:=s.domains.Delete(id);e!=nil{errOut(w,404,"профиль домена не найден");return};if e:=s.applyRuntime(r.Context());e!=nil{errOut(w,503,"домен удалён, но Caddy не обновлён: "+e.Error());return};w.WriteHeader(204)
 }
 func decode(w http.ResponseWriter,r *http.Request,dst any)error{return decodeLimit(w,r,dst,64*1024)}
 func decodeLimit(w http.ResponseWriter,r *http.Request,dst any,max int64)error{r.Body=http.MaxBytesReader(w,r.Body,max);d:=json.NewDecoder(r.Body);d.DisallowUnknownFields();if e:=d.Decode(dst);e!=nil{return fmt.Errorf("некорректный JSON: %w",e)};var extra any;if e:=d.Decode(&extra);e!=io.EOF{return errors.New("ожидается один JSON-объект")};return nil}
@@ -52,8 +64,18 @@ func(s *Server)serveTLS(w http.ResponseWriter,r *http.Request){
  }
  if !strings.HasPrefix(r.URL.Path,"/api/v1/tls/certificates/")||r.Method!=http.MethodDelete{http.NotFound(w,r);return}
  id:=strings.TrimPrefix(r.URL.Path,"/api/v1/tls/certificates/");if id==""||strings.Contains(id,"/"){http.NotFound(w,r);return}
- if e:=s.tls.Delete(id);e!=nil{errOut(w,404,"сертификат не найден");return};w.WriteHeader(204)
+ if e:=s.tls.Delete(id);e!=nil{errOut(w,404,"сертификат не найден");return};if e:=s.applyRuntime(r.Context());e!=nil{errOut(w,503,"сертификат удалён, но Caddy не обновлён: "+e.Error());return};w.WriteHeader(204)
 }
 func jsonOut(w http.ResponseWriter,code int,v any){w.Header().Set("Content-Type","application/json; charset=utf-8");w.WriteHeader(code);_ = json.NewEncoder(w).Encode(v)}
 func errOut(w http.ResponseWriter,code int,msg string){jsonOut(w,code,map[string]string{"error":msg})}
 func method(w http.ResponseWriter){errOut(w,405,"метод не поддерживается")}
+
+func(s *Server)serveRuntime(w http.ResponseWriter,r *http.Request){
+ if s.runtime==nil{errOut(w,503,"runtime manager не инициализирован");return}
+ switch r.URL.Path{
+ case "/api/v1/runtime/config":if r.Method!=http.MethodGet{method(w);return};v,e:=s.runtime.ConfigPreview();if e!=nil{errOut(w,400,e.Error());return};jsonOut(w,200,map[string]string{"config":v})
+ case "/api/v1/runtime/validate":if r.Method!=http.MethodPost{method(w);return};ctx,cancel:=context.WithTimeout(r.Context(),30*time.Second);defer cancel();if e:=s.runtime.Validate(ctx);e!=nil{errOut(w,400,e.Error());return};jsonOut(w,200,map[string]string{"status":"valid"})
+ case "/api/v1/runtime/apply":if r.Method!=http.MethodPost{method(w);return};ctx,cancel:=context.WithTimeout(r.Context(),30*time.Second);defer cancel();if e:=s.runtime.Apply(ctx);e!=nil{errOut(w,400,e.Error());return};jsonOut(w,200,map[string]string{"status":"applied"})
+ default:http.NotFound(w,r)
+ }
+}

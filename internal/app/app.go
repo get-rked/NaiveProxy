@@ -12,6 +12,8 @@ import (
  "github.com/get-rked/NaiveProxy/internal/tlsmanager"
  "github.com/get-rked/NaiveProxy/internal/traffic"
  "github.com/get-rked/NaiveProxy/internal/users"
+ "github.com/get-rked/NaiveProxy/internal/caddy"
+ "github.com/get-rked/NaiveProxy/internal/manager"
 )
 type App struct {
  db *sql.DB
@@ -19,6 +21,7 @@ type App struct {
  Domains *domains.Service
  TLS *tlsmanager.Service
  Traffic *traffic.Collector
+ Runtime *manager.Service
  Caddy *caddy.Manager
 }
 func Open(path string) (*App,error) {
