@@ -102,7 +102,7 @@ listed_after_restore="$(curl -fsS -H "Authorization: Bearer $token" http://127.0
 [[ "$listed_after_restore" == *"ci-user"* ]]
 curl -fsS -X DELETE -H "Authorization: Bearer $token" "http://127.0.0.1:8787/api/v1/backups/$backup_name" >/dev/null
 
-# Exercise the installer's real failure trap against an already-running install.
+# Exercise the install script real failure trap against an already-running install.
 old_npmgr="$(sha256sum /opt/naiveproxy/bin/npmgr)"
 old_caddy="$(sha256sum /opt/naiveproxy/bin/caddy)"
 old_web="$(sha256sum /opt/naiveproxy/web/index.html)"
