@@ -104,7 +104,7 @@ mkdir -p "$BUILD_DIR/output"
 CGO_ENABLED=1 go build -trimpath -ldflags='-s -w' -o "$BUILD_DIR/output/npmgr" ./cmd/npmgr
 
 log "Сборка Caddy с локальным forwardproxy и учётом трафика"
-go run github.com/caddyserver/xcaddy/cmd/xcaddy@${XCADDY_VERSION} build ${CADDY_VERSION} --with github.com/caddyserver/forwardproxy=./third_party/forwardproxy --output "$BUILD_DIR/output/caddy"
+go run github.com/caddyserver/xcaddy/cmd/xcaddy@"${XCADDY_VERSION}" build "${CADDY_VERSION}" --with github.com/caddyserver/forwardproxy=./third_party/forwardproxy --output "$BUILD_DIR/output/caddy"
 
 log "Сборка web UI"
 cd "$BUILD_DIR/source/frontend"
