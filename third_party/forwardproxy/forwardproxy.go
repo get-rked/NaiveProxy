@@ -317,8 +317,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 			err := http.NewResponseController(w).Flush()
 			if err != nil { return caddyhttp.Error(http.StatusInternalServerError, fmt.Errorf("ResponseWriter flush error: %v", err)) }
 			uploaded := &atomic.Int64{}; downloaded := &atomic.Int64{}
-			stopReporter:=startTrafficReporter(h.TrafficLogPath,userID,uploaded,downloaded,h.logger);defer stopReporter()
 			quota:=h.quotas[userID]
+			quotaUserID:="";if quota!=nil{quotaUserID=quota.userID}
+			stopReporter:=startTrafficReporter(h.TrafficLogPath,userID,quotaUserID,uploaded,downloaded,h.logger);defer stopReporter()
 			reader := &countingReadCloser{ReadCloser:r.Body,counter:uploaded,quota:quota,closer:targetConn}
 			writer := &countingWriter{Writer:w,counter:downloaded,quota:quota,closer:targetConn}
 			return dualStream(targetConn,reader,writer)
@@ -607,7 +608,7 @@ func serveHijack(w http.ResponseWriter, targetConn net.Conn, username, trafficLo
 	defer clientConn.Close()
 	uploaded := &atomic.Int64{}
 	downloaded := &atomic.Int64{}
-	stopReporter:=startTrafficReporter(trafficLogPath,username,uploaded,downloaded,logger);defer stopReporter()
+	quotaUserID:="";if quota!=nil{quotaUserID=quota.userID};stopReporter:=startTrafficReporter(trafficLogPath,username,quotaUserID,uploaded,downloaded,logger);defer stopReporter()
 	countedClient := &countingConn{Conn: clientConn, readCounter: uploaded, writeCounter: downloaded,quota:quota}
 	if n := brw.Reader.Buffered(); n > 0 {
 		rbuf, peekErr := brw.Peek(n)
@@ -674,10 +675,10 @@ func(c *countingWriter) Write(p []byte)(int,error){
  if n>0{c.counter.Add(int64(n))};return n,e
 }
 func proxyUsername(r *http.Request)string{parts:=strings.SplitN(r.Header.Get("Proxy-Authorization")," ",2);if len(parts)!=2{return ""};raw,e:=base64.StdEncoding.DecodeString(parts[1]);if e!=nil{return ""};i:=bytes.IndexByte(raw,':');if i<=0{return ""};return string(raw[:i])}
-func recordTraffic(path,username string,uploaded,downloaded int64,logger *zap.Logger){
+func recordTraffic(path,username,userID string,uploaded,downloaded int64,logger *zap.Logger){
 	if path==""||username==""||(uploaded==0&&downloaded==0){return}
 	idBytes:=make([]byte,16);if _,e:=rand.Read(idBytes);e!=nil{if logger!=nil{logger.Warn("traffic event id generation failed",zap.Error(e))};return}
-	event:=map[string]any{"id":hex.EncodeToString(idBytes),"username":username,"upload_bytes":uploaded,"download_bytes":downloaded,"timestamp":time.Now().UTC().Format(time.RFC3339Nano)}
+	event:=map[string]any{"id":hex.EncodeToString(idBytes),"user_id":userID,"username":username,"upload_bytes":uploaded,"download_bytes":downloaded,"timestamp":time.Now().UTC().Format(time.RFC3339Nano)}
 	data,e:=json.Marshal(event);if e!=nil{if logger!=nil{logger.Warn("traffic event encode failed",zap.Error(e))};return}
 	dir:=filepath.Dir(path);if e:=os.MkdirAll(dir,0700);e!=nil{if logger!=nil{logger.Warn("traffic log directory creation failed",zap.Error(e))};return}
 	if e:=os.Chmod(dir,0700);e!=nil{if logger!=nil{logger.Warn("traffic log directory permission update failed",zap.Error(e))};return}
@@ -836,7 +837,7 @@ func writeFull(w io.Writer,data []byte)(int,error){
  return total,nil
 }
 
-func startTrafficReporter(path,username string,uploaded,downloaded *atomic.Int64,logger *zap.Logger)func(){
+func startTrafficReporter(path,username,userID string,uploaded,downloaded *atomic.Int64,logger *zap.Logger)func(){
  if path==""||username==""{return func(){}}
  stop:=make(chan struct{});done:=make(chan struct{});ticker:=time.NewTicker(2*time.Second)
  go func(){
@@ -844,7 +845,7 @@ func startTrafficReporter(path,username string,uploaded,downloaded *atomic.Int64
   for{select{
    case <-ticker.C:
     up,down:=uploaded.Load(),downloaded.Load()
-    if up>lastUp||down>lastDown{recordTraffic(path,username,up-lastUp,down-lastDown,logger);lastUp,lastDown=up,down}
+    if up>lastUp||down>lastDown{recordTraffic(path,username,userID,up-lastUp,down-lastDown,logger);lastUp,lastDown=up,down}
    case <-stop:
     up,down:=uploaded.Load(),downloaded.Load()
     recordTraffic(path,username,up-lastUp,down-lastDown,logger);return
