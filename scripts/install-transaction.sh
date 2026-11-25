@@ -85,9 +85,11 @@ begin)
   done
 
   if (( "${#present[@]}" > 0 )); then
-    if ! tar -C "$ROOT" -cpf "$SNAPSHOT/files.tar" --numeric-owner \\
-      --exclude='opt/naiveproxy/data/traffic' \\
+    if tar -C "$ROOT" -cpf "$SNAPSHOT/files.tar" --numeric-owner \
+      --exclude='opt/naiveproxy/data/traffic' \
       --exclude='opt/naiveproxy/data/backups' "${present[@]}"; then
+      :
+    else
       restore_service_states
       die "could not create consistent installation snapshot"
     fi
