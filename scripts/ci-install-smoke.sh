@@ -49,8 +49,14 @@ git checkout -b ci-install-smoke "$GITHUB_SHA"
 docker cp . "$container:/root/NaiveProxy"
 docker exec "$container" chown -R root:root /root/NaiveProxy
 
-docker exec "$container" bash -lc \
-  'cd /root/NaiveProxy && bash install.sh'
+docker exec "$container" bash -lc '
+set +e
+cd /root/NaiveProxy
+bash install.sh >/tmp/naiveproxy-install.log 2>&1
+install_status=$?
+sed -E -e "s/^(NAIVEPROXY_ADMIN_TOKEN=)[a-f0-9]{64}$/\\1[REDACTED]/" -e "s/^([a-f0-9]{64})$/[ADMIN_TOKEN_REDACTED]/" /tmp/naiveproxy-install.log
+exit "$install_status"
+'
 
 docker exec "$container" bash -lc '
 set -Eeuo pipefail
