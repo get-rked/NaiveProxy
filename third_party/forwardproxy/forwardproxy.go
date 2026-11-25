@@ -642,14 +642,15 @@ func dualStream(target net.Conn, clientReader io.ReadCloser, clientWriter io.Wri
 	return err
 }
 type countingConn struct { net.Conn; readCounter *atomic.Int64; writeCounter *atomic.Int64; quota *userQuota; closeOnce sync.Once }
-func(c *countingConn) account(n int){if n>0&&c.quota!=nil&&c.quota.Add(int64(n)){c.closeOnce.Do(func(){_ = c.Conn.Close()})}}
 func(c *countingConn) Read(p []byte)(int,error){
+ if len(p)==0{return c.Conn.Read(p)}
  reserved,tracked:=int64(len(p)),false
  if c.quota!=nil{reserved,tracked=c.quota.Reserve(int64(len(p)));if reserved==0{c.closeOnce.Do(func(){_ = c.Conn.Close()});return 0,ErrTrafficQuotaExceeded};if reserved<int64(len(p)){p=p[:int(reserved)]}}
  n,e:=c.Conn.Read(p);if c.quota!=nil{c.quota.Refund(reserved,int64(n),tracked);if c.quota.Exceeded(){c.closeOnce.Do(func(){_ = c.Conn.Close()})}}
  if n>0&&c.readCounter!=nil{c.readCounter.Add(int64(n))};return n,e
 }
 func(c *countingConn) Write(p []byte)(int,error){
+ if len(p)==0{return c.Conn.Write(p)}
  reserved,tracked:=int64(len(p)),false
  if c.quota!=nil{reserved,tracked=c.quota.Reserve(int64(len(p)));if reserved==0{c.closeOnce.Do(func(){_ = c.Conn.Close()});return 0,ErrTrafficQuotaExceeded};if reserved<int64(len(p)){p=p[:int(reserved)]}}
  n,e:=c.Conn.Write(p);if c.quota!=nil{c.quota.Refund(reserved,int64(n),tracked);if c.quota.Exceeded(){c.closeOnce.Do(func(){_ = c.Conn.Close()})}}
@@ -658,6 +659,7 @@ func(c *countingConn) Write(p []byte)(int,error){
 func(c *countingConn) CloseWrite()error{if cw,ok:=c.Conn.(interface{CloseWrite()error});ok{return cw.CloseWrite()};return nil}
 type countingReadCloser struct{io.ReadCloser;counter *atomic.Int64;quota *userQuota;closer io.Closer}
 func(c *countingReadCloser) Read(p []byte)(int,error){
+ if len(p)==0{return c.ReadCloser.Read(p)}
  reserved,tracked:=int64(len(p)),false
  if c.quota!=nil{reserved,tracked=c.quota.Reserve(int64(len(p)));if reserved==0{if c.closer!=nil{_ = c.closer.Close()};_ = c.ReadCloser.Close();return 0,ErrTrafficQuotaExceeded};if reserved<int64(len(p)){p=p[:int(reserved)]}}
  n,e:=c.ReadCloser.Read(p);if c.quota!=nil{c.quota.Refund(reserved,int64(n),tracked);if c.quota.Exceeded(){if c.closer!=nil{_ = c.closer.Close()};_ = c.ReadCloser.Close()}}
@@ -665,6 +667,7 @@ func(c *countingReadCloser) Read(p []byte)(int,error){
 }
 type countingWriter struct{io.Writer;counter *atomic.Int64;quota *userQuota;closer io.Closer}
 func(c *countingWriter) Write(p []byte)(int,error){
+ if len(p)==0{return c.Writer.Write(p)}
  reserved,tracked:=int64(len(p)),false
  if c.quota!=nil{reserved,tracked=c.quota.Reserve(int64(len(p)));if reserved==0{if c.closer!=nil{_ = c.closer.Close()};return 0,ErrTrafficQuotaExceeded};if reserved<int64(len(p)){p=p[:int(reserved)]}}
  n,e:=c.Writer.Write(p);if c.quota!=nil{c.quota.Refund(reserved,int64(n),tracked);if c.quota.Exceeded()&&c.closer!=nil{_ = c.closer.Close()}}
