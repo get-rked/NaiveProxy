@@ -3,6 +3,7 @@ package caddy
 import (
 	"fmt"
 	"net"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -24,6 +25,8 @@ type Config struct {
 	Port        int
 	AdminPort   int
 	Users       []Credential
+	TLSCertPath string
+	TLSKeyPath string
 }
 
 func Render(cfg Config) (string, error) {
@@ -47,7 +50,13 @@ func Render(cfg Config) (string, error) {
 	seen := make(map[string]struct{}, len(cfg.Users))
 	var b strings.Builder
 	fmt.Fprintf(&b, "{\n\tadmin 127.0.0.1:%d\n}\n\n", cfg.AdminPort)
-	fmt.Fprintf(&b, ":%d, %s, %s {\n\troute {\n\t\tforward_proxy {\n", cfg.Port, domain, probe)
+	fmt.Fprintf(&b, ":%d, %s, %s {\n", cfg.Port, domain, probe)
+if ((cfg.TLSCertPath == "") != (cfg.TLSKeyPath == "")) { return "", fmt.Errorf("нужно указать оба пути TLS certificate и key") }
+if cfg.TLSCertPath != "" {
+ if !filepath.IsAbs(cfg.TLSCertPath) || !filepath.IsAbs(cfg.TLSKeyPath) { return "", fmt.Errorf("пути TLS должны быть абсолютными") }
+ fmt.Fprintf(&b, "\ttls %s %s\n", strconv.Quote(cfg.TLSCertPath), strconv.Quote(cfg.TLSKeyPath))
+}
+b.WriteString("\troute {\n\t\tforward_proxy {\n")
 	for _, user := range cfg.Users {
 		if !usernamePattern.MatchString(user.Username) || strings.Contains(user.Username, ":") {
 			return "", fmt.Errorf("недопустимый логин %q", user.Username)

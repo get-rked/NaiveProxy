@@ -21,6 +21,18 @@ func TestRenderProducesAuthenticatedForwardProxy(t *testing.T) {
 	}
 }
 
+func TestRenderSupportsCustomTLSPaths(t *testing.T) {
+ got,err:=Render(Config{Domain:"proxy.example.com",ProbeDomain:"gate.example.com",Port:443,AdminPort:2019,TLSCertPath:"/opt/naiveproxy/certs/cert.pem",TLSKeyPath:"/opt/naiveproxy/certs/key.pem",Users:[]Credential{{Username:"alice",Password:"long-secret-password"}}})
+ if err!=nil{t.Fatal(err)}
+ if !strings.Contains(got, "tls \"/opt/naiveproxy/certs/cert.pem\" \"/opt/naiveproxy/certs/key.pem\""){t.Fatalf("custom TLS directive missing: %s",got)}
+}
+func TestRenderRejectsIncompleteOrRelativeTLSPaths(t *testing.T) {
+ base:=Config{Domain:"proxy.example.com",ProbeDomain:"gate.example.com",Port:443,AdminPort:2019,Users:[]Credential{{Username:"alice",Password:"long-secret-password"}}}
+ base.TLSCertPath="/tmp/cert.pem"
+ if _,err:=Render(base);err==nil{t.Fatal("incomplete TLS paths accepted")}
+ base.TLSKeyPath="key.pem"
+ if _,err:=Render(base);err==nil{t.Fatal("relative TLS path accepted")}
+}
 func TestRenderRejectsUnsafeConfiguration(t *testing.T) {
 	base := Config{Domain:"proxy.example.com",ProbeDomain:"gate.example.com",Port:443,AdminPort:2019,Users:[]Credential{{Username:"alice",Password:"long-secret-password"}}}
 	tests := []struct{name string; mutate func(*Config)}{
