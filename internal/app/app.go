@@ -47,8 +47,9 @@ func open(path string,exclusive bool)(result *App,retErr error){
  if exclusive{
   lockPath:=filepath.Join(dir,".manager.lock")
   if li,e:=os.Lstat(lockPath);e==nil&&li.Mode()&os.ModeSymlink!=0{return nil,fmt.Errorf("путь блокировки является символической ссылкой")}else if e!=nil&&!os.IsNotExist(e){return nil,e}
-  lock,e:=os.OpenFile(lockPath,os.O_CREATE|os.O_RDWR,0600);if e!=nil{return nil,e}
-  if e=syscall.Flock(int(lock.Fd()),syscall.LOCK_EX|syscall.LOCK_NB);e!=nil{_ = lock.Close();return nil,fmt.Errorf("другой процесс менеджера уже запущен")}
+  var lockErr error
+  lock,lockErr=os.OpenFile(lockPath,os.O_CREATE|os.O_RDWR,0600);if lockErr!=nil{return nil,lockErr}
+  if lockErr=syscall.Flock(int(lock.Fd()),syscall.LOCK_EX|syscall.LOCK_NB);lockErr!=nil{_ = lock.Close();lock=nil;return nil,fmt.Errorf("другой процесс менеджера уже запущен")}
  }
 
  db,err:=sql.Open("sqlite3",path+"?_foreign_keys=on&_journal_mode=WAL&_busy_timeout=5000")
