@@ -96,7 +96,7 @@ func Restore(archivePath,dbPath,dataDir string)error{
  archivePath,e:=filepath.Abs(archivePath);if e!=nil{return e};dbPath,e=filepath.Abs(dbPath);if e!=nil{return e};dataDir,e=filepath.Abs(dataDir);if e!=nil{return e}
  dbName:=filepath.Base(dbPath);if filepath.Dir(dbPath)!=dataDir||dbName=="."||dbName==string(filepath.Separator){return fmt.Errorf("database must be directly inside data directory")}
  if e=os.MkdirAll(dataDir,0700);e!=nil{return e}
- info,e:=os.Lstat(dataDir);if e!=nil{return e};if !info.IsDir()||info.Mode()&os.ModeSymlink!=0||info.Mode().Perm()&0077!=0{return fmt.Errorf("data directory must be private (0700)")}
+ info,e:=os.Lstat(dataDir);if e!=nil{return e};if !info.IsDir()||info.Mode()&os.ModeSymlink!=0||info.Mode().Perm()&0077!=0{return fmt.Errorf("data directory must be private (0700)")};owner,ok:=info.Sys().(*syscall.Stat_t);if !ok{return fmt.Errorf("cannot determine data directory owner")};ownerUID,ownerGID:=int(owner.Uid),int(owner.Gid)
  locks:=make([]*os.File,0,2)
  defer func(){for i:=len(locks)-1;i>=0;i--{_ = syscall.Flock(int(locks[i].Fd()),syscall.LOCK_UN);_ = locks[i].Close()}}()
  for _,lockName:=range []string{".manager.lock",".caddy.lock"}{
@@ -186,4 +186,21 @@ func writeBytes(tw *tar.Writer,name string,data []byte)error{
 func checkDatabase(path string)error{
  db,e:=sql.Open("sqlite3",path);if e!=nil{return e};defer db.Close()
  var result string;if e=db.QueryRow("PRAGMA integrity_check").Scan(&result);e!=nil{return e};if result!="ok"{return fmt.Errorf("SQLite integrity check failed: %s",result)};return nil
+}
+
+func chownExtracted(root string,uid,gid int)error{
+ entries,e:=os.ReadDir(root);if e!=nil{return e}
+ for _,entry:=range entries{
+  current:=filepath.Join(root,entry.Name())
+  e=filepath.WalkDir(current,func(name string,d os.DirEntry,walkErr error)error{
+   if walkErr!=nil{return walkErr}
+   info,e:=os.Lstat(name);if e!=nil{return e}
+   if info.Mode()&os.ModeSymlink!=0{return fmt.Errorf("refusing symlink while setting restored ownership: %s",name)}
+   stat,ok:=info.Sys().(*syscall.Stat_t);if !ok{return fmt.Errorf("cannot determine owner for %s",name)}
+   if int(stat.Uid)==uid&&int(stat.Gid)==gid{return nil}
+   return os.Chown(name,uid,gid)
+  })
+  if e!=nil{return e}
+ }
+ return nil
 }
