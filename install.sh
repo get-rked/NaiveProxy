@@ -50,6 +50,7 @@ if [[ "$SKIP_FAIL2BAN" != "1" ]]; then PACKAGES+=(fail2ban); fi
 apt-get install -y "${PACKAGES[@]}"
 apt-get clean
 rm -rf /var/lib/apt/lists/*
+BUILD_DIR="$(mktemp -d /tmp/naiveproxy-build.XXXXXX)"
 
 if ! command -v go >/dev/null 2>&1 || ! go version | grep -Eq 'go1\.(2[3-9]|[3-9][0-9])'; then
  log "Установка Go ${GO_VERSION}"
