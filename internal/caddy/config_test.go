@@ -13,7 +13,7 @@ func TestRenderProducesAuthenticatedForwardProxy(t *testing.T) {
 	})
 	if err != nil { t.Fatal(err) }
 	for _, want := range []string{
-		"admin 127.0.0.1:2019", ":443, proxy.example.com, gate.example.com", "forward_proxy",
+		"admin 127.0.0.1:2019", "proxy.example.com, gate.example.com", "forward_proxy",
 		"basic_auth \"alice\" \"long-secret-password\"", "probe_resistance gate.example.com",
 		"hide_ip", "hide_via", "ports 80 443",
 	} {
@@ -56,4 +56,21 @@ func TestRenderEscapesCredentialValues(t *testing.T) {
 	got,err:=Render(Config{Domain:"proxy.example.com",ProbeDomain:"gate.example.com",Port:443,AdminPort:2019,Users:[]Credential{{Username:"alice",Password:"long-secret \"quoted\" value"}}})
 	if err!=nil{t.Fatal(err)}
 	if !strings.Contains(got, "\"long-secret \\\"quoted\\\" value\"") { t.Fatalf("password was not safely quoted: %s",got) }
+}
+
+func TestRenderAllSupportsMultipleDomainProfiles(t *testing.T){
+ users:=[]Credential{{Username:"alice",Password:"long-secret-password"}}
+ got,err:=RenderAll([]Config{
+  {Domain:"proxy-one.example.com",ProbeDomain:"gate-one.example.com",Port:443,AdminPort:2019,Users:users},
+  {Domain:"proxy-two.example.com",ProbeDomain:"gate-two.example.com",Port:443,AdminPort:2019,Users:users},
+ })
+ if err!=nil{t.Fatal(err)}
+ if strings.Count(got,"admin 127.0.0.1:2019")!=1||strings.Count(got,"forward_proxy")!=2{t.Fatalf("unexpected multi-domain config: %s",got)}
+ if !strings.Contains(got,"proxy-two.example.com, gate-two.example.com"){t.Fatalf("second profile missing: %s",got)}
+}
+func TestRenderAllRejectsDuplicateHosts(t *testing.T){
+ users:=[]Credential{{Username:"alice",Password:"long-secret-password"}}
+ cfg:=Config{Domain:"proxy.example.com",ProbeDomain:"gate.example.com",Port:443,AdminPort:2019,Users:users}
+ other:=Config{Domain:"proxy.example.com",ProbeDomain:"gate-two.example.com",Port:443,AdminPort:2019,Users:users}
+ if _,err:=RenderAll([]Config{cfg,other});err==nil{t.Fatal("duplicate host accepted")}
 }

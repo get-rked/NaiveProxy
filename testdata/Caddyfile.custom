@@ -2,7 +2,7 @@
 	admin 127.0.0.1:2020
 }
 
-:8443, proxy.example.com, gate.example.com {
+proxy.example.com:8443, gate.example.com:8443 {
 	tls /tmp/naiveproxy-test-cert.pem /tmp/naiveproxy-test-key.pem
 	route {
 		forward_proxy {

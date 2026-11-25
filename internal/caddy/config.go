@@ -7,10 +7,8 @@ import (
  "strconv"
  "strings"
 )
-var (
- dnsLabel=regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
- usernamePattern=regexp.MustCompile(`^[a-zA-Z0-9_.@-]{3,64}$`)
-)
+var dnsLabel=regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+var usernamePattern=regexp.MustCompile(`^[a-zA-Z0-9_.@-]{3,64}$`)
 type Credential struct{Username string;Password string}
 type Config struct{Domain string;ProbeDomain string;Port int;AdminPort int;Users []Credential;TLSCertPath string;TLSKeyPath string;TrafficLogPath string}
 func Render(cfg Config)(string,error){return RenderAll([]Config{cfg})}
