@@ -18,7 +18,7 @@ cleanup() {
 trap cleanup EXIT
 
 docker run --name "$base_container" ubuntu:24.04 bash -lc \
-  'apt-get update -y && DEBIAN_FRONTEND=noninteractive apt-get install -y systemd systemd-sysv'
+  'apt-get update -y && DEBIAN_FRONTEND=noninteractive apt-get install -y systemd systemd-sysv procps'
 docker commit "$base_container" "$image" >/dev/null
 docker rm "$base_container" >/dev/null
 
