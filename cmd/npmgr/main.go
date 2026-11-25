@@ -1,21 +1,61 @@
 package main
-import("context";"bufio";"context";"flag";"fmt";"net/http";"os";"strings";"time";"github.com/get-rked/NaiveProxy/internal/api";"github.com/get-rked/NaiveProxy/internal/app";"golang.org/x/term")
-func main(){if e:=run(os.Args[1:]);e!=nil{fmt.Fprintln(os.Stderr,"ошибка:",e);os.Exit(1)}}
-func readPassword()(string,error){fmt.Fprint(os.Stderr,"Пароль: ");if term.IsTerminal(int(os.Stdin.Fd())){b,e:=term.ReadPassword(int(os.Stdin.Fd()));fmt.Fprintln(os.Stderr);return string(b),e};v,e:=bufio.NewReader(os.Stdin).ReadString('\n');if e!=nil&&len(v)==0{return "",e};return strings.TrimRight(v,"\r\n"),nil}
-func run(args []string)error{fs:=flag.NewFlagSet("npmgr",flag.ContinueOnError);dbPath:=fs.String("db","data/manager.db","путь к SQLite");if e:=fs.Parse(args);e!=nil{return e};if fs.NArg()==0{return fmt.Errorf("команды: init-db, serve, traffic-process, caddy-config, caddy-reload, user-create, user-list, user-show, user-disable, user-enable, user-password, user-delete")};a,e:=app.Open(*dbPath);if e!=nil{return e};defer a.Close()
-switch fs.Arg(0){
-case "init-db":fmt.Println("База данных и ключ шифрования готовы");return nil
-case "serve":cmd:=flag.NewFlagSet("serve",flag.ContinueOnError);addr:=cmd.String("listen","127.0.0.1:8787","адрес API");if e:=cmd.Parse(fs.Args()[1:]);e!=nil{return e};h,e:=api.New(a.Users,os.Getenv("NAIVEPROXY_ADMIN_TOKEN"));if e!=nil{return e};h.WithDomains(a.Domains);h.WithTLS(a.TLS).WithRuntime(a.Runtime);srv:=&http.Server{Addr:*addr,Handler:h.Handler(),ReadHeaderTimeout:5*time.Second,ReadTimeout:15*time.Second,WriteTimeout:30*time.Second,IdleTimeout:60*time.Second,MaxHeaderBytes:16*1024};fmt.Println("API слушает",*addr);e=srv.ListenAndServe();if e==http.ErrServerClosed{return nil};return e
-case "apply":ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second);defer cancel();return a.Runtime.Apply(ctx)
-case "runtime-validate":ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second);defer cancel();return a.Runtime.Validate(ctx)
-case "traffic-process":changed,e:=a.Traffic.ProcessAvailable();if e!=nil{return e};if changed{fmt.Println("Журнал трафика обработан; учётные записи проверены")}else{fmt.Println("Новых событий трафика нет")};return nil
-case "caddy-config":ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second);defer cancel();path,e:=a.Caddy.Prepare(ctx);if e!=nil{return e};fmt.Println("Caddyfile проверен:",path);return nil
-case "caddy-reload":ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second);defer cancel();return a.Caddy.Reload(ctx)
-case "user-list":list,e:=a.Users.List();if e!=nil{return e};for _,u:=range list{fmt.Printf("%s\t%s\t%s\t%s\t%d/%d\n",u.ID,u.Username,u.Status,u.ExpiresAt,u.TrafficUsedBytes,u.TrafficLimitBytes)};return nil
-case "user-show":cmd:=flag.NewFlagSet("user-show",flag.ContinueOnError);id:=cmd.String("id","","ID");if e:=cmd.Parse(fs.Args()[1:]);e!=nil{return e};u,e:=a.Users.Get(*id);if e!=nil{return e};fmt.Printf("ID: %s\nЛогин: %s\nСтатус: %s\nСрок: %s\nТрафик: %d/%d\n",u.ID,u.Username,u.Status,u.ExpiresAt,u.TrafficUsedBytes,u.TrafficLimitBytes);return nil
-case "user-create":cmd:=flag.NewFlagSet("user-create",flag.ContinueOnError);name:=cmd.String("username","","логин");expiry:=cmd.String("expires-at","","RFC3339");limit:=cmd.Int64("traffic-limit-bytes",0,"лимит байт, 0 — без лимита");if e:=cmd.Parse(fs.Args()[1:]);e!=nil{return e};pass,e:=readPassword();if e!=nil{return e};u,e:=a.Users.Create(*name,pass,*expiry,*limit);if e!=nil{return e};fmt.Println(u.ID);return nil
-case "user-disable","user-enable":cmd:=flag.NewFlagSet(fs.Arg(0),flag.ContinueOnError);id:=cmd.String("id","","ID");if e:=cmd.Parse(fs.Args()[1:]);e!=nil{return e};status:="disabled";if fs.Arg(0)=="user-enable"{status="active"};return a.Users.SetStatus(*id,status)
-case "user-password":cmd:=flag.NewFlagSet("user-password",flag.ContinueOnError);id:=cmd.String("id","","ID");if e:=cmd.Parse(fs.Args()[1:]);e!=nil{return e};pass,e:=readPassword();if e!=nil{return e};return a.Users.ChangePassword(*id,pass)
-case "user-delete":cmd:=flag.NewFlagSet("user-delete",flag.ContinueOnError);id:=cmd.String("id","","ID");if e:=cmd.Parse(fs.Args()[1:]);e!=nil{return e};return a.Users.Delete(*id)
-default:return fmt.Errorf("неизвестная команда %q",fs.Arg(0))
-}}
+
+import(
+ "bufio"
+ "context"
+ "flag"
+ "fmt"
+ "net/http"
+ "os"
+ "strings"
+ "time"
+ "github.com/get-rked/NaiveProxy/internal/api"
+ "github.com/get-rked/NaiveProxy/internal/app"
+ "golang.org/x/term"
+)
+func main(){if err:=run(os.Args[1:]);err!=nil{fmt.Fprintln(os.Stderr,"ошибка:",err);os.Exit(1)}}
+func readPassword()(string,error){
+ fmt.Fprint(os.Stderr,"Пароль: ")
+ if term.IsTerminal(int(os.Stdin.Fd())){b,e:=term.ReadPassword(int(os.Stdin.Fd()));fmt.Fprintln(os.Stderr);return string(b),e}
+ v,e:=bufio.NewReader(os.Stdin).ReadString('\n');if e!=nil&&len(v)==0{return "",e};return strings.TrimRight(v,"\r\n"),nil
+}
+func run(args []string)error{
+ fs:=flag.NewFlagSet("npmgr",flag.ContinueOnError);dbPath:=fs.String("db","data/manager.db","путь к SQLite")
+ if err:=fs.Parse(args);err!=nil{return err}
+ if fs.NArg()==0{return fmt.Errorf("команды: init-db, serve, apply, runtime-validate, traffic-process, caddy-config, caddy-reload, user-create, user-list, user-show, user-disable, user-enable, user-password, user-delete")}
+ a,err:=app.Open(*dbPath);if err!=nil{return err};defer a.Close()
+ apply:=func()error{ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second);defer cancel();return a.Caddy.Apply(ctx)}
+ switch fs.Arg(0){
+ case "init-db":fmt.Println("База данных и ключ шифрования готовы");return nil
+ case "serve":
+  cmd:=flag.NewFlagSet("serve",flag.ContinueOnError);addr:=cmd.String("listen","127.0.0.1:8787","адрес API");webDir:=cmd.String("web-dir","/usr/share/naiveproxy/web","каталог web UI")
+  if err:=cmd.Parse(fs.Args()[1:]);err!=nil{return err}
+  h,err:=api.New(a.Users,os.Getenv("NAIVEPROXY_ADMIN_TOKEN"));if err!=nil{return err}
+  h.WithDomains(a.Domains).WithTLS(a.TLS).WithRuntime(a.Caddy).WithWebDir(*webDir)
+  srv:=&http.Server{Addr:*addr,Handler:h.Handler(),ReadHeaderTimeout:5*time.Second,ReadTimeout:15*time.Second,WriteTimeout:30*time.Second,IdleTimeout:60*time.Second,MaxHeaderBytes:16*1024}
+  fmt.Println("API и web UI слушают",*addr);err=srv.ListenAndServe();if err==http.ErrServerClosed{return nil};return err
+ case "apply":return apply()
+ case "runtime-validate":ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second);defer cancel();return a.Caddy.Validate(ctx)
+ case "traffic-process":
+  changed,err:=a.Traffic.ProcessAvailable();if err!=nil{return err}
+  if changed{fmt.Println("Журнал обработан; применяю новые лимиты и статусы");return apply()}
+  fmt.Println("Новых событий трафика нет");return nil
+ case "caddy-config":ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second);defer cancel();path,err:=a.Caddy.Prepare(ctx);if err!=nil{return err};fmt.Println("Caddyfile проверен:",path);return nil
+ case "caddy-reload":return apply()
+ case "user-list":
+  list,err:=a.Users.List();if err!=nil{return err};for _,u:=range list{fmt.Printf("%s\t%s\t%s\t%s\t%d/%d\n",u.ID,u.Username,u.Status,u.ExpiresAt,u.TrafficUsedBytes,u.TrafficLimitBytes)};return nil
+ case "user-show":
+  cmd:=flag.NewFlagSet("user-show",flag.ContinueOnError);id:=cmd.String("id","","ID");if err:=cmd.Parse(fs.Args()[1:]);err!=nil{return err};u,err:=a.Users.Get(*id);if err!=nil{return err}
+  fmt.Printf("ID: %s\nЛогин: %s\nСтатус: %s\nСрок: %s\nТрафик: %d/%d\n",u.ID,u.Username,u.Status,u.ExpiresAt,u.TrafficUsedBytes,u.TrafficLimitBytes);return nil
+ case "user-create":
+  cmd:=flag.NewFlagSet("user-create",flag.ContinueOnError);name:=cmd.String("username","","логин");expiry:=cmd.String("expires-at","","RFC3339");limit:=cmd.Int64("traffic-limit-bytes",0,"лимит байт, 0 — без лимита")
+  if err:=cmd.Parse(fs.Args()[1:]);err!=nil{return err};password,err:=readPassword();if err!=nil{return err};u,err:=a.Users.Create(*name,password,*expiry,*limit);if err!=nil{return err};if err=apply();err!=nil{return err};fmt.Println(u.ID);return nil
+ case "user-disable","user-enable":
+  cmd:=flag.NewFlagSet(fs.Arg(0),flag.ContinueOnError);id:=cmd.String("id","","ID");if err:=cmd.Parse(fs.Args()[1:]);err!=nil{return err};status:="disabled";if fs.Arg(0)=="user-enable"{status="active"};if err:=a.Users.SetStatus(*id,status);err!=nil{return err};return apply()
+ case "user-password":
+  cmd:=flag.NewFlagSet("user-password",flag.ContinueOnError);id:=cmd.String("id","","ID");if err:=cmd.Parse(fs.Args()[1:]);err!=nil{return err};password,err:=readPassword();if err!=nil{return err};if err=a.Users.ChangePassword(*id,password);err!=nil{return err};return apply()
+ case "user-delete":
+  cmd:=flag.NewFlagSet("user-delete",flag.ContinueOnError);id:=cmd.String("id","","ID");if err:=cmd.Parse(fs.Args()[1:]);err!=nil{return err};if err:=a.Users.Delete(*id);err!=nil{return err};return apply()
+ default:return fmt.Errorf("неизвестная команда %q",fs.Arg(0))
+ }
+}

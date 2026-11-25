@@ -60,3 +60,9 @@ func validateDomain(domain string)error{
  for _,label:=range strings.Split(domain,"."){if !dnsLabel.MatchString(label){return fmt.Errorf("недопустимое DNS-имя")}}
  return nil
 }
+
+func RenderAll(configs []Config)(string,error){return RenderMany(configs)}
+func RenderAdminOnly(adminPort int)(string,error){
+ if adminPort<1||adminPort>65535{return "",fmt.Errorf("некорректный порт административного API Caddy")}
+ return fmt.Sprintf("{\n\tadmin 127.0.0.1:%d\n}\n",adminPort),nil
+}
