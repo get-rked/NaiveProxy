@@ -145,6 +145,7 @@ if ! id naiveproxy >/dev/null 2>&1; then
 fi
 install -d -o root -g root -m 0755 "$INSTALL_ROOT" "$BIN_DIR"
 install -d -o naiveproxy -g naiveproxy -m 0700 "$DATA_DIR" "$DATA_DIR/certificates" "$DATA_DIR/traffic" "$DATA_DIR/caddy-home" "$DATA_DIR/caddy-data" "$DATA_DIR/caddy-config"
+install -d -o root -g naiveproxy -m 0750 "$DATA_DIR/sites/site-one" "$DATA_DIR/sites/site-two"
 install -d -o root -g naiveproxy -m 0750 "$WEB_DIR"
 install -d -o root -g root -m 0750 "$CONFIG_DIR"
 
@@ -156,6 +157,11 @@ cp -a "$BUILD_DIR/source/frontend/dist/." "$WEB_DIR/"
 chown -R root:naiveproxy "$WEB_DIR"
 find "$WEB_DIR" -type d -exec chmod 0750 {} +
 find "$WEB_DIR" -type f -exec chmod 0640 {} +
+cp -a "$BUILD_DIR/source/sites/site-one/." "$DATA_DIR/sites/site-one/"
+cp -a "$BUILD_DIR/source/sites/site-two/." "$DATA_DIR/sites/site-two/"
+chown -R root:naiveproxy "$DATA_DIR/sites"
+find "$DATA_DIR/sites" -type d -exec chmod 0750 {} +
+find "$DATA_DIR/sites" -type f -exec chmod 0640 {} +
 chown -R naiveproxy:naiveproxy "$DATA_DIR"
 chmod 0700 "$DATA_DIR"
 
