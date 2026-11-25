@@ -21,7 +21,8 @@ func(m *Manager)Render()(string,error){
  if m.Port<1||m.Port>65535||m.AdminPort<1||m.AdminPort>65535||m.Port==m.AdminPort{return "",fmt.Errorf("Caddy manager: некорректные порты")}
  profiles,err:=m.Domains.List();if err!=nil{return "",err}
  creds,err:=m.Users.Credentials();if err!=nil{return "",err}
- if len(profiles)==0||len(creds)==0{return RenderAdminOnly(m.AdminPort)}
+ if len(profiles)==0{return RenderAdminOnly(m.AdminPort)}
+ if len(creds)==0{creds=[]users.Credential{{Username:"np-disabled",Password:"disabled-proxy-account-never-valid",TrafficLimitBytes:1,TrafficUsedBytes:1}}}
  configs:=make([]Config,0,len(profiles))
  for _,p:=range profiles{
   if p.Status!="ready"{continue}

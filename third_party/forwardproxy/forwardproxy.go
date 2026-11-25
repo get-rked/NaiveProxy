@@ -61,6 +61,8 @@ type Handler struct {
 
 	// Filename of the PAC file to serve.
 	TrafficLogPath string
+	TrafficLimits []TrafficLimit `json:"traffic_limits,omitempty"`
+	quotas map[string]*userQuota
 	PACPath string `json:"pac_path,omitempty"`
 
 	// If true, the Forwarded header will not be augmented with your IP address.
@@ -152,6 +154,7 @@ func (h *Handler) Provision(ctx caddy.Context) error {
 	aclRules, err := buildACLRules(h.ACL)
 	if err != nil { return err }
 	h.aclRules = aclRules
+	h.quotas = configureUserQuotas(h.AuthCredentials, h.TrafficLimits)
 
 	if h.ProbeResistance != nil {
 		if h.AuthCredentials == nil {
@@ -305,7 +308,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 
 		switch r.ProtoMajor {
 		case 1: // http1: hijack the whole flow
-			return serveHijack(w, targetConn, userID, h.TrafficLogPath, h.logger)
+			return serveHijack(w, targetConn, userID, h.TrafficLogPath, h.logger, h.quotas[userID])
 		case 2: // http2: keep reading from "request" and writing into same response
 			fallthrough
 		case 3:
@@ -314,11 +317,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 			err := http.NewResponseController(w).Flush()
 			if err != nil { return caddyhttp.Error(http.StatusInternalServerError, fmt.Errorf("ResponseWriter flush error: %v", err)) }
 			uploaded := &atomic.Int64{}; downloaded := &atomic.Int64{}
-			reader := &countingReadCloser{ReadCloser:r.Body,counter:uploaded}
-			writer := &countingWriter{Writer:w,counter:downloaded}
-			err = dualStream(targetConn,reader,writer)
-			recordTraffic(h.TrafficLogPath,userID,uploaded.Load(),downloaded.Load(),h.logger)
-			return err
+			stopReporter:=startTrafficReporter(h.TrafficLogPath,userID,uploaded,downloaded,h.logger);defer stopReporter()
+			quota:=h.quotas[userID]
+			reader := &countingReadCloser{ReadCloser:r.Body,counter:uploaded,quota:quota,closer:targetConn}
+			writer := &countingWriter{Writer:w,counter:downloaded,quota:quota,closer:targetConn}
+			return dualStream(targetConn,reader,writer)
 		}
 
 		panic("There was a check for http version, yet it's incorrect")
@@ -597,20 +600,21 @@ func serveHiddenPage(w http.ResponseWriter, authErr error) error {
 
 // Hijacks the connection from ResponseWriter, writes the response and proxies data between targetConn
 // and hijacked connection.
-func serveHijack(w http.ResponseWriter, targetConn net.Conn, username, trafficLogPath string, logger *zap.Logger) error {
+func serveHijack(w http.ResponseWriter, targetConn net.Conn, username, trafficLogPath string, logger *zap.Logger, quota *userQuota) error {
 	w.WriteHeader(http.StatusOK)
 	clientConn, brw, err := http.NewResponseController(w).Hijack()
 	if err != nil { return caddyhttp.Error(http.StatusInternalServerError, fmt.Errorf("hijack failed: %v", err)) }
 	defer clientConn.Close()
 	uploaded := &atomic.Int64{}
 	downloaded := &atomic.Int64{}
-	defer func(){ recordTraffic(trafficLogPath, username, uploaded.Load(), downloaded.Load(), logger) }()
-	countedClient := &countingConn{Conn: clientConn, readCounter: uploaded, writeCounter: downloaded}
+	stopReporter:=startTrafficReporter(trafficLogPath,username,uploaded,downloaded,logger);defer stopReporter()
+	countedClient := &countingConn{Conn: clientConn, readCounter: uploaded, writeCounter: downloaded,quota:quota}
 	if n := brw.Reader.Buffered(); n > 0 {
 		rbuf, peekErr := brw.Peek(n)
 		if peekErr != nil { return caddyhttp.Error(http.StatusBadGateway, fmt.Errorf("read buffered CONNECT data: %w", peekErr)) }
 		written, writeErr := writeFull(targetConn, rbuf)
 		uploaded.Add(int64(written))
+		if quota!=nil&&quota.Add(int64(written)){return caddyhttp.Error(http.StatusTooManyRequests,fmt.Errorf("user traffic limit reached"))}
 		if writeErr != nil { return caddyhttp.Error(http.StatusBadGateway, fmt.Errorf("forward buffered CONNECT data: %w", writeErr)) }
 	}
 	if err := brw.Flush(); err != nil { return caddyhttp.Error(http.StatusInternalServerError, fmt.Errorf("failed to flush to client: %v", err)) }
@@ -633,14 +637,15 @@ func dualStream(target net.Conn, clientReader io.ReadCloser, clientWriter io.Wri
 	<-done
 	return err
 }
-type countingConn struct { net.Conn; readCounter *atomic.Int64; writeCounter *atomic.Int64 }
-func(c *countingConn) Read(p []byte)(int,error){n,e:=c.Conn.Read(p);if n>0&&c.readCounter!=nil{c.readCounter.Add(int64(n))};return n,e}
-func(c *countingConn) Write(p []byte)(int,error){n,e:=c.Conn.Write(p);if n>0&&c.writeCounter!=nil{c.writeCounter.Add(int64(n))};return n,e}
+type countingConn struct { net.Conn; readCounter *atomic.Int64; writeCounter *atomic.Int64; quota *userQuota; closeOnce sync.Once }
+func(c *countingConn) account(n int){if n>0&&c.quota!=nil&&c.quota.Add(int64(n)){c.closeOnce.Do(func(){_ = c.Conn.Close()})}}
+func(c *countingConn) Read(p []byte)(int,error){n,e:=c.Conn.Read(p);if n>0&&c.readCounter!=nil{c.readCounter.Add(int64(n))};c.account(n);return n,e}
+func(c *countingConn) Write(p []byte)(int,error){n,e:=c.Conn.Write(p);if n>0&&c.writeCounter!=nil{c.writeCounter.Add(int64(n))};c.account(n);return n,e}
 func(c *countingConn) CloseWrite()error{if cw,ok:=c.Conn.(interface{CloseWrite()error});ok{return cw.CloseWrite()};return nil}
-type countingReadCloser struct{io.ReadCloser;counter *atomic.Int64}
-func(c *countingReadCloser) Read(p []byte)(int,error){n,e:=c.ReadCloser.Read(p);if n>0{c.counter.Add(int64(n))};return n,e}
-type countingWriter struct{io.Writer;counter *atomic.Int64}
-func(c *countingWriter) Write(p []byte)(int,error){n,e:=c.Writer.Write(p);if n>0{c.counter.Add(int64(n))};return n,e}
+type countingReadCloser struct{io.ReadCloser;counter *atomic.Int64;quota *userQuota;closer io.Closer}
+func(c *countingReadCloser) Read(p []byte)(int,error){n,e:=c.ReadCloser.Read(p);if n>0{c.counter.Add(int64(n));if c.quota!=nil&&c.quota.Add(int64(n)){_ = c.ReadCloser.Close();if c.closer!=nil{_ = c.closer.Close()}}};return n,e}
+type countingWriter struct{io.Writer;counter *atomic.Int64;quota *userQuota;closer io.Closer}
+func(c *countingWriter) Write(p []byte)(int,error){n,e:=c.Writer.Write(p);if n>0{c.counter.Add(int64(n));if c.quota!=nil&&c.quota.Add(int64(n))&&c.closer!=nil{_ = c.closer.Close()}};return n,e}
 func proxyUsername(r *http.Request)string{parts:=strings.SplitN(r.Header.Get("Proxy-Authorization")," ",2);if len(parts)!=2{return ""};raw,e:=base64.StdEncoding.DecodeString(parts[1]);if e!=nil{return ""};i:=bytes.IndexByte(raw,':');if i<=0{return ""};return string(raw[:i])}
 func recordTraffic(path,username string,uploaded,downloaded int64,logger *zap.Logger){
 	if path==""||username==""||(uploaded==0&&downloaded==0){return}
@@ -802,4 +807,21 @@ func writeFull(w io.Writer,data []byte)(int,error){
   if n==0{return total,io.ErrShortWrite}
  }
  return total,nil
+}
+
+func startTrafficReporter(path,username string,uploaded,downloaded *atomic.Int64,logger *zap.Logger)func(){
+ if path==""||username==""{return func(){}}
+ stop:=make(chan struct{});done:=make(chan struct{});ticker:=time.NewTicker(2*time.Second)
+ go func(){
+  defer close(done);defer ticker.Stop();var lastUp,lastDown int64
+  for{select{
+   case <-ticker.C:
+    up,down:=uploaded.Load(),downloaded.Load()
+    if up>lastUp||down>lastDown{recordTraffic(path,username,up-lastUp,down-lastDown,logger);lastUp,lastDown=up,down}
+   case <-stop:
+    up,down:=uploaded.Load(),downloaded.Load()
+    recordTraffic(path,username,up-lastUp,down-lastDown,logger);return
+  }}
+ }()
+ return func(){close(stop);<-done}
 }

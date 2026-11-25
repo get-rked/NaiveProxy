@@ -7,6 +7,7 @@
  route @np_profile_0 {
   forward_proxy {
    basic_auth "ci-user" "ci-test-password-not-for-production"
+   traffic_limit "ci-user" 1000 250
    probe_resistance gate-one.example.com
    traffic_log /opt/naiveproxy/data/traffic.jsonl
    hide_ip

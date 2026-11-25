@@ -9,4 +9,4 @@ type User struct{
  CreatedAt string `json:"created_at"`
  UpdatedAt string `json:"updated_at"`
 }
-type Credential struct{Username string;Password string}
+type Credential struct{Username string;Password string;TrafficLimitBytes int64;TrafficUsedBytes int64}

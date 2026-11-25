@@ -1,0 +1,36 @@
+package forwardproxy
+
+import(
+ "bytes"
+ "crypto/sha256"
+ "encoding/base64"
+ "sync"
+ "sync/atomic"
+)
+
+type TrafficLimit struct{
+ Username string `json:"username"`
+ LimitBytes int64 `json:"limit_bytes"`
+ UsedBytes int64 `json:"used_bytes"`
+}
+type userQuota struct{used atomic.Int64;limit atomic.Int64;revoked atomic.Bool;credentialHash [32]byte}
+var quotaRegistry=struct{sync.Mutex;states map[string]*userQuota}{states:map[string]*userQuota{}}
+func configureUserQuotas(credentials [][]byte,limits []TrafficLimit)map[string]*userQuota{
+ quotaRegistry.Lock();defer quotaRegistry.Unlock()
+ configs:=make(map[string]TrafficLimit,len(limits));for _,v:=range limits{configs[v.Username]=v}
+ active:=make(map[string]bool,len(credentials));result:=make(map[string]*userQuota,len(credentials))
+ for _,encoded:=range credentials{
+  raw,err:=base64.StdEncoding.DecodeString(string(encoded));if err!=nil{continue};split:=bytes.IndexByte(raw,':');if split<=0{continue}
+  username:=string(raw[:split]);active[username]=true;hash:=sha256.Sum256(raw);cfg:=configs[username];state:=quotaRegistry.states[username]
+  if state==nil||state.revoked.Load()||state.credentialHash!=hash{
+   previousUsed:=int64(0);if state!=nil{previousUsed=state.used.Load();state.revoked.Store(true)}
+   state=&userQuota{credentialHash:hash};if cfg.UsedBytes>previousUsed{previousUsed=cfg.UsedBytes}
+   state.used.Store(previousUsed);state.limit.Store(cfg.LimitBytes);quotaRegistry.states[username]=state
+  }else{if cfg.UsedBytes>state.used.Load(){state.used.Store(cfg.UsedBytes)};state.limit.Store(cfg.LimitBytes)}
+  result[username]=state
+ }
+ for username,state:=range quotaRegistry.states{if !active[username]{state.revoked.Store(true)}}
+ return result
+}
+func(q *userQuota)Add(n int64)bool{if q==nil{return false};if q.revoked.Load(){return true};if n>0{q.used.Add(n)};return q.Exceeded()}
+func(q *userQuota)Exceeded()bool{if q==nil{return false};if q.revoked.Load(){return true};limit:=q.limit.Load();return limit>0&&q.used.Load()>=limit}
