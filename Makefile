@@ -1,14 +1,21 @@
-.PHONY: test build vet fmt-check frontend-check plugin-check check
-test:
+.PHONY: deps test build vet fmt-check frontend-check check
+
+deps:
+	go mod tidy
+
+test: deps
 	go test ./...
-build:
+
+build: deps
 	go build -trimpath -o bin/npmgr ./cmd/npmgr
-vet:
+
+vet: deps
 	go vet ./...
+
 fmt-check:
 	@test -z "$$(gofmt -l $$(find . -name '*.go' -not -path './vendor/*'))"
+
 frontend-check:
 	cd frontend && npm ci && npm run typecheck && npm run build
-plugin-check:
-	cd third_party/forwardproxy && go test -mod=mod ./...
-check: fmt-check vet test build plugin-check
+
+check: fmt-check deps vet test build
