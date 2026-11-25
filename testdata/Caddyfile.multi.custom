@@ -2,7 +2,7 @@
  admin 127.0.0.1:2021
  auto_https disable_redirects
 }
-:443, proxy-one.example.com, gate-one.example.com, proxy-two.example.net, gate-two.example.net {
+proxy-one.example.com:443, gate-one.example.com:443, proxy-two.example.net:443, gate-two.example.net:443 {
  tls /tmp/np-cert-one.pem /tmp/np-key-one.pem
  tls /tmp/np-cert-two.pem /tmp/np-key-two.pem
  @np_profile_0 expression "{http.request.tls.server_name} == \"proxy-one.example.com\" || {http.request.tls.server_name} == \"gate-one.example.com\""
