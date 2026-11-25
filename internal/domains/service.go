@@ -41,3 +41,10 @@ func(s *Service)Add(ctx context.Context,host,probe string,expected []string)(Pro
 func(s *Service)List()([]Profile,error){rows,e:=s.db.Query("SELECT id,hostname,probe_domain,expected_ips,resolved_ips,probe_resolved_ips,status,created_at,updated_at FROM domain_profiles ORDER BY created_at DESC");if e!=nil{return nil,e};defer rows.Close();out:=make([]Profile,0);for rows.Next(){var p Profile;var ex,re,pr string;if e:=rows.Scan(&p.ID,&p.Hostname,&p.ProbeDomain,&ex,&re,&pr,&p.Status,&p.CreatedAt,&p.UpdatedAt);e!=nil{return nil,e};if e:=json.Unmarshal([]byte(ex),&p.ExpectedIPs);e!=nil{return nil,e};if e:=json.Unmarshal([]byte(re),&p.ResolvedIPs);e!=nil{return nil,e};if e:=json.Unmarshal([]byte(pr),&p.ProbeResolvedIPs);e!=nil{return nil,e};out=append(out,p)};return out,rows.Err()}
 func(s *Service)Delete(id string)error{r,e:=s.db.Exec("DELETE FROM domain_profiles WHERE id=?",id);if e!=nil{return e};n,e:=r.RowsAffected();if e!=nil{return e};if n==0{return fmt.Errorf("профиль домена не найден")};return nil}
 func validDomain(v string)error{if v==""||len(v)>253||!strings.Contains(v,".")||net.ParseIP(v)!=nil{return fmt.Errorf("ожидалось полное DNS-имя")};for _,l:=range strings.Split(v,"."){if !labelPattern.MatchString(l){return fmt.Errorf("недопустимое DNS-имя")}};return nil}
+
+func(s *Service)Get(id string)(Profile,error){
+ var p Profile;var expected,resolved,probeResolved string
+ err:=s.db.QueryRow("SELECT id,hostname,probe_domain,expected_ips,resolved_ips,probe_resolved_ips,status,created_at,updated_at FROM domain_profiles WHERE id=?",id).Scan(&p.ID,&p.Hostname,&p.ProbeDomain,&expected,&resolved,&probeResolved,&p.Status,&p.CreatedAt,&p.UpdatedAt)
+ if err==sql.ErrNoRows{return Profile{},fmt.Errorf("профиль домена не найден")};if err!=nil{return Profile{},err}
+ if err:=json.Unmarshal([]byte(expected),&p.ExpectedIPs);err!=nil{return Profile{},err};if err:=json.Unmarshal([]byte(resolved),&p.ResolvedIPs);err!=nil{return Profile{},err};if err:=json.Unmarshal([]byte(probeResolved),&p.ProbeResolvedIPs);err!=nil{return Profile{},err};return p,nil
+}

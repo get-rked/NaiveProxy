@@ -1,5 +1,6 @@
 package tlsmanager
-import("database/sql";"encoding/json";"fmt";"time")
+import("database/sql";"encoding/json";"errors";"fmt";"time")
+var ErrNoAssignedCertificate=errors.New("для домена не назначен сертификат")
 func(s *Service)AssignToDomain(domainID,certificateID string)error{
  var hostname,probe string
  if e:=s.db.QueryRow("SELECT hostname,probe_domain FROM domain_profiles WHERE id=?",domainID).Scan(&hostname,&probe);e==sql.ErrNoRows{return fmt.Errorf("профиль домена не найден")}else if e!=nil{return e}
@@ -14,6 +15,8 @@ func(s *Service)AssignToDomain(domainID,certificateID string)error{
 func(s *Service)ForDomain(domainID string)(Certificate,error){
  var c Certificate;var raw string
  e:=s.db.QueryRow("SELECT c.id,c.name,c.domains_json,c.not_before,c.not_after,c.fingerprint_sha256,c.created_at,c.cert_path,c.key_path FROM tls_certificates c JOIN domain_tls_assignments a ON a.certificate_id=c.id WHERE a.domain_id=?",domainID).Scan(&c.ID,&c.Name,&raw,&c.NotBefore,&c.NotAfter,&c.Fingerprint,&c.CreatedAt,&c.certPath,&c.keyPath)
- if e==sql.ErrNoRows{return Certificate{},fmt.Errorf("для домена не назначен сертификат")};if e!=nil{return Certificate{},e};if e:=json.Unmarshal([]byte(raw),&c.Domains);e!=nil{return Certificate{},e};return c,nil
+ if e==sql.ErrNoRows{return Certificate{},ErrNoAssignedCertificate};if e!=nil{return Certificate{},e};if e:=json.Unmarshal([]byte(raw),&c.Domains);e!=nil{return Certificate{},e};expiry,e:=time.Parse(time.RFC3339,c.NotAfter);if e!=nil{return Certificate{},e};if !expiry.After(time.Now()){return Certificate{},fmt.Errorf("назначенный сертификат истёк")};return c,nil
 }
 func(s *Service)UnassignDomain(domainID string)error{res,e:=s.db.Exec("DELETE FROM domain_tls_assignments WHERE domain_id=?",domainID);if e!=nil{return e};n,e:=res.RowsAffected();if e!=nil{return e};if n==0{return fmt.Errorf("назначение сертификата не найдено")};return nil}
+
+func(s *Service)PathsForDomain(domainID string)(string,string,error){c,e:=s.ForDomain(domainID);if e!=nil{return "","",e};return c.certPath,c.keyPath,nil}
