@@ -10,5 +10,5 @@ fmt-check:
 frontend-check:
 	cd frontend && npm ci && npm run typecheck && npm run build
 plugin-check:
-	cd third_party/forwardproxy && go mod tidy && go test ./...
+	cd third_party/forwardproxy && go test -mod=mod ./...
 check: fmt-check vet test build plugin-check
