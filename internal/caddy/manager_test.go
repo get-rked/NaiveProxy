@@ -2,8 +2,8 @@ package caddy
 import("context";"fmt";"database/sql";"net";"os";"path/filepath";"strings";"testing";_ "github.com/mattn/go-sqlite3";"github.com/get-rked/NaiveProxy/internal/database";"github.com/get-rked/NaiveProxy/internal/domains";"github.com/get-rked/NaiveProxy/internal/secretstore";"github.com/get-rked/NaiveProxy/internal/tlsmanager";"github.com/get-rked/NaiveProxy/internal/users")
 type managerResolver struct{}
 func(managerResolver)LookupIP(context.Context,string,string)([]net.IP,error){return []net.IP{net.ParseIP("192.0.2.10")},nil}
-type fakeRuntime struct{validated,reloaded string;validateErr,reloadErr,healthErr error;reloadCalls,healthCalls int;reloadFailAt int}
-func(f *fakeRuntime)Validate(_ context.Context,path string)error{f.validated=path;return f.validateErr}
+type fakeRuntime struct{validated,reloaded string;validateErr,reloadErr,healthErr error;reloadCalls,healthCalls,validateCalls int;reloadFailAt,validateFailAt int}
+func(f *fakeRuntime)Validate(_ context.Context,path string)error{f.validated=path;f.validateCalls++;if f.validateFailAt==f.validateCalls{return f.validateErr};if f.validateFailAt>0{return nil};return f.validateErr}
 func(f *fakeRuntime)Reload(_ context.Context,path string)error{f.reloaded=path;f.reloadCalls++;if f.reloadFailAt==f.reloadCalls{return f.reloadErr};if f.reloadFailAt>0{return nil};return f.reloadErr}
 func(f *fakeRuntime)HealthCheck(context.Context)error{f.healthCalls++;return f.healthErr}
 func setupManager(t *testing.T)(*Manager,*fakeRuntime){t.Helper();db,e:=sql.Open("sqlite3","file:"+t.Name()+"?mode=memory&cache=shared");if e!=nil{t.Fatal(e)};db.SetMaxOpenConns(1);t.Cleanup(func(){db.Close()});if e:=database.Migrate(db);e!=nil{t.Fatal(e)};secret,e:=secretstore.Open(filepath.Join(t.TempDir(),"master.key"));if e!=nil{t.Fatal(e)};us:=users.New(db,secret);if _,e:=us.Create("alice","correct-horse-battery","",0);e!=nil{t.Fatal(e)};ds:=domains.New(db,managerResolver{});if _,e:=ds.Add(context.Background(),"proxy-one.example.com","gate-one.example.com",[]string{"192.0.2.10"});e!=nil{t.Fatal(e)};if _,e:=ds.Add(context.Background(),"proxy-two.example.com","gate-two.example.com",[]string{"192.0.2.10"});e!=nil{t.Fatal(e)};tlsSvc,e:=tlsmanager.New(db,filepath.Join(t.TempDir(),"certs"));if e!=nil{t.Fatal(e)};rt:=&fakeRuntime{};m:=&Manager{Users:us,Domains:ds,TLS:tlsSvc,Runtime:rt,ConfigPath:filepath.Join(t.TempDir(),"config","Caddyfile"),Port:443,AdminPort:2019,TrafficLogPath:filepath.Join(t.TempDir(),"traffic","events.jsonl")};return m,rt}
@@ -33,4 +33,32 @@ func TestManagerApplySkipsReloadWhenConfigIsAlreadyHealthy(t *testing.T){
  if err:=m.Apply(context.Background());err!=nil{t.Fatal(err)}
  if rt.reloadCalls!=1{t.Fatalf("expected one reload for identical config, got %d",rt.reloadCalls)}
  if rt.healthCalls!=2{t.Fatalf("expected health-check on both applies, got %d",rt.healthCalls)}
+}
+
+func TestManagerApplyRestoresOldFileAndRetriesAfterLockdownValidationFails(t *testing.T){
+ m,rt:=setupManager(t)
+ if err:=os.MkdirAll(filepath.Dir(m.ConfigPath),0700);err!=nil{t.Fatal(err)}
+ old:=[]byte("old-config")
+ if err:=os.WriteFile(m.ConfigPath,old,0600);err!=nil{t.Fatal(err)}
+ rt.reloadErr=fmt.Errorf("desired reload failed");rt.reloadFailAt=1
+ rt.validateErr=fmt.Errorf("lockdown validation failed");rt.validateFailAt=2
+ if err:=m.Apply(context.Background());err==nil{t.Fatal("expected desired apply failure")}
+ got,err:=os.ReadFile(m.ConfigPath);if err!=nil{t.Fatal(err)}
+ if string(got)!="old-config"{t.Fatalf("old Caddyfile was not restored: %q",got)}
+ if dirty,err:=m.runtimeDirty();err!=nil||!dirty{t.Fatalf("runtime dirty marker missing: dirty=%v err=%v",dirty,err)}
+ rt.reloadFailAt=0;rt.reloadErr=nil;rt.validateFailAt=0;rt.validateErr=nil
+ if err:=m.Apply(context.Background());err!=nil{t.Fatalf("reconcile retry: %v",err)}
+ got,err=os.ReadFile(m.ConfigPath);if err!=nil{t.Fatal(err)}
+ if !strings.Contains(string(got),"basic_auth \"alice\""){t.Fatalf("desired config was not restored: %s",got)}
+ if dirty,err:=m.runtimeDirty();err!=nil||dirty{t.Fatalf("dirty marker was not cleared: dirty=%v err=%v",dirty,err)}
+}
+func TestManagerApplyDoesNotSkipReloadWhenPersistentDirtyMarkerExists(t *testing.T){
+ m,rt:=setupManager(t)
+ content,err:=m.Render();if err!=nil{t.Fatal(err)}
+ if err:=os.MkdirAll(filepath.Dir(m.ConfigPath),0700);err!=nil{t.Fatal(err)}
+ if err:=os.WriteFile(m.ConfigPath,[]byte(content),0600);err!=nil{t.Fatal(err)}
+ if err:=m.markRuntimeDirty();err!=nil{t.Fatal(err)}
+ if err:=m.Apply(context.Background());err!=nil{t.Fatal(err)}
+ if rt.reloadCalls!=1{t.Fatalf("dirty state must force reload, got %d",rt.reloadCalls)}
+ if dirty,err:=m.runtimeDirty();err!=nil||dirty{t.Fatalf("dirty marker remains after successful reconcile: dirty=%v err=%v",dirty,err)}
 }

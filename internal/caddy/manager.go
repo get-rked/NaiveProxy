@@ -94,13 +94,15 @@ func(m *Manager)Apply(ctx context.Context)error{
  if info,e:=os.Lstat(m.ConfigPath);e==nil&&(info.Mode()&os.ModeSymlink!=0||!info.Mode().IsRegular()){return fmt.Errorf("Caddyfile должен быть обычным файлом")}else if e!=nil&&!os.IsNotExist(e){return e}
  previous,readErr:=os.ReadFile(m.ConfigPath);hadPrevious:=readErr==nil
  if readErr!=nil&&!os.IsNotExist(readErr){return readErr}
- if hadPrevious&&string(previous)==content {
+ dirty,dirtyErr:=m.runtimeDirty();if dirtyErr!=nil{return dirtyErr}
+ if !dirty&&hadPrevious&&string(previous)==content {
   if checker,ok:=m.Runtime.(RuntimeHealthChecker);ok {
    if err:=checker.HealthCheck(ctx);err==nil{return nil}
   }
  }
  tmp,err:=m.writeTemp(content);if err!=nil{return err};defer os.Remove(tmp)
  if err=m.Runtime.Validate(ctx,tmp);err!=nil {
+  if markErr:=m.markRuntimeDirty();markErr!=nil{return fmt.Errorf("Caddyfile validation failed: %v; mark runtime state dirty: %w",err,markErr)}
   lockdownErr:=m.applyFailClosed(previous,hadPrevious)
   if lockdownErr!=nil{return fmt.Errorf("Caddyfile не прошёл проверку: %v; аварийное отключение proxy также не удалось: %w",err,lockdownErr)}
   return fmt.Errorf("Caddyfile не прошёл проверку; proxy переведён в fail-closed режим до успешной синхронизации: %w",err)
@@ -110,40 +112,59 @@ func(m *Manager)Apply(ctx context.Context)error{
  applyErr:=m.Runtime.Reload(applyCtx,m.ConfigPath)
  if applyErr==nil {if checker,ok:=m.Runtime.(RuntimeHealthChecker);ok{applyErr=checker.HealthCheck(applyCtx)}}
  cancel()
- if applyErr==nil{return nil}
+ if applyErr==nil {if err:=m.clearRuntimeDirty();err!=nil{return fmt.Errorf("Caddy configuration applied but dirty marker could not be cleared: %w",err)};return nil}
+ if markErr:=m.markRuntimeDirty();markErr!=nil{return fmt.Errorf("Caddy apply failed: %v; mark runtime state dirty: %w",applyErr,markErr)}
  lockdownErr:=m.applyFailClosed(previous,hadPrevious)
  if lockdownErr!=nil{return fmt.Errorf("применение конфигурации не прошло health-check/reload: %v; аварийное отключение proxy не удалось: %w",applyErr,lockdownErr)}
  return fmt.Errorf("применение конфигурации не прошло health-check/reload; proxy переведён в fail-closed режим до успешной синхронизации: %w",applyErr)
 }
 func(m *Manager)applyFailClosed(previous []byte,hadPrevious bool)error{
- content,err:=RenderAdminOnlyWithPanel(m.AdminPort,m.PanelDomain);if err!=nil{return err}
- tmp,err:=m.writeTemp(content);if err!=nil{return err};defer os.Remove(tmp)
+ restorePrevious:=func(cause error)error{
+  if hadPrevious {
+   rollback,err:=m.writeTemp(string(previous));if err!=nil{return fmt.Errorf("fail-closed attempt failed (%v); create rollback config: %w",cause,err)}
+   defer os.Remove(rollback)
+   if err=os.Rename(rollback,m.ConfigPath);err!=nil{return fmt.Errorf("fail-closed attempt failed (%v); restore previous Caddyfile: %w",cause,err)}
+   ctx,cancel:=context.WithTimeout(context.Background(),10*time.Second)
+   reloadErr:=m.Runtime.Reload(ctx,m.ConfigPath)
+   if reloadErr==nil {if checker,ok:=m.Runtime.(RuntimeHealthChecker);ok{reloadErr=checker.HealthCheck(ctx)}}
+   cancel()
+   if reloadErr!=nil{return fmt.Errorf("fail-closed attempt failed (%v); previous Caddyfile restored but runtime rollback failed: %w",cause,reloadErr)}
+   return fmt.Errorf("fail-closed attempt failed (%v); previous runtime config restored",cause)
+  }
+  if err:=os.Remove(m.ConfigPath);err!=nil&&!os.IsNotExist(err){return fmt.Errorf("fail-closed attempt failed (%v); remove unusable Caddyfile: %w",cause,err)}
+  return fmt.Errorf("fail-closed attempt failed and no previous Caddyfile existed: %w",cause)
+ }
+ content,err:=RenderAdminOnlyWithPanel(m.AdminPort,m.PanelDomain);if err!=nil{return restorePrevious(err)}
+ tmp,err:=m.writeTemp(content);if err!=nil{return restorePrevious(err)};defer os.Remove(tmp)
  ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second)
  defer cancel()
- if err=m.Runtime.Validate(ctx,tmp);err!=nil{return fmt.Errorf("validate fail-closed config: %w",err)}
- if err=os.Rename(tmp,m.ConfigPath);err!=nil{return fmt.Errorf("install fail-closed config: %w",err)}
+ if err=m.Runtime.Validate(ctx,tmp);err!=nil{return restorePrevious(fmt.Errorf("validate fail-closed config: %w",err))}
+ if err=os.Rename(tmp,m.ConfigPath);err!=nil{return restorePrevious(fmt.Errorf("install fail-closed config: %w",err))}
  err=m.Runtime.Reload(ctx,m.ConfigPath)
  if err==nil {if checker,ok:=m.Runtime.(RuntimeHealthChecker);ok{err=checker.HealthCheck(ctx)}}
- if err==nil{return nil}
- if hadPrevious {
-  rollback,createErr:=os.CreateTemp(filepath.Dir(m.ConfigPath),".Caddyfile-rollback-*")
-  if createErr!=nil{return fmt.Errorf("fail-closed reload failed (%v); create rollback file: %w",err,createErr)}
-  rollbackPath:=rollback.Name()
-  rollbackErr:=rollback.Chmod(0600)
-  if rollbackErr==nil{_,rollbackErr=rollback.Write(previous)}
-  if rollbackErr==nil{rollbackErr=rollback.Sync()}
-  closeErr:=rollback.Close();if rollbackErr==nil{rollbackErr=closeErr}
-  if rollbackErr==nil{rollbackErr=os.Rename(rollbackPath,m.ConfigPath)}
-  if rollbackErr!=nil{_ = os.Remove(rollbackPath);return fmt.Errorf("fail-closed reload failed (%v); restore previous Caddyfile: %w",err,rollbackErr)}
-  rollbackCtx,rollbackCancel:=context.WithTimeout(context.Background(),10*time.Second)
-  rollbackErr=m.Runtime.Reload(rollbackCtx,m.ConfigPath)
-  if rollbackErr==nil {if checker,ok:=m.Runtime.(RuntimeHealthChecker);ok{rollbackErr=checker.HealthCheck(rollbackCtx)}}
-  rollbackCancel()
-  if rollbackErr!=nil{return fmt.Errorf("fail-closed reload failed (%v); previous Caddyfile restored but runtime rollback failed: %w",err,rollbackErr)}
-  return fmt.Errorf("fail-closed reload failed (%v); previous runtime config restored",err)
- }
- if removeErr:=os.Remove(m.ConfigPath);removeErr!=nil&&!os.IsNotExist(removeErr){return fmt.Errorf("fail-closed reload failed (%v); remove unusable Caddyfile: %w",err,removeErr)}
- return fmt.Errorf("fail-closed reload failed and no previous Caddyfile existed: %w",err)
+ if err!=nil{return restorePrevious(err)}
+ return nil
+}
+func(m *Manager)runtimeDirtyPath()string{return m.ConfigPath+".dirty"}
+func(m *Manager)runtimeDirty()(bool,error){
+ info,err:=os.Lstat(m.runtimeDirtyPath())
+ if os.IsNotExist(err){return false,nil}
+ if err!=nil{return false,err}
+ if info.Mode()&os.ModeSymlink!=0||!info.Mode().IsRegular(){return false,fmt.Errorf("runtime dirty marker must be a regular file")}
+ return true,nil
+}
+func(m *Manager)markRuntimeDirty()error{
+ path:=m.runtimeDirtyPath()
+ if info,err:=os.Lstat(path);err==nil&&(info.Mode()&os.ModeSymlink!=0||!info.Mode().IsRegular()){return fmt.Errorf("runtime dirty marker must be a regular file")}else if err!=nil&&!os.IsNotExist(err){return err}
+ f,err:=os.OpenFile(path,os.O_CREATE|os.O_WRONLY|os.O_TRUNC,0600);if err!=nil{return err}
+ if _,err=f.WriteString("runtime reconciliation required\n");err!=nil{_ = f.Close();return err}
+ if err=f.Sync();err!=nil{_ = f.Close();return err}
+ return f.Close()
+}
+func(m *Manager)clearRuntimeDirty()error{
+ err:=os.Remove(m.runtimeDirtyPath())
+ if os.IsNotExist(err){return nil}
+ return err
 }
 func(m *Manager)Reload(ctx context.Context)error{return m.Apply(ctx)}
 
