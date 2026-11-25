@@ -53,7 +53,7 @@ func(s *Service)Create(ctx context.Context,destination string)error{
  if e=checkDatabase(snapshot);e!=nil{return e}
  tmp,e:=os.CreateTemp(parent,".naiveproxy-backup-*.tar.gz");if e!=nil{return e};tmpName:=tmp.Name();defer os.Remove(tmpName)
  if e=tmp.Chmod(0600);e!=nil{tmp.Close();return e}
- gz:=gzip.NewWriter(tmp);tw:=tar.NewWriter(gz)
+ gz,gzErr:=gzip.NewWriterLevel(tmp,gzip.BestSpeed);if gzErr!=nil{_ = tmp.Close();return gzErr};tw:=tar.NewWriter(gz)
  manifest:=Manifest{Version:1,Database:filepath.Base(s.dbPath),CreatedAt:time.Now().UTC().Format(time.RFC3339Nano)}
  raw,_:=json.Marshal(manifest)
  if e=writeBytes(tw,"manifest.json",raw);e!=nil{tw.Close();gz.Close();tmp.Close();return e}

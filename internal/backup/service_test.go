@@ -27,6 +27,7 @@ func TestCreateAndRestore(t *testing.T){
  restored,e:=sql.Open("sqlite3",dbPath);if e!=nil{t.Fatal(e)};defer restored.Close()
  var value string;if e=restored.QueryRow("SELECT value FROM sample").Scan(&value);e!=nil{t.Fatal(e)}
  if value!="before"{t.Fatalf("restored DB value=%q",value)}
+ archives,e:=svc.List();if e!=nil{t.Fatal(e)};if len(archives)<2{t.Fatalf("expected original and automatic pre-restore backups, got %d",len(archives))}
  if _,e=os.Stat(filepath.Join(dir,"certificates","cert.pem"));e!=nil{t.Fatal(e)}
  if raw,e:=os.ReadFile(filepath.Join(dir,"Caddyfile"));e!=nil||string(raw)!="secret config"{t.Fatalf("restored Caddyfile=%q err=%v",raw,e)}
 }

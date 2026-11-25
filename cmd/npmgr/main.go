@@ -37,7 +37,7 @@ func run(args []string)error{
  case "init-db":fmt.Println("База данных и ключ шифрования готовы");return nil
  case "backup":
   cmd:=flag.NewFlagSet("backup",flag.ContinueOnError);file:=cmd.String("file","","путь для архива; пусто — каталог backups в data dir")
-  if err:=cmd.Parse(fs.Args()[1:]);err!=nil{return err};ctx,cancel:=context.WithTimeout(context.Background(),2*time.Minute);defer cancel()
+  if err:=cmd.Parse(fs.Args()[1:]);err!=nil{return err};ctx,cancel:=context.WithTimeout(context.Background(),10*time.Minute);defer cancel()
   if *file!=""{if err:=a.Backups.Create(ctx,*file);err!=nil{return err};fmt.Println(*file);return nil}
   path,err:=a.Backups.CreateDefault(ctx);if err!=nil{return err};fmt.Println(path);return nil
  case "backup-list":
@@ -50,7 +50,7 @@ func run(args []string)error{
   if err:=cmd.Parse(fs.Args()[1:]);err!=nil{return err}
   h,err:=api.New(a.Users,os.Getenv("NAIVEPROXY_ADMIN_TOKEN"));if err!=nil{return err}
   h.WithDomains(a.Domains).WithTLS(a.TLS).WithRuntime(a.Caddy).WithBackups(a.Backups).WithWebDir(*webDir)
-  srv:=&http.Server{Addr:*addr,Handler:h.Handler(),ReadHeaderTimeout:5*time.Second,ReadTimeout:15*time.Second,WriteTimeout:30*time.Second,IdleTimeout:60*time.Second,MaxHeaderBytes:16*1024}
+  srv:=&http.Server{Addr:*addr,Handler:h.Handler(),ReadHeaderTimeout:5*time.Second,ReadTimeout:15*time.Second,WriteTimeout:10*time.Minute,IdleTimeout:60*time.Second,MaxHeaderBytes:16*1024}
   ctx,cancel:=context.WithCancel(context.Background());defer cancel()
   if _,err:=a.Users.ExpireDue();err!=nil{return err}
   if _,err:=a.Traffic.ProcessAvailable();err!=nil{return err}
