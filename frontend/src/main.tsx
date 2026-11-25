@@ -93,7 +93,7 @@ function App(){
   }catch(e){message.error(e instanceof Error?e.message:"Ошибка авторизации");}
  }
 
- function logout(){setAuthorized(false);setToken("");setLoginToken("");setUsers([]);setDomains([]);setCertificates([]);setBackups([]);setDomainCerts({});}
+ function logout(){setAuthorized(false);setToken("");setLoginToken("");setUsers([]);setDomains([]);setCertificates([]);setBackups([]);setDomainCerts({});setLinkOpen(false);setProxyLink("");setLinkDomainID("");setSelectedUser(null);}
 
  async function createUser(values:any){
   try{await request("/api/v1/users","POST",{username:values.username,password:values.password,expires_at:values.expires_at?.trim()||"",traffic_limit_bytes:Number(values.traffic_limit_bytes||0)});message.success("Пользователь создан");setUserOpen(false);userForm.resetFields();await refresh();}
