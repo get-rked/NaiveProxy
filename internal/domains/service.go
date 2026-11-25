@@ -19,7 +19,7 @@ var labelPattern=regexp.MustCompile("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 func New(db *sql.DB,r Resolver)*Service{if r==nil{r=netResolver{}};return &Service{db,r}}
 func(s *Service)Validate(ctx context.Context,host,probe string,expected []string)(Profile,error){
  host=strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host),"."));probe=strings.ToLower(strings.TrimSuffix(strings.TrimSpace(probe),"."))
- if e:=validDomain(host);e!=nil{return Profile{},fmt.Errorf("домен подключения: %w",e)};if e:=validDomain(probe);e!=nil{return Profile{},fmt.Errorf("probe-домен: %w",e)}
+ if e:=validDomain(host);e!=nil{return Profile{},fmt.Errorf("домен подключения: %w",e)};if e:=validDomain(probe);e!=nil{return Profile{},fmt.Errorf("probe-домен: %w",e)};if host==probe{return Profile{},fmt.Errorf("домен подключения и probe-домен должны различаться")}
  if len(expected)==0{return Profile{},fmt.Errorf("укажите ожидаемые IP сервера")}
  set:=map[string]bool{};exp:=make([]string,0,len(expected))
  for _,v:=range expected{ip:=net.ParseIP(strings.TrimSpace(v));if ip==nil{return Profile{},fmt.Errorf("некорректный ожидаемый IP %q",v)};v=ip.String();if !set[v]{set[v]=true;exp=append(exp,v)}}
@@ -34,12 +34,22 @@ func(s *Service)resolve(ctx context.Context,host string,expected map[string]bool
  if len(out)==0{return nil,fmt.Errorf("DNS не вернул корректных IP для %s",host)};return out,nil
 }
 func(s *Service)Add(ctx context.Context,host,probe string,expected []string)(Profile,error){
- p,e:=s.Validate(ctx,host,probe,expected);if e!=nil{return Profile{},e};b:=make([]byte,16);if _,e:=rand.Read(b);e!=nil{return Profile{},e};p.ID=hex.EncodeToString(b);now:=time.Now().UTC().Format(time.RFC3339Nano);p.CreatedAt=now;p.UpdatedAt=now
+ p,e:=s.Validate(ctx,host,probe,expected);if e!=nil{return Profile{},e}
+ b:=make([]byte,16);if _,e:=rand.Read(b);e!=nil{return Profile{},e}
+ p.ID=hex.EncodeToString(b);now:=time.Now().UTC().Format(time.RFC3339Nano);p.CreatedAt=now;p.UpdatedAt=now
  ex,_:=json.Marshal(p.ExpectedIPs);re,_:=json.Marshal(p.ResolvedIPs);pr,_:=json.Marshal(p.ProbeResolvedIPs)
- _,e=s.db.Exec("INSERT INTO domain_profiles(id,hostname,probe_domain,expected_ips,resolved_ips,probe_resolved_ips,status,created_at,updated_at) VALUES(?,?,?,?,?,?,'ready',?,?)",p.ID,p.Hostname,p.ProbeDomain,string(ex),string(re),string(pr),now,now);if e!=nil{return Profile{},fmt.Errorf("сохранить домен: %w",e)};return p,nil
+ tx,e:=s.db.Begin();if e!=nil{return Profile{},e}
+ defer tx.Rollback()
+ _,e=tx.Exec("INSERT INTO domain_profiles(id,hostname,probe_domain,expected_ips,resolved_ips,probe_resolved_ips,status,created_at,updated_at) VALUES(?,?,?,?,?,?,'ready',?,?)",p.ID,p.Hostname,p.ProbeDomain,string(ex),string(re),string(pr),now,now)
+ if e!=nil{return Profile{},fmt.Errorf("сохранить домен: %w",e)}
+ for _,name:=range []string{p.Hostname,p.ProbeDomain}{
+  if _,e=tx.Exec("INSERT INTO domain_names(name,profile_id) VALUES(?,?)",name,p.ID);e!=nil{return Profile{},fmt.Errorf("имя %s уже используется другим доменным профилем",name)}
+ }
+ if e=tx.Commit();e!=nil{return Profile{},fmt.Errorf("зафиксировать доменный профиль: %w",e)}
+ return p,nil
 }
 func(s *Service)List()([]Profile,error){rows,e:=s.db.Query("SELECT id,hostname,probe_domain,expected_ips,resolved_ips,probe_resolved_ips,status,created_at,updated_at FROM domain_profiles ORDER BY created_at DESC");if e!=nil{return nil,e};defer rows.Close();out:=make([]Profile,0);for rows.Next(){var p Profile;var ex,re,pr string;if e:=rows.Scan(&p.ID,&p.Hostname,&p.ProbeDomain,&ex,&re,&pr,&p.Status,&p.CreatedAt,&p.UpdatedAt);e!=nil{return nil,e};if e:=json.Unmarshal([]byte(ex),&p.ExpectedIPs);e!=nil{return nil,e};if e:=json.Unmarshal([]byte(re),&p.ResolvedIPs);e!=nil{return nil,e};if e:=json.Unmarshal([]byte(pr),&p.ProbeResolvedIPs);e!=nil{return nil,e};out=append(out,p)};return out,rows.Err()}
-func(s *Service)Delete(id string)error{r,e:=s.db.Exec("DELETE FROM domain_profiles WHERE id=?",id);if e!=nil{return e};n,e:=r.RowsAffected();if e!=nil{return e};if n==0{return fmt.Errorf("профиль домена не найден")};return nil}
+func(s *Service)Delete(id string)error{tx,e:=s.db.Begin();if e!=nil{return e};defer tx.Rollback();if _,e=tx.Exec("DELETE FROM domain_names WHERE profile_id=?",id);e!=nil{return e};r,e:=tx.Exec("DELETE FROM domain_profiles WHERE id=?",id);if e!=nil{return e};n,e:=r.RowsAffected();if e!=nil{return e};if n==0{return fmt.Errorf("профиль домена не найден")};return tx.Commit()}
 func validDomain(v string)error{if v==""||len(v)>253||!strings.Contains(v,".")||net.ParseIP(v)!=nil{return fmt.Errorf("ожидалось полное DNS-имя")};for _,l:=range strings.Split(v,"."){if !labelPattern.MatchString(l){return fmt.Errorf("недопустимое DNS-имя")}};return nil}
 
 func(s *Service)Get(id string)(Profile,error){
