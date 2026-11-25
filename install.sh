@@ -173,6 +173,7 @@ runuser -u naiveproxy -- env PATH="$PATH" "$BIN_DIR/npmgr" -db "$DATA_DIR/manage
 systemctl daemon-reload
 
 if [[ "$SKIP_FAIL2BAN" != "1" ]]; then
+ log "Запуск Fail2ban"
  systemctl enable --now fail2ban.service
  fail2ban_ready=0
  for _ in $(seq 1 15); do
@@ -180,7 +181,11 @@ if [[ "$SKIP_FAIL2BAN" != "1" ]]; then
   sleep 1
  done
  [[ "$fail2ban_ready" -eq 1 ]] || die "Fail2ban не запустился; проверьте journalctl -u fail2ban"
- fail2ban-client reload || systemctl restart fail2ban.service
+ log "Применение конфигурации Fail2ban"
+ if ! timeout 15s fail2ban-client reload; then
+  log "Reload не завершился; перезапуск Fail2ban"
+  timeout 45s systemctl restart fail2ban.service || die "Не удалось перезапустить Fail2ban"
+ fi
 fi
 
 systemctl enable --now naiveproxy-caddy.service
