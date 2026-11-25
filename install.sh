@@ -130,15 +130,21 @@ find "$WEB_DIR" -type f -exec chmod 0640 {} +
 chown -R naiveproxy:naiveproxy "$DATA_DIR"
 chmod 0700 "$DATA_DIR"
 
+if [[ -L "$CONFIG_DIR/manager.env" ]]; then
+ die "Файл manager.env не должен быть символической ссылкой"
+fi
 if [[ ! -s "$CONFIG_DIR/manager.env" ]]; then
  TOKEN="$(openssl rand -hex 32)"
  printf 'NAIVEPROXY_ADMIN_TOKEN=%s\n' "$TOKEN" > "$CONFIG_DIR/manager.env"
- chmod 0600 "$CONFIG_DIR/manager.env"
- chown root:root "$CONFIG_DIR/manager.env"
 else
  chmod 0600 "$CONFIG_DIR/manager.env"
  chown root:root "$CONFIG_DIR/manager.env"
 fi
+chmod 0600 "$CONFIG_DIR/manager.env"
+chown root:root "$CONFIG_DIR/manager.env"
+TOKEN="$(sed -n 's/^NAIVEPROXY_ADMIN_TOKEN=//p' "$CONFIG_DIR/manager.env" | head -n1)"
+[[ "$TOKEN" =~ ^[a-f0-9]{64}$ ]] || die "В manager.env отсутствует корректный 64-символьный hex-токен"
+
 
 log "Установка systemd и Fail2ban конфигураций"
 install -o root -g root -m 0644 "$BUILD_DIR/source/systemd/naiveproxy-caddy.service" /etc/systemd/system/naiveproxy-caddy.service
@@ -165,8 +171,15 @@ runuser -u naiveproxy -- env PATH="$PATH" "$BIN_DIR/npmgr" -db "$DATA_DIR/manage
 systemctl daemon-reload
 
 if [[ "$SKIP_FAIL2BAN" != "1" ]]; then
- systemctl enable --now fail2ban.service
- fail2ban-client reload || systemctl restart fail2ban.service
+ fail2ban-client -t
+ systemctl enable fail2ban.service
+ systemctl restart fail2ban.service
+ fail2ban_ready=0
+ for _ in $(seq 1 15); do
+  if fail2ban-client ping >/dev/null 2>&1; then fail2ban_ready=1; break; fi
+  sleep 1
+ done
+ [[ "$fail2ban_ready" -eq 1 ]] || die "Fail2ban не запустился; проверьте journalctl -u fail2ban"
 fi
 
 systemctl enable --now naiveproxy-caddy.service
