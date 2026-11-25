@@ -86,6 +86,9 @@ log "Загрузка исходников ${REPO_URL} (${BRANCH})"
 git clone --depth 1 --branch "$BRANCH" "$REPO_URL" "$BUILD_DIR/source"
 cd "$BUILD_DIR/source"
 
+log "Проверка и подготовка Go-зависимостей"
+go mod tidy
+
 log "Сборка backend"
 mkdir -p "$BUILD_DIR/output"
 CGO_ENABLED=1 go build -trimpath -ldflags='-s -w' -o "$BUILD_DIR/output/npmgr" ./cmd/npmgr
