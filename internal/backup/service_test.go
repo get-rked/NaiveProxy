@@ -16,6 +16,9 @@ func TestCreateAndRestore(t *testing.T){
  if _,e=db.Exec("CREATE TABLE sample(value TEXT); INSERT INTO sample(value) VALUES('before')");e!=nil{t.Fatal(e)}
  if e=os.WriteFile(dbPath+".key",make([]byte,32),0600);e!=nil{t.Fatal(e)}
  for _,name:=range []string{"certificates","traffic","caddy","caddy-home","caddy-data","caddy-config"}{if e=os.MkdirAll(filepath.Join(dir,name),0700);e!=nil{t.Fatal(e)}}
+ for _,name:=range []string{"site-one","site-two"}{if e=os.MkdirAll(filepath.Join(dir,"sites",name),0700);e!=nil{t.Fatal(e)}}
+ if e=os.WriteFile(filepath.Join(dir,"sites","site-one","index.html"),[]byte("northstar"),0600);e!=nil{t.Fatal(e)}
+ if e=os.WriteFile(filepath.Join(dir,"sites","site-two","index.html"),[]byte("fieldnotes"),0600);e!=nil{t.Fatal(e)}
  if e=os.WriteFile(filepath.Join(dir,"certificates","cert.pem"),[]byte("certificate"),0600);e!=nil{t.Fatal(e)}
  if e=os.WriteFile(filepath.Join(dir,"traffic","events.jsonl"),[]byte("events"),0600);e!=nil{t.Fatal(e)}
  if e=os.WriteFile(filepath.Join(dir,"Caddyfile"),[]byte("secret config"),0600);e!=nil{t.Fatal(e)}
@@ -34,6 +37,8 @@ func TestCreateAndRestore(t *testing.T){
  archives,e:=svc.List();if e!=nil{t.Fatal(e)};if len(archives)<2{t.Fatalf("expected original and automatic pre-restore backups, got %d",len(archives))}
  if _,e=os.Stat(filepath.Join(dir,"certificates","cert.pem"));e!=nil{t.Fatal(e)}
  if raw,e:=os.ReadFile(filepath.Join(dir,"Caddyfile"));e!=nil||string(raw)!="secret config"{t.Fatalf("restored Caddyfile=%q err=%v",raw,e)}
+ if raw,e:=os.ReadFile(filepath.Join(dir,"sites","site-one","index.html"));e!=nil||string(raw)!="northstar"{t.Fatalf("restored first decoy site=%q err=%v",raw,e)}
+ if raw,e:=os.ReadFile(filepath.Join(dir,"sites","site-two","index.html"));e!=nil||string(raw)!="fieldnotes"{t.Fatalf("restored second decoy site=%q err=%v",raw,e)}
  if raw,e:=os.ReadFile(filepath.Join(dir,"caddy-data","acme","account.json"));e!=nil||string(raw)!="acme state"{t.Fatalf("restored ACME state=%q err=%v",raw,e)}
  if raw,e:=os.ReadFile(filepath.Join(dir,"caddy-config","config.json"));e!=nil||string(raw)!="caddy config"{t.Fatalf("restored Caddy config=%q err=%v",raw,e)}
 }
