@@ -190,7 +190,7 @@ function App(){
   {title:"Трафик",key:"traffic",render:(_:unknown,u:User)=><span>{(u.traffic_used_bytes/1024/1024).toFixed(1)} MB / {u.traffic_limit_bytes?(`${(u.traffic_limit_bytes/1024/1024).toFixed(1)} MB`):"∞"}</span>},
   {title:"Действия",key:"actions",fixed:"right",render:(_:unknown,u:User)=><Space wrap>
    <Button size="small" icon={<LinkOutlined/>} disabled={u.status!=="active"} onClick={()=>void showProxyLink(u)}>Ссылка</Button>
-   <Button size="small" icon={u.status==="active"?<PauseCircleOutlined/>:<CheckCircleOutlined/> onClick={()=>void changeStatus(u)}>{u.status==="active"?"Отключить":"Включить"}</Button>
+   <Button size="small" icon={u.status==="active"?<PauseCircleOutlined/>:<CheckCircleOutlined/>} onClick={()=>void changeStatus(u)}>{u.status==="active"?"Отключить":"Включить"}</Button>
    <Button size="small" icon={<LockOutlined/>} onClick={()=>{setSelectedUser(u);setPasswordOpen(true);}}>Пароль</Button>
    <Button size="small" icon={<EditOutlined/>} onClick={()=>{setSelectedUser(u);limitForm.setFieldsValue({limit_bytes:u.traffic_limit_bytes});setLimitOpen(true);}}>Лимит</Button>
    <Popconfirm title="Удалить пользователя?" onConfirm={()=>void deleteUser(u)}><Button danger size="small" icon={<DeleteOutlined/>}/></Popconfirm>
