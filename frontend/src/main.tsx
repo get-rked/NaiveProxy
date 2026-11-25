@@ -17,7 +17,8 @@ import "./style.css";
 
 type User = {id:string;username:string;status:string;expires_at?:string;traffic_limit_bytes:number;traffic_used_bytes:number;created_at:string;updated_at:string};
 type Domain = {id:string;hostname:string;probe_domain:string;expected_ips:string[];resolved_ips:string[];probe_resolved_ips:string[];status:string;created_at:string};
-type Certificate = {id:string;name:string;domains:string[];not_before:string;not_after:string;fingerprint_sha256:string;created_at:string};\ntype BackupArchive = {name:string;size:number;modified_at:string};
+type Certificate = {id:string;name:string;domains:string[];not_before:string;not_after:string;fingerprint_sha256:string;created_at:string};
+type BackupArchive = {name:string;size:number;modified_at:string};
 const {Header,Sider,Content}=Layout;
 
 function App(){
@@ -28,7 +29,8 @@ function App(){
  const [loading,setLoading]=useState(false);
  const [users,setUsers]=useState<User[]>([]);
  const [domains,setDomains]=useState<Domain[]>([]);
- const [certificates,setCertificates]=useState<Certificate[]>([]);\n const [backups,setBackups]=useState<BackupArchive[]>([]);
+ const [certificates,setCertificates]=useState<Certificate[]>([]);
+ const [backups,setBackups]=useState<BackupArchive[]>([]);
  const [domainCerts,setDomainCerts]=useState<Record<string,Certificate|null>>({});
  const [userOpen,setUserOpen]=useState(false);
  const [domainOpen,setDomainOpen]=useState(false);
@@ -61,7 +63,8 @@ function App(){
    const [u,d,c,b]=await Promise.all([
     request<User[]>("/api/v1/users"),
     request<Domain[]>("/api/v1/domains"),
-    request<Certificate[]>("/api/v1/tls/certificates"),\n    request<BackupArchive[]>("/api/v1/backups")
+    request<Certificate[]>("/api/v1/tls/certificates"),
+    request<BackupArchive[]>("/api/v1/backups")
    ]);
    setUsers(u);setDomains(d);setCertificates(c);setBackups(b);
    const assignments:Record<string,Certificate|null>={};
@@ -208,7 +211,8 @@ function App(){
   {key:"overview",icon:<AppstoreOutlined/>,label:"Обзор"},
   {key:"users",icon:<TeamOutlined/>,label:"Пользователи"},
   {key:"domains",icon:<GlobalOutlined/>,label:"Домены и Self-SNI"},
-  {key:"tls",icon:<SafetyCertificateOutlined/>,label:"TLS и сертификаты"},\n  {key:"backups",icon:<FileProtectOutlined/>,label:"Резервные копии"}
+  {key:"tls",icon:<SafetyCertificateOutlined/>,label:"TLS и сертификаты"},
+  {key:"backups",icon:<FileProtectOutlined/>,label:"Резервные копии"}
  ];
  const title=menuItems.find(x=>x.key===active)?.label||"Обзор";
 
