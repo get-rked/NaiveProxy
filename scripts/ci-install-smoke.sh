@@ -70,6 +70,7 @@ on_failure() {
   exit "$status"
 }
 trap on_failure ERR
+cd /root/NaiveProxy
 systemctl is-active --quiet naiveproxy-caddy.service
 systemctl is-active --quiet naiveproxy-manager.service
 systemctl is-active --quiet fail2ban.service
