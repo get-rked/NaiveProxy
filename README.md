@@ -78,6 +78,8 @@ cd frontend && npm install && npm run typecheck && npm run build
 
 ## Установка для первого тестирования
 
+Репозиторий приватный: клонируйте его с настроенным SSH-ключом или GitHub token. Установщик собирает локальный checkout, поэтому повторная авторизация GitHub от root не требуется.
+
 На чистом Ubuntu/Debian сервере с systemd и свободными TCP 80/443 и UDP 443:
 
 ```sh
