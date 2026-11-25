@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 on_error() {
   local status=$?
-  printf 'install transaction test failed at line %s (status %s)\\n' "$LINENO" "$status" >&2
+  printf 'install transaction test failed: command=%s caller=%s (status %s)\\n' "$BASH_COMMAND" "$(caller)" "$status" >&2
   exit "$status"
 }
 trap on_error ERR
