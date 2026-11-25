@@ -33,7 +33,7 @@ func RenderMany(configs []Config)(string,error){
   if err:=validateDomain(domain);err!=nil{return "",fmt.Errorf("домен подключения: %w",err)}
   if err:=validateDomain(probe);err!=nil{return "",fmt.Errorf("probe-домен: %w",err)}
   if domain==probe{return "",fmt.Errorf("домен подключения и probe-домен должны различаться")}
-  if cfg.Port<1||cfg.Port>65535{return "",fmt.Errorf("порт подключения должен быть от 1 до 65535")}
+  if cfg.Port<1||cfg.Port>65535{return "",fmt.Errorf("порт подключения должен быть от 1 до 65535")};if cfg.AdminPort==cfg.Port{return "",fmt.Errorf("admin port не должен совпадать с портом подключения")}
   for _,host:=range []string{domain,probe}{key:=strconv.Itoa(cfg.Port)+"/"+host;if seen[key]{return "",fmt.Errorf("домен %s повторяется на порту %d",host,cfg.Port)};seen[key]=true}
   if len(cfg.Users)==0{return "",fmt.Errorf("нельзя создавать прокси без пользователей")}
   if (cfg.TLSCertPath=="")!=(cfg.TLSKeyPath==""){return "",fmt.Errorf("нужно указать оба пути TLS certificate и key")}
