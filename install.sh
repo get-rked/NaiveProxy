@@ -33,6 +33,8 @@ while IFS='=' read -r key value; do
 done < /etc/os-release
 case "$OS_ID" in ubuntu|debian) ;; *) die "Поддерживаются Ubuntu и Debian; обнаружено: ${OS_PRETTY_NAME:-unknown}";; esac
 command -v apt-get >/dev/null 2>&1 || die "Требуется apt-get"
+command -v systemctl >/dev/null 2>&1 || die "Требуется systemd/systemctl"
+[[ -d /run/systemd/system ]] || die "systemd не запущен как системный менеджер служб"
 
 case "$(uname -m)" in
  x86_64|amd64) GO_ARCH=amd64 ;;
