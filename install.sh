@@ -21,10 +21,17 @@ need_root(){ [[ "${EUID}" -eq 0 ]] || die "Запустите установщи
 
 need_root
 [[ -r /etc/os-release ]] || die "Не удалось определить ОС"
-# shellcheck source=/etc/os-release
-# shellcheck disable=SC1091
-. /etc/os-release
-case "${ID:-}" in ubuntu|debian) ;; *) die "Поддерживаются Ubuntu и Debian; обнаружено: ${PRETTY_NAME:-unknown}";; esac
+OS_ID=""
+OS_PRETTY_NAME=""
+while IFS='=' read -r key value; do
+ value="${value%\"}"
+ value="${value#\"}"
+ case "$key" in
+  ID) OS_ID="$value" ;;
+  PRETTY_NAME) OS_PRETTY_NAME="$value" ;;
+ esac
+done < /etc/os-release
+case "$OS_ID" in ubuntu|debian) ;; *) die "Поддерживаются Ubuntu и Debian; обнаружено: ${OS_PRETTY_NAME:-unknown}";; esac
 command -v apt-get >/dev/null 2>&1 || die "Требуется apt-get"
 
 case "$(uname -m)" in
