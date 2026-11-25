@@ -47,7 +47,7 @@ func TestHTTP3ForwardProxyConnect(t *testing.T) {
 		_, _ = io.Copy(conn, conn)
 	}()
 
-	caddyfile := fmt.Sprintf("{\n\tadmin off\n\thttp_port 18080\n\thttps_port 8443\n\tservers :8443 {\n\t\tprotocols h1 h2 h3\n\t}\n}\n:8443 {\n\ttls %s %s\n\tforward_proxy {\n\t\tbasic_auth ci-user ci-test-password-not-for-production\n\t\tports 80 443 %s\n\t\thide_ip\n\t\thide_via\n\t}\n}\n", certPath, keyPath, targetPort)
+	caddyfile := fmt.Sprintf("{\n\tadmin off\n\thttp_port 18080\n\thttps_port 8443\n\tservers :8443 {\n\t\tprotocols h1 h2 h3\n\t}\n}\n:8443 {\n\ttls %s %s\n\tforward_proxy {\n\t\tbasic_auth ci-user ci-test-password-not-for-production\n\t\tports 80 443 %s\n\t\tacl allow 127.0.0.1\n\t\thide_ip\n\t\thide_via\n\t}\n}\n", certPath, keyPath, targetPort)
 	configPath := filepath.Join(dir, "Caddyfile")
 	if err := os.WriteFile(configPath, []byte(caddyfile), 0600); err != nil { t.Fatal(err) }
 

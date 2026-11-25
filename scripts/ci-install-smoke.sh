@@ -21,7 +21,7 @@ cleanup() {
 trap cleanup EXIT
 
 docker run --name "$base_container" ubuntu:24.04 bash -lc \
-  'apt-get update -y && DEBIAN_FRONTEND=noninteractive apt-get install -y systemd systemd-sysv procps'
+  'apt-get update -y && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends systemd systemd-sysv procps'
 docker commit "$base_container" "$image" >/dev/null
 docker rm "$base_container" >/dev/null
 
@@ -51,9 +51,13 @@ docker exec "$container" chown -R root:root /root/NaiveProxy
 
 docker exec "$container" bash -lc '
 set +e
-cd /root/NaiveProxy
-NAIVEPROXY_SKIP_DOMAIN_SETUP=1 bash install.sh >/tmp/naiveproxy-install.log 2>&1
+mkdir -p /tmp
+cd /root/NaiveProxy || { echo "NaiveProxy checkout is missing"; exit 99; }
+[[ -f install.sh ]] || { echo "install.sh is missing in /root/NaiveProxy"; ls -la; exit 99; }
+: > /tmp/naiveproxy-install.log
+NAIVEPROXY_SKIP_DOMAIN_SETUP=1 bash ./install.sh >/tmp/naiveproxy-install.log 2>&1
 install_status=$?
+if [[ ! -f /tmp/naiveproxy-install.log ]]; then echo "installer log file was not created"; exit 99; fi
 sed -E -e "s/^(NAIVEPROXY_ADMIN_TOKEN=)[a-f0-9]{64}$/\\1[REDACTED]/" -e "s/^([a-f0-9]{64})$/[ADMIN_TOKEN_REDACTED]/" /tmp/naiveproxy-install.log
 exit "$install_status"
 '
