@@ -184,6 +184,7 @@ function App(){
      username:decodeURIComponent(connection.username),
      password:decodeURIComponent(connection.password),
      quic:linkCarrier==="quic",
+     udp_over_tcp:{enabled:true,version:2},
      tls:{enabled:true,server_name:connection.hostname}
     },
     {type:"direct",tag:"direct"}
