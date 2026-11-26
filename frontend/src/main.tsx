@@ -52,6 +52,7 @@ function App(){
  const [qrCodeDataURL,setQrCodeDataURL]=useState("");
  const [linkDomainID,setLinkDomainID]=useState("");
  const [linkCarrier,setLinkCarrier]=useState("https");
+ const [linkClient,setLinkClient]=useState("naive");
  const [selectedUser,setSelectedUser]=useState<User|null>(null);
  const [selectedDomain,setSelectedDomain]=useState<Domain|null>(null);
  const [userForm]=Form.useForm();
@@ -129,30 +130,41 @@ function App(){
   catch(e){message.error(e instanceof Error?e.message:"Не удалось сменить пароль");}
  }
 
- async function loadProxyLink(userID:string,domainID:string,carrier:string){
-  const result=await request<{url:string}>(`/api/v1/users/${userID}/link?domain_id=${encodeURIComponent(domainID)}&carrier=${encodeURIComponent(carrier)}`);
+ async function loadProxyLink(userID:string,domainID:string,carrier:string,client=linkClient){
+  const result=await request<{url:string}>(`/api/v1/users/${userID}/link?domain_id=${encodeURIComponent(domainID)}&carrier=${encodeURIComponent(carrier)}&client=${encodeURIComponent(client)}`);
   setProxyLink(result.url);
  }
  async function showProxyLink(user:User){
   const profile=domains.find(d=>d.status==="ready");
   if(!profile){message.error("Сначала добавьте готовый доменный профиль");return;}
-  setSelectedUser(user);setLinkDomainID(profile.id);setLinkCarrier(profile.carrier_mode==="quic"?"quic":"https");setProxyLink("");setLinkOpen(true);
-  try{await loadProxyLink(user.id,profile.id,profile.carrier_mode==="quic"?"quic":"https");}
+  setSelectedUser(user);setLinkDomainID(profile.id);setLinkClient("naive");setLinkCarrier(profile.carrier_mode==="quic"?"quic":"https");setProxyLink("");setLinkOpen(true);
+  try{await loadProxyLink(user.id,profile.id,profile.carrier_mode==="quic"?"quic":"https","naive");}
   catch(e){message.error(e instanceof Error?e.message:"Не удалось сформировать ссылку");}
  }
  async function changeLinkDomain(domainID:string){
   setLinkDomainID(domainID);setProxyLink("");
-  const profile=domains.find(d=>d.id===domainID);const carrier=profile?.carrier_mode==="quic"?"quic":"https";setLinkCarrier(carrier);
+  const profile=domains.find(d=>d.id===domainID);const carrier=linkClient==="shadowrocket"?"https":(profile?.carrier_mode==="quic"?"quic":"https");setLinkCarrier(carrier);
   if(!selectedUser||!domainID)return;
-  try{await loadProxyLink(selectedUser.id,domainID,carrier);}
+  try{await loadProxyLink(selectedUser.id,domainID,carrier,linkClient);}
   catch(e){message.error(e instanceof Error?e.message:"Не удалось сформировать ссылку");}
  }
  async function changeLinkCarrier(carrier:string){
+  if(linkClient==="shadowrocket")return;
   setLinkCarrier(carrier);setProxyLink("");
   if(!selectedUser||!linkDomainID)return;
-  try{await loadProxyLink(selectedUser.id,linkDomainID,carrier);}
+  try{await loadProxyLink(selectedUser.id,linkDomainID,carrier,linkClient);}
   catch(e){message.error(e instanceof Error?e.message:"Не удалось сформировать ссылку");}
  }
+ async function changeLinkClient(client:string){
+  setLinkClient(client);setProxyLink("");
+  if(!selectedUser||!linkDomainID)return;
+  const profile=domains.find(d=>d.id===linkDomainID);
+  const carrier=client==="shadowrocket"?"https":(profile?.carrier_mode==="quic"?"quic":"https");
+  setLinkCarrier(carrier);
+  try{await loadProxyLink(selectedUser.id,linkDomainID,carrier,client);}
+  catch(e){message.error(e instanceof Error?e.message:"Не удалось сформировать ссылку");}
+ }
+
  async function copyProxyLink(){
   if(!proxyLink)return;
   try{await navigator.clipboard.writeText(proxyLink);message.success("Ссылка скопирована");}
@@ -433,18 +445,18 @@ function App(){
     <Form.Item label="Домен подключения">
      <Select value={linkDomainID||undefined} options={domains.filter(d=>d.status==="ready").map(d=>({value:d.id,label:d.hostname}))} onChange={value=>void changeLinkDomain(value)} placeholder="Выберите домен"/>
     </Form.Item>
-    <Form.Item label="Транспорт">
-     <Select value={linkCarrier} options={(domains.find(d=>d.id===linkDomainID)?.carrier_mode==="both"?[{value:"https",label:"HTTPS / HTTP/2"},{value:"quic",label:"QUIC / HTTP/3"}]:[{value:domains.find(d=>d.id===linkDomainID)?.carrier_mode==="quic"?"quic":"https",label:domains.find(d=>d.id===linkDomainID)?.carrier_mode==="quic"?"QUIC / HTTP/3":"HTTPS / HTTP/2"}])} onChange={value=>void changeLinkCarrier(value)}/>
+    <Form.Item label="Формат клиента">\n     <Select value={linkClient} options={[{value:"naive",label:"NaiveProxy / sing-box"},{value:"shadowrocket",label:"Shadowrocket"}]} onChange={value=>void changeLinkClient(value)}/>\n    </Form.Item>\n    <Form.Item label="Транспорт">
+     <Select value={linkCarrier} disabled={linkClient==="shadowrocket"} options={(domains.find(d=>d.id===linkDomainID)?.carrier_mode==="both"?[{value:"https",label:"HTTPS / HTTP/2"},{value:"quic",label:"QUIC / HTTP/3"}]:[{value:domains.find(d=>d.id===linkDomainID)?.carrier_mode==="quic"?"quic":"https",label:domains.find(d=>d.id===linkDomainID)?.carrier_mode==="quic"?"QUIC / HTTP/3":"HTTPS / HTTP/2"}])} onChange={value=>void changeLinkCarrier(value)}/>
     </Form.Item>
-    <Form.Item label="Ссылка для NaiveProxy" extra="Ссылка содержит пароль пользователя. Не передавайте её посторонним.">
+    <Form.Item label={linkClient==="shadowrocket"?"Ссылка для Shadowrocket":"Ссылка для NaiveProxy"} extra="Ссылка содержит данные доступа. Не передавайте её посторонним.">
      <Input value={proxyLink} readOnly placeholder="Ссылка появится после выбора домена"/>
     </Form.Item>
     {proxyLink&&<Collapse style={{marginBottom:16}} items={[
-     {key:"link-qr",label:"QR-код ссылки NaiveProxy",children:<div style={{display:"flex",justifyContent:"center",padding:"4px 0 8px"}}>{qrCodeDataURL?<img src={qrCodeDataURL} alt="QR-код ссылки NaiveProxy" width={240} height={240}/>:<Typography.Text type="secondary">Создание QR-кода…</Typography.Text>}</div>},
+     {key:"link-qr",label:linkClient==="shadowrocket"?"QR-код для Shadowrocket":"QR-код ссылки NaiveProxy",children:<div style={{display:"flex",justifyContent:"center",padding:"4px 0 8px"}}>{qrCodeDataURL?<img src={qrCodeDataURL} alt={linkClient==="shadowrocket"?"QR-код Shadowrocket":"QR-код ссылки NaiveProxy"} width={240} height={240}/>:<Typography.Text type="secondary">Создание QR-кода…</Typography.Text>}</div>},
     ]}/>} 
     <Space direction="vertical" style={{width:"100%"}}>
     <Button type="primary" icon={<CopyOutlined/>} block disabled={!proxyLink} onClick={()=>void copyProxyLink()}>Скопировать ссылку</Button>
-    <Button block disabled={!proxyLink} onClick={downloadSingBoxConfig}>Скачать JSON-config</Button>
+    <Button block disabled={!proxyLink||linkClient==="shadowrocket"} onClick={downloadSingBoxConfig}>Скачать JSON-config для sing-box</Button>
    </Space>
    </Form>
   </Modal>
