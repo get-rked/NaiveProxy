@@ -96,6 +96,14 @@ function App(){
  }
 
  useEffect(()=>{if(authorized){void refresh();}},[authorized,token]);
+ useEffect(()=>{
+  if(!authorized)return;
+  const timer=window.setInterval(async()=>{
+   try{const current=await request<User[]>("/api/v1/users");setUsers(current);}
+   catch{/* retain last known status; normal refresh reports connection errors */}
+  },3000);
+  return ()=>window.clearInterval(timer);
+ },[authorized,token]);
  useEffect(()=>{let current=true;if(!proxyLink){setQrCodeDataURL("");return ()=>{current=false;};}void QRCode.toDataURL(proxyLink,{width:240,margin:2,errorCorrectionLevel:"M"}).then(value=>{if(current)setQrCodeDataURL(value);}).catch(()=>{if(current)setQrCodeDataURL("");});return ()=>{current=false;};},[proxyLink]);
  function generatePassword(){const alphabet="ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%_-";const bytes=new Uint8Array(20);crypto.getRandomValues(bytes);return Array.from(bytes,value=>alphabet[value%alphabet.length]).join("");}
 
