@@ -40,8 +40,8 @@ update(){
     git -C "$source" reset --hard "origin/$BRANCH" || { echo "Не удалось обновить checkout"; pause; return; }
   fi
   echo "Запуск транзакционного установщика. Данные и настройки будут сохранены."
-  NAIVEPROXY_MENU_BYPASS=1 bash "$source/install.sh"
-  local status=$?
+  local status=0
+  if NAIVEPROXY_MENU_BYPASS=1 bash "$source/install.sh"; then status=0; else status=$?; fi
   [[ "$source" != "$SCRIPT_DIR" ]] && rm -rf "$source"
   echo
   [[ "$status" -eq 0 ]] && echo "Обновление завершено." || echo "Обновление завершилось с ошибкой (код $status)."
