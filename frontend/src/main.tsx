@@ -159,6 +159,51 @@ function App(){
   catch{message.error("Не удалось скопировать ссылку в буфер обмена");}
  }
 
+ function downloadSingBoxConfig(){
+  if(!proxyLink||!selectedUser||!linkDomainID){message.error("Сначала сформируйте ссылку подключения");return;}
+  try{
+   const connection=new URL(proxyLink);
+   const profile=domains.find(item=>item.id===linkDomainID);
+   if(!profile){message.error("Доменный профиль не найден");return;}
+   const config={
+    log:{level:"info"},
+    inbounds:[{
+     type:"tun",
+     tag:"tun-in",
+     address:["172.19.0.1/30","fdfe:dcba:9876::1/126"],
+     auto_route:true,
+     strict_route:true
+    }],
+    outbounds:[
+     {
+      type:"naive",
+      tag:"naive-out",
+      server:connection.hostname,
+      server_port:Number(connection.port||443),
+      username:decodeURIComponent(connection.username),
+      password:decodeURIComponent(connection.password),
+      quic:linkCarrier==="quic",
+      tls:{enabled:true,server_name:connection.hostname}
+     },
+     {type:"direct",tag:"direct"}
+    ],
+    route:{auto_detect_interface:true,final:"naive-out"}
+   };
+   const blob=new Blob([JSON.stringify(config,null,2)+"\\n"],{type:"application/json;charset=utf-8"});
+   const objectURL=URL.createObjectURL(blob);
+   const anchor=document.createElement("a");
+   anchor.href=objectURL;
+   anchor.download=`sing-box-${selectedUser.username}-${profile.hostname}.json`.replace(/[^a-zA-Z0-9._-]/g,"_");
+   document.body.appendChild(anchor);
+   anchor.click();
+   anchor.remove();
+   window.setTimeout(()=>URL.revokeObjectURL(objectURL),1000);
+   message.success("JSON-конфигурация sing-box скачана");
+  }catch(e){
+   message.error(e instanceof Error?`Не удалось сформировать JSON: ${e.message}`:"Не удалось сформировать JSON");
+  }
+ }
+
  async function saveExpiry(values:any){
   if(!selectedUser)return;
   try{await request(`/api/v1/users/${selectedUser.id}/expiry`,"PUT",{expires_at:values.expires_at?.trim()||""});message.success("Срок действия обновлён");setExpiryOpen(false);expiryForm.resetFields();await refresh();}
