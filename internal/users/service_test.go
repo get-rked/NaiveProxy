@@ -72,5 +72,6 @@ func TestProxyURLForShadowrocketUsesNativeHTTPSShareFormat(t *testing.T){
  if err!=nil{t.Fatalf("decode host payload: %v",err)}
  want:="alice:correct-horse-battery@proxy.example.com:443"
  if string(decoded)!=want{t.Fatalf("decoded payload=%q want %q",decoded,want)}
+ if strings.Contains(string(decoded),"gate.") { t.Fatalf("Shadowrocket proxy endpoint must not use the probe domain: %q",decoded) }
  if strings.Contains(got,"correct-horse-battery"){t.Fatal("URI must not expose credentials as plaintext")}
 }
