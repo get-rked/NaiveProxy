@@ -73,8 +73,14 @@ uninstall(){
     apt-get purge -y fail2ban build-essential pkg-config libsqlite3-dev || true
     apt-get autoremove -y || true
     apt-get clean
+    read -r -p "Удалить также Go из /usr/local/go и системный Node.js (могут использоваться другими приложениями)? [y/N]: " toolchains
+    if [[ "$toolchains" =~ ^[YyДд]$ ]]; then
+      rm -rf /usr/local/go
+      apt-get purge -y nodejs || true
+      apt-get autoremove -y || true
+    fi
   else
-    echo "Общие системные пакеты сохранены, чтобы не повредить другие приложения."
+    echo "Общие системные пакеты, Go и Node.js сохранены, чтобы не повредить другие приложения."
   fi
   echo "NaiveProxy и его настройки удалены."
   pause
