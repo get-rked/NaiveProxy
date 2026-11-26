@@ -92,8 +92,8 @@ PY
 )" || existing_domains=""
     if [[ -n "$existing_domains" ]]; then
       mapfile -t saved_domain_values <<< "$existing_domains"
-      [[ -n "${saved_domain_values[0]:-}" ]] && DOMAIN_HOSTNAME="${saved_domain_values[0]}"
-      [[ -n "${saved_domain_values[1]:-}" ]] && PROBE_DOMAIN="${saved_domain_values[1]}"
+      [[ -n "$DOMAIN_HOSTNAME" || -z "${saved_domain_values[0]:-}" ]] || DOMAIN_HOSTNAME="${saved_domain_values[0]}"
+      [[ -n "$PROBE_DOMAIN" || -z "${saved_domain_values[1]:-}" ]] || PROBE_DOMAIN="${saved_domain_values[1]}"
     fi
   fi
   if [[ -t 0 ]]; then
