@@ -50,7 +50,6 @@ function App(){
  const [linkOpen,setLinkOpen]=useState(false);
  const [proxyLink,setProxyLink]=useState("");
  const [qrCodeDataURL,setQrCodeDataURL]=useState("");
- const [jsonQrCodeDataURL,setJsonQrCodeDataURL]=useState("");
  const [linkDomainID,setLinkDomainID]=useState("");
  const [linkCarrier,setLinkCarrier]=useState("https");
  const [selectedUser,setSelectedUser]=useState<User|null>(null);
@@ -97,7 +96,6 @@ function App(){
 
  useEffect(()=>{if(authorized){void refresh();}},[authorized,token]);
  useEffect(()=>{let current=true;if(!proxyLink){setQrCodeDataURL("");return ()=>{current=false;};}void QRCode.toDataURL(proxyLink,{width:240,margin:2,errorCorrectionLevel:"M"}).then(value=>{if(current)setQrCodeDataURL(value);}).catch(()=>{if(current)setQrCodeDataURL("");});return ()=>{current=false;};},[proxyLink]);
- useEffect(()=>{let current=true;const config=getSingBoxConfigJSON();if(!config){setJsonQrCodeDataURL("");return ()=>{current=false;};}void QRCode.toDataURL(config,{width:280,margin:2,errorCorrectionLevel:"M"}).then(value=>{if(current)setJsonQrCodeDataURL(value);}).catch(()=>{if(current)setJsonQrCodeDataURL("");});return ()=>{current=false;};},[proxyLink,selectedUser,linkDomainID,linkCarrier,domains]);
  function generatePassword(){const alphabet="ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%_-";const bytes=new Uint8Array(20);crypto.getRandomValues(bytes);return Array.from(bytes,value=>alphabet[value%alphabet.length]).join("");}
 
  async function login(){
@@ -423,7 +421,7 @@ function App(){
   <Modal title="Новый пользователь" open={userOpen} onCancel={()=>setUserOpen(false)} onOk={()=>userForm.submit()} okText="Создать" cancelText="Отмена" destroyOnClose>
    <Form form={userForm} layout="vertical" onFinish={createUser} initialValues={{traffic_limit_bytes:0}}>
     <Form.Item name="username" label="Логин" rules={[{required:true,message:"Введите логин"},{min:3,max:64,message:"От 3 до 64 символов"}]}><Input autoComplete="off" placeholder="например, user01"/></Form.Item>
-    <Form.Item name="password" label="Пароль" rules={[{required:true,message:"Введите пароль"},{min:12,message:"Минимум 12 символов"}]}><Input.Password autoComplete="new-password" addonAfter={<Button type="text" size="small" aria-label="Сгенерировать пароль" icon={<ReloadOutlined/>} onClick={()=>userForm.setFieldsValue({password:generatePassword()})}/>} /></Form.Item>
+    <Form.Item name="password" label="Пароль" rules={[{required:true,message:"Введите пароль"},{min:12,message:"Минимум 12 символов"}]}><Input autoComplete="new-password" addonAfter={<Button type="text" size="small" aria-label="Сгенерировать пароль" icon={<ReloadOutlined/>} onClick={()=>userForm.setFieldsValue({password:generatePassword()})}/>} /></Form.Item>
     <Form.Item name="expires_at" label="Действует до (необязательно)" extra="Формат RFC3339, например 2027-01-01T00:00:00Z"><Input placeholder="2027-01-01T00:00:00Z"/></Form.Item>
     <Form.Item name="traffic_limit_bytes" label="Лимит трафика, байт" extra="0 — без ограничения"><InputNumber min={0} style={{width:"100%"}}/></Form.Item>
    </Form>
@@ -443,7 +441,6 @@ function App(){
     </Form.Item>
     {proxyLink&&<Collapse style={{marginBottom:16}} items={[
      {key:"link-qr",label:"QR-код ссылки NaiveProxy",children:<div style={{display:"flex",justifyContent:"center",padding:"4px 0 8px"}}>{qrCodeDataURL?<img src={qrCodeDataURL} alt="QR-код ссылки NaiveProxy" width={240} height={240}/>:<Typography.Text type="secondary">Создание QR-кода…</Typography.Text>}</div>},
-     {key:"json-qr",label:"QR-код JSON-config для sing-box",children:<div><Alert type="info" showIcon message="UDP через UDP-over-TCP v2" description="Для UDP-трафика требуется sing-box 1.13.0 или новее. TCP/QUIC выбирает транспорт соединения с сервером; UDP-пакеты приложений передаются внутри UoT." style={{marginBottom:12}}/><div style={{display:"flex",justifyContent:"center",padding:"4px 0 8px"}}>{jsonQrCodeDataURL?<img src={jsonQrCodeDataURL} alt="QR-код JSON-конфигурации sing-box" width={280} height={280}/>:<Typography.Text type="secondary">Создание QR-кода JSON-конфигурации…</Typography.Text>}</div></div>}
     ]}/>} 
     <Space direction="vertical" style={{width:"100%"}}>
     <Button type="primary" icon={<CopyOutlined/>} block disabled={!proxyLink} onClick={()=>void copyProxyLink()}>Скопировать ссылку</Button>
@@ -498,7 +495,7 @@ function App(){
   </Modal>
 
   <Modal title={`Сменить пароль: ${selectedUser?.username||""}`} open={passwordOpen} onCancel={()=>setPasswordOpen(false)} onOk={()=>passwordForm.submit()} okText="Сохранить" cancelText="Отмена" destroyOnClose>
-   <Form form={passwordForm} layout="vertical" onFinish={savePassword}><Form.Item name="password" label="Новый пароль" rules={[{required:true},{min:12,message:"Минимум 12 символов"}]}><Input.Password autoComplete="new-password" addonAfter={<Button type="text" size="small" aria-label="Сгенерировать пароль" icon={<ReloadOutlined/>} onClick={()=>passwordForm.setFieldsValue({password:generatePassword()})}/>} /></Form.Item></Form>
+   <Form form={passwordForm} layout="vertical" onFinish={savePassword}><Form.Item name="password" label="Новый пароль" rules={[{required:true},{min:12,message:"Минимум 12 символов"}]}><Input autoComplete="new-password" addonAfter={<Button type="text" size="small" aria-label="Сгенерировать пароль" icon={<ReloadOutlined/>} onClick={()=>passwordForm.setFieldsValue({password:generatePassword()})}/>} /></Form.Item></Form>
   </Modal>
 
   <Modal title={`Лимит трафика: ${selectedUser?.username||""}`} open={limitOpen} onCancel={()=>setLimitOpen(false)} onOk={()=>limitForm.submit()} okText="Сохранить" cancelText="Отмена" destroyOnClose>
