@@ -104,7 +104,7 @@ func TestRenderMountsPanelUnderSecretBasePathOnProbeHost(t *testing.T) {
  basePath := "/p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
  got,err:=Render(Config{Domain:"proxy.example.com",ProbeDomain:"gate.example.com",PanelBasePath:basePath,Port:443,AdminPort:2019,Users:[]Credential{{Username:"alice",Password:"long-secret-password"}}})
  if err!=nil{t.Fatal(err)}
- panelStart:=strings.Index(got,"@np_panel_0 {");if panelStart<0{t.Fatalf("panel matcher missing: %s",got)};panelEnd:=strings.Index(got[panelStart:],"}");if panelEnd<0||!strings.Contains(got[panelStart:panelStart+panelEnd],"gate.example.com"){t.Fatalf("panel path is not bound to the probe/panel hostname: %s",got)}
+ panelStart:=strings.Index(got,"@np_panel_0 {");if panelStart<0{t.Fatalf("panel matcher missing: %s",got)};panelEnd:=strings.Index(got[panelStart:],"\n\t\t}");if panelEnd<0||!strings.Contains(got[panelStart:panelStart+panelEnd],"gate.example.com"){t.Fatalf("panel path is not bound to the probe/panel hostname: %s",got)}
  for _,want:=range []string{ "path "+basePath+" "+basePath+"/*", "uri strip_prefix "+basePath, "reverse_proxy 127.0.0.1:8787" } {
   if !strings.Contains(got,want){t.Errorf("missing %q in Caddyfile:\\n%s",want,got)}
  }
