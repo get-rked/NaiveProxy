@@ -303,6 +303,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 		if hostPort == "" {
 			hostPort = r.Host
 		}
+		if targetHost, targetPort, splitErr := net.SplitHostPort(hostPort); splitErr == nil &&
+			strings.EqualFold(targetHost, uotMagicAddressV2) {
+			if targetPort != "0" {
+				return caddyhttp.Error(http.StatusBadRequest, fmt.Errorf("invalid UDP-over-TCP sentinel port %q", targetPort))
+			}
+			return h.serveUoT(w, r, userID)
+		}
 		targetConn, err := h.dialContextCheckACL(ctx, "tcp", hostPort)
 		if err != nil {
 			return err
