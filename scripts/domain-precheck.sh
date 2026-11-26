@@ -56,6 +56,7 @@ resolve_and_check() {
   declare -A seen=()
   for family in A AAAA; do
     if [[ "$family" == A ]]; then query=ahostsv4; else query=ahostsv6; fi
+    printf '[DNS] Запрос %s для %s...\n' "$family" "$hostname"
     output="$("$TIMEOUT_BIN" 10s "$GETENT_BIN" "$query" "$hostname" 2>/dev/null | awk 'NF {print $1}' | sort -u)" || true
     while IFS= read -r raw_address; do
       [[ -n "$raw_address" ]] || continue
