@@ -38,7 +38,7 @@ cat >"$TMP/getent-mapped" <<'MOCK'
 #!/usr/bin/env bash
 case "$1" in
   ahostsv4) exit 2 ;;
-  ahostsv6) printf '::ffff:2.27.8.71 STREAM host\\n' ;;
+  ahostsv6) printf '::ffff:2.27.8.71 STREAM host\n' ;;
   *) exit 2 ;;
 esac
 MOCK
@@ -73,8 +73,8 @@ for arg in "$@"; do
   case "$arg" in -4) family=4 ;; -6) family=6 ;; esac
 done
 case "$family" in
-  4) printf '2.27.8.71\\n' ;;
-  6) printf '2001:db8::71\\n' ;;
+  4) printf '2.27.8.71\n' ;;
+  6) printf '2001:db8::71\n' ;;
   *) exit 2 ;;
 esac
 MOCK
@@ -85,7 +85,7 @@ detected="$(NAIVEPROXY_CURL_BIN="$TMP/curl-mock" bash "$ROOT/scripts/detect-serv
 cat >"$TMP/curl-v4-only" <<'MOCK'
 #!/usr/bin/env bash
 for arg in "$@"; do
-  case "$arg" in -4) printf '192.0.2.44\\n'; exit 0 ;; -6) exit 7 ;; esac
+  case "$arg" in -4) printf '192.0.2.44\n'; exit 0 ;; -6) exit 7 ;; esac
 done
 exit 2
 MOCK
