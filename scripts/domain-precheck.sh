@@ -28,7 +28,16 @@ read -r -a expected <<< "$expected_raw"
 (("${#expected[@]}" > 0)) || die "Не заданы ожидаемые IP сервера"
 
 declare -A expected_set=()
-for ip in "${expected[@]}"; do
+normalize_ip() {
+  local ip="${1,,}"
+  if [[ "$ip" =~ ^::ffff:([0-9]{1,3}(\.[0-9]{1,3}){3})$ ]]; then
+    ip="${BASH_REMATCH[1]}"
+  fi
+  printf '%s' "$ip"
+}
+
+for raw_ip in "${expected[@]}"; do
+  ip="$(normalize_ip "$raw_ip")"
   if [[ "$ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
     IFS=. read -r a b c d <<< "$ip"
     for octet in "$a" "$b" "$c" "$d"; do
@@ -48,14 +57,17 @@ resolve_and_check() {
   for family in A AAAA; do
     if [[ "$family" == A ]]; then query=ahostsv4; else query=ahostsv6; fi
     output="$("$TIMEOUT_BIN" 10s "$GETENT_BIN" "$query" "$hostname" 2>/dev/null | awk 'NF {print $1}' | sort -u)" || true
-    while IFS= read -r address; do
-      [[ -n "$address" ]] || continue
+    while IFS= read -r raw_address; do
+      [[ -n "$raw_address" ]] || continue
+      address="$(normalize_ip "$raw_address")"
       [[ -n "${seen[$address]:-}" ]] && continue
       seen["$address"]=1
       total=$((total + 1))
-      printf '[DNS] %s %s %s\n' "$hostname" "$family" "$address"
+      record_family="$family"
+      [[ "$address" == "$raw_address" ]] || record_family="A (IPv4-mapped AAAA)"
+      printf '[DNS] %s %s %s\n' "$hostname" "$record_family" "$address"
       if [[ -z "${expected_set[$address]:-}" ]]; then
-        die "$hostname возвращает $address ($family), адрес не входит в список IP сервера. Если используется Cloudflare, проверьте, не включён ли Proxy status (оранжевая тучка)."
+        die "$hostname возвращает $address ($record_family), адрес не входит в список IP сервера. Если используется Cloudflare, проверьте, не включён ли Proxy status (оранжевая тучка)."
       fi
       found=1
     done <<< "$output"
