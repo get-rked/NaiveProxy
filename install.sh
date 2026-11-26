@@ -162,9 +162,9 @@ if command -v node >/dev/null 2>&1; then
 fi
 if [[ "$NODE_INSTALLED" -lt "$NODE_MAJOR" ]]; then
  log "Установка Node.js ${NODE_MAJOR}"
- curl -fsSL https://deb.nodesource.com/setup_22.x -o "$BUILD_DIR/nodesource.sh"
- bash "$BUILD_DIR/nodesource.sh"
- apt-get install -y nodejs
+ run_with_progress "Загрузка настройки репозитория Node.js" curl -fsSL https://deb.nodesource.com/setup_22.x -o "$BUILD_DIR/nodesource.sh"
+ run_with_progress "Подключение репозитория Node.js" bash "$BUILD_DIR/nodesource.sh"
+ run_with_progress "Установка Node.js ${NODE_MAJOR}" apt-get install -y nodejs
 fi
 node --version
 npm --version
