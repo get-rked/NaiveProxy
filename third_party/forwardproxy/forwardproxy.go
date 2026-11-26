@@ -252,6 +252,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 		}
 		if r.TLS != nil && strings.EqualFold(r.TLS.ServerName, probeDomain) {
 			if r.Method == http.MethodConnect {
+		// Register every authenticated CONNECT tunnel in one place, including
+		// HTTP/1, HTTP/2, HTTP/3 and UDP-over-TCP. The release is tied to the
+		// complete lifetime of this CONNECT handler.
+		endSession := sessions.Begin(userID)
+		defer endSession()
 				return next.ServeHTTP(w, r)
 			}
 			return serveHiddenPage(w, authErr)
@@ -325,14 +330,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 
 		switch r.ProtoMajor {
 		case 1: // http1: hijack the whole flow
-            endSession := sessions.Begin(proxyUsername(r))
-            defer endSession()
             return serveHijack(w, targetConn, userID, h.TrafficLogPath, h.logger, h.quotas[userID])
 		case 2: // http2: keep reading from "request" and writing into same response
 			fallthrough
 		case 3:
-            endSession := sessions.Begin(proxyUsername(r))
-            defer endSession()
 			defer r.Body.Close()
 			w.WriteHeader(http.StatusOK)
 			err := http.NewResponseController(w).Flush()
