@@ -34,6 +34,11 @@ need_root(){ [[ "${EUID}" -eq 0 ]] || die "Запустите установщи
 
 need_root
 
+if [[ -t 0 && "${NAIVEPROXY_MENU_BYPASS:-0}" != "1" && -d /opt/naiveproxy ]]; then
+  bash "$SCRIPT_DIR/scripts/manage.sh"
+  exit $?
+fi
+
 SKIP_DOMAIN_SETUP="${NAIVEPROXY_SKIP_DOMAIN_SETUP:-0}"
 DOMAIN_HOSTNAME="${NAIVEPROXY_DOMAIN:-}"
 PROBE_DOMAIN="${NAIVEPROXY_PROBE_DOMAIN:-}"
