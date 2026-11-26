@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import QRCode from "qrcode";
 import ReactDOM from "react-dom/client";
 import {
   Alert, Button, Card, Col, ConfigProvider, Descriptions, Divider, Form, Input,
@@ -48,6 +49,7 @@ function App(){
  const [limitOpen,setLimitOpen]=useState(false);
  const [linkOpen,setLinkOpen]=useState(false);
  const [proxyLink,setProxyLink]=useState("");
+ const [qrCodeDataURL,setQrCodeDataURL]=useState("");
  const [linkDomainID,setLinkDomainID]=useState("");
  const [linkCarrier,setLinkCarrier]=useState("https");
  const [selectedUser,setSelectedUser]=useState<User|null>(null);
@@ -93,6 +95,8 @@ function App(){
  }
 
  useEffect(()=>{if(authorized){void refresh();}},[authorized,token]);
+ useEffect(()=>{let current=true;if(!proxyLink){setQrCodeDataURL("");return ()=>{current=false;};}void QRCode.toDataURL(proxyLink,{width:240,margin:2,errorCorrectionLevel:"M"}).then(value=>{if(current)setQrCodeDataURL(value);}).catch(()=>{if(current)setQrCodeDataURL("");});return ()=>{current=false;};},[proxyLink]);
+ function generatePassword(){const alphabet="ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%_-";const bytes=new Uint8Array(20);crypto.getRandomValues(bytes);return Array.from(bytes,value=>alphabet[value%alphabet.length]).join("");}
 
  async function login(){
   const candidate=loginToken.trim();
@@ -362,7 +366,7 @@ function App(){
   <Modal title="Новый пользователь" open={userOpen} onCancel={()=>setUserOpen(false)} onOk={()=>userForm.submit()} okText="Создать" cancelText="Отмена" destroyOnClose>
    <Form form={userForm} layout="vertical" onFinish={createUser} initialValues={{traffic_limit_bytes:0}}>
     <Form.Item name="username" label="Логин" rules={[{required:true,message:"Введите логин"},{min:3,max:64,message:"От 3 до 64 символов"}]}><Input autoComplete="off" placeholder="например, user01"/></Form.Item>
-    <Form.Item name="password" label="Пароль" rules={[{required:true,message:"Введите пароль"},{min:12,message:"Минимум 12 символов"}]}><Input.Password autoComplete="new-password"/></Form.Item>
+    <Form.Item name="password" label="Пароль" rules={[{required:true,message:"Введите пароль"},{min:12,message:"Минимум 12 символов"}]}><Input.Password autoComplete="new-password" addonAfter={<Button type="text" size="small" aria-label="Сгенерировать пароль" icon={<ReloadOutlined/>} onClick={()=>userForm.setFieldsValue({password:generatePassword()})}/>} /></Form.Item>
     <Form.Item name="expires_at" label="Действует до (необязательно)" extra="Формат RFC3339, например 2027-01-01T00:00:00Z"><Input placeholder="2027-01-01T00:00:00Z"/></Form.Item>
     <Form.Item name="traffic_limit_bytes" label="Лимит трафика, байт" extra="0 — без ограничения"><InputNumber min={0} style={{width:"100%"}}/></Form.Item>
    </Form>
@@ -380,6 +384,7 @@ function App(){
     <Form.Item label="Ссылка для NaiveProxy" extra="Ссылка содержит пароль пользователя. Не передавайте её посторонним.">
      <Input value={proxyLink} readOnly placeholder="Ссылка появится после выбора домена"/>
     </Form.Item>
+    {proxyLink&&<div style={{display:"flex",justifyContent:"center",padding:"8px 0 16px"}}>{qrCodeDataURL?<img src={qrCodeDataURL} alt="QR-код ссылки NaiveProxy" width={240} height={240}/>:<Typography.Text type="secondary">Создание QR-кода…</Typography.Text>}</div>}
     <Button type="primary" icon={<CopyOutlined/>} block disabled={!proxyLink} onClick={()=>void copyProxyLink()}>Скопировать ссылку</Button>
    </Form>
   </Modal>
@@ -430,7 +435,7 @@ function App(){
   </Modal>
 
   <Modal title={`Сменить пароль: ${selectedUser?.username||""}`} open={passwordOpen} onCancel={()=>setPasswordOpen(false)} onOk={()=>passwordForm.submit()} okText="Сохранить" cancelText="Отмена" destroyOnClose>
-   <Form form={passwordForm} layout="vertical" onFinish={savePassword}><Form.Item name="password" label="Новый пароль" rules={[{required:true},{min:12,message:"Минимум 12 символов"}]}><Input.Password autoComplete="new-password"/></Form.Item></Form>
+   <Form form={passwordForm} layout="vertical" onFinish={savePassword}><Form.Item name="password" label="Новый пароль" rules={[{required:true},{min:12,message:"Минимум 12 символов"}]}><Input.Password autoComplete="new-password" addonAfter={<Button type="text" size="small" aria-label="Сгенерировать пароль" icon={<ReloadOutlined/>} onClick={()=>passwordForm.setFieldsValue({password:generatePassword()})}/>} /></Form.Item></Form>
   </Modal>
 
   <Modal title={`Лимит трафика: ${selectedUser?.username||""}`} open={limitOpen} onCancel={()=>setLimitOpen(false)} onOk={()=>limitForm.submit()} okText="Сохранить" cancelText="Отмена" destroyOnClose>
