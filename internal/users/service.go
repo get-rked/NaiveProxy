@@ -66,7 +66,9 @@ func(s *Service)ProxyURLForCarrier(id,hostname,carrier string)(string,error){
  if expires!=""{expiry,e:=time.Parse(time.RFC3339,expires);if e!=nil||!expiry.After(time.Now()){return "",fmt.Errorf("срок действия пользователя истёк")}}
  if limit>0&&used>=limit{return "",fmt.Errorf("лимит трафика исчерпан")}
  password,err:=s.secrets.Decrypt(cipher);if err!=nil{return "",fmt.Errorf("расшифровать пароль пользователя: %w",err)}
- link:=url.URL{Scheme:carrier,User:url.UserPassword(username,string(password)),Host:hostname}
+ scheme:="naive+https"
+ if carrier=="quic"{scheme="naive+quic"}
+ link:=url.URL{Scheme:scheme,User:url.UserPassword(username,string(password)),Host:hostname+":443",RawQuery:"padding=true",Fragment:"MyServer"}
  return link.String(),nil
 }
 
