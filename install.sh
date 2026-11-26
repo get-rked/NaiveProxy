@@ -58,6 +58,12 @@ if [[ "$SKIP_DOMAIN_SETUP" != "1" ]]; then
   [[ "$PROBE_DOMAIN" =~ $DOMAIN_RE ]] || die "Некорректный probe-домен: $PROBE_DOMAIN"
   [[ "$DOMAIN_HOSTNAME" != "$PROBE_DOMAIN" ]] || die "Домен подключения и probe-домен должны различаться"
   if [[ -z "$EXPECTED_SERVER_IPS" ]]; then
+    if ! command -v curl >/dev/null 2>&1; then
+      command -v apt-get >/dev/null 2>&1 || die "Для автоопределения IP требуется curl и apt-get"
+      log "Установка curl для автоматического определения публичных IP"
+      apt-get update -y
+      apt-get install -y ca-certificates curl
+    fi
     log "Автоматическое определение публичных IPv4/IPv6 адресов сервера"
     EXPECTED_SERVER_IPS="$(bash "$SCRIPT_DIR/scripts/detect-server-ips.sh")"
   else
