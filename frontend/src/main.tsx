@@ -199,7 +199,7 @@ function App(){
    const profile=domains.find(item=>item.id===linkDomainID);
    const configJSON=getSingBoxConfigJSON();
    if(!profile||!configJSON){message.error("Не удалось сформировать JSON-конфигурацию");return;}
-   const blob=new Blob([configJSON+"\\n"],{type:"application/json;charset=utf-8"});
+   const blob=new Blob([configJSON+"\n"],{type:"application/json;charset=utf-8"});
    const objectURL=URL.createObjectURL(blob);
    const anchor=document.createElement("a");
    anchor.href=objectURL;
