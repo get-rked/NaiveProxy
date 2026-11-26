@@ -75,11 +75,42 @@ if [[ -z "$PANEL_BASE_PATH" && -f "$CONFIG_DIR/manager.env" ]]; then
 fi
 EXPECTED_SERVER_IPS="${NAIVEPROXY_SERVER_IPS:-}"
 if [[ "$SKIP_DOMAIN_SETUP" != "1" ]]; then
+  # Read the currently configured profile before asking for upgrade values.
+  # Python's sqlite3 module is part of the standard Ubuntu/Debian Python runtime.
+  if [[ -z "$DOMAIN_HOSTNAME" && -z "$PROBE_DOMAIN" && -f "$DATA_DIR/manager.db" ]] && command -v python3 >/dev/null 2>&1; then
+    existing_domains="$(python3 - "$DATA_DIR/manager.db" <<'PY'
+import sqlite3, sys
+try:
+    with sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True, timeout=3) as db:
+        row = db.execute("SELECT hostname, probe_domain FROM domain_profiles ORDER BY created_at LIMIT 1").fetchone()
+    if row:
+        print(row[0] or "")
+        print(row[1] or "")
+except (sqlite3.Error, OSError):
+    pass
+PY
+)" || existing_domains=""
+    if [[ -n "$existing_domains" ]]; then
+      mapfile -t saved_domain_values <<< "$existing_domains"
+      [[ -n "${saved_domain_values[0]:-}" ]] && DOMAIN_HOSTNAME="${saved_domain_values[0]}"
+      [[ -n "${saved_domain_values[1]:-}" ]] && PROBE_DOMAIN="${saved_domain_values[1]}"
+    fi
+  fi
   if [[ -t 0 ]]; then
     printf '\nНастройка доменов (оба имени должны указывать на IP этого сервера).\n'
     printf 'Стрелки влево/вправо перемещают курсор; Home/End — начало/конец строки.\n'
-    [[ -n "$DOMAIN_HOSTNAME" ]] || read -e -r -p "Домен подключения: " DOMAIN_HOSTNAME
-    [[ -n "$PROBE_DOMAIN" ]] || read -e -r -p "Домен панели / probe (вторая DNS-запись): " PROBE_DOMAIN
+    if [[ -n "$DOMAIN_HOSTNAME" ]]; then
+      read -e -r -i "$DOMAIN_HOSTNAME" -p "Домен подключения уже задан: $DOMAIN_HOSTNAME. Enter — оставить, или введите новый: " DOMAIN_HOSTNAME
+      DOMAIN_HOSTNAME="${DOMAIN_HOSTNAME:-${saved_domain_values[0]:-$NAIVEPROXY_DOMAIN}}"
+    else
+      read -e -r -p "Домен подключения: " DOMAIN_HOSTNAME
+    fi
+    if [[ -n "$PROBE_DOMAIN" ]]; then
+      read -e -r -i "$PROBE_DOMAIN" -p "Probe-домен уже задан: $PROBE_DOMAIN. Enter — оставить, или введите новый: " PROBE_DOMAIN
+      PROBE_DOMAIN="${PROBE_DOMAIN:-${saved_domain_values[1]:-$NAIVEPROXY_PROBE_DOMAIN}}"
+    else
+      read -e -r -p "Домен панели / probe (вторая DNS-запись): " PROBE_DOMAIN
+    fi
 
   else
     [[ -n "$DOMAIN_HOSTNAME" && -n "$PROBE_DOMAIN" ]] || die "Для неинтерактивной установки задайте NAIVEPROXY_DOMAIN и NAIVEPROXY_PROBE_DOMAIN"
