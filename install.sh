@@ -77,7 +77,7 @@ EXPECTED_SERVER_IPS="${NAIVEPROXY_SERVER_IPS:-}"
 if [[ "$SKIP_DOMAIN_SETUP" != "1" ]]; then
   # Read the currently configured profile before asking for upgrade values.
   # Python's sqlite3 module is part of the standard Ubuntu/Debian Python runtime.
-  if [[ -z "$DOMAIN_HOSTNAME" && -z "$PROBE_DOMAIN" && -f "$DATA_DIR/manager.db" ]] && command -v python3 >/dev/null 2>&1; then
+  if [[ -f "$DATA_DIR/manager.db" ]] && command -v python3 >/dev/null 2>&1; then
     existing_domains="$(python3 - "$DATA_DIR/manager.db" <<'PY'
 import sqlite3, sys
 try:
@@ -101,13 +101,11 @@ PY
     printf 'Стрелки влево/вправо перемещают курсор; Home/End — начало/конец строки.\n'
     if [[ -n "$DOMAIN_HOSTNAME" ]]; then
       read -e -r -i "$DOMAIN_HOSTNAME" -p "Домен подключения уже задан: $DOMAIN_HOSTNAME. Enter — оставить, или введите новый: " DOMAIN_HOSTNAME
-      DOMAIN_HOSTNAME="${DOMAIN_HOSTNAME:-${saved_domain_values[0]:-$NAIVEPROXY_DOMAIN}}"
     else
       read -e -r -p "Домен подключения: " DOMAIN_HOSTNAME
     fi
     if [[ -n "$PROBE_DOMAIN" ]]; then
       read -e -r -i "$PROBE_DOMAIN" -p "Probe-домен уже задан: $PROBE_DOMAIN. Enter — оставить, или введите новый: " PROBE_DOMAIN
-      PROBE_DOMAIN="${PROBE_DOMAIN:-${saved_domain_values[1]:-$NAIVEPROXY_PROBE_DOMAIN}}"
     else
       read -e -r -p "Домен панели / probe (вторая DNS-запись): " PROBE_DOMAIN
     fi
