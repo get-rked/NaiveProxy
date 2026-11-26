@@ -29,7 +29,7 @@ func TestProxyURLSafelyEncodesCredentialsAndRejectsDisabledUser(t *testing.T) {
  link,err:=s.ProxyURL(user.ID,"proxy.example.com");if err!=nil{t.Fatal(err)}
  parsed,err:=url.Parse(link);if err!=nil{t.Fatal(err)}
  got,ok:=parsed.User.Password()
- if !ok||parsed.Scheme!="https"||parsed.Host!="proxy.example.com"||parsed.User.Username()!="alice"||got!=password{t.Fatalf("proxy URL did not preserve escaped credentials: %q",link)}
+ if !ok||parsed.Scheme!="naive+https"||parsed.Host!="proxy.example.com:443"||parsed.User.Username()!="alice"||got!=password||parsed.Query().Get("padding")!="true"||parsed.Fragment!="MyServer"{t.Fatalf("unexpected padded NaiveProxy URL: %q",link)}
  if strings.Contains(link,password){t.Fatal("reserved password characters were not URL-escaped")}
  if err:=s.SetStatus(user.ID,"disabled");err!=nil{t.Fatal(err)}
  if _,err:=s.ProxyURL(user.ID,"proxy.example.com");err==nil{t.Fatal("disabled user received a proxy URL")}
@@ -54,6 +54,6 @@ func TestProxyURLForCarrier(t *testing.T){
  u,err:=s.Create("alice","correct-horse-battery","",0);if err!=nil{t.Fatal(err)}
  link,err:=s.ProxyURLForCarrier(u.ID,"proxy.example.com","quic");if err!=nil{t.Fatal(err)}
  parsed,err:=url.Parse(link);if err!=nil{t.Fatal(err)}
- if parsed.Scheme!="quic"||parsed.Host!="proxy.example.com"||parsed.User.Username()!="alice"{t.Fatalf("unexpected QUIC URI: %s",link)}
+ if parsed.Scheme!="naive+quic"||parsed.Host!="proxy.example.com:443"||parsed.User.Username()!="alice"||parsed.Query().Get("padding")!="true"||parsed.Fragment!="MyServer"{t.Fatalf("unexpected padded QUIC URI: %s",link)}
  if _,err:=s.ProxyURLForCarrier(u.ID,"proxy.example.com","websocket");err==nil{t.Fatal("unsupported carrier accepted")}
 }
