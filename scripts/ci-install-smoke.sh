@@ -96,6 +96,8 @@ token="$(sed -n "s/^NAIVEPROXY_ADMIN_TOKEN=//p" /etc/naiveproxy/manager.env)"
 [[ ${#token} -ge 32 ]]
 panel_path="$(sed -n "s/^NAIVEPROXY_PANEL_BASE_PATH=//p" /etc/naiveproxy/manager.env)"
 [[ "$panel_path" =~ ^/p-[a-f0-9]{48}$ ]]
+panel_env_path="$(sed -n "s/^NAIVEPROXY_PANEL_BASE_PATH=//p" /etc/naiveproxy/panel.env)"
+[[ "$panel_env_path" == "$panel_path" ]]
 grep -Fq "$panel_path/assets/" /opt/naiveproxy/web/index.html
 runuser -u naiveproxy -- env NAIVEPROXY_PANEL_BASE_PATH="$panel_path" /opt/naiveproxy/bin/npmgr -db /opt/naiveproxy/data/manager.db caddy-config >/dev/null
 grep -Fq "admin 127.0.0.1:2019" /opt/naiveproxy/data/Caddyfile

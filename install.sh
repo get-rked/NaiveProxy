@@ -225,7 +225,11 @@ awk -v value="$PANEL_BASE_PATH" '
 chown root:root "$ENV_TMP"
 chmod 0600 "$ENV_TMP"
 mv -f "$ENV_TMP" "$CONFIG_DIR/manager.env"
-if [[ -e "$CONFIG_DIR/panel.env" ]]; then rm -f "$CONFIG_DIR/panel.env"; fi
+PANEL_ENV_TMP="$(mktemp "$CONFIG_DIR/.panel.env.XXXXXX")"
+printf 'NAIVEPROXY_PANEL_BASE_PATH=%s\n' "$PANEL_BASE_PATH" > "$PANEL_ENV_TMP"
+chown root:root "$PANEL_ENV_TMP"
+chmod 0600 "$PANEL_ENV_TMP"
+mv -f "$PANEL_ENV_TMP" "$CONFIG_DIR/panel.env"
 
 
 log "Установка systemd и Fail2ban конфигураций"
