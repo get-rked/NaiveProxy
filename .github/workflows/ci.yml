@@ -25,7 +25,7 @@ jobs:
       - run: go test ./...
       - run: go test -race ./...
       - run: go build -trimpath -o /tmp/npmgr ./cmd/npmgr
-      - run: bash -n install.sh scripts/ci-install-smoke.sh scripts/install-transaction.sh scripts/test-install-transaction.sh
+      - run: bash -n install.sh scripts/ci-install-smoke.sh scripts/install-transaction.sh scripts/test-install-transaction.sh scripts/domain-precheck.sh scripts/test-domain-precheck.sh scripts/detect-server-ips.sh
       - run: test -x install.sh
       - run: test -f systemd/naiveproxy-caddy.service && test -f systemd/naiveproxy-manager.service
       - run: cd third_party/forwardproxy && go vet -mod=mod ./...
@@ -151,7 +151,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y shellcheck fail2ban
       - run: bash -n install.sh
-      - run: shellcheck install.sh scripts/ci-install-smoke.sh scripts/install-transaction.sh scripts/test-install-transaction.sh scripts/domain-precheck.sh scripts/test-domain-precheck.sh
+      - run: shellcheck install.sh scripts/ci-install-smoke.sh scripts/install-transaction.sh scripts/test-install-transaction.sh scripts/domain-precheck.sh scripts/test-domain-precheck.sh scripts/detect-server-ips.sh
       - run: bash scripts/test-domain-precheck.sh
       - run: bash -x scripts/test-install-transaction.sh
       - run: printf '%s\n' '{"level":"warn","msg":"NAIVEPROXY_AUTH_FAILURE","remote_ip":"203.0.113.10"}' > /tmp/caddy-auth.log
