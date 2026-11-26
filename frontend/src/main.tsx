@@ -443,7 +443,7 @@ function App(){
     </Form.Item>
     {proxyLink&&<Collapse style={{marginBottom:16}} items={[
      {key:"link-qr",label:"QR-код ссылки NaiveProxy",children:<div style={{display:"flex",justifyContent:"center",padding:"4px 0 8px"}}>{qrCodeDataURL?<img src={qrCodeDataURL} alt="QR-код ссылки NaiveProxy" width={240} height={240}/>:<Typography.Text type="secondary">Создание QR-кода…</Typography.Text>}</div>},
-     {key:"json-qr",label:"QR-код JSON-config для sing-box",children:<div style={{display:"flex",justifyContent:"center",padding:"4px 0 8px"}}>{jsonQrCodeDataURL?<img src={jsonQrCodeDataURL} alt="QR-код JSON-конфигурации sing-box" width={280} height={280}/>:<Typography.Text type="secondary">Создание QR-кода JSON-конфигурации…</Typography.Text>}</div>}
+     {key:"json-qr",label:"QR-код JSON-config для sing-box",children:<div><Alert type="info" showIcon message="UDP через UDP-over-TCP v2" description="Для UDP-трафика требуется sing-box 1.13.0 или новее. TCP/QUIC выбирает транспорт соединения с сервером; UDP-пакеты приложений передаются внутри UoT." style={{marginBottom:12}}/><div style={{display:"flex",justifyContent:"center",padding:"4px 0 8px"}}>{jsonQrCodeDataURL?<img src={jsonQrCodeDataURL} alt="QR-код JSON-конфигурации sing-box" width={280} height={280}/>:<Typography.Text type="secondary">Создание QR-кода JSON-конфигурации…</Typography.Text>}</div></div>}
     ]}/>} 
     <Space direction="vertical" style={{width:"100%"}}>
     <Button type="primary" icon={<CopyOutlined/>} block disabled={!proxyLink} onClick={()=>void copyProxyLink()}>Скопировать ссылку</Button>
