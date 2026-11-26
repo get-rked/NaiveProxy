@@ -32,6 +32,31 @@ log(){ printf '\n[NaiveProxy] %s\n' "$*"; }
 die(){ printf '\n[ОШИБКА] %s\n' "$*" >&2; exit 1; }
 need_root(){ [[ "${EUID}" -eq 0 ]] || die "Запустите установщик от root: sudo bash install.sh"; }
 
+# Long-running quiet commands emit a heartbeat every five seconds.
+run_with_progress(){
+  local description="$1"
+  shift
+  local output_file pid elapsed=0 status=0
+  output_file="$(mktemp /tmp/naiveproxy-step.XXXXXX.log)"
+  log "$description"
+  "$@" >"$output_file" 2>&1 &
+  pid=$!
+  while kill -0 "$pid" 2>/dev/null; do
+    sleep 5
+    if kill -0 "$pid" 2>/dev/null; then
+      elapsed=$((elapsed + 5))
+      printf '[NaiveProxy] Всё ещё выполняется: %s (%s сек.)\n' "$description" "$elapsed"
+    fi
+  done
+  if wait "$pid"; then status=0; else status=$?; fi
+  if [[ "$status" -eq 0 ]]; then cat "$output_file"; else
+    printf '\n[ОШИБКА] Этап завершился с кодом %s: %s\n' "$status" "$description" >&2
+    cat "$output_file" >&2
+  fi
+  rm -f "$output_file"
+  return "$status"
+}
+
 need_root
 
 if [[ -t 0 && "${NAIVEPROXY_MENU_BYPASS:-0}" != "1" && -d /opt/naiveproxy ]]; then
@@ -50,8 +75,9 @@ EXPECTED_SERVER_IPS="${NAIVEPROXY_SERVER_IPS:-}"
 if [[ "$SKIP_DOMAIN_SETUP" != "1" ]]; then
   if [[ -t 0 ]]; then
     printf '\nНастройка доменов (оба имени должны указывать на IP этого сервера).\n'
-    [[ -n "$DOMAIN_HOSTNAME" ]] || read -r -p "Домен подключения: " DOMAIN_HOSTNAME
-    [[ -n "$PROBE_DOMAIN" ]] || read -r -p "Домен панели / probe (вторая DNS-запись): " PROBE_DOMAIN
+    printf 'Стрелки влево/вправо перемещают курсор; Home/End — начало/конец строки.\n'
+    [[ -n "$DOMAIN_HOSTNAME" ]] || read -e -r -p "Домен подключения: " DOMAIN_HOSTNAME
+    [[ -n "$PROBE_DOMAIN" ]] || read -e -r -p "Домен панели / probe (вторая DNS-запись): " PROBE_DOMAIN
 
   else
     [[ -n "$DOMAIN_HOSTNAME" && -n "$PROBE_DOMAIN" ]] || die "Для неинтерактивной установки задайте NAIVEPROXY_DOMAIN и NAIVEPROXY_PROBE_DOMAIN"
@@ -101,10 +127,10 @@ esac
 
 log "Установка системных зависимостей"
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -y
+run_with_progress "Обновление списка системных пакетов" apt-get update -y
 PACKAGES=(ca-certificates curl git build-essential pkg-config libsqlite3-dev openssl iproute2 util-linux passwd)
 if [[ "$SKIP_FAIL2BAN" != "1" ]]; then PACKAGES+=(fail2ban); fi
-apt-get install -y "${PACKAGES[@]}"
+run_with_progress "Установка системных зависимостей" apt-get install -y "${PACKAGES[@]}"
 if [[ -z "$PANEL_BASE_PATH" ]]; then PANEL_BASE_PATH="/p-$(openssl rand -hex 24)"; fi
 [[ "$PANEL_BASE_PATH" =~ ^/p-[a-f0-9]{48}$ ]] || die "Некорректный NAIVEPROXY_PANEL_BASE_PATH; ожидается /p- и 48 hex-символов"
 apt-get clean
@@ -117,7 +143,7 @@ if ! command -v go >/dev/null 2>&1 || ! go version 2>/dev/null | grep -Fq "go${G
 chmod 0700 "$BUILD_DIR"
 printf "Build directory: %s\n" "$BUILD_DIR" >&2
 df -h /var/tmp >&2 || true
-if ! curl -fL --retry 3 --retry-all-errors --connect-timeout 20 --show-error "https://go.dev/dl/go${GO_VERSION}.linux-${GO_ARCH}.tar.gz" -o "$BUILD_DIR/go.tar.gz"; then
+if ! run_with_progress "Загрузка Go ${GO_VERSION} (может занять несколько минут)" curl -fL --retry 3 --retry-all-errors --connect-timeout 20 --show-error "https://go.dev/dl/go${GO_VERSION}.linux-${GO_ARCH}.tar.gz" -o "$BUILD_DIR/go.tar.gz"; then
   df -h "$BUILD_DIR" >&2 || true
   die "Не удалось скачать архив Go ${GO_VERSION}"
  fi
@@ -155,20 +181,20 @@ cd "$BUILD_DIR/source"
 
 
 log "Проверка и подготовка Go-зависимостей"
-go mod tidy
+run_with_progress "Загрузка и проверка Go-зависимостей" go mod tidy
 
 log "Сборка backend"
 mkdir -p "$BUILD_DIR/output"
-CGO_ENABLED=1 go build -trimpath -ldflags='-s -w' -o "$BUILD_DIR/output/npmgr" ./cmd/npmgr
+run_with_progress "Компиляция backend (Go)" env CGO_ENABLED=1 go build -trimpath -ldflags='-s -w' -o "$BUILD_DIR/output/npmgr" ./cmd/npmgr
 
 log "Сборка Caddy с локальным forwardproxy и учётом трафика"
-go run github.com/caddyserver/xcaddy/cmd/xcaddy@"${XCADDY_VERSION}" build "${CADDY_VERSION}" --with github.com/caddyserver/forwardproxy=./third_party/forwardproxy --output "$BUILD_DIR/output/caddy"
+run_with_progress "Сборка Caddy с модулем NaiveProxy (может занять несколько минут)" go run github.com/caddyserver/xcaddy/cmd/xcaddy@"${XCADDY_VERSION}" build "${CADDY_VERSION}" --with github.com/caddyserver/forwardproxy=./third_party/forwardproxy --output "$BUILD_DIR/output/caddy"
 
 log "Сборка web UI"
 cd "$BUILD_DIR/source/frontend"
-npm install --no-audit --no-fund
-npm run typecheck
-VITE_BASE_PATH="$PANEL_BASE_PATH/" npm run build
+run_with_progress "Установка зависимостей веб-панели" npm install --no-audit --no-fund
+run_with_progress "Проверка TypeScript веб-панели" npm run typecheck
+run_with_progress "Сборка веб-панели" env VITE_BASE_PATH="$PANEL_BASE_PATH/" npm run build
 
 log "Подготовка системного пользователя"
 if ! id naiveproxy >/dev/null 2>&1; then
@@ -290,8 +316,10 @@ if [[ "$SKIP_FAIL2BAN" != "1" ]]; then
  fi
 fi
 
+log "Запуск Caddy и менеджера NaiveProxy"
 systemctl enable --now naiveproxy-caddy.service
 systemctl enable --now naiveproxy-manager.service
+log "Ожидание готовности сервисов и проверка локального API"
 
 if [[ "${NAIVEPROXY_TEST_FAIL_AFTER_DEPLOY:-0}" == "1" ]]; then
  die "Тестовый отказ после развёртывания: проверка автоматического отката"
