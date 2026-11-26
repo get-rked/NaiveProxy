@@ -9,9 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -340,5 +338,3 @@ func appendUoTAddress(dst []byte, host string, port uint16) ([]byte, error) {
 	return append(dst, rawPort[:]...), nil
 }
 
-var _ = strconv.Itoa
-var _ sync.Locker
