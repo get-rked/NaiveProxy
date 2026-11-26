@@ -106,8 +106,12 @@ func (h *Handler) serveUoTConnected(ctx context.Context, reader *bufio.Reader, w
 	}
 	defer udpConn.Close()
 
+	stopContext := context.AfterFunc(ctx, func() { _ = udpConn.Close() })
+	defer stopContext()
+
 	readErr := make(chan error, 1)
 	go func() {
+		defer udpConn.Close()
 		for {
 			var length uint16
 			if err := binary.Read(reader, binary.BigEndian, &length); err != nil {
@@ -145,11 +149,6 @@ func (h *Handler) serveUoTConnected(ctx context.Context, reader *bufio.Reader, w
 				return
 			}
 		}
-	}()
-
-	go func() {
-		<-ctx.Done()
-		_ = udpConn.Close()
 	}()
 
 	packet := make([]byte, uotMaxPacketSize)
