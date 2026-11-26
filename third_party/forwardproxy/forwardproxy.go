@@ -331,7 +331,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 		case 2: // http2: keep reading from "request" and writing into same response
 			fallthrough
 		case 3:
-            endSession := beginUserSession(proxyUsername(r))
+            endSession := sessions.Begin(proxyUsername(r))
             defer endSession()
 			defer r.Body.Close()
 			w.WriteHeader(http.StatusOK)
