@@ -47,9 +47,9 @@ if [[ "$SKIP_DOMAIN_SETUP" != "1" ]]; then
     printf '\nНастройка доменов (оба имени должны указывать на IP этого сервера).\n'
     [[ -n "$DOMAIN_HOSTNAME" ]] || read -r -p "Домен подключения: " DOMAIN_HOSTNAME
     [[ -n "$PROBE_DOMAIN" ]] || read -r -p "Домен панели / probe (вторая DNS-запись): " PROBE_DOMAIN
-    [[ -n "$EXPECTED_SERVER_IPS" ]] || read -r -p "Публичные IPv4/IPv6 адреса сервера (через пробел или запятую): " EXPECTED_SERVER_IPS
+
   else
-    [[ -n "$DOMAIN_HOSTNAME" && -n "$PROBE_DOMAIN" && -n "$EXPECTED_SERVER_IPS" ]] || die "Для неинтерактивной установки задайте NAIVEPROXY_DOMAIN, NAIVEPROXY_PROBE_DOMAIN и NAIVEPROXY_SERVER_IPS"
+    [[ -n "$DOMAIN_HOSTNAME" && -n "$PROBE_DOMAIN" ]] || die "Для неинтерактивной установки задайте NAIVEPROXY_DOMAIN и NAIVEPROXY_PROBE_DOMAIN"
   fi
   DOMAIN_HOSTNAME="${DOMAIN_HOSTNAME,,}"
   PROBE_DOMAIN="${PROBE_DOMAIN,,}"
@@ -57,6 +57,12 @@ if [[ "$SKIP_DOMAIN_SETUP" != "1" ]]; then
   [[ "$DOMAIN_HOSTNAME" =~ $DOMAIN_RE ]] || die "Некорректный домен подключения: $DOMAIN_HOSTNAME"
   [[ "$PROBE_DOMAIN" =~ $DOMAIN_RE ]] || die "Некорректный probe-домен: $PROBE_DOMAIN"
   [[ "$DOMAIN_HOSTNAME" != "$PROBE_DOMAIN" ]] || die "Домен подключения и probe-домен должны различаться"
+  if [[ -z "$EXPECTED_SERVER_IPS" ]]; then
+    log "Автоматическое определение публичных IPv4/IPv6 адресов сервера"
+    EXPECTED_SERVER_IPS="$(bash "$SCRIPT_DIR/scripts/detect-server-ips.sh")"
+  else
+    log "Используются IP сервера из NAIVEPROXY_SERVER_IPS"
+  fi
   log "Ранняя проверка DNS A/AAAA для всех доменов до установки пакетов и настройки сервисов"
   bash "$SCRIPT_DIR/scripts/domain-precheck.sh" "$DOMAIN_HOSTNAME" "$PROBE_DOMAIN" "$EXPECTED_SERVER_IPS"
   log "Домены и все полученные DNS-записи проверены."
