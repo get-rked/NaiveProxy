@@ -331,6 +331,9 @@ runuser -u naiveproxy -- env PATH="$PATH" NAIVEPROXY_PANEL_BASE_PATH="$PANEL_BAS
 
 systemctl daemon-reload
 
+log "Настройка firewall для NaiveProxy"
+bash "$SCRIPT_DIR/scripts/configure-firewall.sh"
+
 if [[ "$SKIP_FAIL2BAN" != "1" ]]; then
  log "Запуск Fail2ban"
  systemctl enable --now fail2ban.service
