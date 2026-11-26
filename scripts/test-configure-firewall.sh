@@ -60,9 +60,9 @@ grep -Fq '443/udp ALLOW' "$MOCK_FIREWALL_STATE"
 # Active firewalld receives permanent rules and verifies them.
 : > "$MOCK_FIREWALL_STATE"
 MOCK_UFW_ACTIVE=0 MOCK_FIREWALLD_ACTIVE=1 bash "$ROOT/scripts/configure-firewall.sh" >"$TMP/firewalld.log"
-grep -Fqx '--add-port=80/tcp' "$MOCK_FIREWALL_STATE"
-grep -Fqx '--add-port=443/tcp' "$MOCK_FIREWALL_STATE"
-grep -Fqx '--add-port=443/udp' "$MOCK_FIREWALL_STATE"
+grep -Fqx -- '--add-port=80/tcp' "$MOCK_FIREWALL_STATE"
+grep -Fqx -- '--add-port=443/tcp' "$MOCK_FIREWALL_STATE"
+grep -Fqx -- '--add-port=443/udp' "$MOCK_FIREWALL_STATE"
 
 # An inactive UFW is not enabled automatically.
 : > "$MOCK_FIREWALL_STATE"
