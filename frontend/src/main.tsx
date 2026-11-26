@@ -446,7 +446,7 @@ function App(){
      <Select value={linkDomainID||undefined} options={domains.filter(d=>d.status==="ready").map(d=>({value:d.id,label:d.hostname}))} onChange={value=>void changeLinkDomain(value)} placeholder="Выберите домен"/>
     </Form.Item>
     <Form.Item label="Формат клиента">
-     <Select value={linkClient} options={[{value:"naive",label:"NaiveProxy / sing-box"},{value:"shadowrocket",label:"Shadowrocket"}]} onChange={value=>void changeLinkClient(value)}/>
+     <Select value={linkClient} options={[{value:"naive",label:"NaiveProxy"},{value:"shadowrocket",label:"Shadowrocket"}]} onChange={value=>void changeLinkClient(value)}/>
     </Form.Item>
     <Form.Item label="Транспорт">
      <Select value={linkCarrier} disabled={linkClient==="shadowrocket"} options={(domains.find(d=>d.id===linkDomainID)?.carrier_mode==="both"?[{value:"https",label:"HTTPS / HTTP/2"},{value:"quic",label:"QUIC / HTTP/3"}]:[{value:domains.find(d=>d.id===linkDomainID)?.carrier_mode==="quic"?"quic":"https",label:domains.find(d=>d.id===linkDomainID)?.carrier_mode==="quic"?"QUIC / HTTP/3":"HTTPS / HTTP/2"}])} onChange={value=>void changeLinkCarrier(value)}/>
@@ -455,11 +455,10 @@ function App(){
      <Input value={proxyLink} readOnly placeholder="Ссылка появится после выбора домена"/>
     </Form.Item>
     {proxyLink&&<Collapse style={{marginBottom:16}} items={[
-     {key:"link-qr",label:linkClient==="shadowrocket"?"QR-код для Shadowrocket":"QR-код ссылки NaiveProxy",children:<div style={{display:"flex",justifyContent:"center",padding:"4px 0 8px"}}>{qrCodeDataURL?<img src={qrCodeDataURL} alt={linkClient==="shadowrocket"?"QR-код Shadowrocket":"QR-код ссылки NaiveProxy"} width={240} height={240}/>:<Typography.Text type="secondary">Создание QR-кода…</Typography.Text>}</div>},
+     {key:"link-qr",label:linkClient==="shadowrocket"?"QR-код для Shadowrocket":"QR-код NaiveProxy",children:<div style={{display:"flex",justifyContent:"center",padding:"4px 0 8px"}}>{qrCodeDataURL?<img src={qrCodeDataURL} alt={linkClient==="shadowrocket"?"QR-код Shadowrocket":"QR-код NaiveProxy"} width={240} height={240}/>:<Typography.Text type="secondary">Создание QR-кода…</Typography.Text>}</div>},
     ]}/>} 
     <Space direction="vertical" style={{width:"100%"}}>
     <Button type="primary" icon={<CopyOutlined/>} block disabled={!proxyLink} onClick={()=>void copyProxyLink()}>Скопировать ссылку</Button>
-    <Button block disabled={!proxyLink||linkClient==="shadowrocket"} onClick={downloadSingBoxConfig}>Скачать JSON-config для sing-box</Button>
    </Space>
    </Form>
   </Modal>
