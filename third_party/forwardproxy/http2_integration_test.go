@@ -29,7 +29,7 @@ func TestHTTP2ForwardProxyReusesConnectionAcrossConnectStreams(t *testing.T) {
 		t.Skip("CADDY_BIN is not set; HTTP/2 integration test runs in the Caddy CI job")
 	}
 
-	target, err := net.Listen("tcp", "8.8.8.8:0")
+	target, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,28 @@ func TestHTTP2ForwardProxyReusesConnectionAcrossConnectStreams(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	time.Sleep(500 * time.Millisecond)
+	ready := false
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		conn, dialErr := net.DialTimeout("tcp", "127.0.0.1:8443", 250*time.Millisecond)
+		if dialErr == nil {
+			tlsConn := tls.Client(conn, &tls.Config{InsecureSkipVerify: true, ServerName: "proxy.example.test", NextProtos: []string{"h2"}})
+			if handshakeErr := tlsConn.Handshake(); handshakeErr == nil && tlsConn.ConnectionState().NegotiatedProtocol == "h2" {
+				ready = true
+				_ = tlsConn.Close()
+				break
+			}
+			_ = conn.Close()
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("Caddy did not become ready: %v\\nCaddy log:\\n%s", ctx.Err(), caddyLog.String())
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	if !ready {
+		t.Fatalf("Caddy did not become ready for HTTP/2\\nCaddy log:\\n%s", caddyLog.String())
+	}
 
 	var dialCount atomic.Int32
 	transport := &http.Transport{
