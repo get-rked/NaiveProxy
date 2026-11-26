@@ -252,11 +252,6 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 		}
 		if r.TLS != nil && strings.EqualFold(r.TLS.ServerName, probeDomain) {
 			if r.Method == http.MethodConnect {
-		// Register every authenticated CONNECT tunnel in one place, including
-		// HTTP/1, HTTP/2, HTTP/3 and UDP-over-TCP. The release is tied to the
-		// complete lifetime of this CONNECT handler.
-		endSession := sessions.Begin(userID)
-		defer endSession()
 				return next.ServeHTTP(w, r)
 			}
 			return serveHiddenPage(w, authErr)
@@ -298,6 +293,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 	}
 
 	if r.Method == http.MethodConnect {
+		// Count the complete lifetime of each authenticated CONNECT tunnel.
+		// This covers HTTP/1, HTTP/2, HTTP/3 and UDP-over-TCP uniformly.
+		endSession := sessions.Begin(userID)
+		defer endSession()
 		if r.ProtoMajor == 2 || r.ProtoMajor == 3 {
 			if len(r.URL.Scheme) > 0 || len(r.URL.Path) > 0 {
 				return caddyhttp.Error(http.StatusBadRequest,
