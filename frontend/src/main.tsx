@@ -246,6 +246,7 @@ function App(){
  const domainColumns:TableColumnsType<Domain>=[
   {title:"Домен подключения",dataIndex:"hostname",key:"hostname",render:(v:string)=><Typography.Text strong>{v}</Typography.Text>},
   {title:"Self-SNI / probe",dataIndex:"probe_domain",key:"probe_domain"},
+  {title:"Транспорт",dataIndex:"carrier_mode",key:"carrier_mode",render:(v:string)=><Tag color={v==="both"?"purple":v==="quic"?"blue":"cyan"}>{v==="both"?"HTTPS + QUIC":v==="quic"?"QUIC / HTTP/3":"HTTPS / HTTP/2"}</Tag>},
   {title:"DNS IP",key:"ips",render:(_:unknown,d:Domain)=><Typography.Text>{d.resolved_ips.join(", ")}</Typography.Text>},
   {title:"TLS",key:"tls",render:(_:unknown,d:Domain)=>domainCerts[d.id]?<Tag color="blue">{domainCerts[d.id]?.name}</Tag>:<Tag color="default">ACME / auto</Tag>},
   {title:"Статус",dataIndex:"status",key:"status",render:(v:string)=><Tag color={v==="ready"?"green":"orange"}>{v}</Tag>},
@@ -413,7 +414,7 @@ function App(){
    <Form form={domainForm} layout="vertical" onFinish={createDomain}>
     <Form.Item name="hostname" label="Домен подключения" rules={[{required:true,message:"Введите домен"}]}><Input placeholder="proxy.example.com"/></Form.Item>
     <Form.Item name="probe_domain" label="Probe / Self-SNI домен" rules={[{required:true,message:"Введите probe-домен"}]}><Input placeholder="gate.example.com"/></Form.Item>
-    <Form.Item name="carrier_mode" label="Carrier mode" initialValue="https" rules={[{required:true}]}><Select options={[{value:"https",label:"HTTPS / HTTP/2"},{value:"quic",label:"QUIC / HTTP/3"},{value:"both",label:"Оба транспорта"}]}/></Form.Item>
+    <Form.Item name="carrier_mode" label="Транспорт подключения" initialValue="https" rules={[{required:true}]} extra="HTTPS использует TCP/443, QUIC — UDP/443. Режим «Оба транспорта» позволяет выбрать протокол при создании ссылки пользователя."><Select options={[{value:"https",label:"HTTPS / HTTP/2 (TCP)"},{value:"quic",label:"QUIC / HTTP/3 (UDP)"},{value:"both",label:"Оба транспорта (HTTPS + QUIC)"}]}/></Form.Item>
     <Form.Item name="expected_ips" label="IP-адреса сервера" rules={[{required:true,message:"Укажите хотя бы один IP"}]} extra="IPv4/IPv6. Можно указать несколько, через запятую или с новой строки."><Input.TextArea rows={3} placeholder="203.0.113.10"/></Form.Item>
    </Form>
   </Modal>
