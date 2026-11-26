@@ -39,6 +39,8 @@ func(s *Service)resolve(ctx context.Context,host string,expected map[string]bool
 func(s *Service)Add(ctx context.Context,host,probe string,expected []string)(Profile,error){return s.AddWithCarrier(ctx,host,probe,expected,"https")}
 func(s *Service)AddWithCarrier(ctx context.Context,host,probe string,expected []string,carrier string)(Profile,error){
  p,e:=s.ValidateWithCarrier(ctx,host,probe,expected,carrier);if e!=nil{return Profile{},e}
+ var existingID string
+ if lookupErr:=s.db.QueryRow("SELECT id FROM domain_profiles WHERE hostname=? COLLATE NOCASE",p.Hostname).Scan(&existingID);lookupErr==nil{return Profile{},fmt.Errorf("домен %s уже добавлен в профиль %s",p.Hostname,existingID)}else if lookupErr!=sql.ErrNoRows{return Profile{},lookupErr}
  b:=make([]byte,16);if _,e:=rand.Read(b);e!=nil{return Profile{},e}
  p.ID=hex.EncodeToString(b);now:=time.Now().UTC().Format(time.RFC3339Nano);p.CreatedAt=now;p.UpdatedAt=now
  ex,_:=json.Marshal(p.ExpectedIPs);re,_:=json.Marshal(p.ResolvedIPs);pr,_:=json.Marshal(p.ProbeResolvedIPs)
