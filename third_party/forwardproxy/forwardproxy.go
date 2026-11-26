@@ -49,6 +49,33 @@ import (
 	"golang.org/x/net/proxy"
 )
 
+var activeSessions = struct {
+ sync.Mutex
+ users map[string]int
+}{users: make(map[string]int)}
+
+func beginUserSession(username string) func() {
+ if username == "" { return func() {} }
+ activeSessions.Lock()
+ activeSessions.users[username]++
+ activeSessions.Unlock()
+ var once sync.Once
+ return func() {
+  once.Do(func() {
+   activeSessions.Lock()
+   if activeSessions.users[username] <= 1 { delete(activeSessions.users, username) } else { activeSessions.users[username]-- }
+   activeSessions.Unlock()
+  })
+ }
+}
+
+// UserOnline reports whether an authenticated CONNECT tunnel is currently active.
+func UserOnline(username string) bool {
+ activeSessions.Lock()
+ defer activeSessions.Unlock()
+ return activeSessions.users[username] > 0
+}
+
 func init() {
 	caddy.RegisterModule(Handler{})
 }
@@ -324,10 +351,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 
 		switch r.ProtoMajor {
 		case 1: // http1: hijack the whole flow
-			return serveHijack(w, targetConn, userID, h.TrafficLogPath, h.logger, h.quotas[userID])
+            endSession := beginUserSession(proxyUsername(r))
+            defer endSession()
+            return serveHijack(w, targetConn, userID, h.TrafficLogPath, h.logger, h.quotas[userID])
 		case 2: // http2: keep reading from "request" and writing into same response
 			fallthrough
 		case 3:
+            endSession := beginUserSession(proxyUsername(r))
+            defer endSession()
 			defer r.Body.Close()
 			w.WriteHeader(http.StatusOK)
 			err := http.NewResponseController(w).Flush()
