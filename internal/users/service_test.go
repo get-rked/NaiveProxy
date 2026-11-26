@@ -67,7 +67,7 @@ func TestProxyURLForShadowrocketUsesNativeHTTPSShareFormat(t *testing.T){
  parsed,err:=url.Parse(got)
  if err!=nil{t.Fatal(err)}
  if parsed.Scheme!="https"||parsed.Host==""{t.Fatalf("unexpected Shadowrocket URI: %q",got)}
- if parsed.RawQuery==""||parsed.Query().Get("remarks")!="alice"{t.Fatalf("missing remarks in URI: %q",got)}
+ if parsed.RawQuery!="padding=1&uot=2&method=auto"||parsed.Fragment!="alice"{t.Fatalf("unexpected Shadowrocket options or label: %q",got)}
  decoded,err:=base64.RawURLEncoding.DecodeString(parsed.Host)
  if err!=nil{t.Fatalf("decode host payload: %v",err)}
  want:="alice:correct-horse-battery@proxy.example.com:443"
