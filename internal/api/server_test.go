@@ -1,5 +1,5 @@
 package api
-import("bytes";"context";"crypto/ecdsa";"crypto/elliptic";"crypto/rand";"crypto/x509";"crypto/x509/pkix";"database/sql";"encoding/json";"fmt";"encoding/pem";"math/big";"net";"net/http";"net/http/httptest";"net/url";"strconv";"os";"path/filepath";"testing";"time";_ "github.com/mattn/go-sqlite3";"github.com/get-rked/NaiveProxy/internal/database";"github.com/get-rked/NaiveProxy/internal/backup";"github.com/get-rked/NaiveProxy/internal/domains";"github.com/get-rked/NaiveProxy/internal/secretstore";"github.com/get-rked/NaiveProxy/internal/users";"github.com/get-rked/NaiveProxy/internal/tlsmanager";"github.com/get-rked/NaiveProxy/internal/upstreams")
+import("bytes";"context";"crypto/ecdsa";"crypto/elliptic";"crypto/rand";"crypto/x509";"crypto/x509/pkix";"database/sql";"encoding/json";"fmt";"encoding/pem";"math/big";"net";"net/http";"net/http/httptest";"net/url";"strconv";"os";"path/filepath";"reflect";"sync";"testing";"time";_ "github.com/mattn/go-sqlite3";"github.com/get-rked/NaiveProxy/internal/database";"github.com/get-rked/NaiveProxy/internal/backup";"github.com/get-rked/NaiveProxy/internal/domains";"github.com/get-rked/NaiveProxy/internal/secretstore";"github.com/get-rked/NaiveProxy/internal/users";"github.com/get-rked/NaiveProxy/internal/tlsmanager";"github.com/get-rked/NaiveProxy/internal/upstreams")
 type apiResolver struct{}
 func(apiResolver)LookupIP(context.Context,string,string)([]net.IP,error){return []net.IP{net.ParseIP("192.0.2.10")},nil}
 type statusRuntime struct{healthErr error}
@@ -127,4 +127,68 @@ func TestPublicUpstreamAPICRUD(t *testing.T){
  if listed.Code!=http.StatusOK||!bytes.Contains(listed.Body.Bytes(),[]byte("app.example.com")){t.Fatalf("list upstreams: %d %s",listed.Code,listed.Body.String())}
  deleted:=req(h,http.MethodDelete,"/api/v1/upstreams/"+item.ID,"",token)
  if deleted.Code!=http.StatusNoContent{t.Fatalf("delete upstream: %d %s",deleted.Code,deleted.Body.String())}
+}
+
+
+type failOnceApplyRuntime struct{ calls int }
+func(r *failOnceApplyRuntime)Apply(context.Context)error{r.calls++;if r.calls==1{return fmt.Errorf("simulated Caddy reload failure")};return nil}
+func(*failOnceApplyRuntime)Validate(context.Context)error{return nil}
+func(*failOnceApplyRuntime)ConfigPreview()(string,error){return "",nil}
+func(*failOnceApplyRuntime)HealthCheck(context.Context)error{return nil}
+
+func setupMutationServer(t *testing.T,rt RuntimeManager)(*Server,*users.Service){
+ t.Helper()
+ db,err:=sql.Open("sqlite3","file:"+t.Name()+"-mutation?mode=memory&cache=shared")
+ if err!=nil{t.Fatal(err)}
+ db.SetMaxOpenConns(1)
+ t.Cleanup(func(){_ = db.Close()})
+ if err:=database.Migrate(db);err!=nil{t.Fatal(err)}
+ secret,err:=secretstore.Open(filepath.Join(t.TempDir(),"mutation.key"));if err!=nil{t.Fatal(err)}
+ svc:=users.New(db,secret)
+ server,err:=New(svc,"test-admin-token-should-be-at-least-32-bytes");if err!=nil{t.Fatal(err)}
+ mu:=&sync.Mutex{}
+ server.WithRuntime(rt).WithMutationLock(mu)
+ return server,svc
+}
+
+func TestUserMutationsRollbackWhenCaddyApplyFails(t *testing.T){
+ token:="test-admin-token-should-be-at-least-32-bytes"
+ cases:=[]struct{name,method,path,body string;check func(*testing.T,*users.Service,string)}{
+  {name:"disable",method:http.MethodPatch,path:"/status",body:`{"status":"disabled"}`,check:func(t *testing.T,svc *users.Service,id string){u,err:=svc.Get(id);if err!=nil{t.Fatal(err)};if u.Status!="active"{t.Fatalf("status not rolled back: %s",u.Status)}}},
+  {name:"password",method:http.MethodPut,path:"/password",body:`{"password":"new-correct-horse-battery"}`,check:func(t *testing.T,svc *users.Service,id string){creds,err:=svc.Credentials();if err!=nil{t.Fatal(err)};if len(creds)!=1||creds[0].Password!="correct-horse-battery"{t.Fatalf("old password was not restored: %+v",creds)}}},
+  {name:"traffic-limit",method:http.MethodPut,path:"/traffic-limit",body:`{"limit_bytes":1}`,check:func(t *testing.T,svc *users.Service,id string){u,err:=svc.Get(id);if err!=nil{t.Fatal(err)};if u.TrafficLimitBytes!=0||u.Status!="active"{t.Fatalf("traffic limit mutation was not rolled back: %+v",u)}}},
+  {name:"expiry",method:http.MethodPut,path:"/expiry",body:`{"expires_at":"2099-01-01T00:00:00Z"}`,check:func(t *testing.T,svc *users.Service,id string){u,err:=svc.Get(id);if err!=nil{t.Fatal(err)};if u.ExpiresAt!=""{t.Fatalf("expiry mutation was not rolled back: %s",u.ExpiresAt)}}},
+  {name:"delete",method:http.MethodDelete,path:"",body:"",check:func(t *testing.T,svc *users.Service,id string){if _,err:=svc.Snapshot(id);err!=nil{t.Fatalf("deleted user was not restored: %v",err)}}},
+ }
+ for _,tc:=range cases{t.Run(tc.name,func(t *testing.T){
+  rt:=&failOnceApplyRuntime{}
+  server,svc:=setupMutationServer(t,rt)
+  created,err:=svc.Create("alice","correct-horse-battery","",0);if err!=nil{t.Fatal(err)}
+  response:=req(server.Handler(),tc.method,"/api/v1/users/"+created.ID+tc.path,tc.body,token)
+  if response.Code!=http.StatusServiceUnavailable{t.Fatalf("expected 503 after failed runtime apply, got %d: %s",response.Code,response.Body.String())}
+  if rt.calls!=2{t.Fatalf("expected failed apply plus old-state reconciliation, got %d calls",rt.calls)}
+  tc.check(t,svc,created.ID)
+ })}
+}
+
+func TestCreateUserIsRemovedWhenCaddyApplyFails(t *testing.T){
+ rt:=&failOnceApplyRuntime{}
+ server,svc:=setupMutationServer(t,rt)
+ response:=req(server.Handler(),http.MethodPost,"/api/v1/users",`{"username":"alice","password":"correct-horse-battery"}`,"test-admin-token-should-be-at-least-32-bytes")
+ if response.Code!=http.StatusServiceUnavailable{t.Fatalf("expected 503, got %d: %s",response.Code,response.Body.String())}
+ list,err:=svc.List();if err!=nil{t.Fatal(err)}
+ if len(list)!=0{t.Fatalf("new user remained after failed Caddy apply: %+v",list)}
+ if rt.calls!=2{t.Fatalf("expected runtime reconciliation after rollback, got %d calls",rt.calls)}
+}
+
+func TestUserSnapshotRestorePreservesEncryptedCredentialAndCounters(t *testing.T){
+ server,svc:=setupMutationServer(t,&statusRuntime{})
+ _=server
+ user,err:=svc.Create("alice","correct-horse-battery","",0);if err!=nil{t.Fatal(err)}
+ before,err:=svc.Snapshot(user.ID);if err!=nil{t.Fatal(err)}
+ if err:=svc.SetTrafficLimit(user.ID,1024);err!=nil{t.Fatal(err)}
+ if err:=svc.ChangePassword(user.ID,"different-correct-horse");err!=nil{t.Fatal(err)}
+ if err:=svc.Restore(before);err!=nil{t.Fatal(err)}
+ after,err:=svc.Snapshot(user.ID);if err!=nil{t.Fatal(err)}
+ if !reflect.DeepEqual(before,after){t.Fatalf("snapshot mismatch after restore: before=%+v after=%+v",before,after)}
 }

@@ -2,7 +2,7 @@
 Description=NaiveProxy Manager API and traffic controller
 After=network-online.target naiveproxy-caddy.service
 Wants=network-online.target
-Requires=naiveproxy-caddy.service
+Wants=naiveproxy-caddy.service
 
 [Service]
 Type=simple

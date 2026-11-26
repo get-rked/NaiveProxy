@@ -12,6 +12,7 @@ import (
  "os"
  "path/filepath"
  "strings"
+ "sync"
  "time"
 
  "github.com/get-rked/NaiveProxy/internal/backup"
@@ -21,7 +22,7 @@ import (
  "github.com/get-rked/NaiveProxy/internal/upstreams"
 )
 type RuntimeManager interface{Apply(context.Context)error;Validate(context.Context)error;ConfigPreview()(string,error);HealthCheck(context.Context)error}
-type Server struct{users *users.Service;domains *domains.Service;tls *tlsmanager.Service;tokenHash [32]byte;runtime RuntimeManager;backups *backup.Service;upstreams *upstreams.Service;webDir string}
+type Server struct{users *users.Service;domains *domains.Service;tls *tlsmanager.Service;tokenHash [32]byte;runtime RuntimeManager;backups *backup.Service;upstreams *upstreams.Service;webDir string;mutationMu *sync.Mutex}
 func New(s *users.Service,token string)(*Server,error){if s==nil{return nil,fmt.Errorf("users service не настроен")};if len(token)<32{return nil,fmt.Errorf("токен должен содержать не менее 32 символов")};return &Server{users:s,tokenHash:sha256.Sum256([]byte(token))},nil}
 func(s *Server)WithDomains(d *domains.Service)*Server{s.domains=d;return s}
 func(s *Server)WithTLS(t *tlsmanager.Service)*Server{s.tls=t;return s}
@@ -29,6 +30,16 @@ func(s *Server)WithRuntime(r RuntimeManager)*Server{s.runtime=r;return s}
 func(s *Server)WithBackups(b *backup.Service)*Server{s.backups=b;return s}
 func(s *Server)WithUpstreams(u *upstreams.Service)*Server{s.upstreams=u;return s}
 func(s *Server)WithWebDir(dir string)*Server{s.webDir=dir;return s}
+func(s *Server)WithMutationLock(mu *sync.Mutex)*Server{s.mutationMu=mu;return s}
+func(s *Server)lockUserMutation()func(){if s.mutationMu==nil{return func(){}};s.mutationMu.Lock();return s.mutationMu.Unlock}
+func(s *Server)applyUserMutation(ctx context.Context,rollback func()error)error{
+ applyErr:=s.applyRuntime(ctx);if applyErr==nil{return nil}
+ rollbackErr:=rollback()
+ retryCtx,cancel:=context.WithTimeout(context.Background(),30*time.Second);retryErr:=s.applyRuntime(retryCtx);cancel()
+ if rollbackErr!=nil{return fmt.Errorf("Caddy apply failed (%v); database rollback failed (%v); reconciliation result: %v",applyErr,rollbackErr,retryErr)}
+ if retryErr!=nil{return fmt.Errorf("Caddy apply failed (%v); database change was rolled back, but runtime reconciliation failed: %v",applyErr,retryErr)}
+ return fmt.Errorf("Caddy apply failed; database change was rolled back and previous runtime configuration restored: %w",applyErr)
+}
 func(s *Server)Handler()http.Handler{return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
  w.Header().Set("X-Content-Type-Options","nosniff");w.Header().Set("X-Frame-Options","DENY");w.Header().Set("Referrer-Policy","no-referrer");w.Header().Set("Cache-Control","no-store")
  w.Header().Set("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
@@ -46,13 +57,13 @@ func(s *Server)serve(w http.ResponseWriter,r *http.Request){
  if strings.HasPrefix(r.URL.Path,"/api/v1/runtime/"){s.serveRuntime(w,r);return}
  if strings.HasPrefix(r.URL.Path,"/api/v1/backups"){s.serveBackups(w,r);return}
 	if strings.HasPrefix(r.URL.Path,"/api/v1/tls/certificates"){s.serveTLS(w,r);return}
- if r.URL.Path=="/api/v1/users"{switch r.Method{case http.MethodGet:v,e:=s.users.List();if e!=nil{errOut(w,500,"ошибка чтения");return};jsonOut(w,200,v);case http.MethodPost:var in struct{Username string `json:"username"`;Password string `json:"password"`;ExpiresAt string `json:"expires_at"`;TrafficLimitBytes int64 `json:"traffic_limit_bytes"`};if e:=decode(w,r,&in);e!=nil{errOut(w,400,e.Error());return};u,e:=s.users.Create(in.Username,in.Password,in.ExpiresAt,in.TrafficLimitBytes);if e!=nil{errOut(w,400,e.Error());return};if e:=s.applyRuntime(r.Context());e!=nil{errOut(w,503,"пользователь сохранён, но Caddy не обновлён: "+e.Error());return};jsonOut(w,201,u);default:method(w)};return}
+ if r.URL.Path=="/api/v1/users"{switch r.Method{case http.MethodGet:v,e:=s.users.List();if e!=nil{errOut(w,500,"ошибка чтения");return};jsonOut(w,200,v);case http.MethodPost:var in struct{Username string `json:"username"`;Password string `json:"password"`;ExpiresAt string `json:"expires_at"`;TrafficLimitBytes int64 `json:"traffic_limit_bytes"`};if e:=decode(w,r,&in);e!=nil{errOut(w,400,e.Error());return};unlock:=s.lockUserMutation();defer unlock();u,e:=s.users.Create(in.Username,in.Password,in.ExpiresAt,in.TrafficLimitBytes);if e!=nil{errOut(w,400,e.Error());return};if e:=s.applyUserMutation(r.Context(),func()error{return s.users.Delete(u.ID)});e!=nil{errOut(w,503,e.Error());return};jsonOut(w,201,u);default:method(w)};return}
  if !strings.HasPrefix(r.URL.Path,"/api/v1/users/"){http.NotFound(w,r);return};p:=strings.Split(strings.TrimPrefix(r.URL.Path,"/api/v1/users/"),"/");if len(p)<1||p[0]==""||len(p)>2{http.NotFound(w,r);return};id:=p[0]
- if len(p)==1{switch r.Method{case http.MethodGet:u,e:=s.users.Get(id);if e!=nil{errOut(w,404,"пользователь не найден");return};jsonOut(w,200,u);case http.MethodDelete:if e:=s.users.Delete(id);e!=nil{errOut(w,404,"пользователь не найден");return};if e:=s.applyRuntime(r.Context());e!=nil{errOut(w,503,"пользователь удалён, но Caddy не обновлён: "+e.Error());return};w.WriteHeader(204);default:method(w)};return}
- switch p[1]{case "status":if r.Method!=http.MethodPatch{method(w);return};var in struct{Status string `json:"status"`};if e:=decode(w,r,&in);e!=nil{errOut(w,400,e.Error());return};if e:=s.users.SetStatus(id,in.Status);e!=nil{errOut(w,400,e.Error());return};if e:=s.applyRuntime(r.Context());e!=nil{errOut(w,503,"статус сохранён, но Caddy не обновлён: "+e.Error());return};jsonOut(w,200,map[string]string{"status":in.Status})
- case "password":if r.Method!=http.MethodPut{method(w);return};var in struct{Password string `json:"password"`};if e:=decode(w,r,&in);e!=nil{errOut(w,400,e.Error());return};if e:=s.users.ChangePassword(id,in.Password);e!=nil{errOut(w,400,e.Error());return};if e:=s.applyRuntime(r.Context());e!=nil{errOut(w,503,"пароль сохранён, но Caddy не обновлён: "+e.Error());return};w.WriteHeader(204)
- case "traffic-limit":if r.Method!=http.MethodPut{method(w);return};var in struct{Limit int64 `json:"limit_bytes"`};if e:=decode(w,r,&in);e!=nil{errOut(w,400,e.Error());return};if e:=s.users.SetTrafficLimit(id,in.Limit);e!=nil{errOut(w,400,e.Error());return};if e:=s.applyRuntime(r.Context());e!=nil{errOut(w,503,"лимит сохранён, но Caddy не обновлён: "+e.Error());return};w.WriteHeader(204)
- case "expiry":if r.Method!=http.MethodPut{method(w);return};var in struct{ExpiresAt string `json:"expires_at"`};if e:=decode(w,r,&in);e!=nil{errOut(w,400,e.Error());return};if e:=s.users.SetExpiry(id,in.ExpiresAt);e!=nil{errOut(w,400,e.Error());return};jsonOut(w,200,map[string]string{"expires_at":in.ExpiresAt})
+ if len(p)==1{switch r.Method{case http.MethodGet:u,e:=s.users.Get(id);if e!=nil{errOut(w,404,"пользователь не найден");return};jsonOut(w,200,u);case http.MethodDelete:unlock:=s.lockUserMutation();defer unlock();snapshot,e:=s.users.Snapshot(id);if e!=nil{errOut(w,404,"пользователь не найден");return};if e:=s.users.Delete(id);e!=nil{errOut(w,404,"пользователь не найден");return};if e:=s.applyUserMutation(r.Context(),func()error{return s.users.Restore(snapshot)});e!=nil{errOut(w,503,e.Error());return};w.WriteHeader(204);default:method(w)};return}
+ switch p[1]{case "status":if r.Method!=http.MethodPatch{method(w);return};var in struct{Status string `json:"status"`};if e:=decode(w,r,&in);e!=nil{errOut(w,400,e.Error());return};unlock:=s.lockUserMutation();defer unlock();snapshot,e:=s.users.Snapshot(id);if e!=nil{errOut(w,404,"пользователь не найден");return};if e:=s.users.SetStatus(id,in.Status);e!=nil{errOut(w,400,e.Error());return};if e:=s.applyUserMutation(r.Context(),func()error{return s.users.Restore(snapshot)});e!=nil{errOut(w,503,e.Error());return};jsonOut(w,200,map[string]string{"status":in.Status})
+ case "password":if r.Method!=http.MethodPut{method(w);return};var in struct{Password string `json:"password"`};if e:=decode(w,r,&in);e!=nil{errOut(w,400,e.Error());return};unlock:=s.lockUserMutation();defer unlock();snapshot,e:=s.users.Snapshot(id);if e!=nil{errOut(w,404,"пользователь не найден");return};if e:=s.users.ChangePassword(id,in.Password);e!=nil{errOut(w,400,e.Error());return};if e:=s.applyUserMutation(r.Context(),func()error{return s.users.Restore(snapshot)});e!=nil{errOut(w,503,e.Error());return};w.WriteHeader(204)
+ case "traffic-limit":if r.Method!=http.MethodPut{method(w);return};var in struct{Limit int64 `json:"limit_bytes"`};if e:=decode(w,r,&in);e!=nil{errOut(w,400,e.Error());return};unlock:=s.lockUserMutation();defer unlock();snapshot,e:=s.users.Snapshot(id);if e!=nil{errOut(w,404,"пользователь не найден");return};if e:=s.users.SetTrafficLimit(id,in.Limit);e!=nil{errOut(w,400,e.Error());return};if e:=s.applyUserMutation(r.Context(),func()error{return s.users.Restore(snapshot)});e!=nil{errOut(w,503,e.Error());return};w.WriteHeader(204)
+ case "expiry":if r.Method!=http.MethodPut{method(w);return};var in struct{ExpiresAt string `json:"expires_at"`};if e:=decode(w,r,&in);e!=nil{errOut(w,400,e.Error());return};unlock:=s.lockUserMutation();defer unlock();snapshot,e:=s.users.Snapshot(id);if e!=nil{errOut(w,404,"пользователь не найден");return};if e:=s.users.SetExpiry(id,in.ExpiresAt);e!=nil{errOut(w,400,e.Error());return};if e:=s.applyUserMutation(r.Context(),func()error{return s.users.Restore(snapshot)});e!=nil{errOut(w,503,e.Error());return};jsonOut(w,200,map[string]string{"expires_at":in.ExpiresAt})
  case "link":if r.Method!=http.MethodGet{method(w);return};if s.domains==nil{errOut(w,503,"менеджер доменов не инициализирован");return};domainID:=r.URL.Query().Get("domain_id");if domainID==""{errOut(w,400,"укажите domain_id");return};profile,e:=s.domains.Get(domainID);if e!=nil{errOut(w,404,"профиль домена не найден");return};if profile.Status!="ready"{errOut(w,400,"доменный профиль не готов");return};carrier:=r.URL.Query().Get("carrier");if carrier==""{carrier=profile.CarrierMode;if carrier==""||carrier=="both"{carrier="https"}};if profile.CarrierMode!="both"&&profile.CarrierMode!=""&&carrier!=profile.CarrierMode{errOut(w,400,"выбранный carrier mode не разрешён для домена");return};if carrier!="https"&&carrier!="quic"{errOut(w,400,"carrier mode должен быть https или quic");return};link,e:=s.users.ProxyURLForCarrier(id,profile.Hostname,carrier);if e!=nil{errOut(w,400,e.Error());return};jsonOut(w,200,map[string]string{"url":link,"hostname":profile.Hostname,"carrier_mode":carrier})
  default:http.NotFound(w,r)}
 }

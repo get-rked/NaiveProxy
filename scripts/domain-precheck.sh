@@ -8,7 +8,7 @@ TIMEOUT_BIN="${NAIVEPROXY_TIMEOUT_BIN:-timeout}"
 
 die() { printf '[DNS] ОШИБКА: %s\n' "$*" >&2; exit 1; }
 
-[[ $# -eq 4 ]] || die "Использование: domain-precheck.sh DOMAIN PROBE_DOMAIN PANEL_DOMAIN 'IP1,IP2'"
+[[ $# -eq 3 ]] || die "Использование: domain-precheck.sh DOMAIN PROBE_DOMAIN 'IP1,IP2'"
 command -v "$GETENT_BIN" >/dev/null 2>&1 || die "Не найдена команда getent"
 command -v "$TIMEOUT_BIN" >/dev/null 2>&1 || die "Не найдена команда timeout"
 
@@ -21,11 +21,9 @@ normalize_domain() {
 
 domain="$(normalize_domain "$1")"
 probe="$(normalize_domain "$2")"
-panel="$(normalize_domain "$3")"
 [[ "$domain" != "$probe" ]] || die "Домен подключения и probe-домен должны различаться"
-[[ "$panel" != "$domain" && "$panel" != "$probe" ]] || die "Домен панели должен отличаться от домена подключения и probe-домена"
 
-expected_raw="${4//,/ }"
+expected_raw="${3//,/ }"
 read -r -a expected <<< "$expected_raw"
 (("${#expected[@]}" > 0)) || die "Не заданы ожидаемые IP сервера"
 
@@ -68,5 +66,4 @@ resolve_and_check() {
 printf '[DNS] Проверка всех A/AAAA записей до установки пакетов и изменения конфигурации.\n'
 resolve_and_check "$domain"
 resolve_and_check "$probe"
-resolve_and_check "$panel"
-printf '[DNS] Все обнаруженные A/AAAA записи трёх доменов входят в список IP сервера.\n'
+printf '[DNS] Все обнаруженные A/AAAA записи двух доменов входят в список IP сервера.\n'

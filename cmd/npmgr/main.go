@@ -96,7 +96,7 @@ func run(args []string)error{
   cmd:=flag.NewFlagSet("serve",flag.ContinueOnError);addr:=cmd.String("listen","127.0.0.1:8787","адрес API");webDir:=cmd.String("web-dir","/usr/share/naiveproxy/web","каталог web UI")
   if err:=cmd.Parse(fs.Args()[1:]);err!=nil{return err}
   h,err:=api.New(a.Users,os.Getenv("NAIVEPROXY_ADMIN_TOKEN"));if err!=nil{return err}
-  h.WithDomains(a.Domains).WithTLS(a.TLS).WithRuntime(a.Caddy).WithBackups(a.Backups).WithUpstreams(a.Upstreams).WithWebDir(*webDir)
+  h.WithDomains(a.Domains).WithTLS(a.TLS).WithRuntime(a.Caddy).WithBackups(a.Backups).WithUpstreams(a.Upstreams).WithWebDir(*webDir).WithMutationLock(&a.MutationMu)
   srv:=&http.Server{Addr:*addr,Handler:h.Handler(),ReadHeaderTimeout:5*time.Second,ReadTimeout:15*time.Second,WriteTimeout:10*time.Minute,IdleTimeout:60*time.Second,MaxHeaderBytes:16*1024}
   ctx,cancel:=context.WithCancel(context.Background());defer cancel()
   if _,err:=a.Users.ExpireDue();err!=nil{return err}
@@ -148,6 +148,7 @@ func run(args []string)error{
 func trafficWorker(ctx context.Context,a *app.App){
  ticker:=time.NewTicker(2*time.Second);defer ticker.Stop()
  for{select{case <-ctx.Done():return;case <-ticker.C:
+  a.MutationMu.Lock()
   expired,expireErr:=a.Users.ExpireDue()
   if expireErr!=nil{fmt.Fprintln(os.Stderr,"ошибка проверки сроков пользователей:",expireErr)}
   changed,trafficErr:=a.Traffic.ProcessAvailable()
@@ -159,6 +160,7 @@ func trafficWorker(ctx context.Context,a *app.App){
   applyCtx,cancel:=context.WithTimeout(ctx,30*time.Second)
   if err:=a.Caddy.Apply(applyCtx);err!=nil{fmt.Fprintln(os.Stderr,"ошибка синхронизации Caddy:",err)}
   cancel()
+  a.MutationMu.Unlock()
  }}
 }
 
