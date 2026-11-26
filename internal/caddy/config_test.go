@@ -2,6 +2,7 @@ package caddy
 
 import (
 	"strings"
+ "strconv"
 	"testing"
 )
 
