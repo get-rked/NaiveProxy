@@ -189,7 +189,7 @@ function App(){
     ],
     route:{auto_detect_interface:true,final:"naive-out"}
    };
-   const blob=new Blob([JSON.stringify(config,null,2)+"\\n"],{type:"application/json;charset=utf-8"});
+   const blob=new Blob([JSON.stringify(config,null,2)+"\n"],{type:"application/json;charset=utf-8"});
    const objectURL=URL.createObjectURL(blob);
    const anchor=document.createElement("a");
    anchor.href=objectURL;
