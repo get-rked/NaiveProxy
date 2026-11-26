@@ -186,6 +186,9 @@ func (h *Handler) serveUoTConnected(ctx context.Context, reader *bufio.Reader, w
 			}
 		}
 		if readErrUDP != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
 			select {
 			case streamErr := <-readErr:
 				if errors.Is(streamErr, io.EOF) || errors.Is(streamErr, context.Canceled) {
