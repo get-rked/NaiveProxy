@@ -55,7 +55,7 @@ MOCK_UFW_ACTIVE=1 MOCK_FIREWALLD_ACTIVE=0 bash "$ROOT/scripts/configure-firewall
 grep -Fq '80/tcp ALLOW' "$MOCK_FIREWALL_STATE"
 grep -Fq '443/tcp ALLOW' "$MOCK_FIREWALL_STATE"
 grep -Fq '443/udp ALLOW' "$MOCK_FIREWALL_STATE"
-! grep -Eq '8787|2019' "$MOCK_FIREWALL_STATE"
+if grep -Eq '8787|2019' "$MOCK_FIREWALL_STATE"; then exit 1; fi
 
 # Active firewalld receives permanent rules and verifies them.
 : > "$MOCK_FIREWALL_STATE"
