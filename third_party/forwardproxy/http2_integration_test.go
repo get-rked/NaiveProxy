@@ -1,6 +1,7 @@
 package forwardproxy
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/tls"
@@ -49,7 +50,7 @@ func TestHTTP2ForwardProxyReusesConnectionAcrossConnectStreams(t *testing.T) {
 				if readErr != nil || request.Method != http.MethodConnect {
 					return
 				}
-				_, _ = io.WriteString(conn, "HTTP/1.1 200 Connection Established\\r\\n\\r\\n")
+				_, _ = io.WriteString(conn, "HTTP/1.1 200 Connection Established\r\n\r\n")
 				_, _ = io.Copy(conn, reader)
 			}()
 		}
