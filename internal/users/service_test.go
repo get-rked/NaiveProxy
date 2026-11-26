@@ -1,5 +1,5 @@
 package users
-import("database/sql";"net/url";"strings";"path/filepath";"testing";"time";_ "github.com/mattn/go-sqlite3";"github.com/get-rked/NaiveProxy/internal/database";"github.com/get-rked/NaiveProxy/internal/secretstore")
+import("database/sql";"encoding/base64";"net/url";"strings";"path/filepath";"testing";"time";_ "github.com/mattn/go-sqlite3";"github.com/get-rked/NaiveProxy/internal/database";"github.com/get-rked/NaiveProxy/internal/secretstore")
 func testService(t *testing.T)*Service{t.Helper();db,e:=sql.Open("sqlite3","file:"+t.Name()+"?mode=memory&cache=shared");if e!=nil{t.Fatal(e)};db.SetMaxOpenConns(1);t.Cleanup(func(){db.Close()});if e:=database.Migrate(db);e!=nil{t.Fatal(e)};sec,e:=secretstore.Open(filepath.Join(t.TempDir(),"key"));if e!=nil{t.Fatal(e)};return New(db,sec)}
 func TestCreateListExpiryLimitAndCredentials(t *testing.T){s:=testService(t);expiry:=time.Now().Add(time.Hour).UTC().Format(time.RFC3339);u,e:=s.Create("alice","correct-horse-battery",expiry,1024);if e!=nil{t.Fatal(e)};if u.TrafficLimitBytes!=1024||u.ExpiresAt==""{t.Fatalf("%+v",u)};list,e:=s.List();if e!=nil||len(list)!=1{t.Fatalf("%v %v",list,e)};c,e:=s.Credentials();if e!=nil||len(c)!=1||c[0].Password!="correct-horse-battery"{t.Fatalf("%v %v",c,e)}}
 func TestRejectInvalidInput(t *testing.T){s:=testService(t);for _,v:=range []struct{u,p,x string;l int64}{{"ab","correct-horse-battery","",0},{"bad name","correct-horse-battery","",0},{"bad:name","correct-horse-battery","",0},{"alice","short","",0},{"alice$","correct-horse-battery","",0},{"алиса","correct-horse-battery","",0},{"alice","correct-horse-battery","yesterday",0},{"alice","correct-horse-battery","",-1}}{if _,e:=s.Create(v.u,v.p,v.x,v.l);e==nil{t.Fatalf("accepted invalid input %+v",v)}}}
@@ -56,4 +56,21 @@ func TestProxyURLForCarrier(t *testing.T){
  parsed,err:=url.Parse(link);if err!=nil{t.Fatal(err)}
  if parsed.Scheme!="naive+quic"||parsed.Host!="proxy.example.com:443"||parsed.User.Username()!="alice"||parsed.Query().Get("padding")!="true"||parsed.Fragment!="MyServer"{t.Fatalf("unexpected padded QUIC URI: %s",link)}
  if _,err:=s.ProxyURLForCarrier(u.ID,"proxy.example.com","websocket");err==nil{t.Fatal("unsupported carrier accepted")}
+}
+
+func TestProxyURLForShadowrocketUsesNativeHTTPSShareFormat(t *testing.T){
+ s:=testService(t)
+ u,err:=s.Create("alice","correct-horse-battery","",0)
+ if err!=nil{t.Fatal(err)}
+ got,err:=s.ProxyURLForShadowrocket(u.ID,"proxy.example.com")
+ if err!=nil{t.Fatal(err)}
+ parsed,err:=url.Parse(got)
+ if err!=nil{t.Fatal(err)}
+ if parsed.Scheme!="https"||parsed.Host==""{t.Fatalf("unexpected Shadowrocket URI: %q",got)}
+ if parsed.RawQuery==""||parsed.Query().Get("remarks")!="alice"{t.Fatalf("missing remarks in URI: %q",got)}
+ decoded,err:=base64.RawURLEncoding.DecodeString(parsed.Host)
+ if err!=nil{t.Fatalf("decode host payload: %v",err)}
+ want:="alice:correct-horse-battery@proxy.example.com:443"
+ if string(decoded)!=want{t.Fatalf("decoded payload=%q want %q",decoded,want)}
+ if strings.Contains(got,"correct-horse-battery"){t.Fatal("URI must not expose credentials as plaintext")}
 }
