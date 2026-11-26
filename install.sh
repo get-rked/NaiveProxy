@@ -42,7 +42,7 @@ run_with_progress(){
     while :; do
       sleep 5
       elapsed=$((elapsed + 5))
-      printf '[NaiveProxy] Всё ещё выполняется: %s (%s сек.)\\n' "$description" "$elapsed"
+      printf '[NaiveProxy] Всё ещё выполняется: %s (%s сек.)\n' "$description" "$elapsed"
     done
   ) &
   heartbeat_pid=$!
@@ -54,7 +54,7 @@ run_with_progress(){
   kill "$heartbeat_pid" >/dev/null 2>&1 || true
   wait "$heartbeat_pid" 2>/dev/null || true
   if [[ "$status" -ne 0 ]]; then
-    printf '[ОШИБКА] Этап завершился с кодом %s: %s\\n' "$status" "$description" >&2
+    printf '[ОШИБКА] Этап завершился с кодом %s: %s\n' "$status" "$description" >&2
   fi
   return "$status"
 }
