@@ -64,7 +64,7 @@ uninstall(){
   if id naiveproxy >/dev/null 2>&1; then userdel naiveproxy 2>/dev/null || true; fi
 
   echo
-  read -r -p "Удалить также общие пакеты сборки и Fail2ban (если они больше не нужны другим приложениям)? [y/N]: " purge
+  read -r -p "Удалить также общие пакеты сборки (если они больше не нужны другим приложениям)? [y/N]: " purge
   if [[ "$purge" =~ ^[YyДд]$ ]]; then
     export DEBIAN_FRONTEND=noninteractive
     apt-get purge -y build-essential pkg-config libsqlite3-dev || true
