@@ -4,13 +4,13 @@ set -Eeuo pipefail
 
 CURL_BIN="${NAIVEPROXY_CURL_BIN:-curl}"
 command -v "$CURL_BIN" >/dev/null 2>&1 || {
-  printf '[IP] ОШИБКА: не найдена команда curl. Установите curl или задайте NAIVEPROXY_SERVER_IPS вручную.\\n' >&2
+  printf '[IP] ОШИБКА: не найдена команда curl. Установите curl или задайте NAIVEPROXY_SERVER_IPS вручную.\n' >&2
   exit 1
 }
 
 valid_ipv4() {
   local value="$1" a b c d octet
-  [[ "$value" =~ ^[0-9]{1,3}(\\.[0-9]{1,3}){3}$ ]] || return 1
+  [[ "$value" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || return 1
   IFS=. read -r a b c d <<< "$value"
   for octet in "$a" "$b" "$c" "$d"; do
     ((10#$octet <= 255)) || return 1
@@ -41,20 +41,20 @@ detect_family() {
 declare -a addresses=()
 if address="$(detect_family 4)"; then
   addresses+=("$address")
-  printf '[IP] Обнаружен публичный IPv4: %s\\n' "$address" >&2
+  printf '[IP] Обнаружен публичный IPv4: %s\n' "$address" >&2
 else
-  printf '[IP] Публичный IPv4 не обнаружен.\\n' >&2
+  printf '[IP] Публичный IPv4 не обнаружен.\n' >&2
 fi
 if address="$(detect_family 6)"; then
   addresses+=("$address")
-  printf '[IP] Обнаружен публичный IPv6: %s\\n' "$address" >&2
+  printf '[IP] Обнаружен публичный IPv6: %s\n' "$address" >&2
 else
-  printf '[IP] Публичный IPv6 не обнаружен или IPv6 недоступен.\\n' >&2
+  printf '[IP] Публичный IPv6 не обнаружен или IPv6 недоступен.\n' >&2
 fi
 
 (("${#addresses[@]}" > 0)) || {
-  printf '[IP] ОШИБКА: не удалось определить ни один публичный IP. Проверьте исходящий доступ или задайте NAIVEPROXY_SERVER_IPS вручную.\\n' >&2
+  printf '[IP] ОШИБКА: не удалось определить ни один публичный IP. Проверьте исходящий доступ или задайте NAIVEPROXY_SERVER_IPS вручную.\n' >&2
   exit 1
 }
 IFS=,
-printf '%s\\n' "${addresses[*]}"
+printf '%s\n' "${addresses[*]}"
