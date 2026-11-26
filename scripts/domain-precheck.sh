@@ -52,7 +52,7 @@ for raw_ip in "${expected[@]}"; do
 done
 
 resolve_and_check() {
-  local hostname="$1" family query output address found=0 total=0
+  local hostname="$1" family query output address raw_address record_family found=0 total=0
   declare -A seen=()
   for family in A AAAA; do
     if [[ "$family" == A ]]; then query=ahostsv4; else query=ahostsv6; fi
