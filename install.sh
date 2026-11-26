@@ -36,24 +36,26 @@ need_root(){ [[ "${EUID}" -eq 0 ]] || die "Запустите установщи
 run_with_progress(){
   local description="$1"
   shift
-  local output_file pid elapsed=0 status=0
-  output_file="$(mktemp /tmp/naiveproxy-step.XXXXXX.log)"
+  local heartbeat_pid elapsed=0 status=0
   log "$description"
-  "$@" >"$output_file" 2>&1 &
-  pid=$!
-  while kill -0 "$pid" 2>/dev/null; do
-    sleep 5
-    if kill -0 "$pid" 2>/dev/null; then
+  (
+    while :; do
+      sleep 5
       elapsed=$((elapsed + 5))
-      printf '[NaiveProxy] Всё ещё выполняется: %s (%s сек.)\n' "$description" "$elapsed"
-    fi
-  done
-  if wait "$pid"; then status=0; else status=$?; fi
-  if [[ "$status" -eq 0 ]]; then cat "$output_file"; else
-    printf '\n[ОШИБКА] Этап завершился с кодом %s: %s\n' "$status" "$description" >&2
-    cat "$output_file" >&2
+      printf '[NaiveProxy] Всё ещё выполняется: %s (%s сек.)\\n' "$description" "$elapsed"
+    done
+  ) &
+  heartbeat_pid=$!
+  if "$@"; then
+    status=0
+  else
+    status=$?
   fi
-  rm -f "$output_file"
+  kill "$heartbeat_pid" >/dev/null 2>&1 || true
+  wait "$heartbeat_pid" 2>/dev/null || true
+  if [[ "$status" -ne 0 ]]; then
+    printf '[ОШИБКА] Этап завершился с кодом %s: %s\\n' "$status" "$description" >&2
+  fi
   return "$status"
 }
 
