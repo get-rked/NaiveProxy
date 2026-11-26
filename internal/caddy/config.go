@@ -53,7 +53,7 @@ func RenderMany(configs []Config)(string,error){
  for i,cfg:=range configs{
   domain:=strings.ToLower(strings.TrimSpace(cfg.Domain));probe:=strings.ToLower(strings.TrimSpace(cfg.ProbeDomain))
   out.WriteString("\troute {\n")
-  if i==0&&panelBasePath!="" {
+  if panelBasePath!="" {
    fmt.Fprintf(&out,"\t\t@np_panel_%d {\n\t\t\texpression {http.request.tls.server_name} == %s\n\t\t\tpath %s %s/*\n\t\t}\n",i,strconv.Quote(probe),panelBasePath,panelBasePath)
    fmt.Fprintf(&out,"\t\thandle @np_panel_%d {\n\t\t\turi strip_prefix %s\n\t\t\treverse_proxy 127.0.0.1:8787\n\t\t}\n",i,panelBasePath)
   }

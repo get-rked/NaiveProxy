@@ -115,3 +115,18 @@ func TestRenderRejectsInvalidPanelBasePath(t *testing.T) {
  cfg:=Config{Domain:"proxy.example.com",ProbeDomain:"gate.example.com",PanelBasePath:"/admin",Port:443,AdminPort:2019,Users:[]Credential{{Username:"alice",Password:"long-secret-password"}}}
  if _,err:=Render(cfg);err==nil{t.Fatal("non-random panel BasePath accepted")}
 }
+
+
+func TestRenderAllMountsPanelBasePathOnEachProbeHostname(t *testing.T) {
+ basePath:="/p-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+ users:=[]Credential{{Username:"alice",Password:"long-secret-password"}}
+ got,err:=RenderAll([]Config{
+  {Domain:"proxy-one.example.com",ProbeDomain:"gate-one.example.com",PanelBasePath:basePath,Port:443,AdminPort:2019,Users:users},
+  {Domain:"proxy-two.example.net",ProbeDomain:"gate-two.example.net",PanelBasePath:basePath,Port:443,AdminPort:2019,Users:users},
+ })
+ if err!=nil{t.Fatal(err)}
+ for _,host:=range []string{"gate-one.example.com","gate-two.example.net"}{
+  marker:="expression {http.request.tls.server_name} == "+strconv.Quote(host)
+  if !strings.Contains(got,marker){t.Errorf("panel BasePath is not routed on %s: %s",host,got)}
+ }
+}
