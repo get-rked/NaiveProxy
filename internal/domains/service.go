@@ -52,6 +52,34 @@ func(s *Service)AddWithCarrier(ctx context.Context,host,probe string,expected []
  if e=tx.Commit();e!=nil{return Profile{},fmt.Errorf("зафиксировать доменный профиль: %w",e)}
  return p,nil
 }
+// EnsureWithCarrier makes installer domain provisioning idempotent. An existing
+// profile with the same primary hostname keeps its ID and is updated atomically.
+func(s *Service)EnsureWithCarrier(ctx context.Context,host,probe string,expected []string,carrier string)(Profile,error){
+ p,err:=s.ValidateWithCarrier(ctx,host,probe,expected,carrier)
+ if err!=nil{return Profile{},err}
+ var id string
+ err=s.db.QueryRow("SELECT id FROM domain_profiles WHERE hostname=? COLLATE NOCASE",p.Hostname).Scan(&id)
+ if err==sql.ErrNoRows{return s.AddWithCarrier(ctx,p.Hostname,p.ProbeDomain,p.ExpectedIPs,p.CarrierMode)}
+ if err!=nil{return Profile{},err}
+ p.ID=id
+ now:=time.Now().UTC().Format(time.RFC3339Nano)
+ var created string
+ if err=s.db.QueryRow("SELECT created_at FROM domain_profiles WHERE id=?",id).Scan(&created);err!=nil{return Profile{},err}
+ p.CreatedAt=created;p.UpdatedAt=now
+ ex,_:=json.Marshal(p.ExpectedIPs);re,_:=json.Marshal(p.ResolvedIPs);pr,_:=json.Marshal(p.ProbeResolvedIPs)
+ tx,err:=s.db.Begin();if err!=nil{return Profile{},err};defer tx.Rollback()
+ if _,err=tx.Exec("DELETE FROM domain_names WHERE profile_id=?",id);err!=nil{return Profile{},err}
+ for _,name:=range []string{p.Hostname,p.ProbeDomain}{
+  if _,err=tx.Exec("INSERT INTO domain_names(name,profile_id) VALUES(?,?)",name,id);err!=nil{
+   return Profile{},fmt.Errorf("домен %s уже используется другим профилем: %w",name,err)
+  }
+ }
+ _,err=tx.Exec("UPDATE domain_profiles SET hostname=?,probe_domain=?,carrier_mode=?,expected_ips=?,resolved_ips=?,probe_resolved_ips=?,status='ready',updated_at=? WHERE id=?",p.Hostname,p.ProbeDomain,p.CarrierMode,string(ex),string(re),string(pr),now,id)
+ if err!=nil{return Profile{},fmt.Errorf("обновить доменный профиль: %w",err)}
+ if err=tx.Commit();err!=nil{return Profile{},fmt.Errorf("зафиксировать доменный профиль: %w",err)}
+ return p,nil
+}
+
 func(s *Service)List()([]Profile,error){rows,e:=s.db.Query("SELECT id,hostname,probe_domain,carrier_mode,expected_ips,resolved_ips,probe_resolved_ips,status,created_at,updated_at FROM domain_profiles ORDER BY created_at DESC");if e!=nil{return nil,e};defer rows.Close();out:=make([]Profile,0);for rows.Next(){var p Profile;var ex,re,pr string;if e:=rows.Scan(&p.ID,&p.Hostname,&p.ProbeDomain,&p.CarrierMode,&ex,&re,&pr,&p.Status,&p.CreatedAt,&p.UpdatedAt);e!=nil{return nil,e};if e:=json.Unmarshal([]byte(ex),&p.ExpectedIPs);e!=nil{return nil,e};if e:=json.Unmarshal([]byte(re),&p.ResolvedIPs);e!=nil{return nil,e};if e:=json.Unmarshal([]byte(pr),&p.ProbeResolvedIPs);e!=nil{return nil,e};out=append(out,p)};return out,rows.Err()}
 func(s *Service)Delete(id string)error{tx,e:=s.db.Begin();if e!=nil{return e};defer tx.Rollback();if _,e=tx.Exec("DELETE FROM domain_names WHERE profile_id=?",id);e!=nil{return e};r,e:=tx.Exec("DELETE FROM domain_profiles WHERE id=?",id);if e!=nil{return e};n,e:=r.RowsAffected();if e!=nil{return e};if n==0{return fmt.Errorf("профиль домена не найден")};return tx.Commit()}
 func validDomain(v string)error{if v==""||len(v)>253||!strings.Contains(v,".")||net.ParseIP(v)!=nil{return fmt.Errorf("ожидалось полное DNS-имя")};for _,l:=range strings.Split(v,"."){if !labelPattern.MatchString(l){return fmt.Errorf("недопустимое DNS-имя")}};return nil}
