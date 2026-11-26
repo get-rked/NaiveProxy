@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/pem"
 	"fmt"
 	"io"
@@ -93,6 +94,68 @@ func TestHTTP3ForwardProxyConnect(t *testing.T) {
 	echoed := make([]byte, len(payload))
 	if _, err := io.ReadFull(response.Body, echoed); err != nil { t.Fatalf("read tunneled HTTP/3 response: %v\nCaddy log:\n%s", err, caddyLog.String()) }
 	if !bytes.Equal(echoed, payload) { t.Fatalf("HTTP/3 tunnel echo mismatch: got %q want %q", echoed, payload) }
+
+	// Exercise the sing-box UDP-over-TCP v2 path over the same authenticated
+	// HTTP/3 CONNECT session used by the Naive QUIC carrier.
+	udpTarget, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP("8.8.8.8")})
+	if err != nil { t.Fatal(err) }
+	defer udpTarget.Close()
+	udpPort := udpTarget.LocalAddr().(*net.UDPAddr).Port
+	go func() {
+		buffer := make([]byte, 2048)
+		n, source, readErr := udpTarget.ReadFromUDP(buffer)
+		if readErr == nil { _, _ = udpTarget.WriteToUDP(buffer[:n], source) }
+	}()
+
+	pipeReader, pipeWriter := io.Pipe()
+	defer pipeWriter.Close()
+	uotHost := net.JoinHostPort(uotMagicAddressV2, "0")
+	uotRequest := &http.Request{
+		Method: http.MethodConnect,
+		URL: &url.URL{Scheme: "https", Host: uotHost},
+		Host: uotHost,
+		Header: make(http.Header),
+		Body: pipeReader,
+		ContentLength: -1,
+	}
+	uotRequest.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("ci-user:ci-test-password-not-for-production")))
+	type roundTripResult struct { response *http.Response; err error }
+	uotResponseCh := make(chan roundTripResult, 1)
+	go func() {
+		response, roundTripErr := transport.RoundTrip(uotRequest.WithContext(ctx))
+		uotResponseCh <- roundTripResult{response: response, err: roundTripErr}
+	}()
+	var uotResponse *http.Response
+	select {
+	case result := <-uotResponseCh:
+		if result.err != nil { t.Fatalf("HTTP/3 UoT CONNECT handshake failed: %v\\nCaddy log:\\n%s", result.err, caddyLog.String()) }
+		uotResponse = result.response
+	case <-ctx.Done():
+		t.Fatalf("HTTP/3 UoT CONNECT handshake timed out: %v\\nCaddy log:\\n%s", ctx.Err(), caddyLog.String())
+	}
+	defer uotResponse.Body.Close()
+	if uotResponse.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(uotResponse.Body)
+		t.Fatalf("HTTP/3 UoT CONNECT returned %d: %s\\nCaddy log:\\n%s", uotResponse.StatusCode, body, caddyLog.String())
+	}
+	uotPayload := []byte("naiveproxy-uot-v2-udp-smoke")
+	uotHeader := []byte{1, 0, 8, 8, 8, 8, byte(udpPort >> 8), byte(udpPort)}
+	var uotLength [2]byte
+	binary.BigEndian.PutUint16(uotLength[:], uint16(len(uotPayload)))
+	if _, err := pipeWriter.Write(uotHeader); err != nil { t.Fatalf("write UoT request header: %v", err) }
+	if _, err := pipeWriter.Write(uotLength[:]); err != nil { t.Fatalf("write UoT packet length: %v", err) }
+	if _, err := pipeWriter.Write(uotPayload); err != nil { t.Fatalf("write UoT packet: %v", err) }
+	var responseLength uint16
+	if err := binary.Read(uotResponse.Body, binary.BigEndian, &responseLength); err != nil {
+		t.Fatalf("read UoT response length: %v\\nCaddy log:\\n%s", err, caddyLog.String())
+	}
+	uotEcho := make([]byte, int(responseLength))
+	if _, err := io.ReadFull(uotResponse.Body, uotEcho); err != nil {
+		t.Fatalf("read UoT UDP echo: %v\\nCaddy log:\\n%s", err, caddyLog.String())
+	}
+	if !bytes.Equal(uotEcho, uotPayload) {
+		t.Fatalf("UoT UDP echo mismatch: got %q want %q", uotEcho, uotPayload)
+	}
 }
 
 func writeHTTP3TestCertificate(t *testing.T, dir string) (string, string) {
