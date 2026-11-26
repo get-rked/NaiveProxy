@@ -447,7 +447,8 @@ function App(){
     </Form.Item>
     <Form.Item label="Формат клиента">
      <Select value={linkClient} options={[{value:"naive",label:"NaiveProxy / sing-box"},{value:"shadowrocket",label:"Shadowrocket"}]} onChange={value=>void changeLinkClient(value)}/>
-    </Form.Item>\n    <Form.Item label="Транспорт">
+    </Form.Item>
+    <Form.Item label="Транспорт">
      <Select value={linkCarrier} disabled={linkClient==="shadowrocket"} options={(domains.find(d=>d.id===linkDomainID)?.carrier_mode==="both"?[{value:"https",label:"HTTPS / HTTP/2"},{value:"quic",label:"QUIC / HTTP/3"}]:[{value:domains.find(d=>d.id===linkDomainID)?.carrier_mode==="quic"?"quic":"https",label:domains.find(d=>d.id===linkDomainID)?.carrier_mode==="quic"?"QUIC / HTTP/3":"HTTPS / HTTP/2"}])} onChange={value=>void changeLinkCarrier(value)}/>
     </Form.Item>
     <Form.Item label={linkClient==="shadowrocket"?"Ссылка для Shadowrocket":"Ссылка для NaiveProxy"} extra="Ссылка содержит данные доступа. Не передавайте её посторонним.">
