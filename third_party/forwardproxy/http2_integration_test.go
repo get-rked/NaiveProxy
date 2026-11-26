@@ -29,32 +29,39 @@ func TestHTTP2ForwardProxyReusesConnectionAcrossConnectStreams(t *testing.T) {
 		t.Skip("CADDY_BIN is not set; HTTP/2 integration test runs in the Caddy CI job")
 	}
 
-	target, err := net.Listen("tcp", "8.8.8.8:0")
+	// Route CONNECT through a local upstream proxy. This exercises the actual
+	// forward-proxy CONNECT implementation without weakening its private-IP ACL.
+	upstream, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer target.Close()
-	targetAddr := target.Addr().String()
-	_, targetPort, err := net.SplitHostPort(targetAddr)
-	if err != nil {
-		t.Fatal(err)
-	}
+	defer upstream.Close()
 	go func() {
 		for {
-			conn, acceptErr := target.Accept()
+			conn, acceptErr := upstream.Accept()
 			if acceptErr != nil {
 				return
 			}
 			go func() {
 				defer conn.Close()
-				_, _ = io.Copy(conn, conn)
+				reader := bufio.NewReader(conn)
+				request, readErr := http.ReadRequest(reader)
+				if readErr != nil || request.Method != http.MethodConnect {
+					return
+				}
+				_, _ = io.WriteString(conn, "HTTP/1.1 200 Connection Established\\r\\n\\r\\n")
+				_, _ = io.Copy(conn, reader)
 			}()
 		}
 	}()
-
+	_, upstreamPort, err := net.SplitHostPort(upstream.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	targetAddr := "echo.example.test:443"
 	dir := t.TempDir()
 	certPath, keyPath := writeHTTP3TestCertificate(t, dir)
-	caddyfile := fmt.Sprintf("{\n\tadmin off\n\thttp_port 18080\n\thttps_port 8443\n\tservers :8443 {\n\t\tprotocols h1 h2 h3\n\t}\n}\n:8443 {\n\ttls %s %s\n\tforward_proxy {\n\t\tbasic_auth ci-user ci-test-password-not-for-production\n\t\tports 80 443 %s\n\t\thide_ip\n\t\thide_via\n\t}\n}\n", certPath, keyPath, targetPort)
+	caddyfile := fmt.Sprintf("{\n\tadmin off\n\thttp_port 18080\n\thttps_port 8443\n\tservers :8443 {\n\t\tprotocols h1 h2 h3\n\t}\n}\n:8443 {\n\ttls %s %s\n\tforward_proxy {\n\t\tbasic_auth ci-user ci-test-password-not-for-production\n\t\tupstream http://127.0.0.1:%s\n\t\thide_ip\n\t\thide_via\n\t}\n}\n", certPath, keyPath, upstreamPort)
 	configPath := filepath.Join(dir, "Caddyfile")
 	if err := os.WriteFile(configPath, []byte(caddyfile), 0600); err != nil {
 		t.Fatal(err)
