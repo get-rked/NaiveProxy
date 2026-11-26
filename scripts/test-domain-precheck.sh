@@ -37,7 +37,7 @@ grep -q 'Cloudflare' "$TMP/mismatch.log"
 cat >"$TMP/getent-mapped" <<'MOCK'
 #!/usr/bin/env bash
 case "$1" in
-  ahostsv4) printf '2.27.8.71 STREAM host\\n' ;;
+  ahostsv4) exit 2 ;;
   ahostsv6) printf '::ffff:2.27.8.71 STREAM host\\n' ;;
   *) exit 2 ;;
 esac
