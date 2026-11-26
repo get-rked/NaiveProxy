@@ -1,5 +1,5 @@
 package domains
-import("context";"database/sql";"errors";"net";"testing";_ "github.com/mattn/go-sqlite3";"github.com/get-rked/NaiveProxy/internal/database")
+import("context";"database/sql";"errors";"net";"testing";"strings";_ "github.com/mattn/go-sqlite3";"github.com/get-rked/NaiveProxy/internal/database")
 type fakeResolver struct{ips []net.IP;err error;byHost map[string][]net.IP}
 func(f fakeResolver)LookupIP(_ context.Context,_ string,host string)([]net.IP,error){if f.err!=nil{return nil,f.err};if f.byHost!=nil{return f.byHost[host],nil};return f.ips,nil}
 func testService(t *testing.T,r Resolver)*Service{t.Helper();db,e:=sql.Open("sqlite3","file:"+t.Name()+"?mode=memory&cache=shared");if e!=nil{t.Fatal(e)};db.SetMaxOpenConns(1);t.Cleanup(func(){db.Close()});if e:=database.Migrate(db);e!=nil{t.Fatal(e)};return New(db,r)}
@@ -31,4 +31,22 @@ func TestCarrierModesPersistAndValidate(t *testing.T){
   if got.CarrierMode!=mode{t.Fatalf("carrier mode %q was not persisted: %+v",mode,got)}
  }
  if _,err:=s.ValidateWithCarrier(context.Background(),"proxy-bad.example.com","gate-bad.example.com",[]string{"192.0.2.10"},"websocket");err==nil{t.Fatal("unsupported carrier mode accepted")}
+}
+
+func TestEnsureWithCarrierIsIdempotent(t *testing.T) {
+ s:=testService(t,fakeResolver{ips:[]net.IP{net.ParseIP("192.0.2.10")}})
+ first,err:=s.EnsureWithCarrier(context.Background(),"proxy.example.com","gate.example.com",[]string{"192.0.2.10"},"https")
+ if err!=nil{t.Fatal(err)}
+ second,err:=s.EnsureWithCarrier(context.Background(),"PROXY.example.com","new-gate.example.com",[]string{"192.0.2.10"},"quic")
+ if err!=nil{t.Fatal(err)}
+ if second.ID!=first.ID{t.Fatalf("profile ID changed during idempotent provisioning: %s != %s",second.ID,first.ID)}
+ if second.ProbeDomain!="new-gate.example.com"||second.CarrierMode!="quic"{t.Fatalf("profile was not updated: %+v",second)}
+ list,err:=s.List();if err!=nil{t.Fatal(err)}
+ if len(list)!=1{t.Fatalf("expected one profile after repeated install, got %d",len(list))}
+ if _,err:=s.Add(context.Background(),"other.example.com","gate.example.com",[]string{"192.0.2.10"});err!=nil{t.Fatalf("previous probe hostname was not released: %v",err)}
+}
+func TestAddDuplicateHostnameReturnsFriendlyError(t *testing.T) {
+ s:=testService(t,fakeResolver{ips:[]net.IP{net.ParseIP("192.0.2.10")}})
+ if _,err:=s.Add(context.Background(),"proxy.example.com","gate.example.com",[]string{"192.0.2.10"});err!=nil{t.Fatal(err)}
+ if _,err:=s.Add(context.Background(),"PROXY.example.com","other-gate.example.com",[]string{"192.0.2.10"});err==nil||!strings.Contains(err.Error(),"уже добавлен"){t.Fatalf("expected friendly duplicate hostname error, got %v",err)}
 }
