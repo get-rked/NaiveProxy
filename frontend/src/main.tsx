@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import QRCode from "qrcode";
 import ReactDOM from "react-dom/client";
 import {
-  Alert, Button, Card, Col, ConfigProvider, Descriptions, Divider, Form, Input,
+  Alert, Button, Card, Col, Collapse, ConfigProvider, Descriptions, Divider, Form, Input,
   InputNumber, Layout, Menu, Modal, Popconfirm, Row, Select, Space, Statistic,
   Table, Tag, Typography, message, theme
 } from "antd";
@@ -50,6 +50,7 @@ function App(){
  const [linkOpen,setLinkOpen]=useState(false);
  const [proxyLink,setProxyLink]=useState("");
  const [qrCodeDataURL,setQrCodeDataURL]=useState("");
+ const [jsonQrCodeDataURL,setJsonQrCodeDataURL]=useState("");
  const [linkDomainID,setLinkDomainID]=useState("");
  const [linkCarrier,setLinkCarrier]=useState("https");
  const [selectedUser,setSelectedUser]=useState<User|null>(null);
@@ -96,6 +97,7 @@ function App(){
 
  useEffect(()=>{if(authorized){void refresh();}},[authorized,token]);
  useEffect(()=>{let current=true;if(!proxyLink){setQrCodeDataURL("");return ()=>{current=false;};}void QRCode.toDataURL(proxyLink,{width:240,margin:2,errorCorrectionLevel:"M"}).then(value=>{if(current)setQrCodeDataURL(value);}).catch(()=>{if(current)setQrCodeDataURL("");});return ()=>{current=false;};},[proxyLink]);
+ useEffect(()=>{let current=true;const config=getSingBoxConfigJSON();if(!config){setJsonQrCodeDataURL("");return ()=>{current=false;};}void QRCode.toDataURL(config,{width:280,margin:2,errorCorrectionLevel:"M"}).then(value=>{if(current)setJsonQrCodeDataURL(value);}).catch(()=>{if(current)setJsonQrCodeDataURL("");});return ()=>{current=false;};},[proxyLink,selectedUser,linkDomainID,linkCarrier,domains]);
  function generatePassword(){const alphabet="ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%_-";const bytes=new Uint8Array(20);crypto.getRandomValues(bytes);return Array.from(bytes,value=>alphabet[value%alphabet.length]).join("");}
 
  async function login(){
@@ -159,37 +161,45 @@ function App(){
   catch{message.error("Не удалось скопировать ссылку в буфер обмена");}
  }
 
+ function getSingBoxConfigJSON():string{
+  if(!proxyLink||!selectedUser||!linkDomainID)return "";
+  const connection=new URL(proxyLink);
+  const profile=domains.find(item=>item.id===linkDomainID);
+  if(!profile)return "";
+  const config={
+   log:{level:"info"},
+   inbounds:[{
+    type:"tun",
+    tag:"tun-in",
+    address:["172.19.0.1/30","fdfe:dcba:9876::1/126"],
+    auto_route:true,
+    strict_route:true
+   }],
+   outbounds:[
+    {
+     type:"naive",
+     tag:"naive-out",
+     server:connection.hostname,
+     server_port:Number(connection.port||443),
+     username:decodeURIComponent(connection.username),
+     password:decodeURIComponent(connection.password),
+     quic:linkCarrier==="quic",
+     tls:{enabled:true,server_name:connection.hostname}
+    },
+    {type:"direct",tag:"direct"}
+   ],
+   route:{auto_detect_interface:true,final:"naive-out"}
+  };
+  return JSON.stringify(config,null,2);
+ }
+
  function downloadSingBoxConfig(){
   if(!proxyLink||!selectedUser||!linkDomainID){message.error("Сначала сформируйте ссылку подключения");return;}
   try{
-   const connection=new URL(proxyLink);
    const profile=domains.find(item=>item.id===linkDomainID);
-   if(!profile){message.error("Доменный профиль не найден");return;}
-   const config={
-    log:{level:"info"},
-    inbounds:[{
-     type:"tun",
-     tag:"tun-in",
-     address:["172.19.0.1/30","fdfe:dcba:9876::1/126"],
-     auto_route:true,
-     strict_route:true
-    }],
-    outbounds:[
-     {
-      type:"naive",
-      tag:"naive-out",
-      server:connection.hostname,
-      server_port:Number(connection.port||443),
-      username:decodeURIComponent(connection.username),
-      password:decodeURIComponent(connection.password),
-      quic:linkCarrier==="quic",
-      tls:{enabled:true,server_name:connection.hostname}
-     },
-     {type:"direct",tag:"direct"}
-    ],
-    route:{auto_detect_interface:true,final:"naive-out"}
-   };
-   const blob=new Blob([JSON.stringify(config,null,2)+"\n"],{type:"application/json;charset=utf-8"});
+   const configJSON=getSingBoxConfigJSON();
+   if(!profile||!configJSON){message.error("Не удалось сформировать JSON-конфигурацию");return;}
+   const blob=new Blob([configJSON+"\\n"],{type:"application/json;charset=utf-8"});
    const objectURL=URL.createObjectURL(blob);
    const anchor=document.createElement("a");
    anchor.href=objectURL;
@@ -430,7 +440,10 @@ function App(){
     <Form.Item label="Ссылка для NaiveProxy" extra="Ссылка содержит пароль пользователя. Не передавайте её посторонним.">
      <Input value={proxyLink} readOnly placeholder="Ссылка появится после выбора домена"/>
     </Form.Item>
-    {proxyLink&&<div style={{display:"flex",justifyContent:"center",padding:"8px 0 16px"}}>{qrCodeDataURL?<img src={qrCodeDataURL} alt="QR-код ссылки NaiveProxy" width={240} height={240}/>:<Typography.Text type="secondary">Создание QR-кода…</Typography.Text>}</div>}
+    {proxyLink&&<Collapse style={{marginBottom:16}} items={[
+     {key:"link-qr",label:"QR-код ссылки NaiveProxy",children:<div style={{display:"flex",justifyContent:"center",padding:"4px 0 8px"}}>{qrCodeDataURL?<img src={qrCodeDataURL} alt="QR-код ссылки NaiveProxy" width={240} height={240}/>:<Typography.Text type="secondary">Создание QR-кода…</Typography.Text>}</div>},
+     {key:"json-qr",label:"QR-код JSON-config для sing-box",children:<div style={{display:"flex",justifyContent:"center",padding:"4px 0 8px"}}>{jsonQrCodeDataURL?<img src={jsonQrCodeDataURL} alt="QR-код JSON-конфигурации sing-box" width={280} height={280}/>:<Typography.Text type="secondary">Создание QR-кода JSON-конфигурации…</Typography.Text>}</div>}
+    ]}/>} 
     <Space direction="vertical" style={{width:"100%"}}>
     <Button type="primary" icon={<CopyOutlined/>} block disabled={!proxyLink} onClick={()=>void copyProxyLink()}>Скопировать ссылку</Button>
     <Button block disabled={!proxyLink} onClick={downloadSingBoxConfig}>Скачать JSON-config</Button>
