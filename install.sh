@@ -218,8 +218,8 @@ log "Сборка backend"
 mkdir -p "$BUILD_DIR/output"
 run_with_progress "Компиляция backend (Go)" env CGO_ENABLED=1 go build -trimpath -ldflags='-s -w' -o "$BUILD_DIR/output/npmgr" ./cmd/npmgr
 
-log "Сборка Caddy с локальным forwardproxy и учётом трафика"
-run_with_progress "Сборка Caddy с модулем NaiveProxy (может занять несколько минут)" go run github.com/caddyserver/xcaddy/cmd/xcaddy@"${XCADDY_VERSION}" build "${CADDY_VERSION}" --with github.com/caddyserver/forwardproxy=./third_party/forwardproxy --output "$BUILD_DIR/output/caddy"
+log "Подготовка Caddy с локальным forwardproxy и учётом трафика"
+bash "$SCRIPT_DIR/scripts/build-caddy.sh" "$BUILD_DIR/source" "$BUILD_DIR/output/caddy"
 
 log "Сборка web UI"
 cd "$BUILD_DIR/source/frontend"
