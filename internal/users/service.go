@@ -1,5 +1,5 @@
 package users
-import("crypto/rand";"database/sql";"encoding/hex";"fmt";"regexp";"strings";"time";"net/url";"github.com/get-rked/NaiveProxy/internal/secretstore";"golang.org/x/crypto/argon2")
+import("crypto/rand";"encoding/base64";"database/sql";"encoding/hex";"fmt";"regexp";"strings";"time";"net/url";"github.com/get-rked/NaiveProxy/internal/secretstore";"golang.org/x/crypto/argon2")
 var usernamePattern=regexp.MustCompile("^[a-zA-Z0-9_.@-]{3,64}$")
 type Service struct{db *sql.DB;secrets *secretstore.Store}
 func New(db *sql.DB,secrets *secretstore.Store)*Service{return &Service{db:db,secrets:secrets}}
@@ -52,6 +52,29 @@ func(s *Service)ExpireDue()(int64,error){
 }
 
 func(s *Service)ProxyURL(id,hostname string)(string,error){return s.ProxyURLForCarrier(id,hostname,"https")}
+
+// ProxyURLForShadowrocket returns the native HTTPS-proxy share URI used by
+// Shadowrocket subscriptions. This is deliberately distinct from the
+// naive+https:// URI consumed by NaiveProxy/sing-box clients.
+func(s *Service)ProxyURLForShadowrocket(id,hostname string)(string,error){
+ if s.secrets==nil{return "",fmt.Errorf("хранилище секретов не настроено")}
+ if hostname==""||strings.ContainsAny(hostname,"/:@?#"){return "",fmt.Errorf("некорректный домен подключения")}
+ var username,status,expires string
+ var cipher []byte
+ var limit,used int64
+ err:=s.db.QueryRow("SELECT username,status,COALESCE(expires_at,''),password_ciphertext,traffic_limit_bytes,traffic_used_bytes FROM users WHERE id=?",id).Scan(&username,&status,&expires,&cipher,&limit,&used)
+ if err==sql.ErrNoRows{return "",fmt.Errorf("пользователь не найден")}
+ if err!=nil{return "",err}
+ if status!="active"{return "",fmt.Errorf("пользователь отключён")}
+ if expires!=""{expiry,e:=time.Parse(time.RFC3339,expires);if e!=nil||!expiry.After(time.Now()){return "",fmt.Errorf("срок действия пользователя истёк")}}
+ if limit>0&&used>=limit{return "",fmt.Errorf("лимит трафика исчерпан")}
+ password,err:=s.secrets.Decrypt(cipher);if err!=nil{return "",fmt.Errorf("расшифровать пароль пользователя: %w",err)}
+ credentials:=username+":"+string(password)+"@"+hostname+":443"
+ encoded:=base64.RawURLEncoding.EncodeToString([]byte(credentials))
+ query:=url.Values{}
+ query.Set("remarks",username)
+ return "https://"+encoded+"?"+query.Encode(),nil
+}
 func(s *Service)ProxyURLForCarrier(id,hostname,carrier string)(string,error){
  if carrier!="https"&&carrier!="quic"{return "",fmt.Errorf("неподдерживаемый carrier mode %q",carrier)}
  if s.secrets==nil{return "",fmt.Errorf("хранилище секретов не настроено")}
