@@ -431,7 +431,10 @@ function App(){
      <Input value={proxyLink} readOnly placeholder="Ссылка появится после выбора домена"/>
     </Form.Item>
     {proxyLink&&<div style={{display:"flex",justifyContent:"center",padding:"8px 0 16px"}}>{qrCodeDataURL?<img src={qrCodeDataURL} alt="QR-код ссылки NaiveProxy" width={240} height={240}/>:<Typography.Text type="secondary">Создание QR-кода…</Typography.Text>}</div>}
+    <Space direction="vertical" style={{width:"100%"}}>
     <Button type="primary" icon={<CopyOutlined/>} block disabled={!proxyLink} onClick={()=>void copyProxyLink()}>Скопировать ссылку</Button>
+    <Button block disabled={!proxyLink} onClick={downloadSingBoxConfig}>Скачать JSON-config</Button>
+   </Space>
    </Form>
   </Modal>
 
