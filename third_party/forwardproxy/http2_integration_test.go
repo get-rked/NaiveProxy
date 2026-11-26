@@ -29,7 +29,7 @@ func TestHTTP2ForwardProxyReusesConnectionAcrossConnectStreams(t *testing.T) {
 		t.Skip("CADDY_BIN is not set; HTTP/2 integration test runs in the Caddy CI job")
 	}
 
-	target, err := net.Listen("tcp", "127.0.0.1:0")
+	target, err := net.Listen("tcp", "8.8.8.8:0")
 	if err != nil {
 		t.Fatal(err)
 	}
