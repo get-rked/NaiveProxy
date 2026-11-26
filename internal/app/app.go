@@ -3,6 +3,7 @@ package app
 import (
  "database/sql"
  "fmt"
+ "sync"
  "os"
  "path/filepath"
  "syscall"
@@ -20,6 +21,7 @@ import (
 )
 
 type App struct {
+ MutationMu sync.Mutex
  db *sql.DB
  lock *os.File
  Users *users.Service
@@ -67,7 +69,7 @@ func open(path string,exclusive bool)(result *App,retErr error){
  userSvc:=users.New(db,secrets)
  domainSvc:=domains.New(db,nil)
  upstreamSvc:=upstreams.New(db,nil)
- caddySvc:=&caddy.Manager{Users:userSvc,Domains:domainSvc,TLS:tlsSvc,Runtime:caddy.Runtime{Binary:"caddy"},ConfigPath:filepath.Join(dir,"Caddyfile"),Port:443,AdminPort:2019,TrafficLogPath:trafficPath,PanelDomain:os.Getenv("NAIVEPROXY_PANEL_DOMAIN"),Upstreams:upstreamSvc}
+ caddySvc:=&caddy.Manager{Users:userSvc,Domains:domainSvc,TLS:tlsSvc,Runtime:caddy.Runtime{Binary:"caddy"},ConfigPath:filepath.Join(dir,"Caddyfile"),Port:443,AdminPort:2019,TrafficLogPath:trafficPath,PanelBasePath:os.Getenv("NAIVEPROXY_PANEL_BASE_PATH"),Upstreams:upstreamSvc}
  backupSvc,err:=backup.New(db,path,dir);if err!=nil{_ = db.Close();return nil,err}
  backupKey,err:=backup.LoadEncryptionKey(os.Getenv("NAIVEPROXY_BACKUP_KEY_FILE"));if err!=nil{_ = db.Close();return nil,fmt.Errorf("load backup encryption key: %w",err)}
  if len(backupKey)==32{if err=backupSvc.SetEncryptionKey(backupKey);err!=nil{_ = db.Close();return nil,err}}

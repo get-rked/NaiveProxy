@@ -94,10 +94,13 @@ curl -fsS http://127.0.0.1:8787/ | grep -q "NaiveProxy Manager"
 [[ "$(wc -c < /etc/naiveproxy/backup.key)" -eq 65 ]]
 token="$(sed -n "s/^NAIVEPROXY_ADMIN_TOKEN=//p" /etc/naiveproxy/manager.env)"
 [[ ${#token} -ge 32 ]]
-runuser -u naiveproxy -- env NAIVEPROXY_PANEL_DOMAIN=panel.example.test /opt/naiveproxy/bin/npmgr -db /opt/naiveproxy/data/manager.db caddy-config >/dev/null
-grep -Fq "panel.example.test {" /opt/naiveproxy/data/Caddyfile
-grep -Fq "reverse_proxy 127.0.0.1:8787" /opt/naiveproxy/data/Caddyfile
-runuser -u naiveproxy -- env -u NAIVEPROXY_PANEL_DOMAIN /opt/naiveproxy/bin/npmgr -db /opt/naiveproxy/data/manager.db caddy-config >/dev/null
+panel_path="$(sed -n "s/^NAIVEPROXY_PANEL_BASE_PATH=//p" /etc/naiveproxy/manager.env)"
+[[ "$panel_path" =~ ^/p-[a-f0-9]{48}$ ]]
+grep -Fq "$panel_path/assets/" /opt/naiveproxy/web/index.html
+runuser -u naiveproxy -- env NAIVEPROXY_PANEL_BASE_PATH="$panel_path" /opt/naiveproxy/bin/npmgr -db /opt/naiveproxy/data/manager.db caddy-config >/dev/null
+grep -Fq "admin 127.0.0.1:2019" /opt/naiveproxy/data/Caddyfile
+if grep -Fq "panel.example.test" /opt/naiveproxy/data/Caddyfile; then echo "third panel hostname must not be required" >&2; exit 1; fi
+runuser -u naiveproxy -- env -u NAIVEPROXY_PANEL_BASE_PATH /opt/naiveproxy/bin/npmgr -db /opt/naiveproxy/data/manager.db caddy-config >/dev/null
 created="$(curl -fsS -H "Authorization: Bearer $token" -H "Content-Type: application/json" -d "{\"username\":\"ci-user\",\"password\":\"ci-password-for-install-smoke\"}" http://127.0.0.1:8787/api/v1/users)"
 [[ "$created" == *"ci-user"* ]]
 [[ "$created" != *"ci-password-for-install-smoke"* ]]

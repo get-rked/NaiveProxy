@@ -16,11 +16,11 @@ func TestGeneratedMultiProfileCaddyfileValidates(t *testing.T) {
  if err:=os.MkdirAll(siteOne,0700);err!=nil{t.Fatal(err)}
  if err:=os.MkdirAll(siteTwo,0700);err!=nil{t.Fatal(err)}
  rendered,err := RenderAll([]Config{
-  {Domain:"proxy-one.example.com",ProbeDomain:"gate-one.example.com",PanelDomain:"panel.example.com",Port:443,AdminPort:2019,Users:users,ProxySiteDir:siteOne,ProbeSiteDir:siteTwo},
-  {Domain:"proxy-two.example.net",ProbeDomain:"gate-two.example.net",PanelDomain:"panel.example.com",Port:443,AdminPort:2019,Users:users,ProxySiteDir:siteOne,ProbeSiteDir:siteTwo},
+  {Domain:"proxy-one.example.com",ProbeDomain:"gate-one.example.com",PanelBasePath:"/p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",Port:443,AdminPort:2019,Users:users,ProxySiteDir:siteOne,ProbeSiteDir:siteTwo},
+  {Domain:"proxy-two.example.net",ProbeDomain:"gate-two.example.net",PanelBasePath:"/p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",Port:443,AdminPort:2019,Users:users,ProxySiteDir:siteOne,ProbeSiteDir:siteTwo},
  })
  if err != nil { t.Fatal(err) }
- rendered,err=AppendPublicUpstreamRoutes(rendered,[]PublicUpstreamRoute{{Hostname:"app.example.com",Port:3000}},[]string{"panel.example.com","proxy-one.example.com","gate-one.example.com","proxy-two.example.net","gate-two.example.net"})
+ rendered,err=AppendPublicUpstreamRoutes(rendered,[]PublicUpstreamRoute{{Hostname:"app.example.com",Port:3000}},[]string{"proxy-one.example.com","gate-one.example.com","proxy-two.example.net","gate-two.example.net"})
  if err!=nil{t.Fatal(err)}
  path := filepath.Join(t.TempDir(),"Caddyfile")
  if err := os.WriteFile(path,[]byte(rendered),0600); err != nil { t.Fatal(err) }

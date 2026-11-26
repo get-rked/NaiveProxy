@@ -25,9 +25,9 @@
 
 ## Установка
 
-Интерактивный установщик запрашивает три DNS-имени: домен подключения, probe-домен и отдельный домен веб-панели. Все три должны иметь A/AAAA-записи на публичные IP сервера. Установщик проверяет DNS до установки пакетов, записывает домен панели в `/etc/naiveproxy/manager.env` и публикует панель по HTTPS через Caddy. Caddy автоматически получает TLS-сертификат для панели. Порты TCP 80 и 443 должны быть доступны извне; API и административный endpoint Caddy остаются привязаны к loopback.
+Интерактивный установщик запрашивает ровно два DNS-имени: домен подключения и отдельный probe-домен. Обе записи A/AAAA должны указывать на публичные IP сервера. Веб-панель публикуется на втором домене (panel/probe) по случайному BasePath вида `/p-<48 hex-символов>`; третий DNS-домен не нужен. BasePath генерируется криптографически стойким генератором, сохраняется в `/etc/naiveproxy/manager.env` и не меняется при обновлении. Caddy автоматически получает TLS-сертификат для домена подключения. Порты TCP 80 и 443 должны быть доступны извне; API и административный endpoint Caddy остаются привязаны к loopback.
 
-Для неинтерактивной установки задайте `NAIVEPROXY_DOMAIN`, `NAIVEPROXY_PROBE_DOMAIN`, `NAIVEPROXY_PANEL_DOMAIN` и `NAIVEPROXY_SERVER_IPS`.
+Для неинтерактивной установки задайте `NAIVEPROXY_DOMAIN`, `NAIVEPROXY_PROBE_DOMAIN` и `NAIVEPROXY_SERVER_IPS`. `NAIVEPROXY_PANEL_BASE_PATH` можно не задавать: установщик создаст и сохранит случайное значение автоматически. Для повторной установки можно передать ранее сохранённый BasePath.
 
 ## Carrier modes
 
@@ -99,7 +99,7 @@ cd frontend && npm install && npm run typecheck && npm run build
 ## Service hardening
 
 - Caddy and Manager run as the dedicated `naiveproxy` account.
-- Manager API binds to `127.0.0.1:8787` and is never exposed directly. In the standard installer flow, Caddy publishes the web panel on the separate `NAIVEPROXY_PANEL_DOMAIN` over HTTPS; SSH tunneling is only a fallback when domain setup is intentionally skipped.
+- Manager API binds to `127.0.0.1:8787` and is never exposed directly. In the standard installer flow, Caddy publishes the web panel on the panel/probe hostname under a generated secret BasePath over HTTPS; no third hostname is used. SSH tunneling is only a fallback when domain setup is intentionally skipped.
 - Caddy admin API binds to `127.0.0.1:2019`.
 - systemd units use filesystem, device, capability and privilege restrictions.
 - Optional Fail2ban filters monitor failed proxy and admin authentication attempts.
@@ -117,10 +117,10 @@ cd NaiveProxy
 sudo bash install.sh
 ```
 
-Установщик собирает Go backend, Caddy с локальным forwardproxy и web UI, устанавливает systemd units и Fail2ban. В стандартном режиме он запрашивает отдельный домен веб-панели, проверяет его DNS A/AAAA вместе с доменами подключения и probe, сохраняет домен в конфигурации Caddy и публикует панель с автоматическим HTTPS-сертификатом. Backend/API остаётся доступен только на `127.0.0.1:8787`; наружу публикуется только web UI через Caddy. Первая тестовая версия использует один Caddy-процесс с несколькими доменными профилями; управление несколькими независимыми Caddy-процессами пока не входит в эту сборку. SSH port forwarding нужен только если установка запущена с `NAIVEPROXY_SKIP_DOMAIN_SETUP=1`:
+Установщик собирает Go backend, Caddy с локальным forwardproxy и web UI, устанавливает systemd units и Fail2ban. В стандартном режиме он запрашивает только домен подключения и probe-домен, проверяет DNS A/AAAA обоих имён и публикует панель на домене панели (probe) под случайным BasePath с автоматическим HTTPS-сертификатом.
 
 ```sh
 ssh -L 8787:127.0.0.1:8787 USER@SERVER
 ```
 
-Откройте `http://127.0.0.1:8787` и используйте административный токен, показанный установщиком. После входа добавьте домен подключения, отдельный probe-домен, проверьте сертификат и создайте пользователя. До установки пакетов установщик запрашивает домен подключения, отдельный probe-домен и публичные IP сервера, затем проверяет все полученные DNS A/AAAA адреса и сообщает о несовпадениях (в том числе при включённом Cloudflare Proxy). Для двух доменов автоматически создаются отдельные статические сайты-заглушки; домен подключения принимает CONNECT, probe-домен обслуживает второй сайт. Перед тестированием реального клиента убедитесь, что TCP 80/443 и UDP 443 доступны, а DNS A/AAAA записи доменов указывают на нужный сервер.
+Откройте URL веб-панели, показанный установщиком (домен панели + секретный BasePath), и используйте административный токен, показанный установщиком.

@@ -77,3 +77,48 @@ func(s *Service)SetExpiry(id,expiresAt string)error{
  if err!=nil{return fmt.Errorf("обновить срок действия: %w",err)}
  n,err:=res.RowsAffected();if err!=nil{return err};if n==0{return fmt.Errorf("пользователь не найден")};return nil
 }
+
+
+// Snapshot captures the complete persisted user record so a failed runtime
+// update can restore the database without losing encrypted credentials or
+// traffic counters. Callers must serialize it with traffic processing.
+type Snapshot struct {
+ ID string
+ Username string
+ PasswordHash string
+ PasswordCiphertext []byte
+ Status string
+ ExpiresAt sql.NullString
+ TrafficLimitBytes int64
+ TrafficUsedBytes int64
+ CreatedAt string
+ UpdatedAt string
+}
+
+func (s *Service) Snapshot(id string) (Snapshot, error) {
+ var v Snapshot
+ err := s.db.QueryRow(`SELECT id,username,password_hash,password_ciphertext,status,expires_at,
+  traffic_limit_bytes,traffic_used_bytes,created_at,updated_at FROM users WHERE id=?`, id).
+  Scan(&v.ID,&v.Username,&v.PasswordHash,&v.PasswordCiphertext,&v.Status,&v.ExpiresAt,
+   &v.TrafficLimitBytes,&v.TrafficUsedBytes,&v.CreatedAt,&v.UpdatedAt)
+ if err == sql.ErrNoRows { return Snapshot{}, fmt.Errorf("пользователь не найден") }
+ if err != nil { return Snapshot{}, err }
+ return v,nil
+}
+
+// Restore atomically reinstates a previously captured user record.
+func (s *Service) Restore(v Snapshot) error {
+ tx,err:=s.db.Begin()
+ if err!=nil{return err}
+ defer tx.Rollback()
+ _,err=tx.Exec(`INSERT INTO users(id,username,password_hash,password_ciphertext,status,expires_at,
+  traffic_limit_bytes,traffic_used_bytes,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)
+  ON CONFLICT(id) DO UPDATE SET username=excluded.username,password_hash=excluded.password_hash,
+  password_ciphertext=excluded.password_ciphertext,status=excluded.status,expires_at=excluded.expires_at,
+  traffic_limit_bytes=excluded.traffic_limit_bytes,traffic_used_bytes=excluded.traffic_used_bytes,
+  created_at=excluded.created_at,updated_at=excluded.updated_at`,
+  v.ID,v.Username,v.PasswordHash,v.PasswordCiphertext,v.Status,v.ExpiresAt,
+  v.TrafficLimitBytes,v.TrafficUsedBytes,v.CreatedAt,v.UpdatedAt)
+ if err!=nil{return fmt.Errorf("восстановить пользователя: %w",err)}
+ return tx.Commit()
+}

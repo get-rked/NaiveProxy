@@ -17,7 +17,8 @@ import(
 
 type RuntimeController interface{Validate(context.Context,string)error;Reload(context.Context,string)error}
 type RuntimeHealthChecker interface{HealthCheck(context.Context)error}
-type Manager struct{Users *users.Service;Domains *domains.Service;TLS *tlsmanager.Service;Runtime RuntimeController;ConfigPath string;Port int;AdminPort int;TrafficLogPath string;PanelDomain string;Upstreams *upstreams.Service;applyMu sync.Mutex}
+type RuntimeStopper interface{Stop(context.Context)error}
+type Manager struct{Users *users.Service;Domains *domains.Service;TLS *tlsmanager.Service;Runtime RuntimeController;ConfigPath string;Port int;AdminPort int;TrafficLogPath string;PanelBasePath string;Upstreams *upstreams.Service;applyMu sync.Mutex}
 
 func(m *Manager)Render()(string,error){
  if m.Users==nil||m.Domains==nil{return "",fmt.Errorf("Caddy manager: users и domains обязательны")}
@@ -26,24 +27,24 @@ func(m *Manager)Render()(string,error){
  creds,err:=m.Users.Credentials();if err!=nil{return "",err}
  var content string
  if len(profiles)==0 {
-  content,err=RenderAdminOnlyWithPanel(m.AdminPort,m.PanelDomain)
+  content,err=RenderAdminOnlyWithPanel(m.AdminPort,m.PanelBasePath)
  } else {
   if len(creds)==0{creds=[]users.Credential{{Username:"np-disabled",Password:"disabled-proxy-account-never-valid",TrafficLimitBytes:1,TrafficUsedBytes:1}}}
   configs:=make([]Config,0,len(profiles))
   for _,p:=range profiles{
    if p.Status!="ready"{continue}
-   cfg:=Config{Domain:p.Hostname,ProbeDomain:p.ProbeDomain,PanelDomain:m.PanelDomain,Port:m.Port,AdminPort:m.AdminPort,TrafficLogPath:m.TrafficLogPath}
+   cfg:=Config{Domain:p.Hostname,ProbeDomain:p.ProbeDomain,PanelBasePath:m.PanelBasePath,Port:m.Port,AdminPort:m.AdminPort,TrafficLogPath:m.TrafficLogPath}
    if m.TrafficLogPath!=""{dataDir:=filepath.Dir(filepath.Dir(m.TrafficLogPath));cfg.ProxySiteDir=filepath.Join(dataDir,"sites","site-one");cfg.ProbeSiteDir=filepath.Join(dataDir,"sites","site-two")}
    for _,u:=range creds{cfg.Users=append(cfg.Users,Credential{ID:u.ID,Username:u.Username,Password:u.Password,TrafficLimitBytes:u.TrafficLimitBytes,TrafficUsedBytes:u.TrafficUsedBytes})}
    if m.TLS!=nil{cert,key,e:=m.TLS.PathsForDomain(p.ID);if e==nil{cfg.TLSCertPath=cert;cfg.TLSKeyPath=key}else if e!=tlsmanager.ErrNoAssignedCertificate{return "",e}}
    configs=append(configs,cfg)
   }
-  if len(configs)==0{content,err=RenderAdminOnlyWithPanel(m.AdminPort,m.PanelDomain)}else{content,err=RenderAll(configs)}
+  if len(configs)==0{content,err=RenderAdminOnlyWithPanel(m.AdminPort,m.PanelBasePath)}else{content,err=RenderAll(configs)}
  }
  if err!=nil{return "",err}
  if m.Upstreams!=nil{
   items,e:=m.Upstreams.List();if e!=nil{return "",e}
-  routes:=make([]PublicUpstreamRoute,0,len(items));reserved:=[]string{m.PanelDomain}
+  routes:=make([]PublicUpstreamRoute,0,len(items));reserved:=[]string{}
   for _,p:=range profiles{reserved=append(reserved,p.Hostname,p.ProbeDomain)}
   for _,item:=range items{routes=append(routes,PublicUpstreamRoute{Hostname:item.Hostname,Port:item.Port})}
   content,err=AppendPublicUpstreamRoutes(content,routes,reserved);if err!=nil{return "",err}
@@ -118,31 +119,33 @@ func(m *Manager)Apply(ctx context.Context)error{
  if lockdownErr!=nil{return fmt.Errorf("применение конфигурации не прошло health-check/reload: %v; аварийное отключение proxy не удалось: %w",applyErr,lockdownErr)}
  return fmt.Errorf("применение конфигурации не прошло health-check/reload; proxy переведён в fail-closed режим до успешной синхронизации: %w",applyErr)
 }
-func(m *Manager)applyFailClosed(previous []byte,hadPrevious bool)error{
- restorePrevious:=func(cause error)error{
-  if hadPrevious {
-   rollback,err:=m.writeTemp(string(previous));if err!=nil{return fmt.Errorf("fail-closed attempt failed (%v); create rollback config: %w",cause,err)}
-   defer os.Remove(rollback)
-   if err=os.Rename(rollback,m.ConfigPath);err!=nil{return fmt.Errorf("fail-closed attempt failed (%v); restore previous Caddyfile: %w",cause,err)}
-   ctx,cancel:=context.WithTimeout(context.Background(),10*time.Second)
-   reloadErr:=m.Runtime.Reload(ctx,m.ConfigPath)
-   if reloadErr==nil {if checker,ok:=m.Runtime.(RuntimeHealthChecker);ok{reloadErr=checker.HealthCheck(ctx)}}
-   cancel()
-   if reloadErr!=nil{return fmt.Errorf("fail-closed attempt failed (%v); previous Caddyfile restored but runtime rollback failed: %w",cause,reloadErr)}
-   return fmt.Errorf("fail-closed attempt failed (%v); previous runtime config restored",cause)
-  }
-  if err:=os.Remove(m.ConfigPath);err!=nil&&!os.IsNotExist(err){return fmt.Errorf("fail-closed attempt failed (%v); remove unusable Caddyfile: %w",cause,err)}
-  return fmt.Errorf("fail-closed attempt failed and no previous Caddyfile existed: %w",cause)
+func(m *Manager)applyFailClosed(_ []byte,_ bool)error{
+ persisted:=false
+ stopUnsafeRuntime:=func(cause error)error{
+  if !persisted { if removeErr:=os.Remove(m.ConfigPath);removeErr!=nil&&!os.IsNotExist(removeErr){cause=fmt.Errorf("%v; could not remove stale Caddyfile: %w",cause,removeErr)} }
+  stopper,ok:=m.Runtime.(RuntimeStopper)
+  if !ok{return fmt.Errorf("fail-closed config could not be activated (%v) and runtime has no stop capability; previous Caddy process may still be active",cause)}
+  ctx,cancel:=context.WithTimeout(context.Background(),15*time.Second)
+  defer cancel()
+  if err:=stopper.Stop(ctx);err!=nil{return fmt.Errorf("fail-closed config could not be activated (%v); stopping Caddy also failed: %w",cause,err)}
+  return fmt.Errorf("fail-closed config could not be activated (%v); Caddy was stopped to prevent stale credentials from remaining usable",cause)
  }
- content,err:=RenderAdminOnlyWithPanel(m.AdminPort,m.PanelDomain);if err!=nil{return restorePrevious(err)}
- tmp,err:=m.writeTemp(content);if err!=nil{return restorePrevious(err)};defer os.Remove(tmp)
+ content,err:=RenderAdminOnlyWithPanel(m.AdminPort,m.PanelBasePath)
+ if err!=nil{return stopUnsafeRuntime(err)}
+ tmp,err:=m.writeTemp(content)
+ if err!=nil{return stopUnsafeRuntime(err)}
+ defer os.Remove(tmp)
  ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second)
  defer cancel()
- if err=m.Runtime.Validate(ctx,tmp);err!=nil{return restorePrevious(fmt.Errorf("validate fail-closed config: %w",err))}
- if err=os.Rename(tmp,m.ConfigPath);err!=nil{return restorePrevious(fmt.Errorf("install fail-closed config: %w",err))}
+ validateErr:=m.Runtime.Validate(ctx,tmp)
+ // Persist the deny-all config even if Caddy validation fails. A reboot must
+ // never start from the old credential-bearing Caddyfile.
+ if err=os.Rename(tmp,m.ConfigPath);err!=nil{return stopUnsafeRuntime(fmt.Errorf("install fail-closed config: %w",err))}
+ persisted=true
+ if validateErr!=nil{return stopUnsafeRuntime(fmt.Errorf("validate fail-closed config: %w",validateErr))}
  err=m.Runtime.Reload(ctx,m.ConfigPath)
  if err==nil {if checker,ok:=m.Runtime.(RuntimeHealthChecker);ok{err=checker.HealthCheck(ctx)}}
- if err!=nil{return restorePrevious(err)}
+ if err!=nil{return stopUnsafeRuntime(fmt.Errorf("reload fail-closed config: %w",err))}
  return nil
 }
 func(m *Manager)runtimeDirtyPath()string{return m.ConfigPath+".dirty"}

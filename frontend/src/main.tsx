@@ -22,6 +22,8 @@ type BackupArchive = {name:string;size:number;modified_at:string};
 type Upstream = {id:string;hostname:string;port:number;target_url:string;status:string;http_status:number};
 type UpstreamCandidate = {port:number;url:string;http_status:number;healthy:boolean;error?:string};
 const {Header,Sider,Content}=Layout;
+const BASE_PATH = import.meta.env.BASE_URL.replace(/\/$/, "");
+const withBasePath = (path:string) => `${BASE_PATH}${path}`;
 
 function App(){
  const [token,setToken]=useState("");
@@ -63,7 +65,7 @@ function App(){
   const headers:Record<string,string>={Accept:"application/json"};
   if(token)headers.Authorization=`Bearer ${token}`;
   if(body!==undefined)headers["Content-Type"]="application/json";
-  const response=await fetch(path,{method,headers,body:body===undefined?undefined:JSON.stringify(body)});
+  const response=await fetch(withBasePath(path),{method,headers,body:body===undefined?undefined:JSON.stringify(body)});
   const data=response.status===204?undefined:await response.json().catch(()=>undefined);
   if(!response.ok){throw new Error((data as {error?:string}|undefined)?.error||`HTTP ${response.status}`);}
   return data as T;
@@ -96,7 +98,7 @@ function App(){
   const candidate=loginToken.trim();
   if(candidate.length<32){message.error("Административный токен должен содержать не менее 32 символов");return;}
   try{
-   const response=await fetch("/api/v1/users",{headers:{Authorization:`Bearer ${candidate}`,Accept:"application/json"}});
+   const response=await fetch(withBasePath("/api/v1/users"),{headers:{Authorization:`Bearer ${candidate}`,Accept:"application/json"}});
    const data=await response.json().catch(()=>undefined);
    if(!response.ok)throw new Error((data as {error?:string}|undefined)?.error||"Неверный токен");
    setToken(candidate);setUsers(data as User[]);setAuthorized(true);

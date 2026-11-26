@@ -100,17 +100,18 @@ func TestRenderRejectsOnlyOneDecoySiteDirectory(t *testing.T) {
  if _,err:=Render(cfg);err==nil{t.Fatal("one-sided decoy site configuration accepted")}
 }
 
-func TestRenderPublishesPanelThroughTLSReverseProxy(t *testing.T) {
- got,err:=Render(Config{Domain:"proxy.example.com",ProbeDomain:"gate.example.com",PanelDomain:"panel.example.com",Port:443,AdminPort:2019,Users:[]Credential{{Username:"alice",Password:"long-secret-password"}}})
+func TestRenderMountsPanelUnderSecretBasePathOnProbeHost(t *testing.T) {
+ basePath := "/p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+ got,err:=Render(Config{Domain:"proxy.example.com",ProbeDomain:"gate.example.com",PanelBasePath:basePath,Port:443,AdminPort:2019,Users:[]Credential{{Username:"alice",Password:"long-secret-password"}}})
  if err!=nil{t.Fatal(err)}
- for _,want:=range []string{"panel.example.com {","reverse_proxy 127.0.0.1:8787","protocols h1 h2 h3","proxy.example.com, gate.example.com"} { if !strings.Contains(got,want){t.Fatalf("panel route missing %q: %s",want,got)} }
+ panelStart:=strings.Index(got,"@np_panel_0 {");if panelStart<0{t.Fatalf("panel matcher missing: %s",got)};panelEnd:=strings.Index(got[panelStart:],"}");if panelEnd<0||!strings.Contains(got[panelStart:panelStart+panelEnd],"gate.example.com"){t.Fatalf("panel path is not bound to the probe/panel hostname: %s",got)}
+ for _,want:=range []string{ "path "+basePath+" "+basePath+"/*", "uri strip_prefix "+basePath, "reverse_proxy 127.0.0.1:8787" } {
+  if !strings.Contains(got,want){t.Errorf("missing %q in Caddyfile:\\n%s",want,got)}
+ }
+ if strings.Contains(got,"panel.example.com"){t.Fatalf("panel must not require a third DNS hostname: %s",got)}
 }
-func TestRenderRejectsPanelDomainCollision(t *testing.T) {
- cfg:=Config{Domain:"proxy.example.com",ProbeDomain:"gate.example.com",PanelDomain:"gate.example.com",Port:443,AdminPort:2019,Users:[]Credential{{Username:"alice",Password:"long-secret-password"}}}
- if _,err:=Render(cfg);err==nil{t.Fatal("panel/probe hostname collision accepted")}
-}
-func TestRenderAdminOnlyCanPublishPanel(t *testing.T) {
- got,err:=RenderAdminOnlyWithPanel(2019,"panel.example.com")
- if err!=nil{t.Fatal(err)}
- if !strings.Contains(got,"panel.example.com {")||!strings.Contains(got,"reverse_proxy 127.0.0.1:8787"){t.Fatalf("admin-only panel route missing: %s",got)}
+
+func TestRenderRejectsInvalidPanelBasePath(t *testing.T) {
+ cfg:=Config{Domain:"proxy.example.com",ProbeDomain:"gate.example.com",PanelBasePath:"/admin",Port:443,AdminPort:2019,Users:[]Credential{{Username:"alice",Password:"long-secret-password"}}}
+ if _,err:=Render(cfg);err==nil{t.Fatal("non-random panel BasePath accepted")}
 }
