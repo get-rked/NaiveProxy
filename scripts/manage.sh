@@ -59,10 +59,7 @@ uninstall(){
   systemctl daemon-reload
   rm -f /etc/systemd/system/naiveproxy-manager.service /etc/systemd/system/naiveproxy-caddy.service
   rm -f /usr/local/bin/caddy
-  rm -f /etc/fail2ban/filter.d/naiveproxy-auth.conf /etc/fail2ban/filter.d/naiveproxy-admin.conf /etc/fail2ban/jail.d/naiveproxy.local
-  if command -v fail2ban-client >/dev/null 2>&1; then
-    systemctl restart fail2ban.service 2>/dev/null || true
-  fi
+  bash "$SCRIPT_DIR/scripts/remove-fail2ban-rules.sh"
   rm -rf -- "$INSTALL_ROOT" "$CONFIG_DIR" /var/backups/naiveproxy
   if id naiveproxy >/dev/null 2>&1; then userdel naiveproxy 2>/dev/null || true; fi
 
@@ -70,7 +67,7 @@ uninstall(){
   read -r -p "Удалить также общие пакеты сборки и Fail2ban (если они больше не нужны другим приложениям)? [y/N]: " purge
   if [[ "$purge" =~ ^[YyДд]$ ]]; then
     export DEBIAN_FRONTEND=noninteractive
-    apt-get purge -y fail2ban build-essential pkg-config libsqlite3-dev || true
+    apt-get purge -y build-essential pkg-config libsqlite3-dev || true
     apt-get autoremove -y || true
     apt-get clean
     read -r -p "Удалить также Go из /usr/local/go и системный Node.js (могут использоваться другими приложениями)? [y/N]: " toolchains
