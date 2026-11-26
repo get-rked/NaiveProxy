@@ -47,7 +47,7 @@ func run(args []string)error{
   if *hostname==""||*probe==""||strings.TrimSpace(*ips)==""{return fmt.Errorf("укажите -hostname, -probe-domain и -expected-ips")}
   expected:=strings.Fields(strings.ReplaceAll(*ips,","," "))
   ctx,cancel:=context.WithTimeout(context.Background(),15*time.Second);defer cancel()
-  profile,err:=a.Domains.AddWithCarrier(ctx,*hostname,*probe,expected,*carrierMode);if err!=nil{return err}
+  profile,err:=a.Domains.EnsureWithCarrier(ctx,*hostname,*probe,expected,*carrierMode);if err!=nil{return err}
   fmt.Printf("Доменный профиль создан: %s\nПодключение: %s\nProbe: %s\nCarrier: %s\nDNS A/AAAA: %s\n",profile.ID,profile.Hostname,profile.ProbeDomain,profile.CarrierMode,strings.Join(profile.ResolvedIPs,", "))
   return nil
  case "backup":
