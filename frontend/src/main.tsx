@@ -16,7 +16,7 @@ import {
 import "antd/dist/reset.css";
 import "./style.css";
 
-type User = {id:string;username:string;status:string;expires_at?:string;traffic_limit_bytes:number;traffic_used_bytes:number;created_at:string;updated_at:string};
+type User = {id:string;username:string;status:string;online:boolean;expires_at?:string;traffic_limit_bytes:number;traffic_used_bytes:number;created_at:string;updated_at:string};
 type Domain = {id:string;hostname:string;probe_domain:string;carrier_mode:string;expected_ips:string[];resolved_ips:string[];probe_resolved_ips:string[];status:string;created_at:string};
 type Certificate = {id:string;name:string;domains:string[];not_before:string;not_after:string;fingerprint_sha256:string;created_at:string};
 type BackupArchive = {name:string;size:number;modified_at:string};
@@ -297,6 +297,7 @@ function App(){
  const userColumns:TableColumnsType<User>=[
   {title:"Логин",dataIndex:"username",key:"username",render:(v:string)=><Typography.Text strong>{v}</Typography.Text>},
   {title:"Статус",dataIndex:"status",key:"status",render:(v:string)=><Tag color={v==="active"?"green":"default"}>{v==="active"?"Активен":"Отключён"}</Tag>},
+  {title:"Подключение",dataIndex:"online",key:"online",render:(v:boolean)=><Tag color={v?"green":"red"}>{v?"Online":"Offline"}</Tag>},
   {title:"Срок действия",dataIndex:"expires_at",key:"expires_at",render:(v:string)=>(v?new Date(v).toLocaleString("ru-RU"):"Без срока")},
   {title:"Трафик",key:"traffic",render:(_:unknown,u:User)=><span>{(u.traffic_used_bytes/1024/1024).toFixed(1)} MB / {u.traffic_limit_bytes?(`${(u.traffic_limit_bytes/1024/1024).toFixed(1)} MB`):"∞"}</span>},
   {title:"Действия",key:"actions",fixed:"right",render:(_:unknown,u:User)=><Space wrap>
