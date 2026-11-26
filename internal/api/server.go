@@ -19,7 +19,7 @@ import (
  "github.com/get-rked/NaiveProxy/internal/domains"
  "github.com/get-rked/NaiveProxy/internal/tlsmanager"
  "github.com/get-rked/NaiveProxy/internal/users"
- "github.com/get-rked/NaiveProxy/third_party/forwardproxy"
+ "github.com/caddyserver/forwardproxy"
  "github.com/get-rked/NaiveProxy/internal/upstreams"
 )
 type RuntimeManager interface{Apply(context.Context)error;Validate(context.Context)error;ConfigPreview()(string,error);HealthCheck(context.Context)error}
