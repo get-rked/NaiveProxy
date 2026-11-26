@@ -39,6 +39,12 @@ Each domain profile can expose one of the native NaïveProxy transports:
 
 Caddy is configured with HTTP/1.1, HTTP/2 and HTTP/3 support. The server must allow inbound TCP 80/443 and UDP 443. The selected mode controls the URI generated for that profile; it does not create a separate listener or firewall policy for each profile.
 
+## UDP application traffic
+
+The generated sing-box profile enables SagerNet UDP-over-TCP protocol v2 for the Naive outbound. The forward-proxy handler recognizes the reserved `sp.v2.udp-over-tcp.arpa:0` CONNECT target and relays framed UDP datagrams after authenticating the outer NaiveProxy connection. Each UDP destination is checked against the proxy ACL; private, loopback, link-local and other reserved ranges remain blocked. UDP destination ports are not restricted to the proxy's TCP CONNECT port list.
+
+Use sing-box 1.13.0 or newer with Naive outbound UDP-over-TCP support. This is UDP carried inside the authenticated Naive stream, not native UDP application proxying over QUIC. The `quic` carrier setting still selects HTTP/3 for the Naive connection itself. UDP-over-TCP adds framing and head-of-line blocking compared with native UDP, so latency-sensitive applications may perform worse.
+
 ## Public upstreams
 
 The manager can publish a local HTTP application under its own public hostname without changing the NaïveProxy transport:
