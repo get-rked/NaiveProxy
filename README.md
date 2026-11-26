@@ -39,6 +39,15 @@ Each domain profile can expose one of the native NaïveProxy transports:
 
 Caddy is configured with HTTP/1.1, HTTP/2 and HTTP/3 support. The server must allow inbound TCP 80/443 and UDP 443. The selected mode controls the URI generated for that profile; it does not create a separate listener or firewall policy for each profile.
 
+## Client link formats
+
+The user connection dialog provides separate exports for different client parsers:
+
+- **NaiveProxy / sing-box** — the native `naive+https://` or `naive+quic://` URI. The QR code in this mode contains that exact URI. The sing-box JSON export is generated separately from the same connection credentials.
+- **Shadowrocket** — the app's native HTTPS-proxy share URI: `https://<base64url(username:password@host:443)>?remarks=<username>`. Credentials are URL-safe Base64 encoded without padding. This export is available only for HTTPS / HTTP/2 profiles; it is not the `naive+https://` URI and it is not a sing-box JSON document. The QR code contains the Shadowrocket URI.
+
+Do not scan a sing-box JSON QR code as if it were a Shadowrocket server link, or import the NaiveProxy URI into Shadowrocket's subscription parser. Select the matching client format before copying or scanning.
+
 ## UDP application traffic
 
 The generated sing-box profile enables SagerNet UDP-over-TCP protocol v2 for the Naive outbound. The forward-proxy handler recognizes the reserved `sp.v2.udp-over-tcp.arpa:0` CONNECT target and relays framed UDP datagrams after authenticating the outer NaiveProxy connection. Each UDP destination is checked against the proxy ACL; private, loopback, link-local and other reserved ranges remain blocked. UDP destination ports are not restricted to the proxy's TCP CONNECT port list.
