@@ -99,3 +99,42 @@ func TestHTTP2ConnectReuseSurvivesRejectedStream(t *testing.T) {
 	}
 
 }
+
+
+func TestHTTPConnectDialerTLSHandshakeHonorsContext(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	accepted := make(chan net.Conn, 1)
+	go func() {
+		conn, acceptErr := listener.Accept()
+		if acceptErr == nil {
+			accepted <- conn
+		}
+	}()
+
+	dialer, err := NewHTTPConnectDialer("https://" + listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+
+	started := time.Now()
+	_, err = dialer.DialContext(ctx, "tcp", "target.example:443")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("DialContext error = %v, want context deadline exceeded", err)
+	}
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Fatalf("TLS dial ignored context deadline; returned after %v", elapsed)
+	}
+
+	select {
+	case conn := <-accepted:
+		_ = conn.Close()
+	default:
+	}
+}
