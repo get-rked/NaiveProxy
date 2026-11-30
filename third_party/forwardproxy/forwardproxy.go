@@ -280,7 +280,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 			fmt.Errorf("unsupported HTTP major version: %d", r.ProtoMajor))
 	}
 
-	ctx := context.Background()
+	// Tie outbound proxy work to the inbound request lifetime. In particular,
+	// cancelling an HTTP/2 CONNECT stream must cancel its pending upstream dial.
+	ctx := r.Context()
 	if !h.HideIP {
 		ctxHeader := make(http.Header)
 		for k, v := range r.Header {
