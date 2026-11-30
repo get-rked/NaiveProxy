@@ -57,6 +57,16 @@ func TestHTTP2ConnectReuseSurvivesRejectedStream(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
+	// Establish and cache the first HTTP/2 connection before testing a
+	// rejected stream. A failed first request is not eligible for reuse.
+	first, err := dialer.DialContext(ctx, "tcp", "echo.example:443")
+	if err != nil {
+		t.Fatalf("initial CONNECT failed: %v", err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatalf("close initial CONNECT stream: %v", err)
+	}
+
 	if _, err := dialer.DialContext(ctx, "tcp", "reject.example:443"); err == nil {
 		t.Fatal("expected rejected CONNECT request to fail")
 	}
