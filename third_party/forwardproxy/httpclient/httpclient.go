@@ -132,7 +132,9 @@ func (c *HTTPConnectDialer) DialContext(ctx context.Context, network, address st
 
 		resp, err := h2clientConn.RoundTrip(req)
 		if err != nil {
-			err = rawConn.Close()
+			// Preserve the HTTP/2 request error; closing the shared transport
+			// connection is cleanup and must not replace the useful cause.
+			_ = rawConn.Close()
 			return nil, err
 		}
 
