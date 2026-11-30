@@ -132,14 +132,15 @@ func (c *HTTPConnectDialer) DialContext(ctx context.Context, network, address st
 
 		resp, err := h2clientConn.RoundTrip(req)
 		if err != nil {
-			// Preserve the HTTP/2 request error; closing the shared transport
-			// connection is cleanup and must not replace the useful cause.
-			_ = rawConn.Close()
+			// The HTTP/2 connection may be shared by many CONNECT streams.
+			// The caller decides whether an unusable connection must be evicted.
+			_ = pw.Close()
 			return nil, err
 		}
 
 		if resp.StatusCode != http.StatusOK {
-			_ = rawConn.Close()
+			_ = pw.Close()
+			_ = resp.Body.Close()
 			return nil, errors.New("Proxy responded with non 200 code: " + resp.Status)
 		}
 		return NewHttp2Conn(rawConn, pw, resp.Body), nil
@@ -152,13 +153,13 @@ func (c *HTTPConnectDialer) DialContext(ctx context.Context, network, address st
 
 		err := req.Write(rawConn)
 		if err != nil {
-			err = rawConn.Close()
+			_ = rawConn.Close()
 			return nil, err
 		}
 
 		resp, err := http.ReadResponse(bufio.NewReader(rawConn), req)
 		if err != nil {
-			err = rawConn.Close()
+			_ = rawConn.Close()
 			return nil, err
 		}
 
@@ -180,9 +181,24 @@ func (c *HTTPConnectDialer) DialContext(ctx context.Context, network, address st
 				unlocked = true
 				proxyConn, err := connectHttp2(rc, cc)
 				if err == nil {
-					return proxyConn, err
+					return proxyConn, nil
 				}
-				// else: carry on and try again
+				// A rejected CONNECT response is stream-local and must not tear
+				// down other tunnels sharing this HTTP/2 connection.
+				if cc.CanTakeNewRequest() {
+					return nil, err
+				}
+				c.cacheH2Mu.Lock()
+				if c.cachedH2ClientConn == cc && c.cachedH2RawConn == rc {
+					c.cachedH2ClientConn = nil
+					c.cachedH2RawConn = nil
+				}
+				c.cacheH2Mu.Unlock()
+				_ = rc.Close()
+				if ctx.Err() != nil {
+					return nil, err
+				}
+				// The cached connection is no longer usable; establish a new one.
 			}
 		}
 		if !unlocked {
@@ -235,13 +251,13 @@ func (c *HTTPConnectDialer) DialContext(ctx context.Context, network, address st
 		t := http2.Transport{}
 		h2clientConn, err := t.NewClientConn(rawConn)
 		if err != nil {
-			err = rawConn.Close()
+			_ = rawConn.Close()
 			return nil, err
 		}
 
 		proxyConn, err := connectHttp2(rawConn, h2clientConn)
 		if err != nil {
-			err = rawConn.Close()
+			_ = rawConn.Close()
 			return nil, err
 		}
 		if c.EnableH2ConnReuse {
