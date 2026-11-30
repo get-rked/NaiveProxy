@@ -658,11 +658,22 @@ func dualStream(target net.Conn, clientReader io.ReadCloser, clientWriter io.Wri
 		if cw, ok := w.(closeWriter); ok { _ = cw.CloseWrite() }
 		return err
 	}
-	done := make(chan struct{})
-	go func() { _ = stream(target, clientReader); close(done) }()
+	done := make(chan error, 1)
+	go func() {
+		done <- stream(target, clientReader)
+	}()
 	err := stream(clientWriter, target)
+	if err != nil {
+		// A failed downstream write means the tunnel cannot deliver its
+		// response anymore. Closing the target also unblocks the upload pump
+		// if it is stuck writing to the destination.
+		_ = target.Close()
+	}
 	_ = clientReader.Close()
-	<-done
+	uploadErr := <-done
+	if err == nil && uploadErr != nil {
+		return uploadErr
+	}
 	return err
 }
 type countingConn struct { net.Conn; readCounter *atomic.Int64; writeCounter *atomic.Int64; quota *userQuota; closeOnce sync.Once }
