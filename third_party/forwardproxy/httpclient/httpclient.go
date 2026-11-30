@@ -216,15 +216,12 @@ func (c *HTTPConnectDialer) DialContext(ctx context.Context, network, address st
 				ServerName: c.ProxyURL.Hostname(),
 				MinVersion: tls.VersionTLS12,
 			}
-			tlsConn, err := tls.Dial(network, c.ProxyURL.Host, &tlsConf)
+			tlsDialer := tls.Dialer{NetDialer: &c.Dialer, Config: &tlsConf}
+			tlsConn, err := tlsDialer.DialContext(ctx, network, c.ProxyURL.Host)
 			if err != nil {
 				return nil, err
 			}
-			err = tlsConn.Handshake()
-			if err != nil {
-				return nil, err
-			}
-			negotiatedProtocol = tlsConn.ConnectionState().NegotiatedProtocol
+			negotiatedProtocol = tlsConn.(*tls.Conn).ConnectionState().NegotiatedProtocol
 			rawConn = tlsConn
 		}
 	default:
