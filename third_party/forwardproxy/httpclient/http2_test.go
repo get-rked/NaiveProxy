@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -89,5 +88,4 @@ func TestHTTP2ConnectReuseSurvivesRejectedStream(t *testing.T) {
 		t.Fatalf("opened %d HTTP/2 connections, want one reused connection", got)
 	}
 
-	_ = fmt.Sprintf("%s", server.URL) // retain a readable server URL in test diagnostics
 }
