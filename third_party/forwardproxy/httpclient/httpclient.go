@@ -183,22 +183,11 @@ func (c *HTTPConnectDialer) DialContext(ctx context.Context, network, address st
 				if err == nil {
 					return proxyConn, nil
 				}
-				// A rejected CONNECT response is stream-local and must not tear
-				// down other tunnels sharing this HTTP/2 connection.
-				if cc.CanTakeNewRequest() {
-					return nil, err
-				}
-				c.cacheH2Mu.Lock()
-				if c.cachedH2ClientConn == cc && c.cachedH2RawConn == rc {
-					c.cachedH2ClientConn = nil
-					c.cachedH2RawConn = nil
-				}
-				c.cacheH2Mu.Unlock()
-				_ = rc.Close()
-				if ctx.Err() != nil {
-					return nil, err
-				}
-				// The cached connection is no longer usable; establish a new one.
+				// A failed CONNECT is local to this request unless the HTTP/2
+				// transport itself reports that the connection cannot accept more
+				// streams. Do not close a shared connection here: CanTakeNewRequest
+				// can also be false temporarily when its stream limit is reached.
+				return nil, err
 			}
 		}
 		if !unlocked {
