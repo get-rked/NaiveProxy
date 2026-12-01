@@ -32,11 +32,9 @@ Auth, padding negotiation и проксирование.
 - Go `1.26.5`;
 - xcaddy `0.4.5`.
 
-Загрузки Go и xcaddy проверяются по закреплённым SHA-256. Исходная сборка
-выбрана по умолчанию, потому что официальный server asset
-`v2.11.2-naive` содержит более старый Caddy 2.11.2. В экспертном режиме его
-можно выбрать явно с предупреждением только на `amd64`; для `arm64` используется
-актуальная source build.
+Загрузки Go и xcaddy проверяются по закреплённым SHA-256. Упрощённая сборка
+всегда использует актуальную source build; выбор устаревшего prebuilt asset
+через установочное меню отключён.
 
 ## Возможности
 
@@ -134,7 +132,7 @@ Naïve forwardproxy должен быть catch-all listener на `:443`. Мас
 - корректные AAAA-записи обоих доменов, если они существуют;
 - DNS-запись без CDN/reverse proxy, который не пропускает CONNECT;
 - свободный TCP/443;
-- свободный UDP/443 для HTTP/3;
+- свободный UDP/443, только если HTTP/3 позднее включён через `get-naiveproxy`;
 - свободный TCP/80 для надёжного ACME и redirect;
 - открытые security group/firewall порты у VPS-провайдера;
 - исходящий HTTPS-доступ к GitHub, `go.dev` и Go module proxy/source hosts.
@@ -200,22 +198,20 @@ sudo bash ./naiveproxy-server-wizard.sh \
   --apply-manifest /root/settings.json /root/users.tsv --yes
 ```
 
-Полный рабочий шаблон находится в
-[`examples/settings.example.json`](examples/settings.example.json). Скопируйте
-его, измените домен и нужные параметры. Основные enum:
+Для автоматизированной установки через manifest подготовьте settings JSON и
+users TSV с правами `0600`. Основные enum:
 
 - `tls.mode`: `acme` или `existing`; для `existing` задайте абсолютные исходные
   пути `tls.certificate` и `tls.private_key`;
 - `decoy.mode`: `static`, `reverse_proxy`, `redirect`, `respond`;
 - `privacy.probe_mode`: для этой сборки `secret_domain`; `privacy.probe_secret` — второй домен;
 - `egress.target_ports_mode`: `web`, `common`, `custom`, `unrestricted`;
-- `egress.acl_mode`: `hardened`, `custom_deny`, `allowlist`, `plugin_default`;
+- `egress.acl_mode`: `hardened`, `custom_deny`, `allowlist`; hardened deny rules добавляются при любом из этих режимов;
 - `server_build_mode`: `source_patched` или `upstream_prebuilt`
   (`upstream_prebuilt` только для `amd64`).
 
-`egress.upstream` может содержать credentials. При непустом `upstream` требуется
-`target_ports_mode=unrestricted` и `acl_mode=plugin_default`, потому что сам
-forwardproxy не совмещает upstream hop с `ports`/`acl`.
+`egress.upstream` должен оставаться пустым: upstream hop отключён в этой сборке,
+так как forwardproxy не совмещает его с `ports`/`acl`, а hardened ACL обязателен.
 
 `users.tsv`:
 
