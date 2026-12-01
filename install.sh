@@ -45,6 +45,8 @@ elif [[ -d "$LEGACY_INSTALL_ROOT" && -d "$INSTALL_ROOT" ]]; then
   die "Обнаружены оба каталога /opt/naiveproxy и /opt/NaiveProxy. Объедините их перед обновлением."
 fi
 install -d -o root -g root -m 0755 "$INSTALL_ROOT"
+install -d -o root -g root -m 0755 "$INSTALL_ROOT/cache/go-build" "$INSTALL_ROOT/cache/go-mod" "$INSTALL_ROOT/cache/npm" "$INSTALL_ROOT/cache/caddy" "$INSTALL_ROOT/toolchain/go"
+export GOCACHE="$INSTALL_ROOT/cache/go-build" GOMODCACHE="$INSTALL_ROOT/cache/go-mod" GOPATH="$INSTALL_ROOT/toolchain/go" npm_config_cache="$INSTALL_ROOT/cache/npm"
 
 if [[ -t 0 ]]; then
   printf '\nNaiveProxy — установка / обновление\n'
