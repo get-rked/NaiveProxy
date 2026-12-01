@@ -32,7 +32,7 @@ grep -q 'Сборка Caddy завершена' "$ROOT/first.log"
 rm "$ROOT/output/caddy"
 bash "$(dirname "$0")/build-caddy.sh" "$ROOT/source" "$ROOT/output/caddy" > "$ROOT/second.log"
 grep -q 'Найдена готовая сборка Caddy' "$ROOT/second.log"
-! grep -q 'Готовой сборки.*нет' "$ROOT/second.log"
+if grep -q 'Готовой сборки.*нет' "$ROOT/second.log"; then exit 1; fi
 [[ -x "$ROOT/output/caddy" ]]
 printf '\n// changed source\n' >> "$ROOT/source/third_party/forwardproxy/plugin.go"
 bash "$(dirname "$0")/build-caddy.sh" "$ROOT/source" "$ROOT/output/caddy" > "$ROOT/third.log"
