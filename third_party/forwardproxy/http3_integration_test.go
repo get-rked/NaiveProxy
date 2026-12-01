@@ -179,7 +179,7 @@ func TestHTTP3ForwardProxyConnect(t *testing.T) {
 	// per-packet address framing through the same authenticated HTTP/3 proxy.
 	v1Reader, v1Writer := io.Pipe()
 	defer v1Writer.Close()
-	v1Host : net.JoinHostPort(uotMagicAddressV1, "0")
+	v1Host := net.JoinHostPort(uotMagicAddressV1, "0")
 	v1Request := &http.Request{
 		Method: http.MethodConnect,
 		URL: &url.URL{Scheme: "https", Host: v1Host},
