@@ -101,11 +101,11 @@ func TestRenderRejectsOnlyOneDecoySiteDirectory(t *testing.T) {
  if _,err:=Render(cfg);err==nil{t.Fatal("one-sided decoy site configuration accepted")}
 }
 
-func TestRenderMountsPanelUnderSecretBasePathOnProbeHost(t *testing.T) {
+func TestRenderMountsPanelUnderSecretBasePathOnProxyHost(t *testing.T) {
  basePath := "/p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
  got,err:=Render(Config{Domain:"proxy.example.com",ProbeDomain:"gate.example.com",PanelBasePath:basePath,Port:443,AdminPort:2019,Users:[]Credential{{Username:"alice",Password:"long-secret-password"}}})
  if err!=nil{t.Fatal(err)}
- panelStart:=strings.Index(got,"@np_panel_0 {");if panelStart<0{t.Fatalf("panel matcher missing: %s",got)};panelEnd:=strings.Index(got[panelStart:],"\n\t\t}");if panelEnd<0||!strings.Contains(got[panelStart:panelStart+panelEnd],"gate.example.com"){t.Fatalf("panel path is not bound to the probe/panel hostname: %s",got)}
+ panelStart:=strings.Index(got,"@np_panel_0 {");if panelStart<0{t.Fatalf("panel matcher missing: %s",got)};panelEnd:=strings.Index(got[panelStart:],"\n\t\t}");if panelEnd<0||!strings.Contains(got[panelStart:panelStart+panelEnd],"proxy.example.com"){t.Fatalf("panel path is not bound to the probe/panel hostname: %s",got)}
  for _,want:=range []string{ "path "+basePath+" "+basePath+"/*", "uri strip_prefix "+basePath, "reverse_proxy 127.0.0.1:8787" } {
   if !strings.Contains(got,want){t.Errorf("missing %q in Caddyfile:\\n%s",want,got)}
  }
@@ -118,7 +118,7 @@ func TestRenderRejectsInvalidPanelBasePath(t *testing.T) {
 }
 
 
-func TestRenderAllMountsPanelBasePathOnEachProbeHostname(t *testing.T) {
+func TestRenderAllMountsPanelBasePathOnEachProxyHostname(t *testing.T) {
  basePath:="/p-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
  users:=[]Credential{{Username:"alice",Password:"long-secret-password"}}
  got,err:=RenderAll([]Config{
@@ -126,7 +126,7 @@ func TestRenderAllMountsPanelBasePathOnEachProbeHostname(t *testing.T) {
   {Domain:"proxy-two.example.net",ProbeDomain:"gate-two.example.net",PanelBasePath:basePath,Port:443,AdminPort:2019,Users:users},
  })
  if err!=nil{t.Fatal(err)}
- for _,host:=range []string{"gate-one.example.com","gate-two.example.net"}{
+ for _,host:=range []string{"proxy-one.example.com","proxy-two.example.net"}{
   marker:="expression {http.request.tls.server_name} == "+strconv.Quote(host)
   if !strings.Contains(got,marker){t.Errorf("panel BasePath is not routed on %s: %s",host,got)}
  }
