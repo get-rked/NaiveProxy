@@ -27,6 +27,20 @@ const (
 // serveUoTV1 handles legacy UDP-over-TCP v1 streams. Each datagram carries
 // its own destination using the v1 address encoding; this is also used by
 // Shadowrocket, which does not support UoT v2.
+func flushUoTResponse(w io.Writer) error {
+	if flusher, ok := w.(interface{ FlushError() error }); ok {
+		return flusher.FlushError()
+	}
+	if flusher, ok := w.(http.Flusher); ok {
+		flusher.Flush()
+		return nil
+	}
+	if responseWriter, ok := w.(http.ResponseWriter); ok {
+		return http.NewResponseController(responseWriter).Flush()
+	}
+	return http.ErrNotSupported
+}
+
 func (h *Handler) serveUoTV1(w http.ResponseWriter, r *http.Request, username string) error {
 	if r.ProtoMajor != 2 && r.ProtoMajor != 3 {
 		return caddyhttp.Error(http.StatusHTTPVersionNotSupported, errors.New("UDP-over-TCP requires HTTP/2 or HTTP/3"))
@@ -226,12 +240,10 @@ func (h *Handler) serveUoTConnected(ctx context.Context, reader *bufio.Reader, w
 			if err != nil {
 				return err
 			}
-			if flusher, ok := w.(http.Flusher); ok {
-				flusher.Flush()
-				h.logger.Info("UoT packet-mode: response frame flushed")
-			} else {
-				h.logger.Info("UoT packet-mode: response writer has no http.Flusher")
+			if err := flushUoTResponse(w); err != nil {
+				return fmt.Errorf("flush UoT response stream: %w", err)
 			}
+			h.logger.Info("UoT packet-mode: response frame flushed")
 			if quota.Exceeded() {
 				return ErrTrafficQuotaExceeded
 			}
