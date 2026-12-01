@@ -96,10 +96,13 @@ curl -fsS http://127.0.0.1:8787/ | grep -q "NaiveProxy Manager"
 panel_login="$(sed -n "s/^NAIVEPROXY_ADMIN_LOGIN=//p" /etc/naiveproxy/manager.env)"
 panel_password="$(sed -n "s/^NAIVEPROXY_ADMIN_PASSWORD=//p" /etc/naiveproxy/manager.env)"
 [[ ${#panel_login} -ge 3 && ${#panel_password} -ge 32 ]]
-curl -fsS -D /tmp/naiveproxy-login-headers -H "Content-Type: application/json" -d "{\"login\":\"$panel_login\",\"password\":\"$panel_password\"}" http://127.0.0.1:8787/api/auth/login >/dev/null
-session="$(sed -n "s/^Set-Cookie: np_session=\\([^;]*\\).*/\\1/ip" /tmp/naiveproxy-login-headers | tr -d "\r" | tail -n1)"
-[[ ${#session} -eq 64 ]]
-auth=(-H "Cookie: np_session=$session")
+authenticate() {
+  curl -fsS -D /tmp/naiveproxy-login-headers -H "Content-Type: application/json" -d "{\"login\":\"$panel_login\",\"password\":\"$panel_password\"}" http://127.0.0.1:8787/api/auth/login >/dev/null
+  session="$(sed -n "s/^Set-Cookie: np_session=\\([^;]*\\).*/\\1/ip" /tmp/naiveproxy-login-headers | tr -d "\r" | tail -n1)"
+  [[ ${#session} -eq 64 ]]
+  auth=(-H "Cookie: np_session=$session")
+}
+authenticate
 panel_path="$(sed -n "s/^NAIVEPROXY_PANEL_BASE_PATH=//p" /etc/naiveproxy/manager.env)"
 [[ "$panel_path" =~ ^/p-[a-f0-9]{48}$ ]]
 panel_env_path="$(sed -n "s/^NAIVEPROXY_PANEL_BASE_PATH=//p" /etc/naiveproxy/panel.env)"
@@ -128,6 +131,7 @@ for _ in $(seq 1 30); do
   if curl -fsS http://127.0.0.1:8787/api/health >/dev/null; then break; fi
   sleep 1
 done
+authenticate
 listed_after_restore="$(curl -fsS "${auth[@]}" http://127.0.0.1:8787/api/v1/users)"
 [[ "$listed_after_restore" == *"ci-user"* ]]
 curl -fsS -X DELETE "${auth[@]}" "http://127.0.0.1:8787/api/v1/backups/$backup_name" >/dev/null
@@ -178,6 +182,7 @@ for _ in $(seq 1 30); do
 done
 [[ "$health_ready" -eq 1 ]]
 grep -q ok /tmp/naiveproxy-health-after-rollback.json
+authenticate
 listed_after_rollback="$(curl -fsS "${auth[@]}" http://127.0.0.1:8787/api/v1/users)"
 [[ "$listed_after_rollback" == *"ci-user"* ]]
 if find /var/backups/naiveproxy -maxdepth 1 -type d -name "install.*" -print -quit | grep -q .; then
