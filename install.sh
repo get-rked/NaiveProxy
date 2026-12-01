@@ -4,7 +4,7 @@ umask 077
 
 REPO_URL="${NAIVEPROXY_REPO_URL:-https://github.com/get-rked/NaiveProxy.git}"
 BRANCH="${NAIVEPROXY_BRANCH:-rewrite/bash-wizard-panel}"
-INSTALL_ROOT=/opt/naiveproxy
+INSTALL_ROOT=/opt/NaiveProxy
 DATA_DIR="$INSTALL_ROOT/data"
 BIN_DIR="$INSTALL_ROOT/bin"
 WEB_DIR="$INSTALL_ROOT/web"
