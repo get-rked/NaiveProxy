@@ -1558,6 +1558,8 @@ ensure_service_identity() {
 
 install_layout() {
   install -d -m 0755 -o root -g root -- "$INSTALL_ROOT"
+  chown root:root -- "$INSTALL_ROOT"
+  chmod 0755 -- "$INSTALL_ROOT"
   install -d -m 0755 -o root -g root -- "$(dirname "$CADDY_BIN")"
   install -d -m 0750 -o root -g "$SERVICE_GROUP" -- "$CONFIG_DIR"
   install -d -m 0750 -o root -g "$SERVICE_GROUP" -- "$STATE_DIR"
@@ -1978,8 +1980,13 @@ replace_client_bundle() {
   local users_file=$2
   local parent stage old
   parent=$(dirname "$OUTPUT_DIR")
-  install -d -m 0700 -o root -g root -- "$parent"
+  # The export directory is private, but its parent must remain traversable by the service user.
+  install -d -m 0755 -o root -g root -- "$parent"
   [[ ! -L "$parent" ]] || die 'Родительский каталог экспорта является symlink.'
+  if [[ "$parent" == "$INSTALL_ROOT" ]]; then
+    chown root:root -- "$parent"
+    chmod 0755 -- "$parent"
+  fi
   stage=$(mktemp -d "${parent}/.$(basename "$OUTPUT_DIR").new.XXXXXX")
   chmod 0700 "$stage"
   stage_client_bundle "$plan_file" "$users_file" "$stage"
