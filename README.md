@@ -8,7 +8,7 @@
 - Go backend, React + TypeScript + Ant Design, SQLite.
 - TLS через Caddy ACME; поддерживается импорт custom PEM certificate/key с проверкой SAN, срока и соответствия пары.
 
-Важно: upstream forwardproxy помечен авторами как экспериментальный. Проверяйте совместимость клиентов и не полагайтесь на него как на единственный канал для критически важных задач.
+Важно: модуль прокси имеет экспериментальный статус. Перед использованием проверьте совместимость клиентов и не полагайтесь на него как на единственный канал для критически важных задач.
 
 ## Реализовано
 - Core, SQLite migrations и проверка целостности базы.
@@ -21,7 +21,7 @@
 - CLI с вводом пароля без отображения символов.
 - Зашифрованные резервные копии базы, master key, сертификатов, Caddy state, Caddyfile и traffic log; аутентификация блоков и безопасное восстановление с предварительной копией.
 - systemd hardening и Fail2ban filters.
-- CI: Go vet, unit tests, race, build, frontend typecheck/build, custom Caddy plugin build, HTTP/1.1 и HTTP/2 CONNECT smoke tests, installer smoke test в Ubuntu/systemd контейнере, Caddyfile validation, ShellCheck и Fail2ban regex checks.
+- CI: проверка Bash-синтаксиса, ShellCheck, Fail2ban filters и установка в одноразовой Ubuntu/systemd-среде.
 
 ## Установка
 
