@@ -369,6 +369,11 @@ func TestHTTP2ForwardProxyReusesConnectionAcrossConnectStreams(t *testing.T) {
 			}
 		}
 	}
+	// Closing the request body half must not tear down the UDP socket before
+	// replies have been delivered on the response half of CONNECT.
+	if err := v1Writer.Close(); err != nil {
+		t.Fatalf("half-close HTTP/2 UoT v1 upload: %v", err)
+	}
 	v1Input := &paddingReader{source: v1Response.Body}
 	expectedV1Replies := make(map[string]bool, len(v1Payloads))
 	for index, packet := range v1Payloads {
