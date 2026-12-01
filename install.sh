@@ -32,6 +32,7 @@ trap cleanup EXIT
 
 [[ $EUID -eq 0 ]] || die "Запустите командой: sudo get-naiveproxy"
 [[ -r /etc/os-release ]] || die "Не удалось определить ОС"
+# shellcheck disable=SC1091
 . /etc/os-release
 [[ "$ID" == ubuntu || "$ID" == debian ]] || die "Поддерживаются Ubuntu и Debian"
 command -v systemctl >/dev/null || die "Нужен systemd"
