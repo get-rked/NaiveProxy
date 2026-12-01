@@ -41,11 +41,13 @@ type testWriterFunc func([]byte) (int, error)
 
 func (f testWriterFunc) Write(p []byte) (int, error) { return f(p) }
 
-func TestDualStreamDownstreamFailureUnblocksUpload(t *testing.T) {
+func TestDualStreamReturnsDownstreamFailureWithoutWaitingForUpload(t *testing.T) {
 	target, peer := net.Pipe()
 	defer peer.Close()
+	defer target.Close()
 
 	reader := newTestBlockingReadCloser()
+	defer reader.Close()
 	writerErr := errors.New("downstream closed")
 	done := make(chan error, 1)
 	go func() {
@@ -66,12 +68,14 @@ func TestDualStreamDownstreamFailureUnblocksUpload(t *testing.T) {
 	}
 }
 
-func TestDualStreamReturnsUploadError(t *testing.T) {
+func TestDualStreamDoesNotWaitForUploadPump(t *testing.T) {
 	target, peer := net.Pipe()
 	defer peer.Close()
+	defer target.Close()
 
-	uploadErr := errors.New("client upload failed")
-	reader := testErrorReader{err: uploadErr}
+	reader := newTestBlockingReadCloser()
+	defer reader.Close()
+
 	var response []byte
 	writer := testWriterFunc(func(p []byte) (int, error) {
 		response = append(response, p...)
@@ -89,13 +93,13 @@ func TestDualStreamReturnsUploadError(t *testing.T) {
 
 	select {
 	case err := <-done:
-		if !errors.Is(err, uploadErr) {
-			t.Fatalf("dualStream error = %v, want %v", err, uploadErr)
+		if err != nil {
+			t.Fatalf("dualStream error = %v, want nil", err)
 		}
 		if string(response) != "response" {
 			t.Fatalf("downstream response = %q, want %q", response, "response")
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("dualStream did not return after both directions completed")
+		t.Fatal("dualStream waited for the still-open upload direction")
 	}
 }
