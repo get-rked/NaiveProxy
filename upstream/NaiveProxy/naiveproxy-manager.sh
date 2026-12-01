@@ -35,19 +35,20 @@ readonly SERVICE_NAME='naiveproxy-caddy.service'
 readonly SERVICE_USER='naiveproxy'
 readonly SERVICE_GROUP='naiveproxy'
 
-CONFIG_DIR="${NAIVEPROXY_MANAGER_CONFIG_DIR:-/etc/naiveproxy}"
-STATE_DIR="${NAIVEPROXY_MANAGER_STATE_DIR:-/var/lib/naiveproxy}"
-BACKUP_ROOT="${NAIVEPROXY_MANAGER_BACKUP_ROOT:-/var/lib/naiveproxy/backups}"
-WEB_ROOT="${NAIVEPROXY_MANAGER_WEB_ROOT:-/var/www/naiveproxy}"
-LOG_DIR="${NAIVEPROXY_MANAGER_LOG_DIR:-/var/log/naiveproxy}"
-OUTPUT_DIR="${NAIVEPROXY_MANAGER_OUTPUT_DIR:-/root/naiveproxy-clients}"
-CADDY_BIN="${NAIVEPROXY_MANAGER_CADDY_BIN:-/usr/local/bin/caddy-naive}"
-SELF_INSTALL_PATH="${NAIVEPROXY_MANAGER_SELF_PATH:-/usr/local/sbin/naiveproxy-manager}"
+INSTALL_ROOT="${NAIVEPROXY_MANAGER_INSTALL_ROOT:-/opt/NaiveProxy}"
+CONFIG_DIR="${NAIVEPROXY_MANAGER_CONFIG_DIR:-${INSTALL_ROOT}/config}"
+STATE_DIR="${NAIVEPROXY_MANAGER_STATE_DIR:-${INSTALL_ROOT}/data}"
+BACKUP_ROOT="${NAIVEPROXY_MANAGER_BACKUP_ROOT:-${INSTALL_ROOT}/backups}"
+WEB_ROOT="${NAIVEPROXY_MANAGER_WEB_ROOT:-${INSTALL_ROOT}/www}"
+LOG_DIR="${NAIVEPROXY_MANAGER_LOG_DIR:-${INSTALL_ROOT}/logs}"
+OUTPUT_DIR="${NAIVEPROXY_MANAGER_OUTPUT_DIR:-${INSTALL_ROOT}/clients}"
+CADDY_BIN="${NAIVEPROXY_MANAGER_CADDY_BIN:-${INSTALL_ROOT}/bin/caddy}"
+SELF_INSTALL_PATH="${NAIVEPROXY_MANAGER_SELF_PATH:-${INSTALL_ROOT}/bin/naiveproxy-manager}"
 MANAGEMENT_COMMAND_PATH="${NAIVEPROXY_MANAGER_MANAGEMENT_PATH:-/usr/local/bin/get-naiveproxy}"
 SERVICE_FILE="${NAIVEPROXY_MANAGER_SERVICE_FILE:-/etc/systemd/system/${SERVICE_NAME}}"
 LOCK_FILE="${NAIVEPROXY_MANAGER_LOCK_FILE:-/run/lock/naiveproxy-manager.lock}"
 RUNTIME_DIR="${NAIVEPROXY_MANAGER_RUNTIME_DIR:-/run/naiveproxy-manager}"
-BUILD_ROOT="${NAIVEPROXY_MANAGER_BUILD_ROOT:-/var/tmp/naiveproxy}"
+BUILD_ROOT="${NAIVEPROXY_MANAGER_BUILD_ROOT:-${INSTALL_ROOT}/.build}"
 
 SETTINGS_FILE="${CONFIG_DIR}/settings.json"
 USERS_FILE="${CONFIG_DIR}/users.tsv"
@@ -212,8 +213,8 @@ assert_sensitive_file_security() {
 assert_runtime_paths() {
   local path
   for path in \
-    "$CONFIG_DIR" "$STATE_DIR" "$BACKUP_ROOT" "$WEB_ROOT" "$LOG_DIR" \
-    "$OUTPUT_DIR" "$CADDY_BIN" "$SELF_INSTALL_PATH" "$SERVICE_FILE" \
+    "$INSTALL_ROOT" "$CONFIG_DIR" "$STATE_DIR" "$BACKUP_ROOT" "$WEB_ROOT" "$LOG_DIR" \
+    "$OUTPUT_DIR" "$CADDY_BIN" "$SELF_INSTALL_PATH" "$MANAGEMENT_COMMAND_PATH" "$SERVICE_FILE" \
     "$LOCK_FILE" "$RUNTIME_DIR" "$BUILD_ROOT"; do
     is_safe_absolute_path "$path" || die "Небезопасный служебный путь: ${path}"
   done
@@ -1232,6 +1233,8 @@ cleanup_build_area() {
 ensure_build_root() {
   (( BUILD_CLAIMED == 0 )) || return 0
   (( LOCK_ACQUIRED == 1 )) || die 'Build root нельзя захватывать без глобальной блокировки.'
+  [[ ! -L "$INSTALL_ROOT" ]] || die 'Каталог установки является symlink.'
+  install -d -m 0755 -o root -g root -- "$INSTALL_ROOT"
   [[ ! -L "$BUILD_ROOT" ]] || die 'Build root является symlink.'
   if [[ -d "$BUILD_ROOT" ]]; then
     [[ -f "${BUILD_ROOT}/.owner" && ! -L "${BUILD_ROOT}/.owner" ]] ||
@@ -1553,11 +1556,14 @@ ensure_service_identity() {
 }
 
 install_layout() {
+  install -d -m 0755 -o root -g root -- "$INSTALL_ROOT"
+  install -d -m 0755 -o root -g root -- "$(dirname "$CADDY_BIN")"
   install -d -m 0750 -o root -g "$SERVICE_GROUP" -- "$CONFIG_DIR"
   install -d -m 0750 -o root -g "$SERVICE_GROUP" -- "$STATE_DIR"
   install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_GROUP" -- "$CADDY_DATA_DIR" "$LOG_DIR"
   install -d -m 0700 -o root -g root -- "$BACKUP_ROOT"
   install -d -m 0755 -o root -g root -- "$WEB_ROOT"
+  install -d -m 0700 -o root -g root -- "$OUTPUT_DIR"
 }
 
 render_service_unit() {
