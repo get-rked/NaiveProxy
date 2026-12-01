@@ -14,10 +14,7 @@ cleanup() {
       docker exec "$container" journalctl -u naiveproxy-caddy.service -u naiveproxy-manager.service -u fail2ban.service --no-pager -n 100 || true
     fi
   fi
-  if docker inspect "$container" >/dev/null 2>&1 && [[ "$(docker inspect -f '{{.State.Running}}' "$container" 2>/dev/null || true)" == "true" ]]; then
-    docker exec "$container" chown -R "$(id -u):$(id -g)" /opt/NaiveProxy/cache >/dev/null 2>&1 || true
-  fi
-  sudo chown -R "$(id -u):$(id -g)" "$HOME/.cache/go-build" "$HOME/go/pkg/mod" "$HOME/.npm" >/dev/null 2>&1 || true
+  sudo chown -R "$(id -u):$(id -g)" "$HOME/.cache/go-build" "$HOME/go/pkg/mod" "$HOME/.npm" "$HOME/.cache/naiveproxy-caddy" >/dev/null 2>&1 || true
   docker rm -f "$container" "$base_container" >/dev/null 2>&1 || true
   docker image rm "$image" >/dev/null 2>&1 || true
   exit "$status"
@@ -29,12 +26,13 @@ docker run --name "$base_container" ubuntu:24.04 bash -lc \
 docker commit "$base_container" "$image" >/dev/null
 docker rm "$base_container" >/dev/null
 
-mkdir -p "$HOME/.cache/go-build" "$HOME/go/pkg/mod" "$HOME/.npm"
+mkdir -p "$HOME/.cache/go-build" "$HOME/go/pkg/mod" "$HOME/.npm" "$HOME/.cache/naiveproxy-caddy"
 docker run --privileged --cgroupns=host --detach --name "$container" \
   --env container=docker \
   --volume "$HOME/.cache/go-build:/opt/NaiveProxy/cache/go-build" \
   --volume "$HOME/go/pkg/mod:/opt/NaiveProxy/cache/go-mod" \
   --volume "$HOME/.npm:/opt/NaiveProxy/cache/npm" \
+  --volume "$HOME/.cache/naiveproxy-caddy:/opt/NaiveProxy/cache/caddy" \
   --tmpfs /run --tmpfs /run/lock \
   --volume /sys/fs/cgroup:/sys/fs/cgroup:rw \
   "$image" /sbin/init >/dev/null

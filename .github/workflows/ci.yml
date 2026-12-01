@@ -27,8 +27,13 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.npm
-          key: naiveproxy-npm-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}
+          key: naiveproxy-npm-${{ runner.os }}-${{ hashFiles('frontend/package.json') }}
           restore-keys: naiveproxy-npm-${{ runner.os }}-
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/naiveproxy-caddy
+          key: naiveproxy-caddy-${{ runner.os }}-caddy-v2.11.9-xcaddy-v0.4.7-go1.26.11-${{ hashFiles('go.mod', 'go.sum', 'third_party/forwardproxy/**') }}
+          restore-keys: naiveproxy-caddy-${{ runner.os }}-caddy-v2.11.9-xcaddy-v0.4.7-go1.26.11-
       - name: Download Go modules
         run: go mod download
       - name: Test API package
