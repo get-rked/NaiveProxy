@@ -354,10 +354,11 @@ func TestHTTP2ForwardProxyReusesConnectionAcrossConnectStreams(t *testing.T) {
 	v1Payloads := [][]byte{
 		[]byte("http2-shadowrocket-uot-v1-first"),
 		[]byte("http2-shadowrocket-uot-v1-second"),
+		[]byte("http2-shadowrocket-uot-v1-third"),
 	}
 	v1Output := newPaddingWriter(v1Writer)
 	for index, packet := range v1Payloads {
-		address, addressErr := appendUoTAddressV1(nil, "8.8.8.8", v1Ports[index])
+		address, addressErr := appendUoTAddressV1(nil, "8.8.8.8", v1Ports[index%len(v1Ports)])
 		if addressErr != nil {
 			t.Fatal(addressErr)
 		}
@@ -377,7 +378,7 @@ func TestHTTP2ForwardProxyReusesConnectionAcrossConnectStreams(t *testing.T) {
 	v1Input := &paddingReader{source: v1Response.Body}
 	expectedV1Replies := make(map[string]bool, len(v1Payloads))
 	for index, packet := range v1Payloads {
-		expectedV1Replies[fmt.Sprintf("%d:%s", v1Ports[index], packet)] = true
+		expectedV1Replies[fmt.Sprintf("%d:%s", v1Ports[index%len(v1Ports)], packet)] = true
 	}
 	for index := range v1Payloads {
 		responseHost, responsePort, readErr := readUoTAddressV1(v1Input)
