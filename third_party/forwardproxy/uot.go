@@ -274,19 +274,23 @@ func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, 
 	}()
 
 	go func() {
-		defer udpConn.Close()
 		for {
 			host, port, readErr := readUoTAddressV1(reader)
 			if readErr != nil {
 				if errors.Is(readErr, io.EOF) {
+					// The request body is the upload half of the CONNECT stream.
+					// EOF must not close the UDP socket: the client may still be
+					// waiting for replies on the response half.
 					inputErr <- io.EOF
 				} else {
+					_ = udpConn.Close()
 					inputErr <- fmt.Errorf("read UDP-over-TCP packet destination: %w", readErr)
 				}
 				return
 			}
 			var length uint16
 			if readErr := binary.Read(reader, binary.BigEndian, &length); readErr != nil {
+				_ = udpConn.Close()
 				inputErr <- fmt.Errorf("read UDP-over-TCP packet length: %w", readErr)
 				return
 			}
@@ -296,6 +300,7 @@ func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, 
 			}
 			packet := make([]byte, int(length))
 			if _, readErr := io.ReadFull(reader, packet); readErr != nil {
+				_ = udpConn.Close()
 				inputErr <- fmt.Errorf("read UDP-over-TCP packet: %w", readErr)
 				return
 			}
@@ -335,6 +340,7 @@ func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, 
 
 	packet := make([]byte, uotMaxPacketSize)
 	for {
+		_ = udpConn.SetReadDeadline(time.Now().Add(uotIdleTimeout))
 		n, source, readErr := udpConn.ReadFromUDP(packet)
 		if n > 0 {
 			reserved, tracked := quota.Reserve(int64(n))
@@ -373,6 +379,17 @@ func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, 
 		if readErr != nil {
 			if ctx.Err() != nil {
 				return nil
+			}
+			if ne, ok := readErr.(net.Error); ok && ne.Timeout() {
+				select {
+				case streamErr := <-inputErr:
+					if errors.Is(streamErr, io.EOF) || errors.Is(streamErr, context.Canceled) {
+						return nil
+					}
+					return streamErr
+				default:
+					return readErr
+				}
 			}
 			select {
 			case streamErr := <-inputErr:
