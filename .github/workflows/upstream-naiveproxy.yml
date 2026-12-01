@@ -1,4 +1,4 @@
-name: Upstream NaiveProxy tests
+name: NaiveProxy Manager CI
 
 on:
   push:
@@ -27,10 +27,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y shellcheck
       - name: Bash syntax
-        run: bash -n naiveproxy-server-wizard.sh
+        run: bash -n naiveproxy-manager.sh
       - name: Unit tests
         env:
           BASH_BIN: /usr/bin/bash
-        run: python3 tests/test_wizard.py
+        run: python3 tests/test_naiveproxy_manager.py
       - name: ShellCheck
-        run: shellcheck -x naiveproxy-server-wizard.sh
+        run: shellcheck -x naiveproxy-manager.sh
