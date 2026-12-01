@@ -125,7 +125,7 @@ jobs:
       - name: Run HTTP/3 CONNECT integration test
         run: |
           sudo ip addr add 8.8.8.8/32 dev lo 2>/dev/null || true
-          sudo -E env CADDY_BIN=/tmp/caddy "$(command -v go)" test ./internal/caddy -run TestGeneratedCaddyfileHTTP2Connect -count=1
+          CADDY_BIN=/tmp/caddy go test ./internal/caddy -run TestGeneratedCaddyfileHTTP2Connect -count=1
           cd third_party/forwardproxy
           CADDY_BIN=/tmp/caddy go test -mod=mod -run TestHTTP3ForwardProxyConnect -count=1
           CADDY_BIN=/tmp/caddy go test -mod=mod -run TestHTTP2ForwardProxyReusesConnectionAcrossConnectStreams -count=1

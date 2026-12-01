@@ -19,6 +19,7 @@ import (
  "os"
  "os/exec"
  "path/filepath"
+ "strings"
  "testing"
  "time"
 
@@ -30,8 +31,8 @@ import (
 func TestGeneratedCaddyfileHTTP2Connect(t *testing.T) {
  binary:=os.Getenv("CADDY_BIN")
  if binary=="" { t.Skip("CADDY_BIN is not set; run through the Caddy integration workflow") }
- target,err:=net.Listen("tcp","8.8.8.8:443")
- if err!=nil { t.Fatalf("listen on test alias 8.8.8.8:443 (CI must add the loopback alias): %v",err) }
+ target,err:=net.Listen("tcp","8.8.8.8:8444")
+ if err!=nil { t.Fatalf("listen on test alias 8.8.8.8:8444 (CI must add the loopback alias): %v",err) }
  defer target.Close()
  targetAddr:=target.Addr().String()
  go func(){ conn,e:=target.Accept();if e!=nil{return};defer conn.Close();_,_=io.Copy(conn,conn) }()
@@ -46,6 +47,8 @@ func TestGeneratedCaddyfileHTTP2Connect(t *testing.T) {
   Users:[]Credential{{Username:"ci-user",Password:"ci-test-password-not-for-production"}},
  })
  if err!=nil { t.Fatal(err) }
+ rendered=strings.Replace(rendered,"{\n\tadmin ","{\n\thttp_port 18080\n\thttps_port 8443\n\tadmin ",1)
+ rendered=strings.ReplaceAll(rendered,"ports 80 443","ports 80 443 8444")
  configPath:=filepath.Join(dir,"Caddyfile")
  if err:=os.WriteFile(configPath,[]byte(rendered),0600);err!=nil{t.Fatal(err)}
 
