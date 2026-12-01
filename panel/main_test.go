@@ -23,9 +23,11 @@ func TestValidateListenAddressRequiresLoopback(t *testing.T) {
 	}
 }
 
-func TestStatusReturnsOnlyMetadata(t *testing.T) {
+func TestStatusReturnsOnlySafeMetadata(t *testing.T) {
 	dir := t.TempDir()
-	config := `{"server":{"domain":"proxy.example.test","http3":false,"listen_port":443},"privacy":{"probe_secret":"probe.example.test"}}`
+	// SQL-looking text is ordinary data: this panel has no SQL execution path.
+	injectionText := "'; DROP TABLE users; --"
+	config := `{"server":{"domain":"` + injectionText + `","http3":false,"listen_port":443},"privacy":{"probe_secret":"do-not-disclose-this"}}`
 	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(config), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -44,15 +46,12 @@ func TestStatusReturnsOnlyMetadata(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Domain != "proxy.example.test" || got.ProbeDomain != "probe.example.test" || got.UserCount != 2 || got.Service != "active" {
+	if got.Domain != injectionText || got.UserCount != 2 || got.Service != "active" {
 		t.Fatalf("unexpected status payload: %+v", got)
 	}
-	if contains := rec.Body.String(); contains == "" || filepath.Base(contains) == "secret-one" {
-		t.Fatalf("unexpected response body")
-	}
-	for _, secret := range []string{"secret-one", "secret-two"} {
+	for _, secret := range []string{"secret-one", "secret-two", "do-not-disclose-this", "probe_secret"} {
 		if bytesContains(rec.Body.Bytes(), []byte(secret)) {
-			t.Fatalf("response leaked a credential")
+			t.Fatalf("response leaked sensitive value %q", secret)
 		}
 	}
 }
