@@ -48,6 +48,7 @@ fi
 git checkout -b ci-install-smoke "$GITHUB_SHA"
 docker cp . "$container:/root/NaiveProxy"
 docker exec "$container" chown -R root:root /root/NaiveProxy
+docker exec "$container" bash -lc 'printf "127.0.0.1 proxy.example.test gate.example.test\\n" >> /etc/hosts'
 
 docker exec "$container" bash -lc '
 set +e
