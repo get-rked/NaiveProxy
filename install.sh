@@ -244,6 +244,7 @@ install -d -o root -g naiveproxy -m 0750 "$CONFIG_DIR"
 
 install -o root -g root -m 0755 "$BUILD_DIR/output/npmgr" "$BIN_DIR/npmgr"
 install -o root -g root -m 0755 "$BUILD_DIR/output/caddy" "$BIN_DIR/caddy"
+install -o root -g root -m 0755 "$BUILD_DIR/source/scripts/diagnose-protocols.sh" "$BIN_DIR/diagnose-protocols"
 ln -sfn "$BIN_DIR/caddy" /usr/local/bin/caddy
 find "$WEB_DIR" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
 cp -a "$BUILD_DIR/source/frontend/dist/." "$WEB_DIR/"

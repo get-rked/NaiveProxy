@@ -62,6 +62,7 @@ func TestHTTP2ForwardProxyReusesConnectionAcrossConnectStreams(t *testing.T) {
 	}
 	targetAddr := "echo.example.test:443"
 	dir := t.TempDir()
+	t.Setenv("NAIVEPROXY_SESSIONS_PATH", filepath.Join(dir, "online-sessions.json"))
 	certPath, keyPath := writeHTTP3TestCertificate(t, dir)
 	caddyfile := fmt.Sprintf("{\n\tadmin off\n\thttp_port 18080\n\thttps_port 8443\n\tservers :8443 {\n\t\tprotocols h1 h2 h3\n\t}\n}\n:8443 {\n\ttls %s %s\n\tforward_proxy {\n\t\tbasic_auth ci-user ci-test-password-not-for-production\n\t\tupstream http://127.0.0.1:%s\n\t\thide_ip\n\t\thide_via\n\t}\n}\n", certPath, keyPath, upstreamPort)
 	configPath := filepath.Join(dir, "Caddyfile")

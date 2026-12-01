@@ -25,7 +25,8 @@ jobs:
       - run: go test ./...
       - run: go test -race ./...
       - run: go build -trimpath -o /tmp/npmgr ./cmd/npmgr
-      - run: bash -n install.sh scripts/manage.sh scripts/ci-install-smoke.sh scripts/install-transaction.sh scripts/test-install-transaction.sh scripts/domain-precheck.sh scripts/test-domain-precheck.sh scripts/detect-server-ips.sh scripts/configure-firewall.sh scripts/test-configure-firewall.sh scripts/build-caddy.sh scripts/test-build-caddy.sh scripts/remove-fail2ban-rules.sh scripts/test-remove-fail2ban-rules.sh
+      - run: bash -n install.sh
+      - run: bash -n scripts/diagnose-protocols.sh scripts/manage.sh scripts/ci-install-smoke.sh scripts/install-transaction.sh scripts/test-install-transaction.sh scripts/domain-precheck.sh scripts/test-domain-precheck.sh scripts/detect-server-ips.sh scripts/configure-firewall.sh scripts/test-configure-firewall.sh scripts/build-caddy.sh scripts/test-build-caddy.sh scripts/remove-fail2ban-rules.sh scripts/test-remove-fail2ban-rules.sh scripts/diagnose-protocols.sh
       - run: test -x install.sh
       - run: test -f systemd/naiveproxy-caddy.service && test -f systemd/naiveproxy-manager.service
       - run: cd third_party/forwardproxy && go vet -mod=mod ./...
@@ -124,6 +125,7 @@ jobs:
       - name: Run HTTP/3 CONNECT integration test
         run: |
           sudo ip addr add 8.8.8.8/32 dev lo 2>/dev/null || true
+          CADDY_BIN=/tmp/caddy go test ./internal/caddy -run TestGeneratedCaddyfileHTTP2Connect -count=1
           cd third_party/forwardproxy
           CADDY_BIN=/tmp/caddy go test -mod=mod -run TestHTTP3ForwardProxyConnect -count=1
           CADDY_BIN=/tmp/caddy go test -mod=mod -run TestHTTP2ForwardProxyReusesConnectionAcrossConnectStreams -count=1
