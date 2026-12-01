@@ -59,7 +59,7 @@ func (h *Handler) serveUoTV1(w http.ResponseWriter, r *http.Request, username st
 	return h.serveUoTPacketMode(r.Context(), bufio.NewReader(body), output, quota, uploaded, downloaded)
 }
 
-// serveUoT handles sing-box UDP-over-TCP v2 streams carried inside an
+// serveUoT handles version 2 UDP-over-TCP streams carried inside an
 // authenticated NaiveProxy CONNECT request. The CONNECT itself is protected
 // by the regular proxy credentials; each UDP destination is independently
 // checked against the proxy ACL before a socket is opened.
