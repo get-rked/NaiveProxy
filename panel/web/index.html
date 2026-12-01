@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>NaiveProxy — панель управления</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div class="brand"><span class="brand-mark">N</span><div><strong>NaiveProxy</strong><small>Панель управления</small></div></div>
+      <div class="top-actions"><span class="local-indicator">Локальный режим</span><button id="refresh" class="refresh" type="button">Обновить</button></div>
+    </header>
+    <section class="intro">
+      <div><p class="eyebrow">СОСТОЯНИЕ СЕРВЕРА</p><h1>Обзор</h1><p class="muted">Информация о текущей установке и работе сервиса</p></div>
+      <span id="updated" class="updated">Ожидание данных</span>
+    </section>
+    <section class="metrics" aria-label="Основные показатели">
+      <article class="metric"><span class="metric-label">Сервис Caddy</span><strong id="service" class="metric-value">—</strong><span id="service-hint" class="metric-hint">Проверка состояния</span></article>
+      <article class="metric"><span class="metric-label">Пользователи</span><strong id="users" class="metric-value">—</strong><span class="metric-hint">Учётные записи в конфигурации</span></article>
+      <article class="metric"><span class="metric-label">Транспорт</span><strong id="transport" class="metric-value">—</strong><span class="metric-hint">Настроенный режим соединения</span></article>
+    </section>
+    <section class="panel-card">
+      <div class="section-heading"><div><p class="eyebrow">КОНФИГУРАЦИЯ</p><h2>Доменные профили</h2></div><span id="config-state" class="state">Загрузка</span></div>
+      <div class="domain-grid">
+        <div class="domain-item"><span class="metric-label">Домен подключения</span><strong id="domain">—</strong></div>
+        <div class="domain-item"><span class="metric-label">Probe-домен</span><strong id="probe">—</strong></div>
+        <div class="domain-item"><span class="metric-label">Порт</span><strong id="port">—</strong></div>
+      </div>
+    </section>
+    <footer><span>NaiveProxy Manager</span><span>Режим только для чтения · локальный доступ</span></footer>
+    <p id="error" class="error" role="alert" hidden></p>
+  </main>
+</body>
+</html>
