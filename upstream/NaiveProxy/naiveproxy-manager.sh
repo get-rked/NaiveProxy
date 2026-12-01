@@ -10,9 +10,9 @@ else
 fi
 export PATH
 
-readonly APP_NAME='NaiveProxy Server Manager'
+readonly APP_NAME='NaiveProxy Manager'
 readonly APP_ID='naiveproxy-manager'
-readonly APP_VERSION='0.1.0'
+readonly APP_VERSION='0.0.0'
 
 # Reproducible upstream server build published by klzgrad/forwardproxy.
 readonly CADDY_RELEASE_TAG='v2.11.2-naive'
