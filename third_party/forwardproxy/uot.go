@@ -228,6 +228,9 @@ func (h *Handler) serveUoTConnected(ctx context.Context, reader *bufio.Reader, w
 			}
 			if flusher, ok := w.(http.Flusher); ok {
 				flusher.Flush()
+				h.logger.Info("UoT packet-mode: response frame flushed")
+			} else {
+				h.logger.Info("UoT packet-mode: response writer has no http.Flusher")
 			}
 			if quota.Exceeded() {
 				return ErrTrafficQuotaExceeded
@@ -261,6 +264,7 @@ func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, 
 	if err != nil {
 		return fmt.Errorf("open UDP socket for UoT stream: %w", err)
 	}
+	h.logger.Info("UoT packet-mode: opened UDP socket " + udpConn.LocalAddr().String())
 
 	inputErr := make(chan error, 1)
 	stopContext := context.AfterFunc(ctx, func() {
@@ -343,6 +347,7 @@ func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, 
 				inputErr <- fmt.Errorf("write UDP-over-TCP packet: %w", writeErr)
 				return
 			}
+			h.logger.Info("UoT packet-mode: sent UDP packet")
 			if quota.Exceeded() {
 				_ = udpConn.Close()
 				inputErr <- ErrTrafficQuotaExceeded
