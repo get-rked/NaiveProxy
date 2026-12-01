@@ -231,6 +231,8 @@ func TestHTTP3ForwardProxyConnect(t *testing.T) {
 		if _, err := v1Output.Write(v1Length[:]); err != nil { t.Fatalf("write UoT v1 packet length: %v", err) }
 		if _, err := v1Output.Write(packet); err != nil { t.Fatalf("write UoT v1 packet: %v", err) }
 	}
+	// Exercise independent upload/download half-close semantics.
+	if err := v1Writer.Close(); err != nil { t.Fatalf("half-close HTTP/3 UoT v1 upload: %v", err) }
 	v1Input := &paddingReader{source: v1Response.Body}
 	expectedV1Replies := make(map[string]bool, len(v1Payloads))
 	for index, packet := range v1Payloads {
