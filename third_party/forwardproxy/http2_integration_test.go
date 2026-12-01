@@ -287,4 +287,125 @@ func TestHTTP2ForwardProxyReusesConnectionAcrossConnectStreams(t *testing.T) {
 	}
 	_ = uotWriter.Close()
 
+	// Shadowrocket-compatible UoT v1 must preserve one UDP source port while
+	// sending packets to different destination ports over a single HTTP/2 stream.
+	udpTargetV1, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP("8.8.8.8")})
+	if err != nil {
+		t.Fatalf("listen on first UoT v1 UDP target: %v", err)
+	}
+	defer udpTargetV1.Close()
+	udpTargetV1Second, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP("8.8.8.8")})
+	if err != nil {
+		t.Fatalf("listen on second UoT v1 UDP target: %v", err)
+	}
+	defer udpTargetV1Second.Close()
+	v1Ports := []uint16{
+		uint16(udpTargetV1.LocalAddr().(*net.UDPAddr).Port),
+		uint16(udpTargetV1Second.LocalAddr().(*net.UDPAddr).Port),
+	}
+	type v1Observation struct {
+		payload string
+		sourcePort int
+	}
+	v1Observations := make(chan v1Observation, 8)
+	for _, target := range []*net.UDPConn{udpTargetV1, udpTargetV1Second} {
+		go func(target *net.UDPConn) {
+			buffer := make([]byte, 2048)
+			for {
+				n, source, readErr := target.ReadFromUDP(buffer)
+				if readErr != nil {
+					return
+				}
+				v1Observations <- v1Observation{payload: string(buffer[:n]), sourcePort: source.Port}
+				_, _ = target.WriteToUDP(buffer[:n], source)
+			}
+		}(target)
+	}
+
+	v1Reader, v1Writer := io.Pipe()
+	defer v1Writer.Close()
+	v1Host := net.JoinHostPort(uotMagicAddressV1, "0")
+	v1Request := &http.Request{
+		Method: http.MethodConnect,
+		URL: &url.URL{Scheme: "https", Host: v1Host},
+		Host: v1Host,
+		Header: make(http.Header),
+		Body: v1Reader,
+		ContentLength: -1,
+	}
+	v1Request.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("ci-user:ci-test-password-not-for-production")))
+	v1Request.Header.Set("Padding", "ci-padding-capability")
+	v1Response, err := transport.RoundTrip(v1Request.WithContext(ctx))
+	if err != nil {
+		_ = v1Writer.Close()
+		t.Fatalf("HTTP/2 UoT v1 CONNECT failed: %v", err)
+	}
+	defer v1Response.Body.Close()
+	if v1Response.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(v1Response.Body)
+		t.Fatalf("HTTP/2 UoT v1 CONNECT returned %d: %s", v1Response.StatusCode, body)
+	}
+	if v1Response.Header.Get("Padding") == "" {
+		t.Fatal("HTTP/2 UoT v1 CONNECT did not advertise padding support")
+	}
+	v1Payloads := [][]byte{
+		[]byte("http2-shadowrocket-uot-v1-first"),
+		[]byte("http2-shadowrocket-uot-v1-second"),
+	}
+	v1Output := newPaddingWriter(v1Writer)
+	for index, packet := range v1Payloads {
+		address, addressErr := appendUoTAddressV1(nil, "8.8.8.8", v1Ports[index])
+		if addressErr != nil {
+			t.Fatal(addressErr)
+		}
+		var packetLength [2]byte
+		binary.BigEndian.PutUint16(packetLength[:], uint16(len(packet)))
+		for _, part := range [][]byte{address, packetLength[:], packet} {
+			if _, writeErr := v1Output.Write(part); writeErr != nil {
+				t.Fatalf("write HTTP/2 UoT v1 packet %d: %v", index+1, writeErr)
+			}
+		}
+	}
+	v1Input := &paddingReader{source: v1Response.Body}
+	for index, packet := range v1Payloads {
+		responseHost, responsePort, readErr := readUoTAddressV1(v1Input)
+		if readErr != nil {
+			t.Fatalf("read HTTP/2 UoT v1 response address %d: %v", index+1, readErr)
+		}
+		if responseHost != "8.8.8.8" || responsePort != v1Ports[index] {
+			t.Fatalf("HTTP/2 UoT v1 response source is %s:%d, want 8.8.8.8:%d", responseHost, responsePort, v1Ports[index])
+		}
+		var responseLength uint16
+		if readErr := binary.Read(v1Input, binary.BigEndian, &responseLength); readErr != nil {
+			t.Fatalf("read HTTP/2 UoT v1 response length %d: %v", index+1, readErr)
+		}
+		echo := make([]byte, int(responseLength))
+		if _, readErr := io.ReadFull(v1Input, echo); readErr != nil {
+			t.Fatalf("read HTTP/2 UoT v1 response payload %d: %v", index+1, readErr)
+		}
+		if !bytes.Equal(echo, packet) {
+			t.Fatalf("HTTP/2 UoT v1 echo %d mismatch: got %q want %q", index+1, echo, packet)
+		}
+	}
+	observedSourcePorts := make(map[string]int, len(v1Payloads))
+	observationDeadline := time.After(3 * time.Second)
+	for len(observedSourcePorts) < len(v1Payloads) {
+		select {
+		case observation := <-v1Observations:
+			observedSourcePorts[observation.payload] = observation.sourcePort
+		case <-observationDeadline:
+			t.Fatalf("timed out observing HTTP/2 UoT v1 packets; got %d of %d", len(observedSourcePorts), len(v1Payloads))
+		}
+	}
+	expectedSourcePort := 0
+	for _, packet := range v1Payloads {
+		port := observedSourcePorts[string(packet)]
+		if expectedSourcePort == 0 {
+			expectedSourcePort = port
+		} else if port != expectedSourcePort {
+			t.Fatalf("HTTP/2 UoT v1 changed source port across destinations: got %d want %d", port, expectedSourcePort)
+		}
+	}
+	_ = v1Writer.Close()
+
 }
