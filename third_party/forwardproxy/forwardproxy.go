@@ -661,30 +661,25 @@ func serveHijack(w http.ResponseWriter, targetConn net.Conn, username, trafficLo
 // Copies data target->clientReader and clientWriter->target, and flushes as needed
 // Returns when clientWriter-> target stream is done.
 // Caddy should finish writing target -> clientReader.
+// dualStream follows the upstream forwardproxy stream lifecycle: the
+// client-to-target pump runs independently, while the handler remains alive
+// for the target-to-client response stream. Do not close clientReader or wait
+// for the upload pump when the response direction ends; HTTP/2 CONNECT is
+// bidirectional and supports independent half-closes.
 func dualStream(target net.Conn, clientReader io.ReadCloser, clientWriter io.Writer) error {
 	stream := func(w io.Writer, r io.Reader) error {
-		bufPtr := bufferPool.Get().(*[]byte); buf := *bufPtr; buf = buf[0:cap(buf)]
-		_, err := flushingIoCopy(w, r, buf); bufferPool.Put(bufPtr)
-		if cw, ok := w.(closeWriter); ok { _ = cw.CloseWrite() }
+		bufPtr := bufferPool.Get().(*[]byte)
+		buf := *bufPtr
+		buf = buf[0:cap(buf)]
+		_, err := flushingIoCopy(w, r, buf)
+		bufferPool.Put(bufPtr)
+		if cw, ok := w.(closeWriter); ok {
+			_ = cw.CloseWrite()
+		}
 		return err
 	}
-	done := make(chan error, 1)
-	go func() {
-		done <- stream(target, clientReader)
-	}()
-	err := stream(clientWriter, target)
-	if err != nil {
-		// A failed downstream write means the tunnel cannot deliver its
-		// response anymore. Closing the target also unblocks the upload pump
-		// if it is stuck writing to the destination.
-		_ = target.Close()
-	}
-	_ = clientReader.Close()
-	uploadErr := <-done
-	if err == nil && uploadErr != nil {
-		return uploadErr
-	}
-	return err
+	go stream(target, clientReader) //nolint:errcheck
+	return stream(clientWriter, target)
 }
 type countingConn struct { net.Conn; readCounter *atomic.Int64; writeCounter *atomic.Int64; quota *userQuota; closeOnce sync.Once }
 func(c *countingConn) Read(p []byte)(int,error){
