@@ -124,7 +124,7 @@ uninstall(){
   rm -f /etc/systemd/system/naiveproxy-manager.service /etc/systemd/system/naiveproxy-caddy.service
   if [[ -L /usr/local/bin/caddy && "$(readlink -f /usr/local/bin/caddy)" == "$BIN_DIR/caddy" ]]; then rm -f /usr/local/bin/caddy; fi
   rm -f /usr/local/bin/get-naiveproxy
-  bash "$INSTALL_ROOT/installer/scripts/remove-fail2ban-rules.sh" 2>/dev/null || true
+  bash "/usr/local/lib/naiveproxy/remove-fail2ban-rules.sh" 2>/dev/null || true
   rm -f /usr/local/lib/naiveproxy/manage.sh
   rmdir /usr/local/lib/naiveproxy 2>/dev/null || true
   rm -rf -- "$INSTALL_ROOT" "$CONFIG_DIR" /var/backups/naiveproxy
