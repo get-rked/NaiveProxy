@@ -1947,6 +1947,10 @@ validate_live_candidate() {
 
 install_self_copy() {
   local source_path=${BASH_SOURCE[0]}
+  if [[ -L "$source_path" ]]; then
+    source_path=$(readlink -f -- "$source_path") ||
+      die 'Не удалось разрешить путь установленной команды.'
+  fi
   if [[ -f "$source_path" && ! -L "$source_path" ]]; then
     install_file_atomically "$source_path" "$SELF_INSTALL_PATH" 0755 root root
     install -d -m 0755 -- "$(dirname "$MANAGEMENT_COMMAND_PATH")"
