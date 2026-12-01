@@ -32,6 +32,21 @@ cleanup(){
 }
 trap cleanup EXIT
 
+# Interactive entry menu must run before package installation or any system changes.
+if [[ -t 0 && "${NAIVEPROXY_SKIP_MENU:-0}" != 1 ]]; then
+  while true; do
+    printf '\\nNaiveProxy — главное меню\\n'
+    printf '1) Установка / обновление\\n'
+    printf '2) Выход\\n'
+    read -r -p 'Выберите действие [1-2]: ' menu_choice
+    case "$menu_choice" in
+      1) break ;;
+      2) log "Выход без изменений"; exit 0 ;;
+      *) printf 'Введите 1 или 2.\\n' >&2 ;;
+    esac
+  done
+fi
+
 [[ $EUID -eq 0 ]] || die "Запустите командой: sudo get-naiveproxy"
 [[ -r /etc/os-release ]] || die "Не удалось определить ОС"
 # shellcheck disable=SC1091
@@ -102,11 +117,21 @@ DOMAIN_RE='^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9
 [[ "$PROBE_DOMAIN" =~ $DOMAIN_RE && "$PROBE_DOMAIN" != "$DOMAIN_HOSTNAME" ]] || die "Некорректный probe-домен"
 [[ "$DOMAIN_HOSTNAME" != "$PROBE_DOMAIN" ]] || die "Домены должны различаться"
 
-if [[ -z "$EXPECTED_SERVER_IPS" ]]; then
-  command -v curl >/dev/null || { apt-get update -y; apt-get install -y curl ca-certificates; }
-  EXPECTED_SERVER_IPS="$(bash "$SCRIPT_DIR/scripts/detect-server-ips.sh")"
+# Fetch the complete source tree before invoking any project helper scripts.
+BUILD_DIR="$(mktemp -d "$INSTALL_ROOT/.build.XXXXXX")"
+SOURCE="$BUILD_DIR/source"
+if [[ -f "$SCRIPT_DIR/go.mod" && -d "$SCRIPT_DIR/.git" && "${NAIVEPROXY_FORCE_REMOTE_SOURCE:-0}" != 1 ]]; then
+  mkdir -p "$SOURCE"
+  tar -C "$SCRIPT_DIR" --exclude=.git --exclude=node_modules --exclude=dist -cf - . | tar -C "$SOURCE" -xf -
+else
+  run "Получение исходников $BRANCH" git clone --depth 1 --branch "$BRANCH" "$REPO_URL" "$SOURCE"
 fi
-bash "$SCRIPT_DIR/scripts/domain-precheck.sh" "$DOMAIN_HOSTNAME" "$PROBE_DOMAIN" "$EXPECTED_SERVER_IPS"
+[[ -x "$SOURCE/scripts/detect-server-ips.sh" && -x "$SOURCE/scripts/domain-precheck.sh" ]] || die "В загруженных исходниках отсутствуют обязательные DNS/IP-проверки"
+
+if [[ -z "$EXPECTED_SERVER_IPS" ]]; then
+  EXPECTED_SERVER_IPS="$(bash "$SOURCE/scripts/detect-server-ips.sh")"
+fi
+bash "$SOURCE/scripts/domain-precheck.sh" "$DOMAIN_HOSTNAME" "$PROBE_DOMAIN" "$EXPECTED_SERVER_IPS"
 [[ -n "$PANEL_BASE_PATH" ]] || PANEL_BASE_PATH="/p-$(openssl rand -hex 24)"
 [[ "$PANEL_BASE_PATH" =~ ^/p-[a-f0-9]{48}$ ]] || die "Некорректный BasePath панели"
 
@@ -115,7 +140,6 @@ PACKAGES=(build-essential pkg-config libsqlite3-dev iproute2 util-linux passwd)
 if [[ "${NAIVEPROXY_SKIP_FAIL2BAN:-0}" != 1 ]]; then PACKAGES+=(fail2ban); fi
 run "Установка пакетов" apt-get install -y "${PACKAGES[@]}"
 
-BUILD_DIR="$(mktemp -d "$INSTALL_ROOT/.build.XXXXXX")"
 if ! command -v go >/dev/null 2>&1 || ! go version | grep -Fq "go$GO_VERSION "; then
   run "Загрузка Go $GO_VERSION" curl -fL --retry 3 "https://go.dev/dl/go$GO_VERSION.linux-$GO_ARCH.tar.gz" -o "$BUILD_DIR/go.tar.gz"
   rm -rf /usr/local/go
@@ -131,13 +155,6 @@ if (( node_major < NODE_MAJOR )); then
   run "Установка Node.js" apt-get install -y nodejs
 fi
 
-SOURCE="$BUILD_DIR/source"
-if [[ -f "$SCRIPT_DIR/go.mod" && -d "$SCRIPT_DIR/.git" && "${NAIVEPROXY_FORCE_REMOTE_SOURCE:-0}" != 1 ]]; then
-  mkdir -p "$SOURCE"
-  tar -C "$SCRIPT_DIR" --exclude=.git --exclude=node_modules --exclude=dist -cf - . | tar -C "$SOURCE" -xf -
-else
-  run "Получение исходников $BRANCH" git clone --depth 1 --branch "$BRANCH" "$REPO_URL" "$SOURCE"
-fi
 cd "$SOURCE"
 TRANSACTION_SCRIPT="$SOURCE/scripts/install-transaction.sh"
 mkdir -p "$BUILD_DIR/output"
