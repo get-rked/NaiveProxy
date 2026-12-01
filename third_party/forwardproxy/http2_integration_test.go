@@ -136,6 +136,7 @@ func TestHTTP2ForwardProxyReusesConnectionAcrossConnectStreams(t *testing.T) {
 			ContentLength: -1,
 		}
 		request.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("ci-user:ci-test-password-not-for-production")))
+		request.Header.Set("Padding", "ci-padding-capability")
 		response, roundTripErr := transport.RoundTrip(request.WithContext(ctx))
 		if roundTripErr != nil {
 			_ = writer.Close()
@@ -152,6 +153,11 @@ func TestHTTP2ForwardProxyReusesConnectionAcrossConnectStreams(t *testing.T) {
 			_ = writer.Close()
 			return fmt.Errorf("CONNECT %d used HTTP/%s, want HTTP/2", i+1, strconv.Itoa(response.ProtoMajor))
 		}
+		if response.Header.Get("Padding") == "" {
+			_ = response.Body.Close()
+			_ = writer.Close()
+			return fmt.Errorf("HTTP/2 CONNECT %d did not advertise NaiveProxy padding support", i+1)
+		}
 		if !sessions.UserOnline("ci-user") {
 			_ = response.Body.Close()
 			_ = writer.Close()
@@ -159,7 +165,7 @@ func TestHTTP2ForwardProxyReusesConnectionAcrossConnectStreams(t *testing.T) {
 		}
 		writeDone := make(chan error, 1)
 		go func() {
-			_, writeErr := writer.Write(payload)
+			_, writeErr := newPaddingWriter(writer).Write(payload)
 			closeErr := writer.Close()
 			if writeErr != nil {
 				writeDone <- writeErr
@@ -168,7 +174,7 @@ func TestHTTP2ForwardProxyReusesConnectionAcrossConnectStreams(t *testing.T) {
 			}
 		}()
 		echoed := make([]byte, len(payload))
-		if _, readErr := io.ReadFull(response.Body, echoed); readErr != nil {
+		if _, readErr := io.ReadFull(&paddingReader{source: response.Body}, echoed); readErr != nil {
 			_ = response.Body.Close()
 			return fmt.Errorf("read HTTP/2 CONNECT %d tunnel response: %w", i+1, readErr)
 		}
