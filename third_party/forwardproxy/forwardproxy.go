@@ -323,11 +323,29 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 				return h.serveUoT(w, r, userID)
 			}
 		}
+		var paddingBody io.ReadCloser
+		var paddingOutput io.Writer
+		if r.ProtoMajor == 2 || r.ProtoMajor == 3 {
+			paddingBody, paddingOutput, err = preparePaddingStream(w, r)
+			if err != nil {
+				return caddyhttp.Error(http.StatusInternalServerError, fmt.Errorf("prepare NaiveProxy padding: %w", err))
+			}
+			// Match the upstream NaiveProxy fast-open flow: acknowledge CONNECT
+			// before dialing the destination, then stream both directions.
+			w.WriteHeader(http.StatusOK)
+			if err := http.NewResponseController(w).Flush(); err != nil {
+				_ = paddingBody.Close()
+				return caddyhttp.Error(http.StatusInternalServerError, fmt.Errorf("ResponseWriter flush error: %v", err))
+			}
+		}
+
 		targetConn, err := h.dialContextCheckACL(ctx, "tcp", hostPort)
 		if err != nil {
+			if paddingBody != nil { _ = paddingBody.Close() }
 			return err
 		}
 		if targetConn == nil {
+			if paddingBody != nil { _ = paddingBody.Close() }
 			// safest to check both error and targetConn afterwards, in case fp.dial (potentially unstable
 			// from x/net/proxy) misbehaves and returns both nil or both non-nil
 			return caddyhttp.Error(http.StatusForbidden,
@@ -337,25 +355,19 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 
 		switch r.ProtoMajor {
 		case 1: // http1: hijack the whole flow
-            return serveHijack(w, targetConn, userID, h.TrafficLogPath, h.logger, h.quotas[userID])
-		case 2: // http2: keep reading from "request" and writing into same response
-			fallthrough
-		case 3:
-			paddingBody, paddingOutput, paddingErr := preparePaddingStream(w, r)
-			if paddingErr != nil {
-				return caddyhttp.Error(http.StatusInternalServerError, fmt.Errorf("prepare NaiveProxy padding: %w", paddingErr))
-			}
+			return serveHijack(w, targetConn, userID, h.TrafficLogPath, h.logger, h.quotas[userID])
+		case 2, 3:
 			defer paddingBody.Close()
-			w.WriteHeader(http.StatusOK)
-			err := http.NewResponseController(w).Flush()
-			if err != nil { return caddyhttp.Error(http.StatusInternalServerError, fmt.Errorf("ResponseWriter flush error: %v", err)) }
-			uploaded := &atomic.Int64{}; downloaded := &atomic.Int64{}
-			quota:=h.quotas[userID]
-			quotaUserID:="";if quota!=nil{quotaUserID=quota.userID}
-			stopReporter:=startTrafficReporter(h.TrafficLogPath,userID,quotaUserID,uploaded,downloaded,h.logger);defer stopReporter()
-			reader := &countingReadCloser{ReadCloser:paddingBody,counter:uploaded,quota:quota,closer:targetConn}
-			writer := &countingWriter{Writer:paddingOutput,counter:downloaded,quota:quota,closer:targetConn}
-			return dualStream(targetConn,reader,writer)
+			uploaded := &atomic.Int64{}
+			downloaded := &atomic.Int64{}
+			quota := h.quotas[userID]
+			quotaUserID := ""
+			if quota != nil { quotaUserID = quota.userID }
+			stopReporter := startTrafficReporter(h.TrafficLogPath, userID, quotaUserID, uploaded, downloaded, h.logger)
+			defer stopReporter()
+			reader := &countingReadCloser{ReadCloser: paddingBody, counter: uploaded, quota: quota, closer: targetConn}
+			writer := &countingWriter{Writer: paddingOutput, counter: downloaded, quota: quota, closer: targetConn}
+			return dualStream(targetConn, reader, writer)
 		}
 
 		panic("There was a check for http version, yet it's incorrect")
