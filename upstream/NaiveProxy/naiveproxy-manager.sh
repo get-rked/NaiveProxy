@@ -1309,7 +1309,7 @@ validate_dns() {
   local domain public_v4 record
   public_v4=$(resolve_public_ipv4) || die 'Не удалось определить публичный IPv4 VPS.'
   for domain in "$DOMAIN" "$PROBE_SECRET"; do
-    info "Проверяю DNS-записи домена ${domain}."
+    info "Проверяю DNS для домена ${domain}."
     local -a records_v4=()
     mapfile -t records_v4 < <(dig +short A "$domain" | awk '/^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/')
     (( ${#records_v4[@]} > 0 )) || die "У домена ${domain} нет A-записи."
@@ -1334,7 +1334,7 @@ PY
       fi
     fi
   done
-  success 'Оба домена успешно разрешаются в адреса этого VPS.'
+  success 'Обе DNS-записи ведут на текущий VPS.'
 }
 service_is_active() {
   systemctl is-active --quiet "$SERVICE_NAME"
@@ -2243,7 +2243,7 @@ prompt_domain() {
       DOMAIN=$value
       return 0
     fi
-    warn 'Введите полноценный домен, например proxy.example.com.'
+    warn 'Укажите домен в формате proxy.example.com.'
   done
 }
 
@@ -2258,7 +2258,7 @@ prompt_probe_domain() {
       PROBE_MODE='secret_domain'
       return 0
     fi
-    warn 'Введите отдельный полноценный домен, отличный от домена прокси.'
+    warn 'Укажите второй домен. Он должен отличаться от адреса прокси.'
   done
 }
 
@@ -2371,7 +2371,7 @@ collect_users() {
   if [[ "$allow_keep" == 'true' && ${#USERNAMES[@]} -gt 0 ]]; then
     labels+=("Сохранить текущих пользователей (${#USERNAMES[@]})")
   fi
-  choice=$(menu 'Учётные данные' "${labels[@]}")
+  choice=$(menu 'Пользователи и доступы' "${labels[@]}")
   case "$choice" in
     1)
       count=$(prompt_count 'Количество пользователей' '1')
@@ -2399,7 +2399,7 @@ collect_users() {
 
 collect_tls() {
   local choice
-  choice=$(menu 'TLS-сертификат' \
+  choice=$(menu 'Настройка TLS' \
     'Автоматический публичный сертификат Caddy/ACME' \
     'Существующие fullchain.pem и private key')
   if [[ "$choice" == '1' ]]; then
@@ -2425,7 +2425,7 @@ collect_tls() {
 
 collect_transport() {
   local choice
-  choice=$(menu 'Транспорт' \
+  choice=$(menu 'Сетевой протокол' \
     'HTTPS / HTTP/2 (TCP 443)' \
     'HTTPS / HTTP/2 + QUIC / HTTP/3 (TCP и UDP 443)')
   if [[ "$choice" == '1' ]]; then
@@ -2437,7 +2437,7 @@ collect_transport() {
 
 collect_decoy() {
   local choice
-  choice=$(menu 'Обычный сайт на том же домене' \
+  choice=$(menu 'Содержимое основного домена' \
     'Встроенный многофайловый сайт-заглушка' \
     'Reverse proxy на существующий HTTPS-сайт' \
     'Перенаправление на другой HTTPS-сайт' \
@@ -2473,7 +2473,7 @@ collect_decoy() {
 
 collect_target_ports() {
   local choice value
-  choice=$(menu 'Разрешённые порты назначения через proxy' \
+  choice=$(menu 'Доступные порты для исходящих подключений' \
     'Только web: 80 и 443 (рекомендуется)' \
     'Расширенный безопасный набор' \
     'Собственный список' \
@@ -2508,7 +2508,7 @@ collect_target_ports() {
 
 collect_acl() {
   local choice value
-  choice=$(menu 'ACL назначения' \
+  choice=$(menu 'Правила доступа к адресам назначения' \
     'Усиленная блокировка private/link-local/metadata (рекомендуется)' \
     'Усиленная блокировка + собственный deny-list' \
     'Разрешать только собственный allow-list')
@@ -2544,7 +2544,7 @@ collect_acl() {
 
 collect_probe_and_pac() {
   local choice
-  choice=$(menu 'Probe resistance' \
+  choice=$(menu 'Защита от обнаружения прокси' \
     'Неверная авторизация незаметно попадает на обычный сайт' \
     'Секретный домен для browser-auth challenge')
   if [[ "$choice" == '1' ]]; then
@@ -2570,7 +2570,7 @@ collect_probe_and_pac() {
 
 collect_upstream() {
   local choice
-  choice=$(menu 'Маршрут исходящего proxy-трафика' \
+  choice=$(menu 'Маршрут внешнего трафика' \
     'Напрямую с этого VPS' \
     'Через следующий HTTPS/SOCKS5 proxy hop')
   if [[ "$choice" == '1' ]]; then
@@ -2696,7 +2696,7 @@ show_plan() {
   printf '  TLS: %s\n' "$TLS_MODE" >&2
   printf '  Учётных записей: %d\n' "${#USERNAMES[@]}" >&2
   printf '  Сайт: %s\n' "$DECOY_MODE" >&2
-  printf '  Probe resistance: %s\n' "$PROBE_MODE" >&2
+  printf '  Защита от обнаружения прокси: %s\n' "$PROBE_MODE" >&2
   printf '  PAC: %s\n' "$PAC_ENABLED" >&2
   printf '  Порты назначения: %s\n' "$TARGET_PORTS_MODE" >&2
   printf '  ACL: %s\n' "$ACL_MODE" >&2
@@ -2838,9 +2838,9 @@ add_users_flow() {
   load_settings
   load_users
   local choice count prefix
-  choice=$(menu 'Добавление пользователей' \
-    'Сгенерировать автоматически' \
-    'Ввести вручную')
+  choice=$(menu 'Создание учётных записей' \
+    'Создать случайный пароль' \
+    'Задать свой пароль')
   count=$(prompt_count 'Сколько пользователей добавить' '1')
   (( ${#USERNAMES[@]} + count <= 500 )) || die 'Итоговое количество превысит 500.'
   if [[ "$choice" == '1' ]]; then
@@ -2881,12 +2881,12 @@ rotate_user_flow() {
     [[ "${USERNAMES[$current]}" == "$value" ]] && index=$current
   done
   (( index >= 0 )) || die 'Пользователь не найден.'
-  choice=$(menu 'Новый пароль' 'Сгенерировать автоматически' 'Ввести вручную')
+  choice=$(menu 'Обновление пароля' 'Создать случайный пароль' 'Задать свой пароль')
   if [[ "$choice" == '1' ]]; then
     password=$(generate_password)
   else
     while true; do
-      password=$(prompt_secret "Новый пароль ${value}")
+      password=$(prompt_secret "Обновление пароля ${value}")
       is_valid_password "$password" && break
       warn 'Пароль не соответствует безопасному формату.'
     done
@@ -2904,7 +2904,7 @@ export_clients_flow() {
   begin_transaction
   replace_client_bundle "$SETTINGS_FILE" "$USERS_FILE"
   commit_transaction
-  success "Клиентские файлы обновлены: ${OUTPUT_DIR}"
+  success "Файлы подключения пересозданы: ${OUTPUT_DIR}"
 }
 
 show_installation_status() {
@@ -3181,9 +3181,9 @@ additional_settings_flow() {
   local choice
   choice=$(menu 'Дополнительные настройки' \
     'Разрешённые порты назначения' \
-    'ACL назначения' \
+    'Правила доступа к адресам назначения' \
     'Обычный сайт на домене прокси' \
-    'Транспорт: HTTP/2 или HTTP/3' \
+    'Сетевой протокол: HTTP/2 или HTTP/3' \
     'Назад')
   case "$choice" in
     1) collect_target_ports ;;
