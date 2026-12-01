@@ -11,7 +11,7 @@ func TestCountingWriterPreservesHTTPResponseFlush(t *testing.T) {
  recorder := httptest.NewRecorder()
  counter := &atomic.Int64{}
  wrapped := &countingWriter{Writer: recorder, counter: counter}
- written, err := flushingIoCopy(wrapped, strings.NewReader("streamed-response"), make([]byte, 4))
+ written, err := flushingIoCopy(wrapped, strings.NewReader("streamed-response"), make([]byte, 4), NoPadding)
  if err != nil { t.Fatalf("flushingIoCopy returned error: %v", err) }
  if written != int64(len("streamed-response")) { t.Fatalf("written=%d", written) }
  if recorder.Body.String() != "streamed-response" { t.Fatalf("body=%q", recorder.Body.String()) }
