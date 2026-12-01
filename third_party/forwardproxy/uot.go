@@ -268,6 +268,10 @@ func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, 
 		// the UDP socket here: HTTP/2 and HTTP/3 CONNECT are bidirectional,
 		// and the upload half may finish while replies are still in flight.
 		_ = body.Close()
+		// Bound cleanup if the peer cancels the CONNECT stream while the
+		// response side is waiting for UDP. This leaves a short grace period
+		// for packets already in flight without retaining the socket for 5m.
+		_ = udpConn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	})
 	defer func() {
 		stopContext()
