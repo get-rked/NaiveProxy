@@ -341,7 +341,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 		case 2: // http2: keep reading from "request" and writing into same response
 			fallthrough
 		case 3:
-			defer r.Body.Close()
+			paddingBody, paddingOutput, paddingErr := preparePaddingStream(w, r)
+			if paddingErr != nil {
+				return caddyhttp.Error(http.StatusInternalServerError, fmt.Errorf("prepare NaiveProxy padding: %w", paddingErr))
+			}
+			defer paddingBody.Close()
 			w.WriteHeader(http.StatusOK)
 			err := http.NewResponseController(w).Flush()
 			if err != nil { return caddyhttp.Error(http.StatusInternalServerError, fmt.Errorf("ResponseWriter flush error: %v", err)) }
@@ -349,8 +353,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 			quota:=h.quotas[userID]
 			quotaUserID:="";if quota!=nil{quotaUserID=quota.userID}
 			stopReporter:=startTrafficReporter(h.TrafficLogPath,userID,quotaUserID,uploaded,downloaded,h.logger);defer stopReporter()
-			reader := &countingReadCloser{ReadCloser:r.Body,counter:uploaded,quota:quota,closer:targetConn}
-			writer := &countingWriter{Writer:w,counter:downloaded,quota:quota,closer:targetConn}
+			reader := &countingReadCloser{ReadCloser:paddingBody,counter:uploaded,quota:quota,closer:targetConn}
+			writer := &countingWriter{Writer:paddingOutput,counter:downloaded,quota:quota,closer:targetConn}
 			return dualStream(targetConn,reader,writer)
 		}
 
@@ -708,6 +712,9 @@ func(c *countingReadCloser) Read(p []byte)(int,error){
 }
 type countingWriter struct{io.Writer;counter *atomic.Int64;quota *userQuota;closer io.Closer}
 func(c *countingWriter) Unwrap() http.ResponseWriter {
+ if unwrapper, ok := c.Writer.(interface{ Unwrap() http.ResponseWriter }); ok {
+  return unwrapper.Unwrap()
+ }
  rw, _ := c.Writer.(http.ResponseWriter)
  return rw
 }
