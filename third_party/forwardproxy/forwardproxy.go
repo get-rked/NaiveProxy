@@ -357,7 +357,6 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 		case 1: // http1: hijack the whole flow
 			return serveHijack(w, targetConn, userID, h.TrafficLogPath, h.logger, h.quotas[userID])
 		case 2, 3:
-			defer paddingBody.Close()
 			uploaded := &atomic.Int64{}
 			downloaded := &atomic.Int64{}
 			quota := h.quotas[userID]
@@ -365,6 +364,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 			if quota != nil { quotaUserID = quota.userID }
 			stopReporter := startTrafficReporter(h.TrafficLogPath, userID, quotaUserID, uploaded, downloaded, h.logger)
 			defer stopReporter()
+			// Close the request body before stopping the traffic reporter so an
+			// outstanding upload read is unblocked before the final counters flush.
+			defer paddingBody.Close()
 			reader := &countingReadCloser{ReadCloser: paddingBody, counter: uploaded, quota: quota, closer: targetConn}
 			writer := &countingWriter{Writer: paddingOutput, counter: downloaded, quota: quota, closer: targetConn}
 			return dualStream(targetConn, reader, writer)
