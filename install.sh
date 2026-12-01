@@ -48,6 +48,10 @@ PROBE_DOMAIN="${NAIVEPROXY_PROBE_DOMAIN:-}"
 EXPECTED_SERVER_IPS="${NAIVEPROXY_SERVER_IPS:-}"
 PANEL_BASE_PATH="${NAIVEPROXY_PANEL_BASE_PATH:-}"
 
+export DEBIAN_FRONTEND=noninteractive
+run "Установка bootstrap-зависимостей" apt-get update -y
+run "Установка curl, OpenSSL и Git" apt-get install -y ca-certificates curl openssl git python3
+
 if [[ -f "$DATA_DIR/manager.db" ]] && command -v python3 >/dev/null 2>&1; then
   saved="$(python3 - "$DATA_DIR/manager.db" <<'PY'
 import sqlite3,sys
@@ -90,9 +94,7 @@ bash "$SCRIPT_DIR/scripts/domain-precheck.sh" "$DOMAIN_HOSTNAME" "$PROBE_DOMAIN"
 [[ "$PANEL_BASE_PATH" =~ ^/p-[a-f0-9]{48}$ ]] || die "Некорректный BasePath панели"
 
 case "$(uname -m)" in x86_64|amd64) GO_ARCH=amd64;; aarch64|arm64) GO_ARCH=arm64;; *) die "Архитектура не поддерживается";; esac
-export DEBIAN_FRONTEND=noninteractive
-run "Установка системных зависимостей" apt-get update -y
-PACKAGES=(ca-certificates curl git build-essential pkg-config libsqlite3-dev openssl iproute2 util-linux passwd)
+PACKAGES=(build-essential pkg-config libsqlite3-dev iproute2 util-linux passwd)
 if [[ "${NAIVEPROXY_SKIP_FAIL2BAN:-0}" != 1 ]]; then PACKAGES+=(fail2ban); fi
 run "Установка пакетов" apt-get install -y "${PACKAGES[@]}"
 
