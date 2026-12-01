@@ -103,8 +103,13 @@ func TestHTTP3ForwardProxyConnect(t *testing.T) {
 	udpPort := udpTarget.LocalAddr().(*net.UDPAddr).Port
 	go func() {
 		buffer := make([]byte, 2048)
-		n, source, readErr := udpTarget.ReadFromUDP(buffer)
-		if readErr == nil { _, _ = udpTarget.WriteToUDP(buffer[:n], source) }
+		for {
+			n, source, readErr := udpTarget.ReadFromUDP(buffer)
+			if readErr != nil {
+				return
+			}
+			_, _ = udpTarget.WriteToUDP(buffer[:n], source)
+		}
 	}()
 
 	pipeReader, pipeWriter := io.Pipe()
@@ -155,6 +160,66 @@ func TestHTTP3ForwardProxyConnect(t *testing.T) {
 	}
 	if !bytes.Equal(uotEcho, uotPayload) {
 		t.Fatalf("UoT UDP echo mismatch: got %q want %q", uotEcho, uotPayload)
+	}
+
+	// Shadowrocket currently supports UoT v1, not v2. Verify its legacy
+	// per-packet address framing through the same authenticated HTTP/3 proxy.
+	v1Reader, v1Writer := io.Pipe()
+	v1Host := net.JoinHostPort(uotMagicAddressV1, "0")
+	v1Request := &http.Request{
+		Method: http.MethodConnect,
+		URL: &url.URL{Scheme: "https", Host: v1Host},
+		Host: v1Host,
+		Header: make(http.Header),
+		Body: v1Reader,
+		ContentLength: -1,
+	}
+	v1Request.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("ci-user:ci-test-password-not-for-production")))
+	v1Response, err := transport.RoundTrip(v1Request.WithContext(ctx))
+	if err != nil {
+		_ = v1Writer.Close()
+		t.Fatalf("HTTP/3 UoT v1 CONNECT failed: %v\\nCaddy log:\\n%s", err, caddyLog.String())
+	}
+	defer v1Response.Body.Close()
+	if v1Response.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(v1Response.Body)
+		_ = v1Writer.Close()
+		t.Fatalf("HTTP/3 UoT v1 CONNECT returned %d: %s", v1Response.StatusCode, body)
+	}
+	v1Payload := []byte("shadowrocket-uot-v1-udp-smoke")
+	v1Frame, err := appendUoTAddressV1(nil, "8.8.8.8", uint16(udpPort))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v1Length [2]byte
+	binary.BigEndian.PutUint16(v1Length[:], uint16(len(v1Payload)))
+	if _, err := v1Writer.Write(v1Frame); err != nil {
+		t.Fatalf("write UoT v1 destination: %v", err)
+	}
+	if _, err := v1Writer.Write(v1Length[:]); err != nil {
+		t.Fatalf("write UoT v1 packet length: %v", err)
+	}
+	if _, err := v1Writer.Write(v1Payload); err != nil {
+		t.Fatalf("write UoT v1 packet: %v", err)
+	}
+	_ = v1Writer.Close()
+	v1EchoHost, v1EchoPort, err := readUoTAddressV1(v1Response.Body)
+	if err != nil {
+		t.Fatalf("read UoT v1 response destination: %v", err)
+	}
+	if v1EchoHost != "8.8.8.8" || v1EchoPort != uint16(udpPort) {
+		t.Fatalf("UoT v1 response destination is %s:%d, want 8.8.8.8:%d", v1EchoHost, v1EchoPort, udpPort)
+	}
+	var v1ResponseLength uint16
+	if err := binary.Read(v1Response.Body, binary.BigEndian, &v1ResponseLength); err != nil {
+		t.Fatalf("read UoT v1 response length: %v", err)
+	}
+	v1Echo := make([]byte, int(v1ResponseLength))
+	if _, err := io.ReadFull(v1Response.Body, v1Echo); err != nil {
+		t.Fatalf("read UoT v1 UDP echo: %v", err)
+	}
+	if !bytes.Equal(v1Echo, v1Payload) {
+		t.Fatalf("UoT v1 UDP echo mismatch: got %q want %q", v1Echo, v1Payload)
 	}
 }
 
