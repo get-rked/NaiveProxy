@@ -83,3 +83,20 @@ func bytesContains(data, fragment []byte) bool {
 	}
 	return false
 }
+
+func TestDashboardAssetsAreServedWithSecurityHeaders(t *testing.T) {
+	s := &server{configDir: t.TempDir(), serviceCheck: func(context.Context) string { return "inactive" }}
+	for _, path := range []string{"/", "/style.css", "/app.js"} {
+		rec := httptest.NewRecorder()
+		s.routes().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s returned %d", path, rec.Code)
+		}
+		if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Fatalf("%s missing nosniff header", path)
+		}
+		if rec.Body.Len() == 0 {
+			t.Fatalf("%s returned an empty asset", path)
+		}
+	}
+}
