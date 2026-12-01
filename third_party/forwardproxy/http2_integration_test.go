@@ -370,13 +370,17 @@ func TestHTTP2ForwardProxyReusesConnectionAcrossConnectStreams(t *testing.T) {
 		}
 	}
 	v1Input := &paddingReader{source: v1Response.Body}
+	expectedV1Replies := make(map[string]bool, len(v1Payloads))
 	for index, packet := range v1Payloads {
+		expectedV1Replies[fmt.Sprintf("%d:%s", v1Ports[index], packet)] = true
+	}
+	for index := range v1Payloads {
 		responseHost, responsePort, readErr := readUoTAddressV1(v1Input)
 		if readErr != nil {
 			t.Fatalf("read HTTP/2 UoT v1 response address %d: %v", index+1, readErr)
 		}
-		if responseHost != "8.8.8.8" || responsePort != v1Ports[index] {
-			t.Fatalf("HTTP/2 UoT v1 response source is %s:%d, want 8.8.8.8:%d", responseHost, responsePort, v1Ports[index])
+		if responseHost != "8.8.8.8" {
+			t.Fatalf("HTTP/2 UoT v1 response source host is %s, want 8.8.8.8", responseHost)
 		}
 		var responseLength uint16
 		if readErr := binary.Read(v1Input, binary.BigEndian, &responseLength); readErr != nil {
@@ -386,9 +390,14 @@ func TestHTTP2ForwardProxyReusesConnectionAcrossConnectStreams(t *testing.T) {
 		if _, readErr := io.ReadFull(v1Input, echo); readErr != nil {
 			t.Fatalf("read HTTP/2 UoT v1 response payload %d: %v", index+1, readErr)
 		}
-		if !bytes.Equal(echo, packet) {
-			t.Fatalf("HTTP/2 UoT v1 echo %d mismatch: got %q want %q", index+1, echo, packet)
+		replyKey := fmt.Sprintf("%d:%s", responsePort, echo)
+		if !expectedV1Replies[replyKey] {
+			t.Fatalf("unexpected or duplicate HTTP/2 UoT v1 reply from %s:%d with payload %q", responseHost, responsePort, echo)
 		}
+		delete(expectedV1Replies, replyKey)
+	}
+	if len(expectedV1Replies) != 0 {
+		t.Fatalf("missing HTTP/2 UoT v1 replies: %v", expectedV1Replies)
 	}
 	observedSourcePorts := make(map[string]int, len(v1Payloads))
 	observationDeadline := time.After(3 * time.Second)
