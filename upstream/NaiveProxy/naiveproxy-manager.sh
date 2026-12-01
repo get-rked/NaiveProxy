@@ -1483,7 +1483,8 @@ prepare_source_built_caddy() {
   info "Собираю Caddy ${CADDY_CORE_VERSION} с закреплённым naïve forwardproxy."
   (
     cd "$build_dir"
-    export PATH="${build_dir}/toolchain/go/bin:${PATH}"
+    export GOROOT="${build_dir}/toolchain/go"
+    export PATH="${GOROOT}/bin:${PATH}"
     export GOTOOLCHAIN=local
     export GOPATH="${build_dir}/gopath"
     export GOCACHE="${build_dir}/gocache"
