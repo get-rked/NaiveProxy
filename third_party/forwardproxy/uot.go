@@ -22,7 +22,6 @@ const (
 	uotMagicAddressV2 = "sp.v2.udp-over-tcp.arpa"
 	uotMaxPacketSize  = 65507
 	uotIdleTimeout    = 5 * time.Minute
-	uotMaxFlows       = 64
 )
 
 // serveUoTV1 handles legacy UDP-over-TCP v1 streams. Each datagram carries
