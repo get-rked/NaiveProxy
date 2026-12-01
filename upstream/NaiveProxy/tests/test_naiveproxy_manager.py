@@ -184,7 +184,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
 
     def test_version(self) -> None:
         result = self.run_manager("--version")
-        self.assertEqual(result.stdout.strip(), "NaiveProxy Server Manager 0.1.0")
+        self.assertEqual(result.stdout.strip(), "NaiveProxy Manager 0.0.0")
 
     def test_bash_syntax(self) -> None:
         result = subprocess.run(
