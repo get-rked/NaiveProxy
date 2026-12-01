@@ -519,7 +519,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
             env=env,
             timeout=30,
         )
-        self.assertIn("Обе DNS-записи", result.stderr)
+        self.assertIn("Оба домена успешно разрешаются", result.stderr)
         self.assertEqual(
             set(log.read_text(encoding="utf-8").splitlines()),
             {"proxy.example.com", "probe.example.com"},
