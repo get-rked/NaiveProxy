@@ -143,6 +143,7 @@ install -o root -g root -m 0755 "$BUILD_DIR/output/caddy" "$BIN_DIR/caddy"
 install -o root -g root -m 0755 "$SOURCE/scripts/diagnose-protocols.sh" "$BIN_DIR/diagnose-protocols"
 install -d -o root -g root -m 0755 /usr/local/lib/naiveproxy
 install -o root -g root -m 0755 "$SOURCE/scripts/manage.sh" /usr/local/lib/naiveproxy/manage.sh
+install -o root -g root -m 0755 "$SOURCE/scripts/remove-fail2ban-rules.sh" /usr/local/lib/naiveproxy/remove-fail2ban-rules.sh
 cat >/usr/local/bin/get-naiveproxy <<'ENTRY'
 #!/usr/bin/env bash
 set -Eeuo pipefail
