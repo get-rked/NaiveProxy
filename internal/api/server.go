@@ -50,12 +50,38 @@ func(s *Server)Handler()http.Handler{return http.HandlerFunc(func(w http.Respons
  if s.webDir!=""{if r.Method!=http.MethodGet&&r.Method!=http.MethodHead{method(w);return};clean:=filepath.Clean("/"+r.URL.Path);target:=filepath.Join(s.webDir,clean);if info,e:=os.Stat(target);e==nil&&!info.IsDir(){http.ServeFile(w,r,target);return};http.ServeFile(w,r,filepath.Join(s.webDir,"index.html"));return}
  s.serve(w,r)
 })}
+// requestClientIP trusts X-Forwarded-For only when the immediate peer is loopback.
+// The manager listens on loopback behind Caddy, which supplies the client address.
+func requestClientIP(r *http.Request) string {
+	remoteHost, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		remoteHost = r.RemoteAddr
+	}
+	remoteIP := net.ParseIP(remoteHost)
+	if remoteIP == nil {
+		return remoteHost
+	}
+	remoteIP = remoteIP.Unmap()
+	if !remoteIP.IsLoopback() {
+		return remoteIP.String()
+	}
+
+	forwarded := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+	if len(forwarded) > 0 {
+		candidate := net.ParseIP(strings.TrimSpace(forwarded[len(forwarded)-1]))
+		if candidate != nil {
+			return candidate.Unmap().String()
+		}
+	}
+	return remoteIP.String()
+}
+
 func(s *Server)loginHandler(w http.ResponseWriter,r *http.Request){
  var in struct{Login string;Password string}
  if err:=decode(w,r,&in);err!=nil{errOut(w,400,"некорректный запрос");return}
  loginOK:=subtle.ConstantTimeCompare([]byte(in.Login),[]byte(s.login))==1
  candidate:=sha256.Sum256([]byte(in.Password));passOK:=subtle.ConstantTimeCompare(candidate[:],s.passwordHash[:])==1
- if !loginOK||!passOK{remote:=r.RemoteAddr;if host,_,err:=net.SplitHostPort(remote);err==nil{remote=host};fmt.Fprintf(os.Stderr,"NAIVEPROXY_ADMIN_AUTH_FAILURE remote_ip=%s\n",remote);errOut(w,401,"неверный логин или пароль");return}
+ if !loginOK||!passOK{remote:=requestClientIP(r);fmt.Fprintf(os.Stderr,"NAIVEPROXY_ADMIN_AUTH_FAILURE remote_ip=%s\n",remote);errOut(w,401,"неверный логин или пароль");return}
  raw:=make([]byte,32);if _,err:=rand.Read(raw);err!=nil{errOut(w,500,"не удалось создать сессию");return}
  digest:=sha256.Sum256(raw);expires:=time.Now().Add(12*time.Hour)
  s.sessionMu.Lock();for key,expiry:=range s.sessions{if time.Now().After(expiry){delete(s.sessions,key)}};s.sessions[digest]=expires;s.sessionMu.Unlock()
@@ -77,7 +103,7 @@ func(s *Server)serve(w http.ResponseWriter,r *http.Request){
  if r.URL.Path=="/api/auth/login"&&r.Method==http.MethodPost{s.loginHandler(w,r);return}
  if r.URL.Path=="/api/auth/session"&&r.Method==http.MethodGet{if s.validSession(r){jsonOut(w,200,map[string]string{"status":"ok"})}else{errOut(w,401,"требуется вход в панель")};return}
  if r.URL.Path=="/api/auth/logout"&&r.Method==http.MethodPost{s.logoutHandler(w,r);return}
- if !s.validSession(r){remote:=r.RemoteAddr;if host,_,err:=net.SplitHostPort(r.RemoteAddr);err==nil{remote=host};fmt.Fprintf(os.Stderr,"NAIVEPROXY_ADMIN_AUTH_FAILURE remote_ip=%s\n",remote);errOut(w,401,"требуется вход в панель");return}
+ if !s.validSession(r){remote:=requestClientIP(r);fmt.Fprintf(os.Stderr,"NAIVEPROXY_ADMIN_AUTH_FAILURE remote_ip=%s\n",remote);errOut(w,401,"требуется вход в панель");return}
  if strings.HasPrefix(r.URL.Path,"/api/v1/upstreams"){s.serveUpstreams(w,r);return}
  if strings.HasPrefix(r.URL.Path,"/api/v1/domains"){s.serveDomains(w,r);return}
  if strings.HasPrefix(r.URL.Path,"/api/v1/runtime/"){s.serveRuntime(w,r);return}
