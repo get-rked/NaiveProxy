@@ -101,6 +101,8 @@ func TestHTTP3ForwardProxyConnect(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	defer udpTarget.Close()
 	udpPort := udpTarget.LocalAddr().(*net.UDPAddr).Port
+	type udpObservation struct { payload string; sourcePort int }
+	udpObservations := make(chan udpObservation, 16)
 	go func() {
 		buffer := make([]byte, 2048)
 		for {
@@ -108,6 +110,7 @@ func TestHTTP3ForwardProxyConnect(t *testing.T) {
 			if readErr != nil {
 				return
 			}
+			udpObservations <- udpObservation{payload: string(buffer[:n]), sourcePort: source.Port}
 			_, _ = udpTarget.WriteToUDP(buffer[:n], source)
 		}
 	}()
@@ -221,6 +224,35 @@ func TestHTTP3ForwardProxyConnect(t *testing.T) {
 		v1Echo := make([]byte, int(v1ResponseLength))
 		if _, err := io.ReadFull(v1Input, v1Echo); err != nil { t.Fatalf("read UoT v1 UDP echo %d: %v", index+1, err) }
 		if !bytes.Equal(v1Echo, packet) { t.Fatalf("UoT v1 UDP echo %d mismatch: got %q want %q", index+1, v1Echo, packet) }
+	}
+
+	// Every packet to one UDP destination must retain the same source port;
+	// otherwise stateful UDP applications cannot keep their session alive.
+	observedPorts := make(map[string]int, len(uotPayloads)+len(v1Payloads))
+	wantObservations := make(map[string]bool, len(uotPayloads)+len(v1Payloads))
+	for _, packet := range uotPayloads { wantObservations[string(packet)] = true }
+	for _, packet := range v1Payloads { wantObservations[string(packet)] = true }
+	deadline := time.After(3 * time.Second)
+	for len(observedPorts) < len(wantObservations) {
+		select {
+		case observation := <-udpObservations:
+			if !wantObservations[observation.payload] { continue }
+			if previous, exists := observedPorts[observation.payload]; exists && previous != observation.sourcePort {
+				t.Fatalf("UDP packet %q changed source port from %d to %d", observation.payload, previous, observation.sourcePort)
+			}
+			observedPorts[observation.payload] = observation.sourcePort
+		case <-deadline:
+			t.Fatalf("timed out observing all UDP packets; got %d of %d", len(observedPorts), len(wantObservations))
+		}
+	}
+	var expectedV2Port, expectedV1Port int
+	for _, packet := range uotPayloads {
+		port := observedPorts[string(packet)]
+		if expectedV2Port == 0 { expectedV2Port = port } else if port != expectedV2Port { t.Fatalf("UDP-over-TCP v2 changed source port: got %d want %d", port, expectedV2Port) }
+	}
+	for _, packet := range v1Payloads {
+		port := observedPorts[string(packet)]
+		if expectedV1Port == 0 { expectedV1Port = port } else if port != expectedV1Port { t.Fatalf("UDP-over-TCP v1 changed source port: got %d want %d", port, expectedV1Port) }
 	}
 }
 
