@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-BRANCH="develop/core-user-manager"
+BRANCH="${NAIVEPROXY_BRANCH:-develop/core-user-manager}"
 REPO_URL="https://github.com/get-rked/NaiveProxy.git"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 INSTALL_ROOT="/opt/naiveproxy"
