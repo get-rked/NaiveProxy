@@ -1,16 +1,10 @@
 package forwardproxy
 
 import (
-	"bufio"
 	"bytes"
-	"context"
 	"encoding/binary"
-	"io"
 	"net"
-	"sync"
-	"sync/atomic"
 	"testing"
-	"time"
 )
 
 func TestReadUoTAddressV1(t *testing.T) {
