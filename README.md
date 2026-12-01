@@ -17,7 +17,7 @@
 - Два отдельных статических сайта-заглушки: обычные HTTPS-запросы к домену подключения показывают первый сайт, probe-домен обслуживает второй; CONNECT разрешён только на домене подключения.
 - TLS Manager: Caddy ACME и импорт PEM certificate/key с проверкой SAN, срока действия и соответствия пары.
 - User Manager: CRUD, Argon2id, AES-256-GCM ciphertext, редактирование срока действия, traffic limits, завершение активных туннелей при достижении лимита и защищённая генерация персональных NaiveProxy-ссылок.
-- HTTP API с Bearer token и web UI.
+- HTTP API с логином, паролем и сессионной HttpOnly-cookie; web UI.
 - CLI с вводом пароля без отображения символов.
 - Зашифрованные резервные копии базы, master key, сертификатов, Caddy state, Caddyfile и traffic log; аутентификация блоков и безопасное восстановление с предварительной копией.
 - systemd hardening и Fail2ban filters.
@@ -66,12 +66,7 @@ The manager can publish a local HTTP application under its own public hostname w
 The public hostname must resolve through all A/AAAA records to the server IPs. Caddy then serves HTTPS and reverse-proxies requests to \`127.0.0.1:<port>\`. Only local HTTP listeners are eligible; the manager does not expose arbitrary remote hosts.
 
 ## API
-Токен должен быть не короче 32 символов. API по умолчанию слушает loopback.
-~~~sh
-export NAIVEPROXY_ADMIN_TOKEN="$(openssl rand -hex 32)"
-go run ./cmd/npmgr -db ./data/manager.db serve -listen 127.0.0.1:8787
-~~~
-Публично не выставляйте API напрямую.
+Административная панель использует логин и пароль, созданные установщиком. API по умолчанию слушает loopback; после входа сервер выдаёт временную сессию в HttpOnly, Secure, SameSite=Strict cookie на 12 часов. Сессии сбрасываются при перезапуске менеджера. Публично не выставляйте API напрямую.
 
 ## CLI
 ~~~sh
@@ -107,7 +102,7 @@ bash scripts/ci-install-smoke.sh
 - AES-256-GCM для хранения proxy credentials.
 - Ключ шифрования 32 байта, права 0600; при небезопасных правах приложение отказывается его использовать.
 - Каталог данных ограничивается правами 0700.
-- Административный API требует Bearer token.
+- Административный API требует действующую сессию; пароль панели хранится в root-only `/etc/naiveproxy/manager.env`.
 - Caddy admin API привязывается к loopback.
 
 
@@ -131,7 +126,7 @@ curl -fsSL https://raw.githubusercontent.com/get-rked/NaiveProxy/rewrite/bash-wi
 sudo bash install.sh
 ```
 
-После установки команда `sudo get-naiveproxy` открывает главное меню из двух пунктов: `Установка / обновление` и `Выход`. Команда `sudo get-naiveproxy --services` открывает меню обслуживания: пользователи, диагностика, резервные копии, восстановление и удаление. Удаление требует явного подтверждения `DELETE`; системные пакеты, Go и Node.js остаются нетронутыми.
+Сборка, бинарные файлы, web UI, кэш Caddy и данные размещаются в `/opt/NaiveProxy/`; конфигурация служб и секреты остаются в стандартном `/etc/naiveproxy/`. После установки команда `sudo get-naiveproxy` открывает главное меню из двух пунктов: `Установка / обновление` и `Выход`. Команда `sudo get-naiveproxy --services` открывает меню обслуживания: пользователи, диагностика, резервные копии, восстановление и удаление. Удаление требует явного подтверждения `DELETE`; системные пакеты, Go и Node.js остаются нетронутыми.
 
 Установщик собирает Go backend, Caddy с локальным forwardproxy и web UI, устанавливает systemd units и Fail2ban. В стандартном режиме он запрашивает только домен подключения и probe-домен, проверяет DNS A/AAAA обоих имён и публикует панель на домене подключения под случайным BasePath с автоматическим HTTPS-сертификатом.
 
@@ -139,4 +134,4 @@ sudo bash install.sh
 ssh -L 8787:127.0.0.1:8787 USER@SERVER
 ```
 
-Откройте URL веб-панели, показанный установщиком (домен подключения + секретный BasePath), и используйте административный токен, показанный установщиком.
+Откройте URL веб-панели, показанный установщиком (домен подключения + секретный BasePath), и используйте логин и пароль панели, показанные установщиком. Пароль показывается при первой установке; при обновлении существующие учётные данные сохраняются.
