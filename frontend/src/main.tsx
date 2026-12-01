@@ -52,7 +52,7 @@ function App(){
  const [qrCodeDataURL,setQrCodeDataURL]=useState("");
  const [linkDomainID,setLinkDomainID]=useState("");
  const [linkCarrier,setLinkCarrier]=useState("https");
- const [linkClient,setLinkClient]=useState("naive");
+ const [shadowrocketLink,setShadowrocketLink]=useState("");
  const [selectedUser,setSelectedUser]=useState<User|null>(null);
  const [selectedDomain,setSelectedDomain]=useState<Domain|null>(null);
  const [userForm]=Form.useForm();
@@ -138,45 +138,41 @@ function App(){
   catch(e){message.error(e instanceof Error?e.message:"Не удалось сменить пароль");}
  }
 
- async function loadProxyLink(userID:string,domainID:string,carrier:string,client=linkClient){
+ async function loadProxyLink(userID:string,domainID:string,carrier:string,client="naive"){
   const result=await request<{url:string}>(`/api/v1/users/${userID}/link?domain_id=${encodeURIComponent(domainID)}&carrier=${encodeURIComponent(carrier)}&client=${encodeURIComponent(client)}`);
   setProxyLink(result.url);
  }
- async function showProxyLink(user:User,client="naive"){
+ async function showProxyLink(user:User){
   const profile=domains.find(d=>d.status==="ready");
   if(!profile){message.error("Сначала добавьте готовый доменный профиль");return;}
-  const carrier=client==="shadowrocket"?"https":(profile.carrier_mode==="quic"?"quic":"https");
-  setSelectedUser(user);setLinkDomainID(profile.id);setLinkClient(client);setLinkCarrier(carrier);setProxyLink("");setLinkOpen(true);
-  try{await loadProxyLink(user.id,profile.id,carrier,client);}
-  catch(e){message.error(e instanceof Error?e.message:"Не удалось сформировать ссылку");}
+  const carrier=profile.carrier_mode==="quic"?"quic":"https";
+  setSelectedUser(user);setLinkDomainID(profile.id);setLinkCarrier(carrier);setProxyLink("");setShadowrocketLink("");setLinkOpen(true);
+  const results=await Promise.allSettled([
+   loadProxyLink(user.id,profile.id,carrier,"naive"),
+   loadProxyLink(user.id,profile.id,"https","shadowrocket")
+  ]);
+  if(results.every(result=>result.status==="rejected"))message.error("Не удалось сформировать ссылки подключения");
  }
  async function changeLinkDomain(domainID:string){
-  setLinkDomainID(domainID);setProxyLink("");
-  const profile=domains.find(d=>d.id===domainID);const carrier=linkClient==="shadowrocket"?"https":(profile?.carrier_mode==="quic"?"quic":"https");setLinkCarrier(carrier);
+  setLinkDomainID(domainID);setProxyLink("");setShadowrocketLink("");
+  const profile=domains.find(d=>d.id===domainID);const carrier=profile?.carrier_mode==="quic"?"quic":"https";setLinkCarrier(carrier);
   if(!selectedUser||!domainID)return;
-  try{await loadProxyLink(selectedUser.id,domainID,carrier,linkClient);}
-  catch(e){message.error(e instanceof Error?e.message:"Не удалось сформировать ссылку");}
+  const results=await Promise.allSettled([
+   loadProxyLink(selectedUser.id,domainID,carrier,"naive"),
+   loadProxyLink(selectedUser.id,domainID,"https","shadowrocket")
+  ]);
+  if(results.every(result=>result.status==="rejected"))message.error("Не удалось сформировать ссылки подключения");
  }
  async function changeLinkCarrier(carrier:string){
-  if(linkClient==="shadowrocket")return;
   setLinkCarrier(carrier);setProxyLink("");
   if(!selectedUser||!linkDomainID)return;
-  try{await loadProxyLink(selectedUser.id,linkDomainID,carrier,linkClient);}
-  catch(e){message.error(e instanceof Error?e.message:"Не удалось сформировать ссылку");}
- }
- async function changeLinkClient(client:string){
-  setLinkClient(client);setProxyLink("");
-  if(!selectedUser||!linkDomainID)return;
-  const profile=domains.find(d=>d.id===linkDomainID);
-  const carrier=client==="shadowrocket"?"https":(profile?.carrier_mode==="quic"?"quic":"https");
-  setLinkCarrier(carrier);
-  try{await loadProxyLink(selectedUser.id,linkDomainID,carrier,client);}
+  try{await loadProxyLink(selectedUser.id,linkDomainID,carrier,"naive");}
   catch(e){message.error(e instanceof Error?e.message:"Не удалось сформировать ссылку");}
  }
 
- async function copyProxyLink(){
-  if(!proxyLink)return;
-  try{await navigator.clipboard.writeText(proxyLink);message.success("Ссылка скопирована");}
+ async function copyProxyLink(value:string){
+  if(!value)return;
+  try{await navigator.clipboard.writeText(value);message.success("Ссылка скопирована");}
   catch{message.error("Не удалось скопировать ссылку в буфер обмена");}
  }
 
@@ -310,8 +306,7 @@ function App(){
   {title:"Срок действия",dataIndex:"expires_at",key:"expires_at",render:(v:string)=>(v?new Date(v).toLocaleString("ru-RU"):"Без срока")},
   {title:"Трафик",key:"traffic",render:(_:unknown,u:User)=><span>{(u.traffic_used_bytes/1024/1024).toFixed(1)} MB / {u.traffic_limit_bytes?(`${(u.traffic_limit_bytes/1024/1024).toFixed(1)} MB`):"∞"}</span>},
   {title:"Действия",key:"actions",fixed:"right",render:(_:unknown,u:User)=><Space wrap>
-   <Button size="small" icon={<LinkOutlined/>} disabled={u.status!=="active"} onClick={()=>void showProxyLink(u,"naive")}>Naive</Button>
-    <Button size="small" icon={<LinkOutlined/>} disabled={u.status!=="active"} onClick={()=>void showProxyLink(u,"shadowrocket")}>Shadowrocket</Button>
+   <Button size="small" icon={<LinkOutlined/>} disabled={u.status!=="active"} onClick={()=>void showProxyLink(u)}>Ссылка</Button>
    <Button size="small" icon={u.status==="active"?<PauseCircleOutlined/>:<CheckCircleOutlined/>} onClick={()=>void changeStatus(u)}>{u.status==="active"?"Отключить":"Включить"}</Button>
    <Button size="small" icon={<CalendarOutlined/>} onClick={()=>{setSelectedUser(u);expiryForm.setFieldsValue({expires_at:u.expires_at||""});setExpiryOpen(true);}}>Срок</Button>
    <Button size="small" icon={<LockOutlined/>} onClick={()=>{setSelectedUser(u);setPasswordOpen(true);}}>Пароль</Button>
@@ -451,26 +446,26 @@ function App(){
   </Modal>
 
 
-  <Modal title={`Ссылка NaiveProxy — ${selectedUser?.username||""}`} open={linkOpen} onCancel={()=>{setLinkOpen(false);setProxyLink("");setSelectedUser(null);}} footer={null} destroyOnClose>
+  <Modal title={`Ссылки подключения — ${selectedUser?.username||""}`} open={linkOpen} onCancel={()=>{setLinkOpen(false);setProxyLink("");setShadowrocketLink("");setSelectedUser(null);}} footer={null} destroyOnClose>
    <Form layout="vertical">
     <Form.Item label="Домен подключения">
      <Select value={linkDomainID||undefined} options={domains.filter(d=>d.status==="ready").map(d=>({value:d.id,label:d.hostname}))} onChange={value=>void changeLinkDomain(value)} placeholder="Выберите домен"/>
     </Form.Item>
-    <Form.Item label="Формат клиента">
-     <Select value={linkClient} options={[{value:"naive",label:"NaiveProxy"},{value:"shadowrocket",label:"Shadowrocket"}]} onChange={value=>void changeLinkClient(value)}/>
+    <Form.Item label="Транспорт NaiveProxy">
+     <Select value={linkCarrier} options={(domains.find(d=>d.id===linkDomainID)?.carrier_mode==="both"?[{value:"https",label:"HTTPS / HTTP/2"},{value:"quic",label:"QUIC / HTTP/3"}]:[{value:domains.find(d=>d.id===linkDomainID)?.carrier_mode==="quic"?"quic":"https",label:domains.find(d=>d.id===linkDomainID)?.carrier_mode==="quic"?"QUIC / HTTP/3":"HTTPS / HTTP/2"}])} onChange={value=>void changeLinkCarrier(value)}/>
     </Form.Item>
-    <Form.Item label="Транспорт">
-     <Select value={linkCarrier} disabled={linkClient==="shadowrocket"} options={(domains.find(d=>d.id===linkDomainID)?.carrier_mode==="both"?[{value:"https",label:"HTTPS / HTTP/2"},{value:"quic",label:"QUIC / HTTP/3"}]:[{value:domains.find(d=>d.id===linkDomainID)?.carrier_mode==="quic"?"quic":"https",label:domains.find(d=>d.id===linkDomainID)?.carrier_mode==="quic"?"QUIC / HTTP/3":"HTTPS / HTTP/2"}])} onChange={value=>void changeLinkCarrier(value)}/>
+    <Form.Item label="Ссылка для NaiveProxy" extra="Ссылка содержит данные доступа. Не передавайте её посторонним.">
+     <Input value={proxyLink} readOnly placeholder="Формирование ссылки…"/>
     </Form.Item>
-    <Form.Item label={linkClient==="shadowrocket"?"Ссылка для Shadowrocket":"Ссылка для NaiveProxy"} extra="Ссылка содержит данные доступа. Не передавайте её посторонним.">
-     <Input value={proxyLink} readOnly placeholder="Ссылка появится после выбора домена"/>
+    <Button icon={<CopyOutlined/>} block disabled={!proxyLink} onClick={()=>void copyProxyLink(proxyLink)}>Скопировать ссылку NaiveProxy</Button>
+    <Divider/>
+    <Form.Item label="Ссылка для Shadowrocket" extra="Для Shadowrocket используется HTTPS / HTTP/2.">
+     <Input value={shadowrocketLink} readOnly placeholder="Формирование ссылки…"/>
     </Form.Item>
-    {proxyLink&&<Collapse style={{marginBottom:16}} items={[
-     {key:"link-qr",label:linkClient==="shadowrocket"?"QR-код для Shadowrocket":"QR-код NaiveProxy",children:<div style={{display:"flex",justifyContent:"center",padding:"4px 0 8px"}}>{qrCodeDataURL?<img src={qrCodeDataURL} alt={linkClient==="shadowrocket"?"QR-код Shadowrocket":"QR-код NaiveProxy"} width={240} height={240}/>:<Typography.Text type="secondary">Создание QR-кода…</Typography.Text>}</div>},
-    ]}/>} 
-    <Space direction="vertical" style={{width:"100%"}}>
-    <Button type="primary" icon={<CopyOutlined/>} block disabled={!proxyLink} onClick={()=>void copyProxyLink()}>Скопировать ссылку</Button>
-   </Space>
+    <Button type="primary" icon={<CopyOutlined/>} block disabled={!shadowrocketLink} onClick={()=>void copyProxyLink(shadowrocketLink)}>Скопировать ссылку Shadowrocket</Button>
+    {proxyLink&&<Collapse style={{marginTop:16}} items={[
+     {key:"link-qr",label:"QR-код NaiveProxy",children:<div style={{display:"flex",justifyContent:"center",padding:"4px 0 8px"}}>{qrCodeDataURL?<img src={qrCodeDataURL} alt="QR-код NaiveProxy" width={240} height={240}/>:<Typography.Text type="secondary">Создание QR-кода…</Typography.Text>}</div>},
+    ]}/>}
    </Form>
   </Modal>
 
