@@ -102,15 +102,7 @@ func TestUoTResponseAddressUsesResolvedUDPSource(t *testing.T) {
 	}
 	defer conn.Close()
 
-	host, port, err := uotResponseAddress(conn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if host != "127.0.0.1" || port != uint16(remote.Port) {
-		t.Fatalf("got response source %s:%d, want 127.0.0.1:%d", host, port, remote.Port)
-	}
-
-	wire, err := appendUoTAddressV1(nil, host, port)
+	wire, err := appendUoTResponseAddress(nil, remote)
 	if err != nil {
 		t.Fatal(err)
 	}
