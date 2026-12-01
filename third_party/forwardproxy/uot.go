@@ -401,8 +401,8 @@ func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, 
 				h.logger.Info("UoT packet-mode: response stream write failed")
 				return writeErr
 			}
-			if flusher, ok := w.(http.Flusher); ok {
-				flusher.Flush()
+			if err := flushUoTResponse(w); err != nil {
+				return fmt.Errorf("flush UoT response stream: %w", err)
 			}
 			if quota.Exceeded() {
 				return ErrTrafficQuotaExceeded
