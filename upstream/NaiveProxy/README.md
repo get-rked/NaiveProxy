@@ -11,7 +11,7 @@ NaïveProxy на чистом Ubuntu VPS.
 
 Поддерживаемые архитектуры: `amd64`, `arm64`
 
-Стандартный listener: `TCP/443`; для HTTP/3 дополнительно `UDP/443`
+Стандартный listener: `TCP/443` с HTTP/2. HTTP/3 не включается автоматически.
 
 > [!WARNING]
 > `klzgrad/forwardproxy` помечен авторами как experimental. Он не даёт
@@ -40,23 +40,26 @@ Auth, padding negotiation и проксирование.
 
 ## Возможности
 
-### Режимы
+### Установка и управление
 
-- **Быстрый** — домен, количество пользователей и префикс логинов.
-- **Пошаговый** — основные TLS, transport, users, cover-site, ACL и PAC.
-- **Экспертный** — все поддерживаемые параметры, включая upstream proxy hop,
-  pooling и timeouts.
-- **Non-interactive quick** — для воспроизводимого автоматического развёртывания.
-- **Non-interactive manifest** — настройки и пользователи из защищённых файлов.
+- Установочное меню содержит только `Установка / обновление` и `Выход`.
+- При установке запрашиваются два имени: домен прокси и отдельный домен probe.
+- DNS, TLS/ACME, сборка Caddy, hardened ACL и запуск сервиса настраиваются автоматически.
+- Создаётся один пользователь с криптографически случайным паролем; количество пользователей не запрашивается.
+- HTTP/2 включён по умолчанию, без выбора транспортных вариантов.
+- Команда `get-naiveproxy` открывает отдельное меню управления пользователями,
+  диагностики, дополнительных настроек, обновления, отката и удаления.
+- Дополнительные параметры транспорта, портов, ACL и обычного сайта доступны
+  только через `get-naiveproxy`.
+- `Non-interactive manifest` оставлен для автоматизированных развёртываний.
 
 ### TLS и transport
 
 - автоматический публичный сертификат Caddy/ACME;
 - существующие `fullchain.pem` и private key;
 - проверка cert/key pair, SAN и срока действия;
-- HTTPS через HTTP/2;
-- QUIC через HTTP/3;
-- явное отключение HTTP/3;
+- HTTPS через HTTP/2 по умолчанию;
+- QUIC через HTTP/3 можно включить позднее через `get-naiveproxy`;
 - опциональное отключение HTTP→HTTPS redirect.
 
 Naïve forwardproxy должен быть catch-all listener на `:443`. Мастер намеренно
@@ -80,8 +83,7 @@ Naïve forwardproxy должен быть catch-all listener на `:443`. Мас
 - reverse proxy на другой HTTPS-сайт;
 - HTTP redirect;
 - нейтральный `404`;
-- `probe_resistance` с fallthrough на сайт;
-- режим secret-domain для browser auth challenge;
+- отдельный второй DNS-домен для `probe_resistance` / browser-auth challenge;
 - секретный PAC endpoint.
 
 Встроенный сайт содержит HTML, CSS, JavaScript и дополнительную страницу. Это
@@ -100,7 +102,7 @@ Naïve forwardproxy должен быть catch-all listener на `:443`. Мас
 - собственный deny-list;
 - allow-list;
 - встроенный ACL плагина;
-- следующий HTTPS/SOCKS5 proxy hop.
+- upstream proxy hop в упрощённой сборке отключён, чтобы не обходить обязательный hardened ACL.
 
 `upstream` несовместим с `ports` и `acl` в самом forwardproxy. Мастер
 автоматически исключает это невозможное сочетание.
@@ -167,23 +169,26 @@ chmod 700 naiveproxy-server-wizard.sh
 sudo bash ./naiveproxy-server-wizard.sh
 ```
 
-После первой установки мастер копируется в:
+После установки мастер копируется в `/usr/local/sbin/naiveproxy-wizard`, а команда
+управления устанавливается как `/usr/local/bin/get-naiveproxy`.
 
-```text
-/usr/local/sbin/naiveproxy-wizard
-```
-
-Повторный запуск:
+Повторная установка/обновление:
 
 ```bash
 sudo naiveproxy-wizard
+```
+
+Управление установленным сервером:
+
+```bash
+sudo get-naiveproxy
 ```
 
 ### Non-interactive quick
 
 ```bash
 sudo bash ./naiveproxy-server-wizard.sh \
-  --apply-quick proxy.example.com 3 user --yes
+  --apply-quick proxy.example.com probe.example.com --yes
 ```
 
 Пароли генерируются внутри root-процесса и не появляются в командной строке.
@@ -202,7 +207,7 @@ sudo bash ./naiveproxy-server-wizard.sh \
 - `tls.mode`: `acme` или `existing`; для `existing` задайте абсолютные исходные
   пути `tls.certificate` и `tls.private_key`;
 - `decoy.mode`: `static`, `reverse_proxy`, `redirect`, `respond`;
-- `privacy.probe_mode`: `fallthrough` или `secret_domain`;
+- `privacy.probe_mode`: для этой сборки `secret_domain`; `privacy.probe_secret` — второй домен;
 - `egress.target_ports_mode`: `web`, `common`, `custom`, `unrestricted`;
 - `egress.acl_mode`: `hardened`, `custom_deny`, `allowlist`, `plugin_default`;
 - `server_build_mode`: `source_patched` или `upstream_prebuilt`
@@ -229,7 +234,7 @@ sudo chmod 600 /root/settings.json /root/users.tsv
 
 ## Клиентские файлы
 
-По умолчанию:
+По умолчанию (HTTP/2):
 
 ```text
 /root/naiveproxy-clients/
@@ -310,7 +315,13 @@ root. Старые rotated/revoked credentials остаются в защищё�
 
 ## Диагностика
 
-Быстрый локальный статус без ожидания TLS и внешнего запроса:
+Управление и диагностика через команду:
+
+```bash
+sudo get-naiveproxy
+```
+
+Краткий статус без интерактивного меню:
 
 ```bash
 sudo naiveproxy-wizard --status
@@ -350,9 +361,9 @@ python3 tests/test_wizard.py
 shellcheck -x naiveproxy-server-wizard.sh
 ```
 
-Автотесты покрывают validation, Caddyfile renderer, H2/H3, ACL, upstream,
-reverse proxy, несколько пользователей, URI encoding, client bundle и
-отсутствие credentials в отчёте.
+Автотесты покрывают validation, Caddyfile renderer, H2/H3, hardened ACL,
+reverse proxy, управление пользователями, URI encoding, client bundle,
+разделение установочного меню и CLI-управления.
 
 ## Объективные ограничения
 
