@@ -2533,7 +2533,6 @@ collect_acl() {
         warn 'Некорректный ACL.'
       done
       ;;
-remove weak ACL option
   esac
 }
 
