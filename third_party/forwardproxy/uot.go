@@ -22,7 +22,8 @@ const (
 	uotMagicAddressV1 = "sp.udp-over-tcp.arpa"
 	uotMagicAddressV2 = "sp.v2.udp-over-tcp.arpa"
 	uotMaxPacketSize  = 65507
-	uotIdleTimeout    = 30 * time.Second
+	uotIdleTimeout    = 5 * time.Minute
+	uotMaxFlows       = 64
 )
 
 // serveUoTV1 handles legacy UDP-over-TCP v1 streams. Each datagram carries
@@ -176,6 +177,7 @@ func (h *Handler) serveUoTConnected(ctx context.Context, reader *bufio.Reader, w
 			if int64(len(packet)) > reserved {
 				packet = packet[:reserved]
 			}
+			_ = udpConn.SetReadDeadline(time.Now().Add(uotIdleTimeout))
 			n, writeErr := udpConn.Write(packet)
 			quota.Refund(reserved, int64(n), tracked)
 			if n > 0 {
@@ -383,6 +385,10 @@ func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, 
 		flowsMu.Lock()
 		flow := flows[key]
 		if flow == nil {
+			if len(flows) >= uotMaxFlows {
+				flowsMu.Unlock()
+				return fmt.Errorf("too many active UDP-over-TCP destinations (limit %d)", uotMaxFlows)
+			}
 			conn, dialErr := h.resolveUoTTarget(ctx, host, port)
 			if dialErr != nil {
 				flowsMu.Unlock()
@@ -401,6 +407,7 @@ func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, 
 		if int64(len(packet)) > reserved {
 			packet = packet[:reserved]
 		}
+		_ = flow.conn.SetReadDeadline(time.Now().Add(uotIdleTimeout))
 		n, writeErr := flow.conn.Write(packet)
 		quota.Refund(reserved, int64(n), tracked)
 		if n > 0 {
