@@ -7,9 +7,9 @@ ACTION="${1:-}"
 SNAPSHOT="${2:-}"
 SERVICES=(naiveproxy-caddy.service naiveproxy-manager.service fail2ban.service)
 PATHS=(
-  opt/naiveproxy/bin
-  opt/naiveproxy/web
-  opt/naiveproxy/data
+  opt/NaiveProxy/bin
+  opt/NaiveProxy/web
+  opt/NaiveProxy/data
   etc/naiveproxy
   etc/systemd/system/naiveproxy-caddy.service
   etc/systemd/system/naiveproxy-manager.service
@@ -86,8 +86,8 @@ begin)
 
   if (( "${#present[@]}" > 0 )); then
     if tar -C "$ROOT" -cpf "$SNAPSHOT/files.tar" --numeric-owner \
-      --exclude='opt/naiveproxy/data/traffic' \
-      --exclude='opt/naiveproxy/data/backups' "${present[@]}"; then
+      --exclude='opt/NaiveProxy/data/traffic' \
+      --exclude='opt/NaiveProxy/data/backups' "${present[@]}"; then
       :
     else
       restore_service_states
@@ -112,7 +112,7 @@ rollback)
   done
   while IFS= read -r path; do
     case "$path" in
-      opt/naiveproxy/data)
+      opt/NaiveProxy/data)
         if grep -Fxq "$path" "$SNAPSHOT/present"; then
           data="$(root_path "$path")"
           if [[ -d "$data" && ! -L "$data" ]]; then
