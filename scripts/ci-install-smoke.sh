@@ -54,7 +54,7 @@ docker exec "$container" bash -lc '
 set +e
 cd /root/NaiveProxy || { echo "NaiveProxy checkout is missing"; exit 99; }
 [[ -f install.sh ]] || { echo "install.sh is missing in /root/NaiveProxy"; ls -la; exit 99; }
-NAIVEPROXY_DOMAIN=proxy.example.test NAIVEPROXY_PROBE_DOMAIN=gate.example.test NAIVEPROXY_SERVER_IPS=127.0.0.1 bash ./install.sh 2>&1 | sed -E -e "s/^(NAIVEPROXY_ADMIN_TOKEN=)[a-f0-9]{64}$/\\1[REDACTED]/" -e "s/^([a-f0-9]{64})$/[ADMIN_TOKEN_REDACTED]/"
+NAIVEPROXY_DOMAIN=proxy.example.test NAIVEPROXY_PROBE_DOMAIN=gate.example.test NAIVEPROXY_SERVER_IPS=127.0.0.1 bash ./install.sh 2>&1 | sed -E -e "s/^(Логин панели[^:]*: ).*/\\1[REDACTED]/" -e "s/^(Пароль панели[^:]*: ).*/\\1[REDACTED]/"
 install_status="${PIPESTATUS[0]}"
 exit "$install_status"
 '
@@ -112,9 +112,9 @@ runuser -u naiveproxy -- env -u NAIVEPROXY_PANEL_BASE_PATH /opt/NaiveProxy/bin/n
 created="$(curl -fsS "${auth[@]}" -H "Content-Type: application/json" -d "{\"username\":\"ci-user\",\"password\":\"ci-password-for-install-smoke\"}" http://127.0.0.1:8787/api/v1/users)"
 [[ "$created" == *"ci-user"* ]]
 [[ "$created" != *"ci-password-for-install-smoke"* ]]
-listed="$(curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:8787/api/v1/users)"
+listed="$(curl -fsS "${auth[@]}" http://127.0.0.1:8787/api/v1/users)"
 [[ "$listed" == *"ci-user"* ]]
-backup="$(curl -fsS -X POST -H "Authorization: Bearer $token" http://127.0.0.1:8787/api/v1/backups)"
+backup="$(curl -fsS -X POST "${auth[@]}" http://127.0.0.1:8787/api/v1/backups)"
 backup_name="$(printf "%s" "$backup" | sed -n "s/.*\"name\":\"\([^\"]*\)\".*/\1/p")"
 [[ -n "$backup_name" ]]
 systemctl stop naiveproxy-manager.service naiveproxy-caddy.service
@@ -128,9 +128,9 @@ for _ in $(seq 1 30); do
   if curl -fsS http://127.0.0.1:8787/api/health >/dev/null; then break; fi
   sleep 1
 done
-listed_after_restore="$(curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:8787/api/v1/users)"
+listed_after_restore="$(curl -fsS "${auth[@]}" http://127.0.0.1:8787/api/v1/users)"
 [[ "$listed_after_restore" == *"ci-user"* ]]
-curl -fsS -X DELETE -H "Authorization: Bearer $token" "http://127.0.0.1:8787/api/v1/backups/$backup_name" >/dev/null
+curl -fsS -X DELETE "${auth[@]}" "http://127.0.0.1:8787/api/v1/backups/$backup_name" >/dev/null
 
 # Exercise the install script real failure trap against an already-running install.
 old_npmgr="$(sha256sum /opt/NaiveProxy/bin/npmgr)"
@@ -178,7 +178,7 @@ for _ in $(seq 1 30); do
 done
 [[ "$health_ready" -eq 1 ]]
 grep -q ok /tmp/naiveproxy-health-after-rollback.json
-listed_after_rollback="$(curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:8787/api/v1/users)"
+listed_after_rollback="$(curl -fsS "${auth[@]}" http://127.0.0.1:8787/api/v1/users)"
 [[ "$listed_after_rollback" == *"ci-user"* ]]
 if find /var/backups/naiveproxy -maxdepth 1 -type d -name "install.*" -print -quit | grep -q .; then
   echo "installer rollback left a stale snapshot directory" >&2
