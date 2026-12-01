@@ -125,7 +125,7 @@ bash scripts/ci-install-smoke.sh
 read -rsp "GitHub token: " GITHUB_TOKEN; echo
 export GITHUB_TOKEN
 set -o pipefail
-curl -fsSL --config <(printf 'header = "Authorization: Bearer %s"\\n' "$GITHUB_TOKEN") \
+curl -fsSL --config <(printf 'header = "Authorization: Bearer %s"\n' "$GITHUB_TOKEN") \
   -H 'Accept: application/vnd.github.raw' \
   'https://api.github.com/repos/get-rked/NaiveProxy/contents/install.sh?ref=rewrite/bash-wizard-panel' \
   | sudo --preserve-env=GITHUB_TOKEN bash
