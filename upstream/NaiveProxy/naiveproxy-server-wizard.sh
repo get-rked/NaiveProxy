@@ -3176,6 +3176,26 @@ apply_manifest_noninteractive() {
   apply_noninteractive_loaded_plan
 }
 
+additional_settings_flow() {
+  load_settings
+  load_users
+  local choice
+  choice=$(menu 'Дополнительные настройки' \
+    'Разрешённые порты назначения' \
+    'ACL назначения' \
+    'Обычный сайт на домене прокси' \
+    'Транспорт: HTTP/2 или HTTP/3' \
+    'Назад')
+  case "$choice" in
+    1) collect_target_ports ;;
+    2) collect_acl ;;
+    3) collect_decoy ;;
+    4) collect_transport ;;
+    5) return 0 ;;
+  esac
+  apply_state_change 'Сохранить дополнительные настройки и перезапустить NaiveProxy'
+}
+
 interactive_main() {
   require_root
   require_tty
@@ -3214,7 +3234,8 @@ management_main() {
       'Диагностика' \
       'Обновить/rebuild Caddy' \
       'Откатить последнюю операцию' \
-      'Удалить управляемую установку')
+      'Удалить управляемую установку' \
+      'Дополнительные настройки')
     case "$action" in
       1) run_install_flow ;;
       2) add_users_flow ;;
@@ -3239,6 +3260,7 @@ management_main() {
         ;;
       8) rollback_previous_operation_flow ;;
       9) uninstall_flow ;;
+      10) additional_settings_flow ;;
     esac
   else
     die 'Установка не найдена. Запустите sudo naiveproxy-wizard.'
