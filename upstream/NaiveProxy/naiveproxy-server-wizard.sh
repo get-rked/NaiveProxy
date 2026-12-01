@@ -43,6 +43,7 @@ LOG_DIR="${NAIVE_WIZARD_LOG_DIR:-/var/log/naiveproxy-wizard}"
 OUTPUT_DIR="${NAIVE_WIZARD_OUTPUT_DIR:-/root/naiveproxy-clients}"
 CADDY_BIN="${NAIVE_WIZARD_CADDY_BIN:-/usr/local/bin/caddy-naive}"
 SELF_INSTALL_PATH="${NAIVE_WIZARD_SELF_PATH:-/usr/local/sbin/naiveproxy-wizard}"
+MANAGEMENT_COMMAND_PATH="${NAIVE_WIZARD_MANAGEMENT_PATH:-/usr/local/bin/get-naiveproxy}"
 SERVICE_FILE="${NAIVE_WIZARD_SERVICE_FILE:-/etc/systemd/system/${SERVICE_NAME}}"
 LOCK_FILE="${NAIVE_WIZARD_LOCK_FILE:-/run/lock/naiveproxy-server-wizard.lock}"
 RUNTIME_DIR="${NAIVE_WIZARD_RUNTIME_DIR:-/run/naiveproxy-server-wizard}"
@@ -507,10 +508,9 @@ validate_settings() {
   fi
   (( ${#DECOY_TITLE} >= 1 && ${#DECOY_TITLE} <= 80 )) || die 'Заголовок сайта должен содержать 1–80 символов.'
   [[ "$DECOY_TITLE" != *$'\n'* && "$DECOY_TITLE" != *$'\r'* ]] || die 'Недопустимый заголовок сайта.'
-  [[ "$PROBE_MODE" == 'fallthrough' || "$PROBE_MODE" == 'secret_domain' ]] || die 'Некорректный режим probe resistance.'
-  if [[ "$PROBE_MODE" == 'secret_domain' ]]; then
-    is_valid_domain "$PROBE_SECRET" || die 'Некорректный secret-domain для probe resistance.'
-  fi
+  [[ "$PROBE_MODE" == 'secret_domain' ]] || die 'Для этой сборки требуется отдельный probe-домен.'
+  is_valid_domain "$PROBE_SECRET" || die 'Некорректный домен probe.'
+  [[ "${DOMAIN,,}" != "${PROBE_SECRET,,}" ]] || die 'Домен прокси и домен probe должны различаться.'
   [[ "$PAC_ENABLED" == 'true' || "$PAC_ENABLED" == 'false' ]] || die 'Некорректный режим PAC.'
   if [[ "$PAC_ENABLED" == 'true' ]]; then
     [[ "$PAC_PATH" =~ ^/[A-Za-z0-9._/-]{8,128}\.pac$ && "$PAC_PATH" != *..* ]] ||
@@ -843,7 +843,7 @@ if privacy.get("exclude_activity_error_log", True):
 lines.extend([
     "}",
     "",
-    f":443, {server['domain']} {{",
+    f":443, {server['domain']}, {privacy['probe_secret']} {{",
     "    encode zstd gzip",
 ])
 if tls["mode"] == "existing":
@@ -862,10 +862,7 @@ if privacy["hide_ip"]:
     lines.append("            hide_ip")
 if privacy["hide_via"]:
     lines.append("            hide_via")
-if privacy["probe_mode"] == "secret_domain":
-    lines.append(f"            probe_resistance {q(privacy['probe_secret'])}")
-else:
-    lines.append("            probe_resistance")
+lines.append(f"            probe_resistance {q(privacy['probe_secret'])}")
 if pac["enabled"]:
     lines.append(f"            serve_pac {q(pac['path'])}")
 
@@ -1307,42 +1304,34 @@ resolve_public_ipv6() {
 }
 
 validate_dns() {
-  info "Проверяю DNS для ${DOMAIN}."
-  local public_v4
+  local domain public_v4 record
   public_v4=$(resolve_public_ipv4) || die 'Не удалось определить публичный IPv4 VPS.'
-
-  local -a records_v4=()
-  mapfile -t records_v4 < <(dig +short A "$DOMAIN" | awk '/^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/')
-  (( ${#records_v4[@]} > 0 )) || die "У домена ${DOMAIN} нет A-записи."
-  local record
-  for record in "${records_v4[@]}"; do
-    [[ "$record" == "$public_v4" ]] ||
-      die "A-запись ${DOMAIN} содержит посторонний IPv4 ${record}."
-  done
-
-  local -a records_v6=()
-  mapfile -t records_v6 < <(dig +short AAAA "$DOMAIN" | awk '/:/')
-  if (( ${#records_v6[@]} > 0 )); then
-    local public_v6
-    public_v6=$(resolve_public_ipv6) ||
-      die "У ${DOMAIN} есть AAAA-запись, но VPS не имеет рабочего публичного IPv6."
-    local python_bin
-    python_bin=$(find_python) || die 'Для проверки IPv6 нужен Python 3.'
-    if ! "$python_bin" - "$public_v6" "${records_v6[@]}" <<'PY'
+  for domain in "$DOMAIN" "$PROBE_SECRET"; do
+    info "Проверяю DNS для ${domain}."
+    local -a records_v4=()
+    mapfile -t records_v4 < <(dig +short A "$domain" | awk '/^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$/')
+    (( ${#records_v4[@]} > 0 )) || die "У домена ${domain} нет A-записи."
+    for record in "${records_v4[@]}"; do
+      [[ "$record" == "$public_v4" ]] || die "A-запись ${domain} содержит посторонний IPv4 ${record}."
+    done
+    local -a records_v6=()
+    mapfile -t records_v6 < <(dig +short AAAA "$domain" | awk '/:/')
+    if (( ${#records_v6[@]} > 0 )); then
+      local public_v6 python_bin
+      public_v6=$(resolve_public_ipv6) || die "У ${domain} есть AAAA-запись, но VPS не имеет рабочего публичного IPv6."
+      python_bin=$(find_python) || die 'Для проверки IPv6 нужен Python 3.'
+      "$python_bin" - "$public_v6" "${records_v6[@]}" <<'PY'
 import ipaddress
 import sys
-
 public = ipaddress.ip_address(sys.argv[1])
 records = [ipaddress.ip_address(item) for item in sys.argv[2:]]
 raise SystemExit(0 if records and all(item == public for item in records) else 1)
 PY
-    then
-      die "Не все AAAA-записи ${DOMAIN} совпадают с публичным IPv6 VPS."
+      [[ $? == 0 ]] || die "Не все AAAA-записи ${domain} совпадают с публичным IPv6 VPS."
     fi
-  fi
-  success 'DNS указывает на этот VPS.'
+  done
+  success 'Обе DNS-записи указывают на этот VPS.'
 }
-
 service_is_active() {
   systemctl is-active --quiet "$SERVICE_NAME"
 }
@@ -1954,6 +1943,8 @@ install_self_copy() {
   local source_path=${BASH_SOURCE[0]}
   if [[ -f "$source_path" && ! -L "$source_path" ]]; then
     install_file_atomically "$source_path" "$SELF_INSTALL_PATH" 0755 root root
+    install -d -m 0755 -- "$(dirname "$MANAGEMENT_COMMAND_PATH")"
+    ln -sfn -- "$SELF_INSTALL_PATH" "$MANAGEMENT_COMMAND_PATH"
   else
     warn 'Мастер запущен из stdin; постоянная копия не установлена. Скачайте файл и запустите повторно.'
   fi
@@ -2240,6 +2231,21 @@ prompt_domain() {
   done
 }
 
+prompt_probe_domain() {
+  local default_value=${1:-}
+  local value
+  while true; do
+    value=$(prompt_value 'Второй домен для probe resistance (отдельная DNS-запись)' "$default_value")
+    value=${value,,}
+    if is_valid_domain "$value" && [[ "$value" != "${DOMAIN,,}" ]]; then
+      PROBE_SECRET=$value
+      PROBE_MODE='secret_domain'
+      return 0
+    fi
+    warn 'Введите отдельный полноценный домен, отличный от домена прокси.'
+  done
+}
+
 prompt_acme_email() {
   local default_value=${1:-}
   local value
@@ -2358,7 +2364,7 @@ collect_users() {
         is_valid_username "$prefix" && break
         warn 'Недопустимый префикс.'
       done
-      create_generated_users "$count" "$prefix"
+      create_generated_users 1 user
       ;;
     2)
       count=$(prompt_count 'Количество пользователей' '1')
@@ -2578,22 +2584,21 @@ collect_quick_configuration() {
   INSTALL_MODE='quick'
   SERVER_BUILD_MODE='source_patched'
   prompt_domain "$DOMAIN"
+  prompt_probe_domain "$PROBE_SECRET"
   TLS_MODE='acme'
   prompt_acme_email "$ACME_EMAIL"
   if [[ "$existing" == 'true' ]]; then
     validate_user_arrays || die 'Текущий набор пользователей повреждён.'
     info "Быстрый режим сохраняет ${#USERNAMES[@]} текущих пользователей и их пароли."
   else
-    local count prefix
-    count=$(prompt_count 'Количество пользователей' '1')
-    prefix=$(prompt_value 'Префикс логинов' 'user')
-    create_generated_users "$count" "$prefix"
+    create_generated_users 1 user
   fi
-  HTTP3_ENABLED='true'
+  HTTP3_ENABLED='false'
   AUTO_HTTPS_REDIRECTS='true'
   DECOY_MODE='static'
   DECOY_TITLE='Web Service'
-  PROBE_MODE='fallthrough'
+  PROBE_MODE='secret_domain'
+  prompt_probe_domain "$PROBE_SECRET"
   PAC_ENABLED='false'
   HIDE_IP='true'
   HIDE_VIA='true'
@@ -2672,7 +2677,8 @@ collect_expert_configuration() {
 
 show_plan() {
   printf '\nПлан установки\n' >&2
-  printf '  Домен: %s\n' "$DOMAIN" >&2
+  printf '  Домен прокси: %s\n' "$DOMAIN" >&2
+  printf '  Домен probe: %s\n' "$PROBE_SECRET" >&2
   printf '  Listener: TCP/443%s\n' \
     "$( [[ "$HTTP3_ENABLED" == 'true' ]] && printf ' + UDP/443' || true )" >&2
   printf '  TLS: %s\n' "$TLS_MODE" >&2
@@ -2904,7 +2910,8 @@ show_installation_status() {
   load_settings
   load_users
   printf '\nСтатус %s\n' "$APP_NAME"
-  printf 'Домен: %s\n' "$DOMAIN"
+  printf 'Домен прокси: %s\n' "$DOMAIN"
+  printf 'Домен probe: %s\n' "$PROBE_SECRET"
   printf 'Пользователей: %d\n' "${#USERNAMES[@]}"
   printf 'HTTP/3: %s\n' "$HTTP3_ENABLED"
   printf 'Сервис active: %s\n' "$(service_is_active && printf yes || printf no)"
@@ -2961,6 +2968,7 @@ uninstall_flow() {
   safe_remove_managed_target "$SERVICE_FILE"
   safe_remove_managed_target "$WEB_ROOT"
   safe_remove_managed_target "$SELF_INSTALL_PATH"
+  safe_remove_managed_target "$MANAGEMENT_COMMAND_PATH"
   safe_remove_managed_target "$CADDY_DATA_DIR"
   safe_remove_managed_target "$LOG_DIR"
   remove_all_managed_ufw_rules
@@ -3067,7 +3075,8 @@ ${APP_NAME} ${APP_VERSION}
   sudo bash naiveproxy-server-wizard.sh
   sudo naiveproxy-wizard --status
   sudo naiveproxy-wizard --diagnose
-  sudo naiveproxy-wizard --apply-quick DOMAIN COUNT PREFIX --yes
+  sudo naiveproxy-wizard --apply-quick PROXY_DOMAIN PROBE_DOMAIN --yes
+  sudo get-naiveproxy
   sudo naiveproxy-wizard --apply-manifest SETTINGS_JSON USERS_TSV --yes
   naiveproxy-server-wizard.sh --version
 
@@ -3079,7 +3088,9 @@ ${APP_NAME} ${APP_VERSION}
 
 Внимание: render-config выводит credentials, а render-clients/render-site записывают файлы.
 
-Мастер поддерживает quick/guided/expert, ACME/existing TLS, H2/H3,
+Установка по умолчанию использует HTTP/2 и отдельный probe-домен.
+Управление пользователями, диагностика и удаление доступны через get-naiveproxy.
+Внутренне мастер сохраняет поддержку ACME/existing TLS, H2/H3,
 несколько пользователей, PAC, decoy site, ACL, destination ports,
 upstream hop, lifecycle-операции, backup и автоматический rollback.
 EOF
@@ -3117,24 +3128,25 @@ apply_noninteractive_loaded_plan() {
 }
 
 apply_quick_noninteractive() {
-  [[ $# == 4 && "$4" == '--yes' ]] ||
-    die 'Формат: --apply-quick DOMAIN COUNT PREFIX --yes'
+  [[ $# == 3 && "$3" == '--yes' ]] ||
+    die 'Формат: --apply-quick PROXY_DOMAIN PROBE_DOMAIN --yes'
   noninteractive_guard
   DOMAIN=${1,,}
-  local count=$2
-  local prefix=$3
-  is_valid_domain "$DOMAIN" || die 'Некорректный домен.'
-  is_valid_count "$count" || die 'COUNT должен быть от 1 до 500.'
-  is_valid_username "$prefix" || die 'Некорректный PREFIX.'
+  PROBE_SECRET=${2,,}
+  is_valid_domain "$DOMAIN" || die 'Некорректный домен прокси.'
+  is_valid_domain "$PROBE_SECRET" || die 'Некорректный домен probe.'
+  [[ "$DOMAIN" != "$PROBE_SECRET" ]] || die 'Домены должны различаться.'
   INSTALL_MODE='quick'
   SERVER_BUILD_MODE='source_patched'
   TLS_MODE='acme'
   ACME_EMAIL=''
-  HTTP3_ENABLED='true'
+  HTTP3_ENABLED='false'
   AUTO_HTTPS_REDIRECTS='true'
   DECOY_MODE='static'
   DECOY_TITLE='Web Service'
-  PROBE_MODE='fallthrough'
+  PROBE_MODE='secret_domain'
+  PROBE_SECRET=${2,,}
+  is_valid_domain "$PROBE_SECRET" || die 'Некорректный домен probe.'
   PAC_ENABLED='false'
   HIDE_IP='true'
   HIDE_VIA='true'
@@ -3170,9 +3182,27 @@ interactive_main() {
   recover_incomplete_transaction
   print_banner
 
+  local action
+  action=$(menu 'Действие' \
+    'Установка / обновление' \
+    'Выход')
+  case "$action" in
+    1) run_install_flow ;;
+    2) return 0 ;;
+  esac
+}
+
+management_main() {
+  require_root
+  require_tty
+  assert_runtime_paths
+  acquire_lock
+  ensure_runtime_dir
+  recover_incomplete_transaction
+  print_banner
   if [[ -f "$SETTINGS_FILE" && -f "$USERS_FILE" ]]; then
     local action
-    action=$(menu 'Действие' \
+    action=$(menu 'Управление NaiveProxy' \
       'Перенастроить сервер' \
       'Добавить пользователей' \
       'Удалить пользователя' \
@@ -3208,7 +3238,7 @@ interactive_main() {
       9) uninstall_flow ;;
     esac
   else
-    run_install_flow
+    die 'Установка не найдена. Запустите sudo naiveproxy-wizard.'
   fi
 }
 
@@ -3261,8 +3291,16 @@ main() {
       shift
       apply_manifest_noninteractive "$@"
       ;;
+    --manage)
+      shift
+      management_main "$@"
+      ;;
     '')
-      interactive_main
+      if [[ "$(basename -- "$0")" == 'get-naiveproxy' ]]; then
+        management_main
+      else
+        interactive_main
+      fi
       ;;
     *)
       die "Неизвестная команда: ${command}. Используйте --help."
