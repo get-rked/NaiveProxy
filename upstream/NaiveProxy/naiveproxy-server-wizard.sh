@@ -1322,14 +1322,16 @@ validate_dns() {
       local public_v6 python_bin
       public_v6=$(resolve_public_ipv6) || die "У ${domain} есть AAAA-запись, но VPS не имеет рабочего публичного IPv6."
       python_bin=$(find_python) || die 'Для проверки IPv6 нужен Python 3.'
-      "$python_bin" - "$public_v6" "${records_v6[@]}" <<'PY'
+      if ! "$python_bin" - "$public_v6" "${records_v6[@]}" <<'PY'
 import ipaddress
 import sys
 public = ipaddress.ip_address(sys.argv[1])
 records = [ipaddress.ip_address(item) for item in sys.argv[2:]]
 raise SystemExit(0 if records and all(item == public for item in records) else 1)
 PY
-      [[ $? == 0 ]] || die "Не все AAAA-записи ${domain} совпадают с публичным IPv6 VPS."
+      then
+        die "Не все AAAA-записи ${domain} совпадают с публичным IPv6 VPS."
+      fi
     fi
   done
   success 'Обе DNS-записи указывают на этот VPS.'
@@ -2680,8 +2682,11 @@ show_plan() {
   printf '\nПлан установки\n' >&2
   printf '  Домен прокси: %s\n' "$DOMAIN" >&2
   printf '  Домен probe: %s\n' "$PROBE_SECRET" >&2
-  printf '  Listener: TCP/443%s\n' \
-    "$( [[ "$HTTP3_ENABLED" == 'true' ]] && printf ' + UDP/443' || true )" >&2
+  local listener_extra=''
+  if [[ "$HTTP3_ENABLED" == 'true' ]]; then
+    listener_extra=' + UDP/443'
+  fi
+  printf '  Listener: TCP/443%s\n' "$listener_extra" >&2
   printf '  TLS: %s\n' "$TLS_MODE" >&2
   printf '  Пользователей: %d\n' "${#USERNAMES[@]}" >&2
   printf '  Сайт: %s\n' "$DECOY_MODE" >&2
