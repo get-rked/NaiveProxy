@@ -335,7 +335,9 @@ func TestHTTP2ForwardProxyReusesConnectionAcrossConnectStreams(t *testing.T) {
 	}
 	v1Request.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("ci-user:ci-test-password-not-for-production")))
 	v1Request.Header.Set("Padding", "ci-padding-capability")
-	v1Response, err := transport.RoundTrip(v1Request.WithContext(ctx))
+	v1Ctx, cancelV1 := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancelV1()
+	v1Response, err := transport.RoundTrip(v1Request.WithContext(v1Ctx))
 	if err != nil {
 		_ = v1Writer.Close()
 		t.Fatalf("HTTP/2 UoT v1 CONNECT failed: %v", err)
