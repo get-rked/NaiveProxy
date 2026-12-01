@@ -42,7 +42,7 @@ def base_plan(**overrides: object) -> dict:
             "upstream": "",
             "redirect": "",
             "title": "Web Service",
-            "root": "/var/www/naiveproxy",
+            "root": "/opt/NaiveProxy/www",
         },
         "privacy": {
             "probe_mode": "secret_domain",
@@ -148,6 +148,39 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertNotIn("NAIVE_WIZARD_", source)
         self.assertNotIn("naiveproxy-server-wizard", source)
         self.assertNotIn("naiveproxy-wizard", source)
+
+    def test_default_installation_paths_use_opt_root(self) -> None:
+        code = (
+            "export NAIVEPROXY_MANAGER_SOURCE_ONLY=1; "
+            f"source {to_msys(SCRIPT)!r}; "
+            "printf '%s\\n' \"$INSTALL_ROOT\" \"$CONFIG_DIR\" \"$STATE_DIR\" "
+            "\"$BACKUP_ROOT\" \"$WEB_ROOT\" \"$LOG_DIR\" \"$OUTPUT_DIR\" "
+            "\"$CADDY_BIN\" \"$SELF_INSTALL_PATH\" \"$BUILD_ROOT\""
+        )
+        result = subprocess.run(
+            [str(BASH), "-lc", code],
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            capture_output=True,
+            check=True,
+            timeout=30,
+        )
+        self.assertEqual(
+            result.stdout.splitlines(),
+            [
+                "/opt/NaiveProxy",
+                "/opt/NaiveProxy/config",
+                "/opt/NaiveProxy/data",
+                "/opt/NaiveProxy/backups",
+                "/opt/NaiveProxy/www",
+                "/opt/NaiveProxy/logs",
+                "/opt/NaiveProxy/clients",
+                "/opt/NaiveProxy/bin/caddy",
+                "/opt/NaiveProxy/bin/naiveproxy-manager",
+                "/opt/NaiveProxy/.build",
+            ],
+        )
 
     def test_version(self) -> None:
         result = self.run_manager("--version")
