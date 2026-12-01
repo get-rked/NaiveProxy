@@ -170,9 +170,18 @@ func (w *paddingWriter) Write(p []byte) (int, error) {
 }
 
 func (w *paddingWriter) Flush() {
+	_ = w.FlushError()
+}
+
+func (w *paddingWriter) FlushError() error {
+	if responseWriter, ok := w.destination.(http.ResponseWriter); ok {
+		return http.NewResponseController(responseWriter).Flush()
+	}
 	if flusher, ok := w.destination.(http.Flusher); ok {
 		flusher.Flush()
+		return nil
 	}
+	return http.ErrNotSupported
 }
 
 func (w *paddingWriter) Unwrap() http.ResponseWriter {
