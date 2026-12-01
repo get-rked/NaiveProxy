@@ -301,6 +301,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("203.0.113.0/24", config)
         self.assertIn("240.0.0.0/4", config)
         self.assertIn("100::/64", config)
+        self.assertNotIn("::ffff:0:0/96", config)
         self.assertIn("fc00::/7", config)
         self.assertIn("exclude http.handlers.forward_proxy", config)
         self.assertIn("root * \"/opt/NaiveProxy/www\"", config)
