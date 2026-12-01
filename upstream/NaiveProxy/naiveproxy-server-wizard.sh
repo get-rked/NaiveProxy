@@ -1610,7 +1610,7 @@ safe_remove_managed_target() {
   local allowed=0 item
   for item in \
     "$CONFIG_DIR" "$CADDY_BIN" "$SERVICE_FILE" "$WEB_ROOT" "$OUTPUT_DIR" \
-    "$SELF_INSTALL_PATH" "$CADDY_DATA_DIR" "$LOG_DIR"; do
+    "$SELF_INSTALL_PATH" "$MANAGEMENT_COMMAND_PATH" "$CADDY_DATA_DIR" "$LOG_DIR"; do
     [[ "$target" == "$item" ]] && allowed=1
   done
   (( allowed == 1 )) || die "Отказ удаления неуправляемого пути: ${target}"
@@ -1651,6 +1651,7 @@ begin_transaction() {
   snapshot_target 'web' "$WEB_ROOT"
   snapshot_target 'clients' "$OUTPUT_DIR"
   snapshot_target 'self' "$SELF_INSTALL_PATH"
+  snapshot_target 'management-command' "$MANAGEMENT_COMMAND_PATH"
   snapshot_target 'caddy-data' "$CADDY_DATA_DIR"
   snapshot_target 'logs' "$LOG_DIR"
 
@@ -1727,6 +1728,7 @@ rollback_transaction() {
   restore_target 'web' "$WEB_ROOT" || failed=1
   restore_target 'clients' "$OUTPUT_DIR" || failed=1
   restore_target 'self' "$SELF_INSTALL_PATH" || failed=1
+  restore_target 'management-command' "$MANAGEMENT_COMMAND_PATH" || failed=1
   restore_target 'caddy-data' "$CADDY_DATA_DIR" || failed=1
   restore_target 'logs' "$LOG_DIR" || failed=1
   rollback_firewall_rules || failed=1
@@ -2752,8 +2754,6 @@ run_install_flow() {
   validate_settings
   validate_user_arrays || die 'Невалидный набор пользователей.'
   show_plan
-  confirm 'Применить этот план?' 'no' || die 'Установка отменена.'
-
   install_dependencies
   run_preflight
 
@@ -3014,6 +3014,7 @@ rollback_previous_operation_flow() {
   restore_target_from_backup "$backup" 'web' "$WEB_ROOT"
   restore_target_from_backup "$backup" 'clients' "$OUTPUT_DIR"
   restore_target_from_backup "$backup" 'self' "$SELF_INSTALL_PATH"
+  restore_target_from_backup "$backup" 'management-command' "$MANAGEMENT_COMMAND_PATH"
   restore_target_from_backup "$backup" 'caddy-data' "$CADDY_DATA_DIR"
   restore_target_from_backup "$backup" 'logs' "$LOG_DIR"
   systemctl daemon-reload
