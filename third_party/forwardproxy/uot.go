@@ -295,6 +295,7 @@ func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, 
 				return
 			}
 			if length > uotMaxPacketSize {
+				_ = udpConn.Close()
 				inputErr <- fmt.Errorf("UDP-over-TCP packet too large: %d", length)
 				return
 			}
@@ -305,17 +306,20 @@ func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, 
 				return
 			}
 			if ctx.Err() != nil {
+				_ = udpConn.Close()
 				inputErr <- ctx.Err()
 				return
 			}
 
 			target, resolveErr := h.resolveUoTAddress(ctx, host, port)
 			if resolveErr != nil {
+				_ = udpConn.Close()
 				inputErr <- resolveErr
 				return
 			}
 			reserved, tracked := quota.Reserve(int64(len(packet)))
 			if reserved == 0 && len(packet) > 0 {
+				_ = udpConn.Close()
 				inputErr <- ErrTrafficQuotaExceeded
 				return
 			}
@@ -328,10 +332,12 @@ func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, 
 				uploaded.Add(int64(n))
 			}
 			if writeErr != nil {
+				_ = udpConn.Close()
 				inputErr <- fmt.Errorf("write UDP-over-TCP packet: %w", writeErr)
 				return
 			}
 			if quota.Exceeded() {
+				_ = udpConn.Close()
 				inputErr <- ErrTrafficQuotaExceeded
 				return
 			}
