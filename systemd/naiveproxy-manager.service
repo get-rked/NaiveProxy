@@ -8,10 +8,10 @@ Wants=naiveproxy-caddy.service
 Type=simple
 User=naiveproxy
 Group=naiveproxy
-WorkingDirectory=/opt/naiveproxy/data
+WorkingDirectory=/opt/NaiveProxy/data
 EnvironmentFile=/etc/naiveproxy/manager.env
-Environment=NAIVEPROXY_SESSIONS_PATH=/opt/naiveproxy/data/online-sessions.json
-ExecStart=/opt/naiveproxy/bin/npmgr -db /opt/naiveproxy/data/manager.db serve --listen 127.0.0.1:8787 --web-dir /opt/naiveproxy/web
+Environment=NAIVEPROXY_SESSIONS_PATH=/opt/NaiveProxy/data/online-sessions.json
+ExecStart=/opt/NaiveProxy/bin/npmgr -db /opt/NaiveProxy/data/manager.db serve --listen 127.0.0.1:8787 --web-dir /opt/NaiveProxy/web
 Restart=on-failure
 RestartSec=3
 LogRateLimitIntervalSec=30s
@@ -36,7 +36,7 @@ LockPersonality=true
 MemoryDenyWriteExecute=true
 SystemCallArchitectures=native
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
-ReadWritePaths=/opt/naiveproxy/data
+ReadWritePaths=/opt/NaiveProxy/data
 
 [Install]
 WantedBy=multi-user.target
