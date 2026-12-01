@@ -153,7 +153,7 @@ firewall VPS-провайдера без отдельных API-доступов
 
 ```bash
 sudo apt-get update && sudo apt-get install -y curl
-curl -fL https://raw.githubusercontent.com/RustForNew/xray-server-wizard/main/NaiveProxy/naiveproxy-server-wizard.sh -o naiveproxy-server-wizard.sh
+curl -fL https://raw.githubusercontent.com/get-rked/NaiveProxy/experiment/upstream-naiveproxy-baseline/upstream/NaiveProxy/naiveproxy-server-wizard.sh -o naiveproxy-server-wizard.sh
 chmod 700 naiveproxy-server-wizard.sh
 sudo bash ./naiveproxy-server-wizard.sh
 ```
