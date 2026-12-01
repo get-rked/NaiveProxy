@@ -34,11 +34,15 @@ func (h *Handler) serveUoTV1(w http.ResponseWriter, r *http.Request, username st
 		return caddyhttp.Error(http.StatusBadRequest, errors.New("missing UDP-over-TCP stream body"))
 	}
 
+	body, output, err := preparePaddingStream(w, r)
+	if err != nil {
+		return fmt.Errorf("prepare UDP-over-TCP v1 padding: %w", err)
+	}
 	w.WriteHeader(http.StatusOK)
 	if err := http.NewResponseController(w).Flush(); err != nil {
 		return fmt.Errorf("flush UDP-over-TCP v1 CONNECT response: %w", err)
 	}
-	defer r.Body.Close()
+	defer body.Close()
 
 	uploaded := &atomic.Int64{}
 	downloaded := &atomic.Int64{}
@@ -50,7 +54,7 @@ func (h *Handler) serveUoTV1(w http.ResponseWriter, r *http.Request, username st
 	stopReporter := startTrafficReporter(h.TrafficLogPath, username, quotaUserID, uploaded, downloaded, h.logger)
 	defer stopReporter()
 
-	return h.serveUoTPacketMode(r.Context(), bufio.NewReader(r.Body), w, quota, uploaded, downloaded)
+	return h.serveUoTPacketMode(r.Context(), bufio.NewReader(body), output, quota, uploaded, downloaded)
 }
 
 // serveUoT handles sing-box UDP-over-TCP v2 streams carried inside an
@@ -65,13 +69,17 @@ func (h *Handler) serveUoT(w http.ResponseWriter, r *http.Request, username stri
 		return caddyhttp.Error(http.StatusBadRequest, errors.New("missing UDP-over-TCP stream body"))
 	}
 
+	body, output, err := preparePaddingStream(w, r)
+	if err != nil {
+		return fmt.Errorf("prepare UDP-over-TCP padding: %w", err)
+	}
 	w.WriteHeader(http.StatusOK)
 	if err := http.NewResponseController(w).Flush(); err != nil {
 		return fmt.Errorf("flush UDP-over-TCP CONNECT response: %w", err)
 	}
-	defer r.Body.Close()
+	defer body.Close()
 
-	reader := bufio.NewReader(r.Body)
+	reader := bufio.NewReader(body)
 	mode, err := reader.ReadByte()
 	if err != nil {
 		return fmt.Errorf("read UDP-over-TCP request mode: %w", err)
@@ -95,9 +103,9 @@ func (h *Handler) serveUoT(w http.ResponseWriter, r *http.Request, username stri
 	defer stopReporter()
 
 	if mode == 1 {
-		return h.serveUoTConnected(r.Context(), reader, w, host, port, quota, uploaded, downloaded)
+		return h.serveUoTConnected(r.Context(), reader, output, host, port, quota, uploaded, downloaded)
 	}
-	return h.serveUoTPacketMode(r.Context(), reader, w, quota, uploaded, downloaded)
+	return h.serveUoTPacketMode(r.Context(), reader, output, quota, uploaded, downloaded)
 }
 
 func (h *Handler) resolveUoTTarget(ctx context.Context, host string, port uint16) (*net.UDPConn, error) {
@@ -130,7 +138,7 @@ func (h *Handler) resolveUoTTarget(ctx context.Context, host string, port uint16
 	return nil, fmt.Errorf("no allowed UDP destination addresses for %q", host)
 }
 
-func (h *Handler) serveUoTConnected(ctx context.Context, reader *bufio.Reader, w http.ResponseWriter, host string, port uint16, quota *userQuota, uploaded, downloaded *atomic.Int64) error {
+func (h *Handler) serveUoTConnected(ctx context.Context, reader *bufio.Reader, w io.Writer, host string, port uint16, quota *userQuota, uploaded, downloaded *atomic.Int64) error {
 	udpConn, err := h.resolveUoTTarget(ctx, host, port)
 	if err != nil {
 		return err
@@ -236,7 +244,7 @@ func (h *Handler) serveUoTConnected(ctx context.Context, reader *bufio.Reader, w
 	}
 }
 
-func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, w http.ResponseWriter, quota *userQuota, uploaded, downloaded *atomic.Int64) error {
+func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, w io.Writer, quota *userQuota, uploaded, downloaded *atomic.Int64) error {
 	for {
 		host, port, err := readUoTAddressV1(reader)
 		if err != nil {
