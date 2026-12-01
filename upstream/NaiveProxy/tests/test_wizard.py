@@ -549,6 +549,8 @@ class WizardTestCase(unittest.TestCase):
         transaction = source.split("begin_transaction() {", 1)[1].split("\n}", 1)[0]
         rollback = source.split("rollback_transaction() {", 1)[1].split("\n}", 1)[0]
         uninstall = source.split("uninstall_flow() {", 1)[1].split("\n}", 1)[0]
+        self_copy = source.split("install_self_copy() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("readlink -f", self_copy)
         self.assertIn("MANAGEMENT_COMMAND_PATH", safe_remove)
         self.assertIn("snapshot_target 'management-command'", transaction)
         self.assertIn("restore_target 'management-command'", rollback)
