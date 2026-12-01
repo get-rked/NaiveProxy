@@ -254,6 +254,7 @@ func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, 
 	}
 	var flowsMu sync.Mutex
 	var writeMu sync.Mutex
+	var flowsWG sync.WaitGroup
 	flows := make(map[string]*packetFlow)
 	flowErrors := make(chan error, 1)
 
@@ -266,8 +267,11 @@ func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, 
 		}
 	}
 	stopClose := context.AfterFunc(ctx, closeFlows)
-	defer stopClose()
-	defer closeFlows()
+	defer func() {
+		stopClose()
+		closeFlows()
+		flowsWG.Wait()
+	}()
 
 	sendResponse := func(flow *packetFlow, payload []byte) error {
 		reserved, tracked := quota.Reserve(int64(len(payload)))
@@ -309,7 +313,9 @@ func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, 
 	}
 
 	startFlow := func(flow *packetFlow, key string) {
+		flowsWG.Add(1)
 		go func() {
+			defer flowsWG.Done()
 			response := make([]byte, uotMaxPacketSize)
 			for {
 				_ = flow.conn.SetReadDeadline(time.Now().Add(uotIdleTimeout))
