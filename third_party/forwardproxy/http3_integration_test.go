@@ -178,7 +178,8 @@ func TestHTTP3ForwardProxyConnect(t *testing.T) {
 	// Shadowrocket currently supports UoT v1, not v2. Verify its legacy
 	// per-packet address framing through the same authenticated HTTP/3 proxy.
 	v1Reader, v1Writer := io.Pipe()
-	v1Host := net.JoinHostPort(uotMagicAddressV1, "0")
+	defer v1Writer.Close()
+	v1Host : net.JoinHostPort(uotMagicAddressV1, "0")
 	v1Request := &http.Request{
 		Method: http.MethodConnect,
 		URL: &url.URL{Scheme: "https", Host: v1Host},
@@ -211,7 +212,6 @@ func TestHTTP3ForwardProxyConnect(t *testing.T) {
 		if _, err := v1Output.Write(v1Length[:]); err != nil { t.Fatalf("write UoT v1 packet length: %v", err) }
 		if _, err := v1Output.Write(packet); err != nil { t.Fatalf("write UoT v1 packet: %v", err) }
 	}
-	_ = v1Writer.Close()
 	v1Input := &paddingReader{source: v1Response.Body}
 	for index, packet := range v1Payloads {
 		v1EchoHost, v1EchoPort, err := readUoTAddressV1(v1Input)
@@ -250,6 +250,7 @@ func TestHTTP3ForwardProxyConnect(t *testing.T) {
 		port := observedPorts[string(packet)]
 		if expectedV2Port == 0 { expectedV2Port = port } else if port != expectedV2Port { t.Fatalf("UDP-over-TCP v2 changed source port: got %d want %d", port, expectedV2Port) }
 	}
+	_ = v1Writer.Close()
 	for _, packet := range v1Payloads {
 		port := observedPorts[string(packet)]
 		if expectedV1Port == 0 { expectedV1Port = port } else if port != expectedV1Port { t.Fatalf("UDP-over-TCP v1 changed source port: got %d want %d", port, expectedV1Port) }
