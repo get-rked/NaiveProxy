@@ -533,7 +533,7 @@ validate_settings() {
     ACL_CUSTOM=$(normalize_space_list "$ACL_CUSTOM")
   fi
   if [[ -n "$UPSTREAM_URL" ]]; then
-    is_valid_upstream_url "$UPSTREAM_URL" || die 'Некорректный upstream URL.'
+    die 'Upstream hop отключён в упрощённой сборке: он не позволяет гарантировать обязательный hardened ACL.'
   fi
   is_valid_duration "$DIAL_TIMEOUT" || die 'Некорректный dial timeout.'
   is_valid_positive_int "$MAX_IDLE_CONNS" || die 'Некорректный max_idle_conns.'
@@ -874,7 +874,7 @@ else:
         lines.append(f"            ports {ports}")
 
     acl_mode = egress["acl_mode"]
-    if acl_mode != "plugin_default":
+    if True:
         hardened_denies = [
             "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10",
             "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
@@ -2505,8 +2505,7 @@ collect_acl() {
   choice=$(menu 'ACL назначения' \
     'Усиленная блокировка private/link-local/metadata (рекомендуется)' \
     'Усиленная блокировка + собственный deny-list' \
-    'Разрешать только собственный allow-list' \
-    'Встроенный ACL плагина')
+    'Разрешать только собственный allow-list')
   case "$choice" in
     1)
       ACL_MODE='hardened'
@@ -2534,11 +2533,7 @@ collect_acl() {
         warn 'Некорректный ACL.'
       done
       ;;
-    4)
-      ACL_MODE='plugin_default'
-      ACL_CUSTOM=''
-      warn 'Встроенный ACL закрывает не все private/metadata диапазоны.'
-      ;;
+remove weak ACL option
   esac
 }
 
