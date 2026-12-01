@@ -142,11 +142,12 @@ function App(){
   const result=await request<{url:string}>(`/api/v1/users/${userID}/link?domain_id=${encodeURIComponent(domainID)}&carrier=${encodeURIComponent(carrier)}&client=${encodeURIComponent(client)}`);
   setProxyLink(result.url);
  }
- async function showProxyLink(user:User){
+ async function showProxyLink(user:User,client="naive"){
   const profile=domains.find(d=>d.status==="ready");
   if(!profile){message.error("Сначала добавьте готовый доменный профиль");return;}
-  setSelectedUser(user);setLinkDomainID(profile.id);setLinkClient("naive");setLinkCarrier(profile.carrier_mode==="quic"?"quic":"https");setProxyLink("");setLinkOpen(true);
-  try{await loadProxyLink(user.id,profile.id,profile.carrier_mode==="quic"?"quic":"https","naive");}
+  const carrier=client==="shadowrocket"?"https":(profile.carrier_mode==="quic"?"quic":"https");
+  setSelectedUser(user);setLinkDomainID(profile.id);setLinkClient(client);setLinkCarrier(carrier);setProxyLink("");setLinkOpen(true);
+  try{await loadProxyLink(user.id,profile.id,carrier,client);}
   catch(e){message.error(e instanceof Error?e.message:"Не удалось сформировать ссылку");}
  }
  async function changeLinkDomain(domainID:string){
@@ -309,7 +310,8 @@ function App(){
   {title:"Срок действия",dataIndex:"expires_at",key:"expires_at",render:(v:string)=>(v?new Date(v).toLocaleString("ru-RU"):"Без срока")},
   {title:"Трафик",key:"traffic",render:(_:unknown,u:User)=><span>{(u.traffic_used_bytes/1024/1024).toFixed(1)} MB / {u.traffic_limit_bytes?(`${(u.traffic_limit_bytes/1024/1024).toFixed(1)} MB`):"∞"}</span>},
   {title:"Действия",key:"actions",fixed:"right",render:(_:unknown,u:User)=><Space wrap>
-   <Button size="small" icon={<LinkOutlined/>} disabled={u.status!=="active"} onClick={()=>void showProxyLink(u)}>Ссылка</Button>
+   <Button size="small" icon={<LinkOutlined/>} disabled={u.status!=="active"} onClick={()=>void showProxyLink(u,"naive")}>Naive</Button>
+    <Button size="small" icon={<LinkOutlined/>} disabled={u.status!=="active"} onClick={()=>void showProxyLink(u,"shadowrocket")}>Shadowrocket</Button>
    <Button size="small" icon={u.status==="active"?<PauseCircleOutlined/>:<CheckCircleOutlined/>} onClick={()=>void changeStatus(u)}>{u.status==="active"?"Отключить":"Включить"}</Button>
    <Button size="small" icon={<CalendarOutlined/>} onClick={()=>{setSelectedUser(u);expiryForm.setFieldsValue({expires_at:u.expires_at||""});setExpiryOpen(true);}}>Срок</Button>
    <Button size="small" icon={<LockOutlined/>} onClick={()=>{setSelectedUser(u);setPasswordOpen(true);}}>Пароль</Button>

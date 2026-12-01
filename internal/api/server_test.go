@@ -1,5 +1,5 @@
 package api
-import("bytes";"context";"crypto/ecdsa";"crypto/elliptic";"crypto/rand";"crypto/x509";"crypto/x509/pkix";"database/sql";"encoding/json";"fmt";"encoding/pem";"math/big";"net";"net/http";"net/http/httptest";"net/url";"strconv";"os";"path/filepath";"reflect";"sync";"testing";"time";_ "github.com/mattn/go-sqlite3";"github.com/get-rked/NaiveProxy/internal/database";"github.com/get-rked/NaiveProxy/internal/backup";"github.com/get-rked/NaiveProxy/internal/domains";"github.com/get-rked/NaiveProxy/internal/secretstore";"github.com/get-rked/NaiveProxy/internal/users";"github.com/get-rked/NaiveProxy/internal/tlsmanager";"github.com/get-rked/NaiveProxy/internal/upstreams")
+import("bytes";"context";"crypto/ecdsa";"crypto/elliptic";"crypto/rand";"crypto/x509";"crypto/x509/pkix";"database/sql";"encoding/json";"fmt";"encoding/pem";"math/big";"net";"net/http";"net/http/httptest";"net/url";"strconv";"os";"path/filepath";"reflect";"sync";"testing";"time";_ "github.com/mattn/go-sqlite3";"github.com/get-rked/NaiveProxy/internal/database";"github.com/get-rked/NaiveProxy/internal/backup";"github.com/get-rked/NaiveProxy/internal/domains";"github.com/get-rked/NaiveProxy/internal/secretstore";"github.com/get-rked/NaiveProxy/internal/users";"github.com/get-rked/NaiveProxy/internal/tlsmanager";"github.com/get-rked/NaiveProxy/internal/upstreams";"github.com/caddyserver/forwardproxy/sessions")
 type apiResolver struct{}
 func(apiResolver)LookupIP(context.Context,string,string)([]net.IP,error){return []net.IP{net.ParseIP("192.0.2.10")},nil}
 type statusRuntime struct{healthErr error}
@@ -195,4 +195,18 @@ func TestUserSnapshotRestorePreservesEncryptedCredentialAndCounters(t *testing.T
  if err:=svc.Restore(before);err!=nil{t.Fatal(err)}
  after,err:=svc.Snapshot(user.ID);if err!=nil{t.Fatal(err)}
  if !reflect.DeepEqual(before,after){t.Fatalf("snapshot mismatch after restore: before=%+v after=%+v",before,after)}
+}
+
+func TestUserListReportsActiveProxySession(t *testing.T) {
+ h:=testHandler(t)
+ token:="test-admin-token-should-be-at-least-32-bytes"
+ created:=req(h,http.MethodPost,"/api/v1/users",`{"username":"Alice","password":"correct-horse-battery"}`,token)
+ if created.Code!=http.StatusCreated { t.Fatalf("create user: %d %s",created.Code,created.Body.String()) }
+ release:=sessions.Begin("ALICE")
+ defer release()
+ response:=req(h,http.MethodGet,"/api/v1/users","",token)
+ if response.Code!=http.StatusOK { t.Fatalf("list users: %d %s",response.Code,response.Body.String()) }
+ var listed []struct { Username string `json:"username"`; Online bool `json:"online"` }
+ if err:=json.Unmarshal(response.Body.Bytes(),&listed);err!=nil { t.Fatal(err) }
+ if len(listed)!=1||!listed[0].Online { t.Fatalf("active session not reflected by API: %+v",listed) }
 }

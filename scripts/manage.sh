@@ -58,28 +58,16 @@ uninstall(){
   systemctl disable --now naiveproxy-manager.service naiveproxy-caddy.service 2>/dev/null || true
   systemctl daemon-reload
   rm -f /etc/systemd/system/naiveproxy-manager.service /etc/systemd/system/naiveproxy-caddy.service
-  rm -f /usr/local/bin/caddy
+  # Remove the shared Caddy command only when it is our symlink.
+  if [[ -L /usr/local/bin/caddy && "$(readlink -f /usr/local/bin/caddy 2>/dev/null || true)" == "$INSTALL_ROOT/bin/caddy" ]]; then
+    rm -f /usr/local/bin/caddy
+  fi
   bash "$SCRIPT_DIR/scripts/remove-fail2ban-rules.sh"
   rm -rf -- "$INSTALL_ROOT" "$CONFIG_DIR" /var/backups/naiveproxy
   if id naiveproxy >/dev/null 2>&1; then userdel naiveproxy 2>/dev/null || true; fi
 
-  echo
-  read -r -p "Удалить также общие пакеты сборки (если они больше не нужны другим приложениям)? [y/N]: " purge
-  if [[ "$purge" =~ ^[YyДд]$ ]]; then
-    export DEBIAN_FRONTEND=noninteractive
-    apt-get purge -y build-essential pkg-config libsqlite3-dev || true
-    apt-get autoremove -y || true
-    apt-get clean
-    read -r -p "Удалить также Go из /usr/local/go и системный Node.js (могут использоваться другими приложениями)? [y/N]: " toolchains
-    if [[ "$toolchains" =~ ^[YyДд]$ ]]; then
-      rm -rf /usr/local/go
-      apt-get purge -y nodejs || true
-      apt-get autoremove -y || true
-    fi
-  else
-    echo "Общие системные пакеты, Go и Node.js сохранены, чтобы не повредить другие приложения."
-  fi
-  echo "NaiveProxy и его настройки удалены."
+  echo "Удалены только файлы, службы и правила NaiveProxy."
+  echo "Fail2ban, системные пакеты, Go и Node.js оставлены без изменений."
   pause
 }
 

@@ -713,15 +713,48 @@ func(c *countingWriter) Write(p []byte)(int,error){
  if n>0{c.counter.Add(int64(n))};return n,e
 }
 func proxyUsername(r *http.Request)string{parts:=strings.SplitN(r.Header.Get("Proxy-Authorization")," ",2);if len(parts)!=2{return ""};raw,e:=base64.StdEncoding.DecodeString(parts[1]);if e!=nil{return ""};i:=bytes.IndexByte(raw,':');if i<=0{return ""};return string(raw[:i])}
+const (
+ trafficLogMaxBytes int64 = 10 << 20
+ trafficLogBackups = 3
+ trafficReportInterval = 10 * time.Second
+)
+
+var trafficLogMu sync.Mutex
+
+func rotateTrafficLog(path string, incoming int64) error {
+ info, err := os.Stat(path)
+ if os.IsNotExist(err) { return nil }
+ if err != nil { return err }
+ if info.Size()+incoming <= trafficLogMaxBytes { return nil }
+ for i:=trafficLogBackups; i>=1; i-- {
+  oldPath:=path
+  if i>1 { oldPath=fmt.Sprintf("%s.%d",path,i-1) }
+  newPath:=fmt.Sprintf("%s.%d",path,i)
+  if i==trafficLogBackups { _=os.Remove(newPath) }
+  if _,statErr:=os.Stat(oldPath); statErr==nil {
+   if renameErr:=os.Rename(oldPath,newPath); renameErr!=nil { return renameErr }
+  } else if !os.IsNotExist(statErr) { return statErr }
+ }
+ return nil
+}
+
 func recordTraffic(path,username,userID string,uploaded,downloaded int64,logger *zap.Logger){
 	if path==""||username==""||(uploaded==0&&downloaded==0){return}
 	idBytes:=make([]byte,16);if _,e:=rand.Read(idBytes);e!=nil{if logger!=nil{logger.Warn("traffic event id generation failed",zap.Error(e))};return}
 	event:=map[string]any{"id":hex.EncodeToString(idBytes),"user_id":userID,"username":username,"upload_bytes":uploaded,"download_bytes":downloaded,"timestamp":time.Now().UTC().Format(time.RFC3339Nano)}
 	data,e:=json.Marshal(event);if e!=nil{if logger!=nil{logger.Warn("traffic event encode failed",zap.Error(e))};return}
-	dir:=filepath.Dir(path);if e:=os.MkdirAll(dir,0700);e!=nil{if logger!=nil{logger.Warn("traffic log directory creation failed",zap.Error(e))};return}
-	if e:=os.Chmod(dir,0700);e!=nil{if logger!=nil{logger.Warn("traffic log directory permission update failed",zap.Error(e))};return}
+	trafficLogMu.Lock()
+	defer trafficLogMu.Unlock()
+	dir:=filepath.Dir(path)
+	if e:=os.MkdirAll(dir,0700);e!=nil{if logger!=nil{logger.Warn("traffic log directory creation failed",zap.Error(e))};return}
+	if info,statErr:=os.Stat(dir);statErr==nil&&info.Mode().Perm()!=0700 {
+		if e:=os.Chmod(dir,0700);e!=nil{if logger!=nil{logger.Warn("traffic log directory permission update failed",zap.Error(e))};return}
+	}
+	line:=append(data,byte('\n'))
+	if e:=rotateTrafficLog(path,int64(len(line)));e!=nil{if logger!=nil{logger.Warn("traffic log rotation failed",zap.Error(e))};return}
 	f,e:=os.OpenFile(path,os.O_CREATE|os.O_APPEND|os.O_WRONLY,0600);if e!=nil{if logger!=nil{logger.Warn("traffic log open failed",zap.Error(e))};return}
-	_ = f.Chmod(0600);_,e=f.Write(append(data,byte('\n')));closeErr:=f.Close();if e==nil{e=closeErr};if e!=nil&&logger!=nil{logger.Warn("traffic log write failed",zap.Error(e))}
+	if info,statErr:=f.Stat();statErr==nil&&info.Mode().Perm()!=0600 { _=f.Chmod(0600) }
+	_,e=f.Write(line);closeErr:=f.Close();if e==nil{e=closeErr};if e!=nil&&logger!=nil{logger.Warn("traffic log write failed",zap.Error(e))}
 }
 type closeWriter interface {
 	CloseWrite() error
@@ -883,7 +916,7 @@ func writeFull(w io.Writer,data []byte)(int,error){
 
 func startTrafficReporter(path,username,userID string,uploaded,downloaded *atomic.Int64,logger *zap.Logger)func(){
  if path==""||username==""{return func(){}}
- stop:=make(chan struct{});done:=make(chan struct{});ticker:=time.NewTicker(2*time.Second)
+ stop:=make(chan struct{});done:=make(chan struct{});ticker:=time.NewTicker(trafficReportInterval)
  go func(){
   defer close(done);defer ticker.Stop();var lastUp,lastDown int64
   for{select{

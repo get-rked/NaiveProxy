@@ -41,3 +41,14 @@ func TestWriteFullHandlesPartialWrites(t *testing.T){
  w:=&partialWriter{max:2};input:=[]byte("abcdef");n,err:=writeFull(w,input)
  if err!=nil||n!=len(input)||string(w.data)!="abcdef"{t.Fatalf("n=%d err=%v data=%q",n,err,w.data)}
 }
+
+func TestTrafficLogRotatesAtBoundedSize(t *testing.T) {
+ path:=filepath.Join(t.TempDir(),"traffic.jsonl")
+ old:=bytes.Repeat([]byte("x"),int(trafficLogMaxBytes))
+ if err:=os.WriteFile(path,old,0600);err!=nil{t.Fatal(err)}
+ recordTraffic(path,"alice","id",1,2,nil)
+ rotated,err:=os.Stat(path+".1");if err!=nil{t.Fatalf("expected rotated file: %v",err)}
+ if rotated.Size()!=trafficLogMaxBytes{t.Fatalf("rotated size=%d",rotated.Size())}
+ current,err:=os.Stat(path);if err!=nil{t.Fatal(err)}
+ if current.Size()>=trafficLogMaxBytes{t.Fatalf("current log was not bounded: %d",current.Size())}
+}

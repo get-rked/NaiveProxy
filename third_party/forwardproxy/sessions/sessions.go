@@ -1,7 +1,7 @@
 // Package sessions tracks active authenticated proxy tunnels.
 package sessions
 
-import "sync"
+import ("sync"; "strings")
 
 var active = struct {
  sync.Mutex
@@ -10,6 +10,7 @@ var active = struct {
 
 // Begin registers one active tunnel and returns an idempotent release function.
 func Begin(username string) func() {
+ username = strings.ToLower(strings.TrimSpace(username))
  if username == "" {
   return func() {}
  }
@@ -33,6 +34,7 @@ func Begin(username string) func() {
 
 // UserOnline reports whether at least one authenticated tunnel is active.
 func UserOnline(username string) bool {
+ username = strings.ToLower(strings.TrimSpace(username))
  active.Lock()
  defer active.Unlock()
  return active.users[username] > 0

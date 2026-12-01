@@ -42,3 +42,9 @@ func TestConcurrentSessions(t *testing.T) {
  for _, release := range releases { release() }
  if UserOnline(username) { t.Fatal("user should be offline after all concurrent releases") }
 }
+
+func TestSessionUsernameMatchingIsCaseInsensitive(t *testing.T) {
+ release := Begin("Session-Test-Case")
+ defer release()
+ if !UserOnline("session-test-case") { t.Fatal("session lookup should normalize username case") }
+}
