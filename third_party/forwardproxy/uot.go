@@ -267,7 +267,7 @@ func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, 
 			n = int(reserved)
 		}
 		var frame []byte
-		frame, err = appendUoTAddress(frame, host, port)
+		frame, err = appendUoTAddressV1(frame, host, port)
 		if err != nil {
 			return err
 		}
