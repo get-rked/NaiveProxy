@@ -17,10 +17,41 @@ import (
 )
 
 const (
+	uotMagicAddressV1 = "sp.udp-over-tcp.arpa"
 	uotMagicAddressV2 = "sp.v2.udp-over-tcp.arpa"
 	uotMaxPacketSize  = 65507
 	uotIdleTimeout    = 30 * time.Second
 )
+
+// serveUoTV1 handles legacy UDP-over-TCP v1 streams. Each datagram carries
+// its own destination using the v1 address encoding; this is also used by
+// Shadowrocket, which does not support UoT v2.
+func (h *Handler) serveUoTV1(w http.ResponseWriter, r *http.Request, username string) error {
+	if r.ProtoMajor != 2 && r.ProtoMajor != 3 {
+		return caddyhttp.Error(http.StatusHTTPVersionNotSupported, errors.New("UDP-over-TCP requires HTTP/2 or HTTP/3"))
+	}
+	if r.Body == nil {
+		return caddyhttp.Error(http.StatusBadRequest, errors.New("missing UDP-over-TCP stream body"))
+	}
+
+	w.WriteHeader(http.StatusOK)
+	if err := http.NewResponseController(w).Flush(); err != nil {
+		return fmt.Errorf("flush UDP-over-TCP v1 CONNECT response: %w", err)
+	}
+	defer r.Body.Close()
+
+	uploaded := &atomic.Int64{}
+	downloaded := &atomic.Int64{}
+	quota := h.quotas[username]
+	quotaUserID := ""
+	if quota != nil {
+		quotaUserID = quota.userID
+	}
+	stopReporter := startTrafficReporter(h.TrafficLogPath, username, quotaUserID, uploaded, downloaded, h.logger)
+	defer stopReporter()
+
+	return h.serveUoTPacketMode(r.Context(), bufio.NewReader(r.Body), w, quota, uploaded, downloaded)
+}
 
 // serveUoT handles sing-box UDP-over-TCP v2 streams carried inside an
 // authenticated NaiveProxy CONNECT request. The CONNECT itself is protected
