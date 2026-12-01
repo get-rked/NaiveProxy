@@ -375,6 +375,26 @@ func TestHTTP2ForwardProxyReusesConnectionAcrossConnectStreams(t *testing.T) {
 	if err := v1Writer.Close(); err != nil {
 		t.Fatalf("half-close HTTP/2 UoT v1 upload: %v", err)
 	}
+	observedSourcePorts := make(map[string]int, len(v1Payloads))
+	observationDeadline := time.After(3 * time.Second)
+	for len(observedSourcePorts) < len(v1Payloads) {
+		select {
+		case observation := <-v1Observations:
+			observedSourcePorts[observation.payload] = observation.sourcePort
+		case <-observationDeadline:
+			t.Fatalf("timed out observing HTTP/2 UoT v1 packets; got %d of %d", len(observedSourcePorts), len(v1Payloads))
+		}
+	}
+	expectedSourcePort := 0
+	for _, packet := range v1Payloads {
+		port := observedSourcePorts[string(packet)]
+		if expectedSourcePort == 0 {
+			expectedSourcePort = port
+		} else if port != expectedSourcePort {
+			t.Fatalf("HTTP/2 UoT v1 changed source port across destinations: got %d want %d", port, expectedSourcePort)
+		}
+	}
+
 	v1Input := &paddingReader{source: v1Response.Body}
 	expectedV1Replies := make(map[string]bool, len(v1Payloads))
 	for index, packet := range v1Payloads {
@@ -404,25 +424,6 @@ func TestHTTP2ForwardProxyReusesConnectionAcrossConnectStreams(t *testing.T) {
 	}
 	if len(expectedV1Replies) != 0 {
 		t.Fatalf("missing HTTP/2 UoT v1 replies: %v", expectedV1Replies)
-	}
-	observedSourcePorts := make(map[string]int, len(v1Payloads))
-	observationDeadline := time.After(3 * time.Second)
-	for len(observedSourcePorts) < len(v1Payloads) {
-		select {
-		case observation := <-v1Observations:
-			observedSourcePorts[observation.payload] = observation.sourcePort
-		case <-observationDeadline:
-			t.Fatalf("timed out observing HTTP/2 UoT v1 packets; got %d of %d", len(observedSourcePorts), len(v1Payloads))
-		}
-	}
-	expectedSourcePort := 0
-	for _, packet := range v1Payloads {
-		port := observedSourcePorts[string(packet)]
-		if expectedSourcePort == 0 {
-			expectedSourcePort = port
-		} else if port != expectedSourcePort {
-			t.Fatalf("HTTP/2 UoT v1 changed source port across destinations: got %d want %d", port, expectedSourcePort)
-		}
 	}
 	_ = v1Writer.Close()
 
