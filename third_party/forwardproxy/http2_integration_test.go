@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -123,72 +124,79 @@ func TestHTTP2ForwardProxyReusesConnectionAcrossConnectStreams(t *testing.T) {
 		[]byte("second-http2-connect-stream"),
 		[]byte("third-http2-connect-stream"),
 	}
+	var wg sync.WaitGroup
+	errCh := make(chan error, len(payloads))
 	for i, payload := range payloads {
-		reader, writer := io.Pipe()
-		request := &http.Request{
-			Method:        http.MethodConnect,
-			URL:           &url.URL{Scheme: "https", Host: targetAddr},
-			Host:          targetAddr,
-			Header:        make(http.Header),
-			Body:          reader,
-			ContentLength: -1,
-		}
-		request.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("ci-user:ci-test-password-not-for-production")))
-
-		type result struct {
-			response *http.Response
-			err      error
-		}
-		resultCh := make(chan result, 1)
-		go func() {
-			response, roundTripErr := transport.RoundTrip(request.WithContext(ctx))
-			resultCh <- result{response: response, err: roundTripErr}
-		}()
-
-		var response *http.Response
-		select {
-		case got := <-resultCh:
-			if got.err != nil {
-				_ = writer.Close()
-				t.Fatalf("HTTP/2 CONNECT %d handshake failed: %v\nCaddy log:\n%s", i+1, got.err, caddyLog.String())
+		wg.Add(1)
+		go func(i int, payload []byte) {
+			defer wg.Done()
+			reader, writer := io.Pipe()
+			request := &http.Request{
+				Method:        http.MethodConnect,
+				URL:           &url.URL{Scheme: "https", Host: targetAddr},
+				Host:          targetAddr,
+				Header:        make(http.Header),
+				Body:          reader,
+				ContentLength: -1,
 			}
-			response = got.response
-		case <-ctx.Done():
-			_ = writer.Close()
-			t.Fatalf("HTTP/2 CONNECT %d handshake timed out: %v\nCaddy log:\n%s", i+1, ctx.Err(), caddyLog.String())
-		}
-		if response.StatusCode != http.StatusOK {
-			body, _ := io.ReadAll(response.Body)
-			_ = response.Body.Close()
-			_ = writer.Close()
-			t.Fatalf("HTTP/2 CONNECT %d returned %d: %s\nCaddy log:\n%s", i+1, response.StatusCode, body, caddyLog.String())
-		}
-
-		if !sessions.UserOnline("ci-user") { t.Fatalf("HTTP/2 CONNECT %d was established but its authenticated session is not tracked", i+1) }
-		writeDone := make(chan error, 1)
-		go func() {
-			_, writeErr := writer.Write(payload)
-			closeErr := writer.Close()
-			if writeErr != nil {
-				writeDone <- writeErr
+			request.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("ci-user:ci-test-password-not-for-production")))
+			response, roundTripErr := transport.RoundTrip(request.WithContext(ctx))
+			if roundTripErr != nil {
+				_ = writer.Close()
+				errCh <- fmt.Errorf("HTTP/2 CONNECT %d handshake failed: %w", i+1, roundTripErr)
 				return
 			}
-			writeDone <- closeErr
-		}()
-		echoed := make([]byte, len(payload))
-		if _, err := io.ReadFull(response.Body, echoed); err != nil {
+			if response.StatusCode != http.StatusOK {
+				body, _ := io.ReadAll(response.Body)
+				_ = response.Body.Close()
+				_ = writer.Close()
+				errCh <- fmt.Errorf("HTTP/2 CONNECT %d returned %d: %s", i+1, response.StatusCode, body)
+				return
+			}
+			if response.ProtoMajor != 2 {
+				_ = response.Body.Close()
+				_ = writer.Close()
+				errCh <- fmt.Errorf("CONNECT %d used HTTP/%s, want HTTP/2", i+1, strconv.Itoa(response.ProtoMajor))
+				return
+			}
+			if !sessions.UserOnline("ci-user") {
+				_ = response.Body.Close()
+				_ = writer.Close()
+				errCh <- fmt.Errorf("HTTP/2 CONNECT %d was established but its authenticated session is not tracked", i+1)
+				return
+			}
+			writeDone := make(chan error, 1)
+			go func() {
+				_, writeErr := writer.Write(payload)
+				closeErr := writer.Close()
+				if writeErr != nil {
+					writeDone <- writeErr
+				} else {
+					writeDone <- closeErr
+				}
+			}()
+			echoed := make([]byte, len(payload))
+			if _, readErr := io.ReadFull(response.Body, echoed); readErr != nil {
+				_ = response.Body.Close()
+				errCh <- fmt.Errorf("read HTTP/2 CONNECT %d tunnel response: %w", i+1, readErr)
+				return
+			}
 			_ = response.Body.Close()
-			t.Fatalf("read HTTP/2 CONNECT %d tunnel response: %v\nCaddy log:\n%s", i+1, err, caddyLog.String())
-		}
-		_ = response.Body.Close()
-		if err := <-writeDone; err != nil {
-			t.Fatalf("write HTTP/2 CONNECT %d request body: %v", i+1, err)
-		}
-		if string(echoed) != string(payload) {
-			t.Fatalf("HTTP/2 CONNECT %d echo mismatch: got %q want %q", i+1, echoed, payload)
-		}
-		if got := response.ProtoMajor; got != 2 {
-			t.Fatalf("CONNECT %d used HTTP/%s, want HTTP/2", i+1, strconv.Itoa(got))
+			if writeErr := <-writeDone; writeErr != nil {
+				errCh <- fmt.Errorf("write HTTP/2 CONNECT %d request body: %w", i+1, writeErr)
+				return
+			}
+			if !bytes.Equal(echoed, payload) {
+				errCh <- fmt.Errorf("HTTP/2 CONNECT %d echo mismatch: got %q want %q", i+1, echoed, payload)
+				return
+			}
+		}(i, payload)
+	}
+	wg.Wait()
+	close(errCh)
+	for streamErr := range errCh {
+		if streamErr != nil {
+			t.Fatalf("%v\nCaddy log:\n%s", streamErr, caddyLog.String())
 		}
 	}
 
