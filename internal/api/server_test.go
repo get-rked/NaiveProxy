@@ -78,7 +78,10 @@ func TestUserNaiveLinkRequiresAuthAndUsesReadyDomain(t *testing.T) {
  if w.Code!=http.StatusOK{t.Fatalf("link request: %d %s",w.Code,w.Body.String())}
  var result struct{URL string `json:"url"`;Hostname string `json:"hostname"`}
  if err:=json.Unmarshal(w.Body.Bytes(),&result);err!=nil{t.Fatal(err)}
- if result.URL!="https://alice:correct-horse-battery@proxy.example.com"||result.Hostname!="proxy.example.com"{t.Fatalf("unexpected proxy link: %+v",result)}
+ parsedLink,parseErr:=url.Parse(result.URL)
+ if parseErr!=nil{t.Fatalf("parse proxy link: %v",parseErr)}
+ linkPassword,_:=parsedLink.User.Password()
+ if parsedLink.Scheme!="naive+https"||parsedLink.User.Username()!="alice"||linkPassword!="correct-horse-battery"||parsedLink.Host!="proxy.example.com:443"||parsedLink.Query().Get("padding")!="true"||parsedLink.Fragment!="MyServer"||result.Hostname!="proxy.example.com"{t.Fatalf("unexpected proxy link: %+v",result)}
  if w:=req(h,http.MethodPatch,"/api/v1/users/"+user.ID+"/status",`{"status":"disabled"}`,token);w.Code!=http.StatusOK{t.Fatalf("disable user: %d %s",w.Code,w.Body.String())}
  if w:=req(h,http.MethodGet,path,"",token);w.Code!=http.StatusBadRequest{t.Fatalf("disabled user link must be rejected: %d %s",w.Code,w.Body.String())}
 }
@@ -109,7 +112,8 @@ func TestDomainCarrierModeControlsGeneratedLink(t *testing.T){
  var link struct{URL string `json:"url"`;Carrier string `json:"carrier_mode"`}
  if err:=json.Unmarshal(linkResponse.Body.Bytes(),&link);err!=nil{t.Fatal(err)}
  parsed,err:=url.Parse(link.URL);if err!=nil{t.Fatal(err)}
- if parsed.Scheme!="quic"||link.Carrier!="quic"{t.Fatalf("unexpected carrier link: %+v",link)}
+ linkPassword,_:=parsed.User.Password()
+ if parsed.Scheme!="naive+quic"||parsed.User.Username()!="quic-user"||linkPassword!="correct-horse-battery"||parsed.Host!="proxy-quic.example.com:443"||parsed.Query().Get("padding")!="true"||parsed.Fragment!="MyServer"||link.Carrier!="quic"{t.Fatalf("unexpected carrier link: %+v",link)}
  invalid:=req(h,http.MethodGet,"/api/v1/users/"+user.ID+"/link?domain_id="+profile.ID+"&carrier=https","",token)
  if invalid.Code!=http.StatusBadRequest{t.Fatalf("disallowed carrier returned %d: %s",invalid.Code,invalid.Body.String())}
 }
