@@ -61,7 +61,12 @@ EXPECTED_SERVER_IPS="${NAIVEPROXY_SERVER_IPS:-}"
 PANEL_BASE_PATH="${NAIVEPROXY_PANEL_BASE_PATH:-}"
 
 export DEBIAN_FRONTEND=noninteractive
-run "Установка bootstrap-зависимостей" apt-get update -y
+if [[ "${NAIVEPROXY_TEST_SKIP_APT_UPDATE:-0}" == 1 ]]; then
+  [[ "${NAIVEPROXY_TEST_FAIL_AFTER_DEPLOY:-0}" == 1 ]] || die "Пропуск apt-get update разрешён только в тесте аварийного отката"
+  log "CI: повторное использование актуальных индексов пакетов"
+else
+  run "Установка bootstrap-зависимостей" apt-get update -y
+fi
 run "Установка curl, OpenSSL и Git" apt-get install -y ca-certificates curl openssl git python3
 
 if [[ -f "$DATA_DIR/manager.db" ]] && command -v python3 >/dev/null 2>&1; then
@@ -135,14 +140,23 @@ else
 fi
 cd "$SOURCE"
 TRANSACTION_SCRIPT="$SOURCE/scripts/install-transaction.sh"
-run "Подготовка Go-модулей" go mod tidy
 mkdir -p "$BUILD_DIR/output"
-run "Сборка панели/API" env CGO_ENABLED=1 go build -trimpath -ldflags='-s -w' -o "$BUILD_DIR/output/npmgr" ./cmd/npmgr
-run "Сборка Caddy с upstream forwardproxy" env NAIVEPROXY_CADDY_CACHE_DIR="$INSTALL_ROOT/cache/caddy" bash "$SOURCE/scripts/build-caddy.sh" "$SOURCE" "$BUILD_DIR/output/caddy"
-cd "$SOURCE/frontend"
-run "Установка npm-зависимостей" npm install --no-audit --no-fund
-run "Проверка TypeScript" npm run typecheck
-run "Сборка панели" env VITE_BASE_PATH="$PANEL_BASE_PATH/" npm run build
+if [[ "${NAIVEPROXY_TEST_REUSE_INSTALLED_ARTIFACTS:-0}" == 1 ]]; then
+  [[ "${NAIVEPROXY_TEST_FAIL_AFTER_DEPLOY:-0}" == 1 ]] || die "Переиспользование сборки разрешено только в тесте аварийного отката"
+  [[ -x "$BIN_DIR/npmgr" && -x "$BIN_DIR/caddy" && -d "$WEB_DIR" ]] || die "Нет готовых артефактов предыдущей установки для теста отката"
+  run "CI: повторное использование бинарников предыдущей установки" cp "$BIN_DIR/npmgr" "$BUILD_DIR/output/npmgr"
+  cp "$BIN_DIR/caddy" "$BUILD_DIR/output/caddy"
+  mkdir -p "$SOURCE/frontend/dist"
+  cp -a "$WEB_DIR/." "$SOURCE/frontend/dist/"
+else
+  run "Подготовка Go-модулей" go mod tidy
+  run "Сборка панели/API" env CGO_ENABLED=1 go build -trimpath -ldflags='-s -w' -o "$BUILD_DIR/output/npmgr" ./cmd/npmgr
+  run "Сборка Caddy с upstream forwardproxy" env NAIVEPROXY_CADDY_CACHE_DIR="$INSTALL_ROOT/cache/caddy" bash "$SOURCE/scripts/build-caddy.sh" "$SOURCE" "$BUILD_DIR/output/caddy"
+  cd "$SOURCE/frontend"
+  run "Установка npm-зависимостей" npm install --no-audit --no-fund
+  run "Проверка TypeScript" npm run typecheck
+  run "Сборка панели" env VITE_BASE_PATH="$PANEL_BASE_PATH/" npm run build
+fi
 
 id naiveproxy >/dev/null 2>&1 || useradd --system --home-dir "$DATA_DIR" --shell /usr/sbin/nologin naiveproxy
 install -d -o root -g root -m 0700 /var/backups/naiveproxy
