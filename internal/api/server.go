@@ -1,7 +1,9 @@
 package api
 import (
  "context"
+ "crypto/rand"
  "crypto/sha256"
+ "encoding/hex"
  "crypto/subtle"
  "encoding/json"
  "errors"
@@ -23,8 +25,8 @@ import (
  "github.com/get-rked/NaiveProxy/internal/upstreams"
 )
 type RuntimeManager interface{Apply(context.Context)error;Validate(context.Context)error;ConfigPreview()(string,error);HealthCheck(context.Context)error}
-type Server struct{users *users.Service;domains *domains.Service;tls *tlsmanager.Service;tokenHash [32]byte;runtime RuntimeManager;backups *backup.Service;upstreams *upstreams.Service;webDir string;mutationMu *sync.Mutex}
-func New(s *users.Service,token string)(*Server,error){if s==nil{return nil,fmt.Errorf("users service не настроен")};if len(token)<32{return nil,fmt.Errorf("токен должен содержать не менее 32 символов")};return &Server{users:s,tokenHash:sha256.Sum256([]byte(token))},nil}
+type Server struct{users *users.Service;domains *domains.Service;tls *tlsmanager.Service;login string;passwordHash [32]byte;sessionMu sync.Mutex;sessions map[[32]byte]time.Time;runtime RuntimeManager;backups *backup.Service;upstreams *upstreams.Service;webDir string;mutationMu *sync.Mutex}
+func New(s *users.Service,login,password string)(*Server,error){if s==nil{return nil,fmt.Errorf("users service не настроен")};if len(login)<3||len(login)>64{return nil,fmt.Errorf("логин должен содержать от 3 до 64 символов")};if len(password)<16{return nil,fmt.Errorf("пароль панели должен содержать не менее 16 символов")};return &Server{users:s,login:login,passwordHash:sha256.Sum256([]byte(password)),sessions:make(map[[32]byte]time.Time)},nil}
 func(s *Server)WithDomains(d *domains.Service)*Server{s.domains=d;return s}
 func(s *Server)WithTLS(t *tlsmanager.Service)*Server{s.tls=t;return s}
 func(s *Server)WithRuntime(r RuntimeManager)*Server{s.runtime=r;return s}
@@ -48,11 +50,34 @@ func(s *Server)Handler()http.Handler{return http.HandlerFunc(func(w http.Respons
  if s.webDir!=""{if r.Method!=http.MethodGet&&r.Method!=http.MethodHead{method(w);return};clean:=filepath.Clean("/"+r.URL.Path);target:=filepath.Join(s.webDir,clean);if info,e:=os.Stat(target);e==nil&&!info.IsDir(){http.ServeFile(w,r,target);return};http.ServeFile(w,r,filepath.Join(s.webDir,"index.html"));return}
  s.serve(w,r)
 })}
+func(s *Server)loginHandler(w http.ResponseWriter,r *http.Request){
+ var in struct{Login string;Password string}
+ if err:=decode(w,r,&in);err!=nil{errOut(w,400,"некорректный запрос");return}
+ loginOK:=subtle.ConstantTimeCompare([]byte(in.Login),[]byte(s.login))==1
+ candidate:=sha256.Sum256([]byte(in.Password));passOK:=subtle.ConstantTimeCompare(candidate[:],s.passwordHash[:])==1
+ if !loginOK||!passOK{remote:=r.RemoteAddr;if host,_,err:=net.SplitHostPort(remote);err==nil{remote=host};fmt.Fprintf(os.Stderr,"NAIVEPROXY_ADMIN_AUTH_FAILURE remote_ip=%s\\n",remote);errOut(w,401,"неверный логин или пароль");return}
+ raw:=make([]byte,32);if _,err:=rand.Read(raw);err!=nil{errOut(w,500,"не удалось создать сессию");return}
+ digest:=sha256.Sum256(raw);expires:=time.Now().Add(12*time.Hour)
+ s.sessionMu.Lock();for key,expiry:=range s.sessions{if time.Now().After(expiry){delete(s.sessions,key)}};s.sessions[digest]=expires;s.sessionMu.Unlock()
+ http.SetCookie(w,&http.Cookie{Name:"np_session",Value:hex.EncodeToString(raw),Path:"/",HttpOnly:true,Secure:true,SameSite:http.SameSiteStrictMode,Expires:expires,MaxAge:43200})
+ jsonOut(w,200,map[string]string{"status":"ok"})
+}
+func(s *Server)validSession(r *http.Request)bool{
+ c,err:=r.Cookie("np_session");if err!=nil{return false};raw,err:=hex.DecodeString(c.Value);if err!=nil||len(raw)!=32{return false}
+ digest:=sha256.Sum256(raw);now:=time.Now();s.sessionMu.Lock();defer s.sessionMu.Unlock();expiry,ok:=s.sessions[digest];if !ok||now.After(expiry){delete(s.sessions,digest);return false};return true
+}
+func(s *Server)logoutHandler(w http.ResponseWriter,r *http.Request){
+ if c,err:=r.Cookie("np_session");err==nil{if raw,e:=hex.DecodeString(c.Value);e==nil{digest:=sha256.Sum256(raw);s.sessionMu.Lock();delete(s.sessions,digest);s.sessionMu.Unlock()}}
+ http.SetCookie(w,&http.Cookie{Name:"np_session",Value:"",Path:"/",HttpOnly:true,Secure:true,SameSite:http.SameSiteStrictMode,MaxAge:-1});jsonOut(w,200,map[string]string{"status":"ok"})
+}
 func(s *Server)applyRuntime(ctx context.Context)error{if s.runtime==nil{return nil};return s.runtime.Apply(ctx)}
 
 func(s *Server)serve(w http.ResponseWriter,r *http.Request){
  if r.URL.Path=="/api/health"&&r.Method==http.MethodGet{jsonOut(w,200,map[string]string{"status":"ok"});return}
- scheme,auth,ok:=strings.Cut(r.Header.Get("Authorization")," ");candidate:=sha256.Sum256([]byte(auth));if !ok||!strings.EqualFold(scheme,"Bearer")||auth==""||strings.ContainsAny(auth," \t")||subtle.ConstantTimeCompare(candidate[:],s.tokenHash[:])!=1{remote:=r.RemoteAddr;if host,_,err:=net.SplitHostPort(remote);err==nil{remote=host};fmt.Fprintf(os.Stderr,"NAIVEPROXY_ADMIN_AUTH_FAILURE remote_ip=%s\n",remote);w.Header().Set("WWW-Authenticate","Bearer realm=\"NaiveProxy Manager\"");errOut(w,401,"требуется административный токен");return}
+ if r.URL.Path=="/api/auth/login"&&r.Method==http.MethodPost{s.loginHandler(w,r);return}
+ if r.URL.Path=="/api/auth/session"&&r.Method==http.MethodGet{if s.validSession(r){jsonOut(w,200,map[string]string{"status":"ok"})}else{errOut(w,401,"требуется вход в панель")};return}
+ if r.URL.Path=="/api/auth/logout"&&r.Method==http.MethodPost{s.logoutHandler(w,r);return}
+ if !s.validSession(r){remote:=r.RemoteAddr;if host,_,err:=net.SplitHostPort(r.RemoteAddr);err==nil{remote=host};fmt.Fprintf(os.Stderr,"NAIVEPROXY_ADMIN_AUTH_FAILURE remote_ip=%s\n",remote);errOut(w,401,"требуется вход в панель");return}
  if strings.HasPrefix(r.URL.Path,"/api/v1/upstreams"){s.serveUpstreams(w,r);return}
  if strings.HasPrefix(r.URL.Path,"/api/v1/domains"){s.serveDomains(w,r);return}
  if strings.HasPrefix(r.URL.Path,"/api/v1/runtime/"){s.serveRuntime(w,r);return}
