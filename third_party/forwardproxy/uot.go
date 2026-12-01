@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -57,7 +56,7 @@ func (h *Handler) serveUoTV1(w http.ResponseWriter, r *http.Request, username st
 	stopReporter := startTrafficReporter(h.TrafficLogPath, username, quotaUserID, uploaded, downloaded, h.logger)
 	defer stopReporter()
 
-	return h.serveUoTPacketMode(r.Context(), bufio.NewReader(body), output, quota, uploaded, downloaded)
+	return h.serveUoTPacketMode(r.Context(), bufio.NewReader(body), body, output, quota, uploaded, downloaded)
 }
 
 // serveUoT handles version 2 UDP-over-TCP streams carried inside an
@@ -108,10 +107,10 @@ func (h *Handler) serveUoT(w http.ResponseWriter, r *http.Request, username stri
 	if mode == 1 {
 		return h.serveUoTConnected(r.Context(), reader, output, host, port, quota, uploaded, downloaded)
 	}
-	return h.serveUoTPacketMode(r.Context(), reader, output, quota, uploaded, downloaded)
+	return h.serveUoTPacketMode(r.Context(), reader, body, output, quota, uploaded, downloaded)
 }
 
-func (h *Handler) resolveUoTTarget(ctx context.Context, host string, port uint16) (*net.UDPConn, error) {
+func (h *Handler) resolveUoTAddress(ctx context.Context, host string, port uint16) (*net.UDPAddr, error) {
 	host = strings.TrimSuffix(strings.TrimSpace(host), ".")
 	if host == "" || port == 0 {
 		return nil, errors.New("invalid UDP destination")
@@ -129,16 +128,23 @@ func (h *Handler) resolveUoTTarget(ctx context.Context, host string, port uint16
 		return nil, fmt.Errorf("resolve UDP destination %q: %w", host, err)
 	}
 	for _, ip := range ips {
-		if !h.hostIsAllowed(host, ip) {
-			continue
-		}
-		addr := &net.UDPAddr{IP: ip, Port: int(port)}
-		conn, dialErr := net.DialUDP("udp", nil, addr)
-		if dialErr == nil {
-			return conn, nil
+		if h.hostIsAllowed(host, ip) {
+			return &net.UDPAddr{IP: ip, Port: int(port)}, nil
 		}
 	}
 	return nil, fmt.Errorf("no allowed UDP destination addresses for %q", host)
+}
+
+func (h *Handler) resolveUoTTarget(ctx context.Context, host string, port uint16) (*net.UDPConn, error) {
+	addr, err := h.resolveUoTAddress(ctx, host, port)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := net.DialUDP("udp", nil, addr)
+	if err != nil {
+		return nil, fmt.Errorf("dial UDP destination %q: %w", net.JoinHostPort(host, strconv.Itoa(int(port))), err)
+	}
+	return conn, nil
 }
 
 func (h *Handler) serveUoTConnected(ctx context.Context, reader *bufio.Reader, w io.Writer, host string, port uint16, quota *userQuota, uploaded, downloaded *atomic.Int64) error {
@@ -248,199 +254,138 @@ func (h *Handler) serveUoTConnected(ctx context.Context, reader *bufio.Reader, w
 	}
 }
 
-func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, w io.Writer, quota *userQuota, uploaded, downloaded *atomic.Int64) error {
-	type packetFlow struct {
-		conn *net.UDPConn
+// serveUoTPacketMode uses one UDP socket for the entire UoT stream. This mirrors
+// the reference PacketConn model: packets to different destinations share one
+// stable local endpoint, and replies are addressed by their actual UDP source.
+func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, body io.ReadCloser, w io.Writer, quota *userQuota, uploaded, downloaded *atomic.Int64) error {
+	udpConn, err := net.ListenUDP("udp", nil)
+	if err != nil {
+		return fmt.Errorf("open UDP socket for UoT stream: %w", err)
 	}
-	var flowsMu sync.Mutex
-	var writeMu sync.Mutex
-	var flowsWG sync.WaitGroup
-	flows := make(map[string]*packetFlow)
-	flowErrors := make(chan error, 1)
 
-	closeFlows := func() {
-		flowsMu.Lock()
-		defer flowsMu.Unlock()
-		for key, flow := range flows {
-			_ = flow.conn.Close()
-			delete(flows, key)
-		}
-	}
-	stopClose := context.AfterFunc(ctx, closeFlows)
+	inputErr := make(chan error, 1)
+	stopContext := context.AfterFunc(ctx, func() {
+		_ = body.Close()
+		_ = udpConn.Close()
+	})
 	defer func() {
-		stopClose()
-		closeFlows()
-		flowsWG.Wait()
+		stopContext()
+		_ = body.Close()
+		_ = udpConn.Close()
 	}()
 
-	sendResponse := func(flow *packetFlow, payload []byte) error {
-		reserved, tracked := quota.Reserve(int64(len(payload)))
-		if reserved == 0 {
-			return ErrTrafficQuotaExceeded
-		}
-		if int64(len(payload)) > reserved {
-			payload = payload[:reserved]
-		}
-		responseHost, responsePort, err := uotResponseAddress(flow.conn)
-		if err != nil {
-			quota.Refund(reserved, 0, tracked)
-			return fmt.Errorf("determine UDP response source: %w", err)
-		}
-		frame, err := appendUoTAddressV1(nil, responseHost, responsePort)
-		if err != nil {
-			quota.Refund(reserved, 0, tracked)
-			return err
-		}
-		var size [2]byte
-		binary.BigEndian.PutUint16(size[:], uint16(len(payload)))
-		frame = append(frame, size[:]...)
-		frame = append(frame, payload...)
-
-		writeMu.Lock()
-		written, writeErr := writeFull(w, frame)
-		if flusher, ok := w.(http.Flusher); ok && writeErr == nil {
-			flusher.Flush()
-		}
-		writeMu.Unlock()
-
-		payloadWritten := max(0, written-len(frame)+len(payload))
-		quota.Refund(reserved, int64(payloadWritten), tracked)
-		if payloadWritten > 0 {
-			downloaded.Add(int64(payloadWritten))
-		}
-		if writeErr != nil {
-			return writeErr
-		}
-		if quota.Exceeded() {
-			return ErrTrafficQuotaExceeded
-		}
-		return nil
-	}
-
-	startFlow := func(flow *packetFlow, key string) {
-		flowsWG.Add(1)
-		go func() {
-			defer flowsWG.Done()
-			response := make([]byte, uotMaxPacketSize)
-			for {
-				_ = flow.conn.SetReadDeadline(time.Now().Add(uotIdleTimeout))
-				n, readErr := flow.conn.Read(response)
-				if n > 0 {
-					if err := sendResponse(flow, response[:n]); err != nil {
-						select {
-						case flowErrors <- err:
-						default:
-						}
-						break
-					}
+	go func() {
+		defer udpConn.Close()
+		for {
+			host, port, readErr := readUoTAddressV1(reader)
+			if readErr != nil {
+				if errors.Is(readErr, io.EOF) {
+					inputErr <- io.EOF
+				} else {
+					inputErr <- fmt.Errorf("read UDP-over-TCP packet destination: %w", readErr)
 				}
-				if readErr != nil {
-					if ctx.Err() == nil {
-						if ne, ok := readErr.(net.Error); !ok || !ne.Timeout() {
-							select {
-							case flowErrors <- readErr:
-							default:
-							}
-						}
-					}
-					break
-				}
+				return
 			}
-			_ = flow.conn.Close()
-			flowsMu.Lock()
-			if flows[key] == flow {
-				delete(flows, key)
+			var length uint16
+			if readErr := binary.Read(reader, binary.BigEndian, &length); readErr != nil {
+				inputErr <- fmt.Errorf("read UDP-over-TCP packet length: %w", readErr)
+				return
 			}
-			flowsMu.Unlock()
-		}()
-	}
+			if length > uotMaxPacketSize {
+				inputErr <- fmt.Errorf("UDP-over-TCP packet too large: %d", length)
+				return
+			}
+			packet := make([]byte, int(length))
+			if _, readErr := io.ReadFull(reader, packet); readErr != nil {
+				inputErr <- fmt.Errorf("read UDP-over-TCP packet: %w", readErr)
+				return
+			}
+			if ctx.Err() != nil {
+				inputErr <- ctx.Err()
+				return
+			}
 
+			target, resolveErr := h.resolveUoTAddress(ctx, host, port)
+			if resolveErr != nil {
+				inputErr <- resolveErr
+				return
+			}
+			reserved, tracked := quota.Reserve(int64(len(packet)))
+			if reserved == 0 && len(packet) > 0 {
+				inputErr <- ErrTrafficQuotaExceeded
+				return
+			}
+			if int64(len(packet)) > reserved {
+				packet = packet[:reserved]
+			}
+			n, writeErr := udpConn.WriteToUDP(packet, target)
+			quota.Refund(reserved, int64(n), tracked)
+			if n > 0 {
+				uploaded.Add(int64(n))
+			}
+			if writeErr != nil {
+				inputErr <- fmt.Errorf("write UDP-over-TCP packet: %w", writeErr)
+				return
+			}
+			if quota.Exceeded() {
+				inputErr <- ErrTrafficQuotaExceeded
+				return
+			}
+		}
+	}()
+
+	packet := make([]byte, uotMaxPacketSize)
 	for {
-		select {
-		case err := <-flowErrors:
-			return err
-		default:
+		n, source, readErr := udpConn.ReadFromUDP(packet)
+		if n > 0 {
+			reserved, tracked := quota.Reserve(int64(n))
+			if reserved == 0 {
+				return ErrTrafficQuotaExceeded
+			}
+			payload := packet[:n]
+			if int64(len(payload)) > reserved {
+				payload = payload[:reserved]
+			}
+			frame, frameErr := appendUoTAddressV1(nil, source.IP.String(), uint16(source.Port))
+			if frameErr != nil {
+				quota.Refund(reserved, 0, tracked)
+				return frameErr
+			}
+			var size [2]byte
+			binary.BigEndian.PutUint16(size[:], uint16(len(payload)))
+			frame = append(frame, size[:]...)
+			frame = append(frame, payload...)
+			written, writeErr := writeFull(w, frame)
+			payloadWritten := max(0, written-len(frame)+len(payload))
+			quota.Refund(reserved, int64(payloadWritten), tracked)
+			if payloadWritten > 0 {
+				downloaded.Add(int64(payloadWritten))
+			}
+			if writeErr != nil {
+				return writeErr
+			}
+			if flusher, ok := w.(http.Flusher); ok {
+				flusher.Flush()
+			}
+			if quota.Exceeded() {
+				return ErrTrafficQuotaExceeded
+			}
 		}
-
-		host, port, err := readUoTAddressV1(reader)
-		if err != nil {
-			if errors.Is(err, io.EOF) {
+		if readErr != nil {
+			if ctx.Err() != nil {
 				return nil
 			}
-			return fmt.Errorf("read UDP-over-TCP packet destination: %w", err)
-		}
-		var length uint16
-		if err := binary.Read(reader, binary.BigEndian, &length); err != nil {
-			return fmt.Errorf("read UDP-over-TCP packet length: %w", err)
-		}
-		if length > uotMaxPacketSize {
-			return fmt.Errorf("UDP-over-TCP packet too large: %d", length)
-		}
-		packet := make([]byte, int(length))
-		if _, err := io.ReadFull(reader, packet); err != nil {
-			return fmt.Errorf("read UDP-over-TCP packet: %w", err)
-		}
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-
-		key := net.JoinHostPort(strings.ToLower(host), strconv.Itoa(int(port)))
-		flowsMu.Lock()
-		flow := flows[key]
-		if flow == nil {
-			if len(flows) >= uotMaxFlows {
-				flowsMu.Unlock()
-				return fmt.Errorf("too many active UDP-over-TCP destinations (limit %d)", uotMaxFlows)
+			select {
+			case streamErr := <-inputErr:
+				if errors.Is(streamErr, io.EOF) || errors.Is(streamErr, context.Canceled) {
+					return nil
+				}
+				return streamErr
+			default:
+				return readErr
 			}
-			conn, dialErr := h.resolveUoTTarget(ctx, host, port)
-			if dialErr != nil {
-				flowsMu.Unlock()
-				return dialErr
-			}
-			flow = &packetFlow{conn: conn}
-			flows[key] = flow
-			startFlow(flow, key)
-		}
-		flowsMu.Unlock()
-
-		reserved, tracked := quota.Reserve(int64(len(packet)))
-		if reserved == 0 && len(packet) > 0 {
-			return ErrTrafficQuotaExceeded
-		}
-		if int64(len(packet)) > reserved {
-			packet = packet[:reserved]
-		}
-		_ = flow.conn.SetReadDeadline(time.Now().Add(uotIdleTimeout))
-		n, writeErr := flow.conn.Write(packet)
-		quota.Refund(reserved, int64(n), tracked)
-		if n > 0 {
-			uploaded.Add(int64(n))
-		}
-		if writeErr != nil {
-			_ = flow.conn.Close()
-			flowsMu.Lock()
-			if flows[key] == flow {
-				delete(flows, key)
-			}
-			flowsMu.Unlock()
-			return writeErr
-		}
-		if quota.Exceeded() {
-			return ErrTrafficQuotaExceeded
 		}
 	}
-}
-
-// uotResponseAddress returns the actual numeric source endpoint of a UDP reply.
-// UoT v1 responses must identify the packet's source address, not the original
- // hostname supplied by the client. The reference packet-connection model does
- // this by serializing the address returned by ReadFrom.
-func uotResponseAddress(conn *net.UDPConn) (string, uint16, error) {
-	addr, ok := conn.RemoteAddr().(*net.UDPAddr)
-	if !ok || addr == nil || addr.IP == nil || addr.Port < 1 || addr.Port > 65535 {
-		return "", 0, errors.New("invalid connected UDP remote address")
-	}
-	return addr.IP.String(), uint16(addr.Port), nil
 }
 
 // readUoTAddressV2 parses the request destination from the UoT v2
