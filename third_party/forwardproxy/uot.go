@@ -280,6 +280,7 @@ func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, 
 			host, port, readErr := readUoTAddressV1(reader)
 			if readErr != nil {
 				if errors.Is(readErr, io.EOF) {
+					h.logger.Info("UoT packet-mode: upload half-closed")
 					// The request body is the upload half of the CONNECT stream.
 					// EOF must not close the UDP socket: the client may still be
 					// waiting for replies on the response half.
@@ -351,6 +352,7 @@ func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, 
 		_ = udpConn.SetReadDeadline(time.Now().Add(uotIdleTimeout))
 		n, source, readErr := udpConn.ReadFromUDP(packet)
 		if n > 0 {
+			h.logger.Info("UoT packet-mode: received UDP reply")
 			reserved, tracked := quota.Reserve(int64(n))
 			if reserved == 0 {
 				return ErrTrafficQuotaExceeded
@@ -375,6 +377,7 @@ func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, 
 				downloaded.Add(int64(payloadWritten))
 			}
 			if writeErr != nil {
+				h.logger.Info("UoT packet-mode: response stream write failed")
 				return writeErr
 			}
 			if flusher, ok := w.(http.Flusher); ok {
