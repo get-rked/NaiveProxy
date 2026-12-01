@@ -149,6 +149,19 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertNotIn("naiveproxy-server-wizard", source)
         self.assertNotIn("naiveproxy-wizard", source)
 
+    def test_install_layout_repairs_install_root_traversal_permissions(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        layout = source.split("install_layout() {", 1)[1].split("\\n}", 1)[0]
+        self.assertIn('chown root:root -- "$INSTALL_ROOT"', layout)
+        self.assertIn('chmod 0755 -- "$INSTALL_ROOT"', layout)
+
+    def test_client_bundle_does_not_lock_install_root(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        bundle = source.split("replace_client_bundle() {", 1)[1].split("\\n}", 1)[0]
+        self.assertIn('install -d -m 0755 -o root -g root -- "$parent"', bundle)
+        self.assertNotIn('install -d -m 0700 -o root -g root -- "$parent"', bundle)
+        self.assertIn('chmod 0755 -- "$parent"', bundle)
+
     def test_default_installation_paths_use_opt_root(self) -> None:
         code = (
             "export NAIVEPROXY_MANAGER_SOURCE_ONLY=1; "
