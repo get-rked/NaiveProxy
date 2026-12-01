@@ -42,7 +42,7 @@ def base_plan(**overrides: object) -> dict:
             "upstream": "",
             "redirect": "",
             "title": "Web Service",
-            "root": "/var/www/naiveproxy-manager",
+            "root": "/var/www/naiveproxy",
         },
         "privacy": {
             "probe_mode": "secret_domain",
@@ -248,7 +248,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("100::/64", config)
         self.assertIn("fc00::/7", config)
         self.assertIn("exclude http.handlers.forward_proxy", config)
-        self.assertIn("root * \"/var/www/naiveproxy-manager\"", config)
+        self.assertIn("root * \"/var/www/naiveproxy\"", config)
         self.assertIn("file_server", config)
 
     def test_h2_only_config_disables_h3(self) -> None:
