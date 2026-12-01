@@ -473,6 +473,29 @@ class WizardTestCase(unittest.TestCase):
         source = SCRIPT.read_text(encoding="utf-8")
         self.assertNotRegex(source, r"(?m)^\s*\(\([^)]*\+\+\)\)\s*$")
 
+    def test_quick_install_asks_only_for_two_domains_and_generates_one_user(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        quick = source.split("collect_quick_configuration() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("prompt_domain", quick)
+        self.assertIn("prompt_probe_domain", quick)
+        self.assertIn("create_generated_users 1 user", quick)
+        self.assertIn("HTTP3_ENABLED='false'", quick)
+        self.assertNotIn("prompt_count", quick)
+        self.assertNotIn("prompt_acme_email", quick)
+
+    def test_installer_and_management_command_have_separate_menus(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        installer = source.split("interactive_main() {", 1)[1].split("\n}", 1)[0]
+        manager = source.split("management_main() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("Установка / обновление", installer)
+        self.assertIn("Выход", installer)
+        self.assertNotIn("Добавить пользователей", installer)
+        self.assertIn("Добавить пользователей", manager)
+        self.assertIn("Диагностика", manager)
+        self.assertIn("Дополнительные настройки", manager)
+        self.assertIn("Удалить управляемую установку", manager)
+        self.assertIn('basename -- "$0")" == \'get-naiveproxy\'', source)
+
     def test_default_proxy_smoke_is_skipped_for_restrictive_profiles(self) -> None:
         code = (
             "export NAIVE_WIZARD_SOURCE_ONLY=1; "
