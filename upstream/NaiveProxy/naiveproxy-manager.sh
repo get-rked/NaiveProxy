@@ -2691,28 +2691,6 @@ collect_expert_configuration() {
   fi
 }
 
-show_plan() {
-  printf '\nПараметры установки\n' >&2
-  printf '  Домен прокси: %s\n' "$DOMAIN" >&2
-  printf '  Домен probe: %s\n' "$PROBE_SECRET" >&2
-  local listener_extra=''
-  if [[ "$HTTP3_ENABLED" == 'true' ]]; then
-    listener_extra=' + UDP/443'
-  fi
-  printf '  Listener: TCP/443%s\n' "$listener_extra" >&2
-  printf '  TLS: %s\n' "$TLS_MODE" >&2
-  printf '  Учётных записей: %d\n' "${#USERNAMES[@]}" >&2
-  printf '  Сайт: %s\n' "$DECOY_MODE" >&2
-  printf '  Защита от обнаружения прокси: %s\n' "$PROBE_MODE" >&2
-  printf '  PAC: %s\n' "$PAC_ENABLED" >&2
-  printf '  Порты назначения: %s\n' "$TARGET_PORTS_MODE" >&2
-  printf '  ACL: %s\n' "$ACL_MODE" >&2
-  printf '  Upstream hop: %s\n' "$( [[ -n "$UPSTREAM_URL" ]] && printf 'настроен' || printf 'нет' )" >&2
-  printf '  UFW: %s\n' "$MANAGE_UFW" >&2
-  printf '  Caddy: %s\n' "$SERVER_BUILD_MODE" >&2
-  printf '  Клиентские секреты: %s (права 0700/0600)\n\n' "$OUTPUT_DIR" >&2
-}
-
 stage_installed_binary() {
   [[ -x "$CADDY_BIN" && ! -L "$CADDY_BIN" ]] || return 1
   caddy_has_forwardproxy "$CADDY_BIN" || return 1
@@ -2764,7 +2742,6 @@ run_install_flow() {
 
   validate_settings
   validate_user_arrays || die 'Невалидный набор пользователей.'
-  show_plan
   install_dependencies
   run_preflight
 
@@ -2828,7 +2805,6 @@ apply_state_change() {
   local action_label=$1
   validate_settings
   validate_user_arrays || die 'Невалидный набор пользователей.'
-  show_plan
   confirm "${action_label}?" 'no' || die 'Изменения не применены.'
   confirm_drift_if_needed
   check_port_conflicts
@@ -3253,7 +3229,6 @@ management_main() {
         load_settings
         load_users
         SERVER_BUILD_MODE='source_patched'
-        show_plan
         confirm 'Пересобрать и применить закреплённый Caddy?' 'no' || die 'Операция отменена.'
         install_dependencies
         run_preflight
