@@ -367,7 +367,7 @@ async function createUser(values:any){
       <Card className="cert-note" title="Восстановление">
        <Typography.Paragraph>Остановите сервисы, восстановите архив и запустите сервисы снова.</Typography.Paragraph>
        <Typography.Paragraph><Typography.Text code>sudo systemctl stop naiveproxy-manager naiveproxy-caddy</Typography.Text></Typography.Paragraph>
-       <Typography.Paragraph><Typography.Text code>sudo -u naiveproxy /opt/naiveproxy/bin/npmgr -db /opt/naiveproxy/data/manager.db restore -file /opt/naiveproxy/data/backups/ИМЯ_АРХИВА.tar.gz</Typography.Text></Typography.Paragraph>
+       <Typography.Paragraph><Typography.Text code>sudo -u naiveproxy /opt/NaiveProxy/bin/npmgr -db /opt/NaiveProxy/data/manager.db restore -file /opt/NaiveProxy/data/backups/ИМЯ_АРХИВА.tar.gz</Typography.Text></Typography.Paragraph>
        <Typography.Paragraph><Typography.Text code>sudo systemctl start naiveproxy-caddy naiveproxy-manager</Typography.Text></Typography.Paragraph>
       </Card>
      </div>}
