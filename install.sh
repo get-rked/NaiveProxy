@@ -39,7 +39,6 @@ trap cleanup EXIT
 command -v systemctl >/dev/null || die "Нужен systemd"
 [[ -d /run/systemd/system ]] || die "systemd не запущен"
 if [[ -d "$LEGACY_INSTALL_ROOT" && ! -L "$LEGACY_INSTALL_ROOT" && ! -e "$INSTALL_ROOT" ]]; then
-  systemctl stop naiveproxy-manager.service naiveproxy-caddy.service 2>/dev/null || true
   mv "$LEGACY_INSTALL_ROOT" "$INSTALL_ROOT"
   ln -s "$INSTALL_ROOT" "$LEGACY_INSTALL_ROOT"
 elif [[ -d "$LEGACY_INSTALL_ROOT" && ! -L "$LEGACY_INSTALL_ROOT" && -d "$INSTALL_ROOT" ]]; then
