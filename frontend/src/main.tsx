@@ -27,8 +27,8 @@ const BASE_PATH = import.meta.env.BASE_URL.replace(/\/$/, "");
 const withBasePath = (path:string) => `${BASE_PATH}${path}`;
 
 function App(){
- const [token,setToken]=useState("");
- const [loginToken,setLoginToken]=useState("");
+ const [loginName,setLoginName]=useState("");
+ const [loginPassword,setLoginPassword]=useState("");
  const [authorized,setAuthorized]=useState(false);
  const [active,setActive]=useState("overview");
  const [loading,setLoading]=useState(false);
@@ -67,9 +67,8 @@ function App(){
 
  async function request<T=unknown>(path:string,method="GET",body?:unknown):Promise<T>{
   const headers:Record<string,string>={Accept:"application/json"};
-  if(token)headers.Authorization=`Bearer ${token}`;
   if(body!==undefined)headers["Content-Type"]="application/json";
-  const response=await fetch(withBasePath(path),{method,headers,body:body===undefined?undefined:JSON.stringify(body)});
+  const response=await fetch(withBasePath(path),{method,headers,credentials:"same-origin",body:body===undefined?undefined:JSON.stringify(body)});
   const data=response.status===204?undefined:await response.json().catch(()=>undefined);
   if(!response.ok){throw new Error((data as {error?:string}|undefined)?.error||`HTTP ${response.status}`);}
   return data as T;
@@ -96,7 +95,8 @@ function App(){
   finally{setLoading(false);}
  }
 
- useEffect(()=>{if(authorized){void refresh();}},[authorized,token]);
+ useEffect(()=>{void fetch(withBasePath("/api/auth/session"),{credentials:"same-origin"}).then(r=>{if(r.ok)setAuthorized(true);}).catch(()=>{});},[]);
+ useEffect(()=>{if(authorized){void refresh();}},[authorized]);
  useEffect(()=>{
   if(!authorized)return;
   const timer=window.setInterval(async()=>{
@@ -104,25 +104,21 @@ function App(){
    catch{/* retain last known status; normal refresh reports connection errors */}
   },3000);
   return ()=>window.clearInterval(timer);
- },[authorized,token]);
+ },[authorized]);
 useEffect(()=>{let current=true;if(!proxyLink){setQrCodeDataURL("");return ()=>{current=false;};}void QRCode.toDataURL(proxyLink,{width:240,margin:2,errorCorrectionLevel:"M"}).then(value=>{if(current)setQrCodeDataURL(value);}).catch(()=>{if(current)setQrCodeDataURL("");});return ()=>{current=false;};},[proxyLink]);
  useEffect(()=>{let current=true;if(!shadowrocketLink){setShadowrocketQrCodeDataURL("");return ()=>{current=false;};}void QRCode.toDataURL(shadowrocketLink,{width:240,margin:2,errorCorrectionLevel:"M"}).then(value=>{if(current)setShadowrocketQrCodeDataURL(value);}).catch(()=>{if(current)setShadowrocketQrCodeDataURL("");});return ()=>{current=false;};},[shadowrocketLink]);
  function generatePassword(){const alphabet="ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%_-";const bytes=new Uint8Array(20);crypto.getRandomValues(bytes);return Array.from(bytes,value=>alphabet[value%alphabet.length]).join("");}
 
  async function login(){
-  const candidate=loginToken.trim();
-  if(candidate.length<32){message.error("Административный токен должен содержать не менее 32 символов");return;}
   try{
-   const response=await fetch(withBasePath("/api/v1/users"),{headers:{Authorization:`Bearer ${candidate}`,Accept:"application/json"}});
+   const response=await fetch(withBasePath("/api/auth/login"),{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify({login:loginName.trim(),password:loginPassword})});
    const data=await response.json().catch(()=>undefined);
-   if(!response.ok)throw new Error((data as {error?:string}|undefined)?.error||"Неверный токен");
-   setToken(candidate);setUsers(data as User[]);setAuthorized(true);
+   if(!response.ok)throw new Error((data as {error?:string}|undefined)?.error||"Неверный логин или пароль");
+   setLoginPassword("");setAuthorized(true);
   }catch(e){message.error(e instanceof Error?e.message:"Ошибка авторизации");}
- }
-
- function logout(){setAuthorized(false);setToken("");setLoginToken("");setUsers([]);setDomains([]);setCertificates([]);setBackups([]);setDomainCerts({});setLinkOpen(false);setProxyLink("");setLinkDomainID("");setSelectedUser(null);setExpiryOpen(false);expiryForm.resetFields();}
-
- async function createUser(values:any){
+}
+function logout(){void fetch(withBasePath("/api/auth/logout"),{method:"POST",credentials:"same-origin"});setAuthorized(false);setLoginName("");setLoginPassword("");setUsers([]);setDomains([]);setCertificates([]);setBackups([]);setDomainCerts({});setLinkOpen(false);setProxyLink("");setLinkDomainID("");setSelectedUser(null);setExpiryOpen(false);expiryForm.resetFields();}
+async function createUser(values:any){
   try{await request("/api/v1/users","POST",{username:values.username,password:values.password,expires_at:values.expires_at?.trim()||"",traffic_limit_bytes:Number(values.traffic_limit_bytes||0)});message.success("Пользователь создан");setUserOpen(false);userForm.resetFields();await refresh();}
   catch(e){message.error(e instanceof Error?e.message:"Не удалось создать пользователя");}
  }
@@ -292,13 +288,14 @@ useEffect(()=>{let current=true;if(!proxyLink){setQrCodeDataURL("");return ()=>{
   return <ConfigProvider theme={{algorithm:theme.defaultAlgorithm}}><div className="login-shell"><Card className="login-card" bordered={false}>
    <div className="login-mark"><SafetyCertificateOutlined/></div>
    <Typography.Title level={3}>NaiveProxy Manager</Typography.Title>
-   <Typography.Paragraph type="secondary">Введите административный токен для подключения к панели управления.</Typography.Paragraph>
-   <Form layout="vertical" onFinish={()=>void login()}>
-    <Form.Item label="Административный токен" required><Input.Password size="large" value={loginToken} onChange={e=>setLoginToken(e.target.value)} placeholder="Токен из manager.env" autoComplete="off"/></Form.Item>
-    <Button type="primary" htmlType="submit" size="large" block icon={<LockOutlined/>}>Войти</Button>
-   </Form>
-   <Typography.Text type="secondary" className="login-hint">Панель не сохраняет токен в браузере. После обновления страницы потребуется повторный вход.</Typography.Text>
-  </Card></div></ConfigProvider>;
+   <Typography.Paragraph type="secondary">Войдите с логином и паролем администратора, созданными при установке.</Typography.Paragraph>
+    <Form layout="vertical" onFinish={()=>void login()}>
+     <Form.Item label="Логин" required><Input size="large" value={loginName} onChange={e=>setLoginName(e.target.value)} autoComplete="username"/></Form.Item>
+     <Form.Item label="Пароль" required><Input.Password size="large" value={loginPassword} onChange={e=>setLoginPassword(e.target.value)} autoComplete="current-password"/></Form.Item>
+     <Button type="primary" htmlType="submit" size="large" block icon={<LockOutlined/>}>Войти</Button>
+    </Form>
+    <Typography.Text type="secondary" className="login-hint">Сессия защищена HttpOnly-cookie и автоматически завершается через 12 часов.</Typography.Text>
+   </Card></div></ConfigProvider>;
  }
 
  const menuItems=[
