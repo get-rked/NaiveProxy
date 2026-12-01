@@ -219,7 +219,7 @@ func TestHTTP2ForwardProxyReusesConnectionAcrossConnectStreams(t *testing.T) {
 		t.Fatalf("%v\nCaddy log:\n%s", streamErr, caddyLog.String())
 	}
 
-	// Verify the actual sing-box UoT v2 CONNECT preamble and packet framing
+	// Verify the version 2 UDP-over-TCP CONNECT preamble and packet framing
 	// over HTTP/2, using SOCKS5 address type 0x01 for IPv4.
 	udpTarget, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP("8.8.8.8")})
 	if err != nil {
