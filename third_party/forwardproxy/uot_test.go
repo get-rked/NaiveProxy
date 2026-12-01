@@ -87,3 +87,38 @@ func TestUoTLengthPrefixIsBigEndian(t *testing.T) {
 		t.Fatalf("unexpected UoT frame prefix: %x", raw)
 	}
 }
+
+func TestUoTResponseAddressUsesResolvedUDPSource(t *testing.T) {
+	target, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer target.Close()
+
+	remote := target.LocalAddr().(*net.UDPAddr)
+	conn, err := net.DialUDP("udp4", nil, remote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	host, port, err := uotResponseAddress(conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if host != "127.0.0.1" || port != uint16(remote.Port) {
+		t.Fatalf("got response source %s:%d, want 127.0.0.1:%d", host, port, remote.Port)
+	}
+
+	wire, err := appendUoTAddressV1(nil, host, port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotHost, gotPort, err := readUoTAddressV1(bytes.NewReader(wire))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotHost != "127.0.0.1" || gotPort != uint16(remote.Port) {
+		t.Fatalf("encoded response source %s:%d, want 127.0.0.1:%d", gotHost, gotPort, remote.Port)
+	}
+}
