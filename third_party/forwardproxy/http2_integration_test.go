@@ -286,6 +286,7 @@ func TestHTTP2ForwardProxyReusesConnectionAcrossConnectStreams(t *testing.T) {
 		t.Fatalf("UoT v2 UDP echo mismatch: got %q want %q", echoedUDP, uotPayload)
 	}
 	_ = uotWriter.Close()
+	_ = uotResponse.Body.Close()
 
 	// Shadowrocket-compatible UoT v1 must preserve one UDP source port while
 	// sending packets to different destination ports over a single HTTP/2 stream.
