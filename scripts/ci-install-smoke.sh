@@ -77,13 +77,13 @@ systemctl is-active --quiet naiveproxy-caddy.service
 systemctl is-active --quiet naiveproxy-manager.service
 systemctl is-active --quiet fail2ban.service
 fail2ban-client ping
-[[ -s /opt/naiveproxy/data/sites/site-one/index.html ]]
-[[ -s /opt/naiveproxy/data/sites/site-two/index.html ]]
-[[ "$(stat -c "%U:%G" /opt/naiveproxy/data/sites/site-one/index.html)" == "root:naiveproxy" ]]
-[[ "$(stat -c "%a" /opt/naiveproxy/data/sites/site-one/index.html)" == "640" ]]
-[[ "$(stat -c "%a" /opt/naiveproxy/data/sites/site-two/index.html)" == "640" ]]
-if flock -n /opt/naiveproxy/data/.caddy.lock true; then echo "Caddy service did not hold its lock"; exit 1; fi
-if flock -n /opt/naiveproxy/data/.manager.lock true; then echo "Manager service did not hold its lock"; exit 1; fi
+[[ -s /opt/NaiveProxy/data/sites/site-one/index.html ]]
+[[ -s /opt/NaiveProxy/data/sites/site-two/index.html ]]
+[[ "$(stat -c "%U:%G" /opt/NaiveProxy/data/sites/site-one/index.html)" == "root:naiveproxy" ]]
+[[ "$(stat -c "%a" /opt/NaiveProxy/data/sites/site-one/index.html)" == "640" ]]
+[[ "$(stat -c "%a" /opt/NaiveProxy/data/sites/site-two/index.html)" == "640" ]]
+if flock -n /opt/NaiveProxy/data/.caddy.lock true; then echo "Caddy service did not hold its lock"; exit 1; fi
+if flock -n /opt/NaiveProxy/data/.manager.lock true; then echo "Manager service did not hold its lock"; exit 1; fi
 for _ in $(seq 1 30); do
   if curl -fsS http://127.0.0.1:8787/api/health >/tmp/naiveproxy-health.json; then break; fi
   sleep 1
@@ -99,11 +99,11 @@ panel_path="$(sed -n "s/^NAIVEPROXY_PANEL_BASE_PATH=//p" /etc/naiveproxy/manager
 [[ "$panel_path" =~ ^/p-[a-f0-9]{48}$ ]]
 panel_env_path="$(sed -n "s/^NAIVEPROXY_PANEL_BASE_PATH=//p" /etc/naiveproxy/panel.env)"
 [[ "$panel_env_path" == "$panel_path" ]]
-grep -Fq "$panel_path/assets/" /opt/naiveproxy/web/index.html
-runuser -u naiveproxy -- env NAIVEPROXY_PANEL_BASE_PATH="$panel_path" /opt/naiveproxy/bin/npmgr -db /opt/naiveproxy/data/manager.db caddy-config >/dev/null
-grep -Fq "admin 127.0.0.1:2019" /opt/naiveproxy/data/Caddyfile
-if grep -Fq "panel.example.test" /opt/naiveproxy/data/Caddyfile; then echo "third panel hostname must not be required" >&2; exit 1; fi
-runuser -u naiveproxy -- env -u NAIVEPROXY_PANEL_BASE_PATH /opt/naiveproxy/bin/npmgr -db /opt/naiveproxy/data/manager.db caddy-config >/dev/null
+grep -Fq "$panel_path/assets/" /opt/NaiveProxy/web/index.html
+runuser -u naiveproxy -- env NAIVEPROXY_PANEL_BASE_PATH="$panel_path" /opt/NaiveProxy/bin/npmgr -db /opt/NaiveProxy/data/manager.db caddy-config >/dev/null
+grep -Fq "admin 127.0.0.1:2019" /opt/NaiveProxy/data/Caddyfile
+if grep -Fq "panel.example.test" /opt/NaiveProxy/data/Caddyfile; then echo "third panel hostname must not be required" >&2; exit 1; fi
+runuser -u naiveproxy -- env -u NAIVEPROXY_PANEL_BASE_PATH /opt/NaiveProxy/bin/npmgr -db /opt/NaiveProxy/data/manager.db caddy-config >/dev/null
 created="$(curl -fsS -H "Authorization: Bearer $token" -H "Content-Type: application/json" -d "{\"username\":\"ci-user\",\"password\":\"ci-password-for-install-smoke\"}" http://127.0.0.1:8787/api/v1/users)"
 [[ "$created" == *"ci-user"* ]]
 [[ "$created" != *"ci-password-for-install-smoke"* ]]
@@ -113,11 +113,11 @@ backup="$(curl -fsS -X POST -H "Authorization: Bearer $token" http://127.0.0.1:8
 backup_name="$(printf "%s" "$backup" | sed -n "s/.*\"name\":\"\([^\"]*\)\".*/\1/p")"
 [[ -n "$backup_name" ]]
 systemctl stop naiveproxy-manager.service naiveproxy-caddy.service
-/opt/naiveproxy/bin/npmgr -db /opt/naiveproxy/data/manager.db restore -file "/opt/naiveproxy/data/backups/$backup_name"
-stat -c "%U" /opt/naiveproxy/data/manager.db | grep -qx "naiveproxy"
-stat -c "%U" /opt/naiveproxy/data/manager.db.key | grep -qx "naiveproxy"
-stat -c "%a" /opt/naiveproxy/data | grep -qx "700"
-stat -c "%a" /opt/naiveproxy/data/manager.db.key | grep -qx "600"
+/opt/NaiveProxy/bin/npmgr -db /opt/NaiveProxy/data/manager.db restore -file "/opt/NaiveProxy/data/backups/$backup_name"
+stat -c "%U" /opt/NaiveProxy/data/manager.db | grep -qx "naiveproxy"
+stat -c "%U" /opt/NaiveProxy/data/manager.db.key | grep -qx "naiveproxy"
+stat -c "%a" /opt/NaiveProxy/data | grep -qx "700"
+stat -c "%a" /opt/NaiveProxy/data/manager.db.key | grep -qx "600"
 systemctl start naiveproxy-caddy.service naiveproxy-manager.service
 for _ in $(seq 1 30); do
   if curl -fsS http://127.0.0.1:8787/api/health >/dev/null; then break; fi
@@ -128,14 +128,14 @@ listed_after_restore="$(curl -fsS -H "Authorization: Bearer $token" http://127.0
 curl -fsS -X DELETE -H "Authorization: Bearer $token" "http://127.0.0.1:8787/api/v1/backups/$backup_name" >/dev/null
 
 # Exercise the install script real failure trap against an already-running install.
-old_npmgr="$(sha256sum /opt/naiveproxy/bin/npmgr)"
-old_caddy="$(sha256sum /opt/naiveproxy/bin/caddy)"
-old_web="$(sha256sum /opt/naiveproxy/web/index.html)"
+old_npmgr="$(sha256sum /opt/NaiveProxy/bin/npmgr)"
+old_caddy="$(sha256sum /opt/NaiveProxy/bin/caddy)"
+old_web="$(sha256sum /opt/NaiveProxy/web/index.html)"
 old_env="$(sha256sum /etc/naiveproxy/manager.env)"
 old_backup_key="$(sha256sum /etc/naiveproxy/backup.key)"
 old_panel_env="$(sha256sum /etc/naiveproxy/panel.env)"
-old_key="$(sha256sum /opt/naiveproxy/data/manager.db.key)"
-old_caddyfile="$(sha256sum /opt/naiveproxy/data/Caddyfile)"
+old_key="$(sha256sum /opt/NaiveProxy/data/manager.db.key)"
+old_caddyfile="$(sha256sum /opt/NaiveProxy/data/Caddyfile)"
 trap - ERR
 if NAIVEPROXY_SKIP_DOMAIN_SETUP=1 NAIVEPROXY_TEST_FAIL_AFTER_DEPLOY=1 bash install.sh >/tmp/naiveproxy-rollback-install.log 2>&1; then
   rollback_status=0
@@ -155,14 +155,14 @@ assert_same() {
 [[ "$rollback_status" -ne 0 ]] || { echo "forced failure unexpectedly succeeded" >&2; exit 1; }
 grep -q "Тестовый отказ после развёртывания" /tmp/naiveproxy-rollback-install.log
 grep -q "выполняется восстановление предыдущего состояния" /tmp/naiveproxy-rollback-install.log
-assert_same "npmgr binary" /opt/naiveproxy/bin/npmgr "$old_npmgr"
-assert_same "Caddy binary" /opt/naiveproxy/bin/caddy "$old_caddy"
-assert_same "web UI" /opt/naiveproxy/web/index.html "$old_web"
+assert_same "npmgr binary" /opt/NaiveProxy/bin/npmgr "$old_npmgr"
+assert_same "Caddy binary" /opt/NaiveProxy/bin/caddy "$old_caddy"
+assert_same "web UI" /opt/NaiveProxy/web/index.html "$old_web"
 assert_same "manager environment" /etc/naiveproxy/manager.env "$old_env"
 assert_same "backup encryption key" /etc/naiveproxy/backup.key "$old_backup_key"
 assert_same "panel environment" /etc/naiveproxy/panel.env "$old_panel_env"
-assert_same "database key" /opt/naiveproxy/data/manager.db.key "$old_key"
-assert_same "Caddyfile" /opt/naiveproxy/data/Caddyfile "$old_caddyfile"
+assert_same "database key" /opt/NaiveProxy/data/manager.db.key "$old_key"
+assert_same "Caddyfile" /opt/NaiveProxy/data/Caddyfile "$old_caddyfile"
 systemctl is-active --quiet naiveproxy-caddy.service
 systemctl is-active --quiet naiveproxy-manager.service
 systemctl is-active --quiet fail2ban.service
