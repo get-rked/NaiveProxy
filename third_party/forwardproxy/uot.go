@@ -283,7 +283,12 @@ func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, 
 		if int64(len(payload)) > reserved {
 			payload = payload[:reserved]
 		}
-		frame, err := appendUoTAddressV1(nil, flow.host, flow.port)
+		responseHost, responsePort, err := uotResponseAddress(flow.conn)
+		if err != nil {
+			quota.Refund(reserved, 0, tracked)
+			return fmt.Errorf("determine UDP response source: %w", err)
+		}
+		frame, err := appendUoTAddressV1(nil, responseHost, responsePort)
 		if err != nil {
 			quota.Refund(reserved, 0, tracked)
 			return err
@@ -426,6 +431,18 @@ func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, 
 			return ErrTrafficQuotaExceeded
 		}
 	}
+}
+
+// uotResponseAddress returns the actual numeric source endpoint of a UDP reply.
+ // UoT v1 responses must identify the packet's source address, not the original
+ // hostname supplied by the client. The reference packet-connection model does
+ // this by serializing the address returned by ReadFrom.
+func uotResponseAddress(conn *net.UDPConn) (string, uint16, error) {
+	addr, ok := conn.RemoteAddr().(*net.UDPAddr)
+	if !ok || addr == nil || addr.IP == nil || addr.Port < 1 || addr.Port > 65535 {
+		return "", 0, errors.New("invalid connected UDP remote address")
+	}
+	return addr.IP.String(), uint16(addr.Port), nil
 }
 
 // readUoTAddressV2 parses the request destination from the UoT v2
