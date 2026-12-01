@@ -28,6 +28,10 @@ update(){
     git clone --depth 1 --branch "$BRANCH" "$REPO_URL" "$source" || { echo "Не удалось загрузить исходники"; pause; return; }
   fi
   NAIVEPROXY_BRANCH="$BRANCH" bash "$source/install.sh" || status=$?
+  if [[ $status -eq 0 ]]; then
+    install -d -o root -g root -m 0755 /usr/local/lib/naiveproxy
+    install -o root -g root -m 0755 "$source/scripts/manage.sh" /usr/local/lib/naiveproxy/manage.sh
+  fi
   echo
   if [[ $status -eq 0 ]]; then echo "Установка / обновление завершены"; else echo "Установщик завершился с кодом $status"; fi
   pause
@@ -121,14 +125,18 @@ uninstall(){
   if [[ -L /usr/local/bin/caddy && "$(readlink -f /usr/local/bin/caddy)" == "$BIN_DIR/caddy" ]]; then rm -f /usr/local/bin/caddy; fi
   rm -f /usr/local/bin/get-naiveproxy
   bash "$INSTALL_ROOT/installer/scripts/remove-fail2ban-rules.sh" 2>/dev/null || true
+  rm -f /usr/local/lib/naiveproxy/manage.sh
+  rmdir /usr/local/lib/naiveproxy 2>/dev/null || true
   rm -rf -- "$INSTALL_ROOT" "$CONFIG_DIR" /var/backups/naiveproxy
   id naiveproxy >/dev/null 2>&1 && userdel naiveproxy 2>/dev/null || true
   echo "NaiveProxy удалён; системные пакеты и Go/Node.js оставлены."
   pause
 }
 need_root
-if [[ ! -x "$BIN_DIR/npmgr" ]]; then
-  update
-else
-  while true; do menu; done
-fi
+case "${1:-}" in
+  --services) service_menu ;;
+  --install) update ;;
+  --help|-h) echo "Использование: get-naiveproxy [--services|--install]" ;;
+  "") if [[ ! -x "$BIN_DIR/npmgr" ]]; then update; else while true; do menu; done; fi ;;
+  *) echo "Неизвестный параметр: $1" >&2; exit 2 ;;
+esac
