@@ -1,11 +1,11 @@
-# NaiveProxy Server Wizard
+# NaiveProxy Server Manager
 
-Санитизированный отчёт локальных и реальных VPS-проверок: [TESTING.md](TESTING.md).
+Отчёт о проверках и известных ограничениях: [TESTING.md](TESTING.md).
 
-Автономный однофайловый мастер для установки и сопровождения серверной части
+Автономная программа для установки и сопровождения для установки и сопровождения серверной части
 NaïveProxy на чистом Ubuntu VPS.
 
-Версия мастера: `0.1.0`
+Версия программы: `0.1.0`
 
 Поддерживаемые ОС: Ubuntu Server `22.04` и `24.04`
 
@@ -20,7 +20,7 @@ NaïveProxy на чистом Ubuntu VPS.
 
 ## Что устанавливается
 
-Сервер NaïveProxy — не отдельный процесс `naive`. Мастер собирает Caddy с
+Сервер NaïveProxy — не отдельный процесс `naive`. Программа собирает Caddy с
 naïve-веткой `forwardproxy`, которая принимает HTTP CONNECT, выполняет Basic
 Auth, padding negotiation и проксирование.
 
@@ -45,7 +45,7 @@ Auth, padding negotiation и проксирование.
 - DNS, TLS/ACME, сборка Caddy, hardened ACL и запуск сервиса настраиваются автоматически.
 - Создаётся один пользователь с криптографически случайным паролем; количество пользователей не запрашивается.
 - HTTP/2 включён по умолчанию, без выбора транспортных вариантов.
-- Команда `get-naiveproxy` открывает отдельное меню управления пользователями,
+- Команда `get-naiveproxy` запускает меню управления пользователями,
   диагностики, дополнительных настроек, обновления, отката и удаления.
 - Дополнительные параметры транспорта, портов, ACL и обычного сайта доступны
   только через `get-naiveproxy`.
@@ -60,7 +60,7 @@ Auth, padding negotiation и проксирование.
 - QUIC через HTTP/3 можно включить позднее через `get-naiveproxy`;
 - опциональное отключение HTTP→HTTPS redirect.
 
-Naïve forwardproxy должен быть catch-all listener на `:443`. Мастер намеренно
+Naïve forwardproxy должен быть catch-all listener на `:443`. Программа намеренно
 не обещает нестандартный серверный порт, потому что upstream прямо требует,
 чтобы адрес начинался с `:443`.
 
@@ -121,7 +121,7 @@ Naïve forwardproxy должен быть catch-all listener на `:443`. Мас
 - автоматический rollback при ошибке или сигнале;
 - обнаружение незавершённой transaction после аварии;
 - ручной откат к предыдущему snapshot;
-- безопасное удаление только wizard-owned файлов.
+- безопасное удаление только файлов, созданных NaiveProxy Manager.
 
 ## Требования
 
@@ -142,7 +142,7 @@ Naïve forwardproxy должен быть catch-all listener на `:443`. Мас
 создаёт swap-файл 2 GiB в собственном build-каталоге и удаляет его после сборки.
 В этом случае требуется около 5 GiB свободного диска после распаковки toolchain.
 
-Мастер не может автоматически изменить NAT, CGNAT, DNS-панель или внешний
+Программа не может автоматически изменить NAT, CGNAT, DNS-панель или внешний
 firewall VPS-провайдера без отдельных API-доступов.
 
 ## Запуск
@@ -151,29 +151,29 @@ firewall VPS-провайдера без отдельных API-доступов
 
 ```bash
 sudo apt-get update && sudo apt-get install -y curl
-curl -fL https://raw.githubusercontent.com/get-rked/NaiveProxy/experiment/upstream-naiveproxy-baseline/upstream/NaiveProxy/naiveproxy-server-wizard.sh -o naiveproxy-server-wizard.sh
-chmod 700 naiveproxy-server-wizard.sh
-sudo bash ./naiveproxy-server-wizard.sh
+curl -fL https://raw.githubusercontent.com/get-rked/NaiveProxy/experiment/upstream-naiveproxy-baseline/upstream/NaiveProxy/naiveproxy-server-manager.sh -o naiveproxy-server-manager.sh
+chmod 700 naiveproxy-server-manager.sh
+sudo bash ./naiveproxy-server-manager.sh
 ```
 
 При работе непосредственно под `root` уберите `sudo`.
 
 ### Запуск из скопированного проекта
 
-Скопировать проект на VPS и выполнить:
+Перенесите файлы проекта на VPS и запустите:
 
 ```bash
-chmod 700 naiveproxy-server-wizard.sh
-sudo bash ./naiveproxy-server-wizard.sh
+chmod 700 naiveproxy-server-manager.sh
+sudo bash ./naiveproxy-server-manager.sh
 ```
 
-После установки мастер копируется в `/usr/local/sbin/naiveproxy-wizard`, а команда
+После установки исполняемый файл размещается в `/usr/local/sbin/naiveproxy-manager`, а команда
 управления устанавливается как `/usr/local/bin/get-naiveproxy`.
 
-Повторная установка/обновление:
+Установка или обновление:
 
 ```bash
-sudo naiveproxy-wizard
+sudo naiveproxy-manager
 ```
 
 Управление установленным сервером:
@@ -185,7 +185,7 @@ sudo get-naiveproxy
 ### Non-interactive quick
 
 ```bash
-sudo bash ./naiveproxy-server-wizard.sh \
+sudo bash ./naiveproxy-server-manager.sh \
   --apply-quick proxy.example.com probe.example.com --yes
 ```
 
@@ -194,7 +194,7 @@ sudo bash ./naiveproxy-server-wizard.sh \
 ### Non-interactive manifest
 
 ```bash
-sudo bash ./naiveproxy-server-wizard.sh \
+sudo bash ./naiveproxy-server-manager.sh \
   --apply-manifest /root/settings.json /root/users.tsv --yes
 ```
 
@@ -292,17 +292,17 @@ curl --proxy socks5h://127.0.0.1:1080 https://www.cloudflare.com/cdn-cgi/trace
 
 ```text
 /usr/local/bin/caddy-naive
-/usr/local/sbin/naiveproxy-wizard
-/etc/naiveproxy-wizard/
-/var/lib/naiveproxy-wizard/
-/var/lib/naiveproxy-wizard/backups/
-/var/www/naiveproxy-wizard/
-/var/log/naiveproxy-wizard/
+/usr/local/sbin/naiveproxy-manager
+/etc/naiveproxy/
+/var/lib/naiveproxy/
+/var/lib/naiveproxy/backups/
+/var/www/naiveproxy/
+/var/log/naiveproxy/
 /etc/systemd/system/naiveproxy-caddy.service
 /root/naiveproxy-clients/
 ```
 
-Credentials находятся в `/etc/naiveproxy-wizard/users.tsv`, сгенерированном
+Данные авторизации хранятся в `/etc/naiveproxy/users.tsv`, сгенерированном
 Caddyfile, `clients.txt`, клиентских JSON и transaction backup. Basic Auth по
 определению требует обратимо доступного секрета; это не хеш пароля. Рабочие
 серверные файлы доступны только root и service group, client bundle — только
@@ -311,20 +311,20 @@ root. Старые rotated/revoked credentials остаются в защищё�
 
 ## Диагностика
 
-Управление и диагностика через команду:
+Откройте меню управления и диагностики:
 
 ```bash
 sudo get-naiveproxy
 ```
 
-Краткий статус без интерактивного меню:
+Краткая сводка без открытия меню:
 
 ```bash
-sudo naiveproxy-wizard --status
+sudo naiveproxy-manager --status
 ```
 
 ```bash
-sudo naiveproxy-wizard --diagnose
+sudo naiveproxy-manager --diagnose
 ```
 
 Проверяются:
@@ -340,24 +340,24 @@ sudo naiveproxy-wizard --diagnose
 - авторизованный CONNECT до внешнего HTTPS-сайта, если ACL и список портов
   разрешают стандартную контрольную цель; иначе этот шаг явно пропускается.
 
-## Проверка проекта
+## Тестирование
 
-Windows с Git Bash:
+Windows (Git Bash):
 
 ```powershell
-python tests/test_wizard.py
-shellcheck -x naiveproxy-server-wizard.sh
+python tests/test_manager.py
+shellcheck -x naiveproxy-server-manager.sh
 ```
 
 Linux:
 
 ```bash
-bash -n naiveproxy-server-wizard.sh
-python3 tests/test_wizard.py
-shellcheck -x naiveproxy-server-wizard.sh
+bash -n naiveproxy-server-manager.sh
+python3 tests/test_manager.py
+shellcheck -x naiveproxy-server-manager.sh
 ```
 
-Автотесты покрывают validation, Caddyfile renderer, H2/H3, hardened ACL,
+Набор автоматических проверок охватывает validation, Caddyfile renderer, H2/H3, hardened ACL,
 reverse proxy, управление пользователями, URI encoding, client bundle,
 разделение установочного меню и CLI-управления.
 
@@ -368,7 +368,7 @@ reverse proxy, управление пользователями, URI encoding, 
 - CDN перед доменом обычно несовместим с обычным CONNECT NaïveProxy.
 - Self-signed TLS не поддерживается как production-вариант: он заметно меняет
   сетевой профиль.
-- Мастер отказывается автоматически объединять неизвестный существующий
+- Программа не изменяет автоматически объединять неизвестный существующий
   Caddy/Nginx на 443.
 - apt-зависимости и созданный системный пользователь не удаляются при
   автоматическом rollback.
