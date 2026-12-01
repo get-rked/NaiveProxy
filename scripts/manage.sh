@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 BRANCH="${NAIVEPROXY_BRANCH:-rewrite/bash-wizard-panel}"
 REPO_URL="${NAIVEPROXY_REPO_URL:-https://github.com/get-rked/NaiveProxy.git}"
-INSTALL_ROOT=/opt/naiveproxy
+INSTALL_ROOT=/opt/NaiveProxy
 CONFIG_DIR=/etc/naiveproxy
 DATA_DIR="$INSTALL_ROOT/data"
 BIN_DIR="$INSTALL_ROOT/bin"
