@@ -146,7 +146,7 @@ old_panel_env="$(sha256sum /etc/naiveproxy/panel.env)"
 old_key="$(sha256sum /opt/NaiveProxy/data/manager.db.key)"
 old_caddyfile="$(sha256sum /opt/NaiveProxy/data/Caddyfile)"
 trap - ERR
-if NAIVEPROXY_SKIP_DOMAIN_SETUP=1 NAIVEPROXY_TEST_FAIL_AFTER_DEPLOY=1 bash install.sh >/tmp/naiveproxy-rollback-install.log 2>&1; then
+if NAIVEPROXY_DOMAIN=proxy.example.test NAIVEPROXY_PROBE_DOMAIN=gate.example.test NAIVEPROXY_SERVER_IPS=127.0.0.1 NAIVEPROXY_TEST_FAIL_AFTER_DEPLOY=1 bash install.sh >/tmp/naiveproxy-rollback-install.log 2>&1; then
   rollback_status=0
 else
   rollback_status=$?
@@ -163,7 +163,7 @@ assert_same() {
 }
 [[ "$rollback_status" -ne 0 ]] || { echo "forced failure unexpectedly succeeded" >&2; exit 1; }
 grep -q "Тестовый отказ после развёртывания" /tmp/naiveproxy-rollback-install.log
-grep -q "выполняется восстановление предыдущего состояния" /tmp/naiveproxy-rollback-install.log
+grep -q "Сбой установки — возвращаю предыдущее состояние" /tmp/naiveproxy-rollback-install.log
 assert_same "npmgr binary" /opt/NaiveProxy/bin/npmgr "$old_npmgr"
 assert_same "Caddy binary" /opt/NaiveProxy/bin/caddy "$old_caddy"
 assert_same "web UI" /opt/NaiveProxy/web/index.html "$old_web"
