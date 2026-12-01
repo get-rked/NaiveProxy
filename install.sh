@@ -136,26 +136,7 @@ if [[ -f "$SCRIPT_DIR/go.mod" && -d "$SCRIPT_DIR/.git" && "${NAIVEPROXY_FORCE_RE
   mkdir -p "$SOURCE"
   tar -C "$SCRIPT_DIR" --exclude=.git --exclude=node_modules --exclude=dist -cf - . | tar -C "$SOURCE" -xf -
 else
-  if [[ -n "${GITHUB_TOKEN:-}" ]]; then
-    # Keep the private-repository token out of command-line arguments and Git config.
-    # Git invokes this short-lived helper only when HTTPS authentication is requested.
-    GIT_ASKPASS="$BUILD_DIR/git-askpass"
-    cat >"$GIT_ASKPASS" <<'ASKPASS'
-#!/usr/bin/env bash
-case "${1:-}" in
-  *Username*) printf '%s\n' 'x-access-token' ;;
-  *Password*) printf '%s\n' "${GITHUB_TOKEN:?GITHUB_TOKEN is required}" ;;
-  *) exit 1 ;;
-esac
-ASKPASS
-    chmod 0700 "$GIT_ASKPASS"
-    export GIT_ASKPASS GIT_TERMINAL_PROMPT=0
-    run "Получение приватных исходников $BRANCH" git clone --depth 1 --branch "$BRANCH" "$REPO_URL" "$SOURCE"
-    unset GIT_ASKPASS GIT_TERMINAL_PROMPT
-    rm -f -- "$GIT_ASKPASS"
-  else
-    run "Получение исходников $BRANCH" git clone --depth 1 --branch "$BRANCH" "$REPO_URL" "$SOURCE"
-  fi
+  run "Получение исходников $BRANCH" git clone --depth 1 --branch "$BRANCH" "$REPO_URL" "$SOURCE"
 fi
 cd "$SOURCE"
 TRANSACTION_SCRIPT="$SOURCE/scripts/install-transaction.sh"
