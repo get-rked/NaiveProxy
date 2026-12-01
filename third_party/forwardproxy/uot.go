@@ -264,8 +264,10 @@ func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, 
 
 	inputErr := make(chan error, 1)
 	stopContext := context.AfterFunc(ctx, func() {
+		// Closing the request body unblocks the upload reader. Do not close
+		// the UDP socket here: HTTP/2 and HTTP/3 CONNECT are bidirectional,
+		// and the upload half may finish while replies are still in flight.
 		_ = body.Close()
-		_ = udpConn.Close()
 	})
 	defer func() {
 		stopContext()
