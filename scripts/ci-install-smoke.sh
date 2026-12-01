@@ -93,8 +93,13 @@ curl -fsS http://127.0.0.1:8787/ | grep -q "NaiveProxy Manager"
 [[ "$(stat -c "%U:%G" /etc/naiveproxy/backup.key)" == "root:naiveproxy" ]]
 [[ "$(stat -c "%a" /etc/naiveproxy/backup.key)" == "640" ]]
 [[ "$(wc -c < /etc/naiveproxy/backup.key)" -eq 65 ]]
-token="$(sed -n "s/^NAIVEPROXY_ADMIN_TOKEN=//p" /etc/naiveproxy/manager.env)"
-[[ ${#token} -ge 32 ]]
+panel_login="$(sed -n "s/^NAIVEPROXY_ADMIN_LOGIN=//p" /etc/naiveproxy/manager.env)"
+panel_password="$(sed -n "s/^NAIVEPROXY_ADMIN_PASSWORD=//p" /etc/naiveproxy/manager.env)"
+[[ ${#panel_login} -ge 3 && ${#panel_password} -ge 32 ]]
+curl -fsS -D /tmp/naiveproxy-login-headers -H "Content-Type: application/json" -d "{\"login\":\"$panel_login\",\"password\":\"$panel_password\"}" http://127.0.0.1:8787/api/auth/login >/dev/null
+session="$(sed -n "s/^Set-Cookie: np_session=\\([^;]*\\).*/\\1/ip" /tmp/naiveproxy-login-headers | tr -d "\r" | tail -n1)"
+[[ ${#session} -eq 64 ]]
+auth=(-H "Cookie: np_session=$session")
 panel_path="$(sed -n "s/^NAIVEPROXY_PANEL_BASE_PATH=//p" /etc/naiveproxy/manager.env)"
 [[ "$panel_path" =~ ^/p-[a-f0-9]{48}$ ]]
 panel_env_path="$(sed -n "s/^NAIVEPROXY_PANEL_BASE_PATH=//p" /etc/naiveproxy/panel.env)"
@@ -104,7 +109,7 @@ runuser -u naiveproxy -- env NAIVEPROXY_PANEL_BASE_PATH="$panel_path" /opt/Naive
 grep -Fq "admin 127.0.0.1:2019" /opt/NaiveProxy/data/Caddyfile
 if grep -Fq "panel.example.test" /opt/NaiveProxy/data/Caddyfile; then echo "third panel hostname must not be required" >&2; exit 1; fi
 runuser -u naiveproxy -- env -u NAIVEPROXY_PANEL_BASE_PATH /opt/NaiveProxy/bin/npmgr -db /opt/NaiveProxy/data/manager.db caddy-config >/dev/null
-created="$(curl -fsS -H "Authorization: Bearer $token" -H "Content-Type: application/json" -d "{\"username\":\"ci-user\",\"password\":\"ci-password-for-install-smoke\"}" http://127.0.0.1:8787/api/v1/users)"
+created="$(curl -fsS "${auth[@]}" -H "Content-Type: application/json" -d "{\"username\":\"ci-user\",\"password\":\"ci-password-for-install-smoke\"}" http://127.0.0.1:8787/api/v1/users)"
 [[ "$created" == *"ci-user"* ]]
 [[ "$created" != *"ci-password-for-install-smoke"* ]]
 listed="$(curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:8787/api/v1/users)"
