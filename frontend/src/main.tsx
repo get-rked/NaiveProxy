@@ -140,7 +140,7 @@ function App(){
 
  async function loadProxyLink(userID:string,domainID:string,carrier:string,client="naive"){
   const result=await request<{url:string}>(`/api/v1/users/${userID}/link?domain_id=${encodeURIComponent(domainID)}&carrier=${encodeURIComponent(carrier)}&client=${encodeURIComponent(client)}`);
-  setProxyLink(result.url);
+  if(client==="shadowrocket")setShadowrocketLink(result.url);else setProxyLink(result.url);
  }
  async function showProxyLink(user:User){
   const profile=domains.find(d=>d.status==="ready");
