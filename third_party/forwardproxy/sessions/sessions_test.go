@@ -2,6 +2,9 @@ package sessions
 
 import (
  "sync"
+ "os"
+ "path/filepath"
+ "strings"
  "testing"
 )
 
@@ -47,4 +50,20 @@ func TestSessionUsernameMatchingIsCaseInsensitive(t *testing.T) {
  release := Begin("Session-Test-Case")
  defer release()
  if !UserOnline("session-test-case") { t.Fatal("session lookup should normalize username case") }
+}
+
+func TestPersistentSessionsAreVisibleAndReleased(t *testing.T) {
+ path:=filepath.Join(t.TempDir(),"online-sessions.json");t.Setenv(sessionsPathEnv,path)
+ release:=Begin("Alice")
+ if !UserOnline("alice"){t.Fatal("persistent session should be visible to manager lookup")}
+ release()
+ if UserOnline("ALICE"){t.Fatal("released persistent session should be offline")}
+}
+func TestPersistentSessionsPruneDeadProcesses(t *testing.T) {
+ path:=filepath.Join(t.TempDir(),"online-sessions.json");t.Setenv(sessionsPathEnv,path)
+ if err:=os.MkdirAll(filepath.Dir(path),0700);err!=nil{t.Fatal(err)}
+ if err:=os.WriteFile(path,[]byte(`{"2147483647":{"alice":1}}`),0600);err!=nil{t.Fatal(err)}
+ if UserOnline("alice"){t.Fatal("dead process session should not be online")}
+ data,err:=os.ReadFile(path);if err!=nil{t.Fatal(err)}
+ if strings.Contains(string(data),"2147483647"){t.Fatalf("stale PID was not pruned: %s",data)}
 }

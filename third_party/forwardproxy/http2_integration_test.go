@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+ "github.com/caddyserver/forwardproxy/sessions"
 )
 
 // TestHTTP2ForwardProxyReusesConnectionAcrossConnectStreams verifies that
@@ -162,6 +163,7 @@ func TestHTTP2ForwardProxyReusesConnectionAcrossConnectStreams(t *testing.T) {
 			t.Fatalf("HTTP/2 CONNECT %d returned %d: %s\nCaddy log:\n%s", i+1, response.StatusCode, body, caddyLog.String())
 		}
 
+		if !sessions.UserOnline("ci-user") { t.Fatalf("HTTP/2 CONNECT %d was established but its authenticated session is not tracked", i+1) }
 		writeDone := make(chan error, 1)
 		go func() {
 			_, writeErr := writer.Write(payload)

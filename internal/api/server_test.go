@@ -198,6 +198,7 @@ func TestUserSnapshotRestorePreservesEncryptedCredentialAndCounters(t *testing.T
 }
 
 func TestUserListReportsActiveProxySession(t *testing.T) {
+ t.Setenv("NAIVEPROXY_SESSIONS_PATH",filepath.Join(t.TempDir(),"sessions.json"))
  h:=testHandler(t)
  token:="test-admin-token-should-be-at-least-32-bytes"
  created:=req(h,http.MethodPost,"/api/v1/users",`{"username":"Alice","password":"correct-horse-battery"}`,token)

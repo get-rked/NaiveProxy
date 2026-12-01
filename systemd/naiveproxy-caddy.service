@@ -8,6 +8,7 @@ Type=simple
 User=naiveproxy
 Group=naiveproxy
 WorkingDirectory=/opt/naiveproxy/data
+Environment=NAIVEPROXY_SESSIONS_PATH=/opt/naiveproxy/data/online-sessions.json
 Environment=HOME=/opt/naiveproxy/data/caddy-home
 Environment=XDG_DATA_HOME=/opt/naiveproxy/data/caddy-data
 Environment=XDG_CONFIG_HOME=/opt/naiveproxy/data/caddy-config

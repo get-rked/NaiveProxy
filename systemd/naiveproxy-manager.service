@@ -10,6 +10,7 @@ User=naiveproxy
 Group=naiveproxy
 WorkingDirectory=/opt/naiveproxy/data
 EnvironmentFile=/etc/naiveproxy/manager.env
+Environment=NAIVEPROXY_SESSIONS_PATH=/opt/naiveproxy/data/online-sessions.json
 ExecStart=/opt/naiveproxy/bin/npmgr -db /opt/naiveproxy/data/manager.db serve --listen 127.0.0.1:8787 --web-dir /opt/naiveproxy/web
 Restart=on-failure
 RestartSec=3
