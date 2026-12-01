@@ -55,7 +55,7 @@ func(s *Server)loginHandler(w http.ResponseWriter,r *http.Request){
  if err:=decode(w,r,&in);err!=nil{errOut(w,400,"некорректный запрос");return}
  loginOK:=subtle.ConstantTimeCompare([]byte(in.Login),[]byte(s.login))==1
  candidate:=sha256.Sum256([]byte(in.Password));passOK:=subtle.ConstantTimeCompare(candidate[:],s.passwordHash[:])==1
- if !loginOK||!passOK{remote:=r.RemoteAddr;if host,_,err:=net.SplitHostPort(remote);err==nil{remote=host};fmt.Fprintf(os.Stderr,"NAIVEPROXY_ADMIN_AUTH_FAILURE remote_ip=%s\\n",remote);errOut(w,401,"неверный логин или пароль");return}
+ if !loginOK||!passOK{remote:=r.RemoteAddr;if host,_,err:=net.SplitHostPort(remote);err==nil{remote=host};fmt.Fprintf(os.Stderr,"NAIVEPROXY_ADMIN_AUTH_FAILURE remote_ip=%s\n",remote);errOut(w,401,"неверный логин или пароль");return}
  raw:=make([]byte,32);if _,err:=rand.Read(raw);err!=nil{errOut(w,500,"не удалось создать сессию");return}
  digest:=sha256.Sum256(raw);expires:=time.Now().Add(12*time.Hour)
  s.sessionMu.Lock();for key,expiry:=range s.sessions{if time.Now().After(expiry){delete(s.sessions,key)}};s.sessions[digest]=expires;s.sessionMu.Unlock()
