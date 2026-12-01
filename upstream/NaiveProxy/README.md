@@ -151,9 +151,9 @@ firewall VPS-провайдера без отдельных API-доступов
 
 ```bash
 sudo apt-get update && sudo apt-get install -y curl
-curl -fL https://raw.githubusercontent.com/get-rked/NaiveProxy/experiment/upstream-naiveproxy-baseline/upstream/NaiveProxy/naiveproxy-manager.sh -o naiveproxy-server-manager.sh
-chmod 700 naiveproxy-server-manager.sh
-sudo bash ./naiveproxy-server-manager.sh
+curl -fL https://raw.githubusercontent.com/get-rked/NaiveProxy/experiment/upstream-naiveproxy-baseline/upstream/NaiveProxy/naiveproxy-manager.sh -o naiveproxy-manager.sh
+chmod 700 naiveproxy-manager.sh
+sudo bash ./naiveproxy-manager.sh
 ```
 
 При работе непосредственно под `root` уберите `sudo`.
@@ -163,8 +163,8 @@ sudo bash ./naiveproxy-server-manager.sh
 Перенесите файлы проекта на VPS и запустите:
 
 ```bash
-chmod 700 naiveproxy-server-manager.sh
-sudo bash ./naiveproxy-server-manager.sh
+chmod 700 naiveproxy-manager.sh
+sudo bash ./naiveproxy-manager.sh
 ```
 
 После установки исполняемый файл размещается в `/usr/local/sbin/naiveproxy-manager`, а команда
@@ -185,7 +185,7 @@ sudo get-naiveproxy
 ### Non-interactive quick
 
 ```bash
-sudo bash ./naiveproxy-server-manager.sh \
+sudo bash ./naiveproxy-manager.sh \
   --apply-quick proxy.example.com probe.example.com --yes
 ```
 
@@ -194,7 +194,7 @@ sudo bash ./naiveproxy-server-manager.sh \
 ### Non-interactive manifest
 
 ```bash
-sudo bash ./naiveproxy-server-manager.sh \
+sudo bash ./naiveproxy-manager.sh \
   --apply-manifest /root/settings.json /root/users.tsv --yes
 ```
 
@@ -354,7 +354,7 @@ Linux:
 ```bash
 bash -n naiveproxy-manager.sh
 python3 tests/test_naiveproxy_manager.py
-shellcheck -x naiveproxy-server-manager.sh
+shellcheck -x naiveproxy-manager.sh
 ```
 
 Набор автоматических проверок охватывает validation, Caddyfile renderer, H2/H3, hardened ACL,
