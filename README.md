@@ -114,7 +114,7 @@ cd frontend && npm install && npm run typecheck && npm run build
 ## Service hardening
 
 - Caddy and Manager run as the dedicated `naiveproxy` account.
-- Manager API binds to `127.0.0.1:8787` and is never exposed directly. In the standard installer flow, Caddy publishes the web panel on the panel/probe hostname under a generated secret BasePath over HTTPS; no third hostname is used. SSH tunneling is only a fallback when domain setup is intentionally skipped.
+- Manager API binds to `127.0.0.1:8787` and is never exposed directly. Caddy publishes the web panel on the connection hostname under a generated secret BasePath over HTTPS; CONNECT requests on the same hostname continue to the forward proxy.
 - Caddy admin API binds to `127.0.0.1:2019`.
 - systemd units use filesystem, device, capability and privilege restrictions.
 - Optional Fail2ban filters monitor failed proxy and admin authentication attempts.
@@ -127,12 +127,11 @@ cd frontend && npm install && npm run typecheck && npm run build
 На чистом Ubuntu/Debian сервере с systemd и свободными TCP 80/443 и UDP 443:
 
 ```sh
-git clone --branch develop/core-user-manager https://github.com/get-rked/NaiveProxy.git
-cd NaiveProxy
-sudo get-naiveproxy
+curl -fsSL https://raw.githubusercontent.com/get-rked/NaiveProxy/rewrite/bash-wizard-panel/install.sh -o install.sh
+sudo bash install.sh
 ```
 
-При повторном запуске `sudo bash install.sh` на уже установленном сервере открывается интерактивное меню: обновление с сохранением данных или полное удаление NaiveProxy. Удаление требует явного подтверждения `DELETE`; общие системные пакеты удаляются только по отдельному запросу, чтобы не затронуть другие приложения.
+После установки команда `sudo get-naiveproxy` открывает главное меню из двух пунктов: `Установка / обновление` и `Выход`. Команда `sudo get-naiveproxy --services` открывает меню обслуживания: пользователи, диагностика, резервные копии, восстановление и удаление. Удаление требует явного подтверждения `DELETE`; системные пакеты, Go и Node.js остаются нетронутыми.
 
 Установщик собирает Go backend, Caddy с локальным forwardproxy и web UI, устанавливает systemd units и Fail2ban. В стандартном режиме он запрашивает только домен подключения и probe-домен, проверяет DNS A/AAAA обоих имён и публикует панель на домене подключения под случайным BasePath с автоматическим HTTPS-сертификатом.
 
