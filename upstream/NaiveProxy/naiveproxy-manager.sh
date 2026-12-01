@@ -844,7 +844,7 @@ if privacy.get("exclude_activity_error_log", True):
 lines.extend([
     "}",
     "",
-    f":443, {server['domain']}, {privacy['probe_secret']} {{",
+    f":443, {server['domain']} {{",
     "    encode zstd gzip",
 ])
 if tls["mode"] == "existing":
