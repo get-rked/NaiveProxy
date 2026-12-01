@@ -115,24 +115,17 @@ bash scripts/ci-install-smoke.sh
 - Optional Fail2ban filters monitor failed proxy and admin authentication attempts.
 
 
-## Установка для первого тестирования
+## Установка
 
-Репозиторий приватный. Для установки через `curl` нужен GitHub Personal Access Token (fine-grained token с правом Contents: read для этого репозитория). Не вставляйте токен непосредственно в URL или командную строку.
+Репозиторий публичный, поэтому GitHub-токен и SSH-ключ не нужны.
 
 На чистом Ubuntu/Debian сервере с systemd и свободными TCP 80/443 и UDP 443 выполните:
 
 ```bash
-read -rsp "GitHub token: " GITHUB_TOKEN; echo
-export GITHUB_TOKEN
-set -o pipefail
-curl -fsSL --config <(printf 'header = "Authorization: Bearer %s"\n' "$GITHUB_TOKEN") \
-  -H 'Accept: application/vnd.github.raw' \
-  'https://api.github.com/repos/get-rked/NaiveProxy/contents/install.sh?ref=rewrite/bash-wizard-panel' \
-  | sudo --preserve-env=GITHUB_TOKEN bash
-unset GITHUB_TOKEN
+curl -fsSL https://raw.githubusercontent.com/get-rked/NaiveProxy/rewrite/bash-wizard-panel/install.sh | sudo bash
 ```
 
-Команда загружает bootstrap-скрипт через GitHub API, а он сам получает остальные исходники по HTTPS. Токен передаётся Git через временный askpass-helper, не записывается в URL или Git config и удаляется после клонирования. Создайте токен с минимальным доступом только на чтение Contents; после установки его можно отозвать.
+Установщик автоматически получает исходники из публичной ветки `rewrite/bash-wizard-panel`, собирает backend, Caddy и web UI, затем настраивает службы. Для установки нужны права root (через `sudo`) и доступ к GitHub, Go, Node.js и системным пакетным репозиториям.
 
 Сборка, бинарные файлы, web UI, кэш Caddy и данные размещаются в `/opt/NaiveProxy/`; конфигурация служб и секреты остаются в стандартном `/etc/naiveproxy/`. После установки команда `sudo get-naiveproxy` открывает главное меню из двух пунктов: `Установка / обновление` и `Выход`. Команда `sudo get-naiveproxy --services` открывает меню обслуживания: пользователи, диагностика, резервные копии, восстановление и удаление. Удаление требует явного подтверждения `DELETE`; системные пакеты, Go и Node.js остаются нетронутыми.
 
