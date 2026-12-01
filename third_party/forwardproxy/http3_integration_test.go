@@ -139,7 +139,7 @@ func TestHTTP3ForwardProxyConnect(t *testing.T) {
 		t.Fatalf("HTTP/3 UoT CONNECT returned %d: %s\\nCaddy log:\\n%s", uotResponse.StatusCode, body, caddyLog.String())
 	}
 	uotPayload := []byte("naiveproxy-uot-v2-udp-smoke")
-	uotHeader := []byte{1, 0, 8, 8, 8, 8, byte(udpPort >> 8), byte(udpPort)}
+	uotHeader := []byte{1, 1, 8, 8, 8, 8, byte(udpPort >> 8), byte(udpPort)}
 	var uotLength [2]byte
 	binary.BigEndian.PutUint16(uotLength[:], uint16(len(uotPayload)))
 	if _, err := pipeWriter.Write(uotHeader); err != nil { t.Fatalf("write UoT request header: %v", err) }
