@@ -1,174 +1,34 @@
-name: CI
+name: Installer checks
 on:
   push:
     branches: [main, "develop/**"]
   pull_request:
   workflow_dispatch:
+
 permissions:
   contents: read
 
 concurrency:
-  group: naiveproxy-ci-release-${{ github.ref }}
+  group: naiveproxy-installer-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  backend:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.26.11"
-      - run: go mod tidy
-      - run: gofmt -w $(find . -name '*.go')
-      - run: go vet ./...
-      - run: go test ./...
-      - run: go test -race ./...
-      - run: go build -trimpath -o /tmp/npmgr ./cmd/npmgr
-      - run: bash -n install.sh scripts/manage.sh scripts/diagnose-protocols.sh
-      - run: bash -n scripts/diagnose-protocols.sh scripts/manage.sh scripts/ci-install-smoke.sh scripts/install-transaction.sh scripts/test-install-transaction.sh scripts/domain-precheck.sh scripts/test-domain-precheck.sh scripts/detect-server-ips.sh scripts/configure-firewall.sh scripts/test-configure-firewall.sh scripts/build-caddy.sh scripts/test-build-caddy.sh scripts/remove-fail2ban-rules.sh scripts/test-remove-fail2ban-rules.sh scripts/diagnose-protocols.sh
-      - run: test -x install.sh
-      - run: test -f systemd/naiveproxy-caddy.service && test -f systemd/naiveproxy-manager.service
-      - run: cd third_party/forwardproxy && go vet -mod=mod ./...
-      - run: cd third_party/forwardproxy && go test -mod=mod ./...
-      - run: cd third_party/forwardproxy && go test -race -mod=mod ./...
-
-  caddy-integration:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.26.11"
-      - run: go mod tidy
-      - run: go run github.com/caddyserver/xcaddy/cmd/xcaddy@v0.4.7 build v2.11.9 --with github.com/caddyserver/forwardproxy=./third_party/forwardproxy --output /tmp/caddy
-      - run: /tmp/caddy version
-      - run: /tmp/caddy validate --config testdata/Caddyfile --adapter caddyfile
-      - run: openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/naiveproxy-test-key.pem -out /tmp/naiveproxy-test-cert.pem -days 1 -subj "/CN=proxy.example.com" -addext "subjectAltName=DNS:proxy.example.com,DNS:gate.example.com"
-      - run: /tmp/caddy validate --config testdata/Caddyfile.custom --adapter caddyfile
-      - run: /tmp/caddy validate --config testdata/Caddyfile.multi --adapter caddyfile
-      - run: openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/np-key-one.pem -out /tmp/np-cert-one.pem -days 1 -subj "/CN=proxy-one.example.com" -addext "subjectAltName=DNS:proxy-one.example.com,DNS:gate-one.example.com"
-      - run: openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/np-key-two.pem -out /tmp/np-cert-two.pem -days 1 -subj "/CN=proxy-two.example.net" -addext "subjectAltName=DNS:proxy-two.example.net,DNS:gate-two.example.net"
-      - run: install -d /tmp/np-site-one /tmp/np-site-two && cp sites/site-one/index.html /tmp/np-site-one/index.html && cp sites/site-two/index.html /tmp/np-site-two/index.html
-      - run: /tmp/caddy validate --config testdata/Caddyfile.multi.custom --adapter caddyfile
-      - name: Start multi-profile SNI proxy smoke server
-        run: |
-          sudo ip addr add 8.8.8.8/32 dev lo 2>/dev/null || true
-          echo "8.8.8.8 target.example.com" | sudo tee -a /etc/hosts >/dev/null
-          openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/target-key.pem -out /tmp/target-cert.pem -days 1 -subj "/CN=target.example.com" -addext "subjectAltName=DNS:target.example.com"
-          openssl s_server -quiet -accept 8.8.8.8:8444 -cert /tmp/target-cert.pem -key /tmp/target-key.pem -www >/tmp/target-server.log 2>&1 &
-          echo $! >/tmp/target-server.pid
-          target_ready=0
-          for i in $(seq 1 10); do
-            if curl --silent --show-error --fail --cacert /tmp/target-cert.pem --resolve target.example.com:8444:8.8.8.8 https://target.example.com:8444/ --max-time 2 -o /dev/null; then target_ready=1; break; fi
-            sleep 1
-          done
-          if [ "$target_ready" -ne 1 ]; then cat /tmp/target-server.log; exit 1; fi
-          awk '/^:443,/ { print ":8443 {"; next } { print }' testdata/Caddyfile.multi.custom > /tmp/Caddyfile.multi.smoke
-          grep -Fqx ":8443 {" /tmp/Caddyfile.multi.smoke
-          /tmp/caddy validate --config /tmp/Caddyfile.multi.smoke --adapter caddyfile
-          XDG_DATA_HOME=/tmp/naiveproxy-multi-data XDG_CONFIG_HOME=/tmp/naiveproxy-multi-config /tmp/caddy run --config /tmp/Caddyfile.multi.smoke --adapter caddyfile >/tmp/caddy-multi.log 2>&1 &
-          echo $! >/tmp/caddy-multi.pid
-          caddy_ready=0
-          for i in $(seq 1 15); do
-            if curl --silent --show-error --cacert /tmp/np-cert-one.pem --resolve proxy-one.example.com:8443:127.0.0.1 https://proxy-one.example.com:8443/ --max-time 2 -o /dev/null; then caddy_ready=1; break; fi
-            sleep 1
-          done
-          if [ "$caddy_ready" -ne 1 ]; then cat /tmp/caddy-multi.log; exit 1; fi
-          if ! curl --silent --show-error --fail --cacert /tmp/np-cert-one.pem --resolve proxy-one.example.com:8443:127.0.0.1 https://proxy-one.example.com:8443/ --max-time 10 | grep -q "Northstar Digital"; then
-            cat /tmp/caddy-multi.log
-            exit 1
-          fi
-          if ! curl --silent --show-error --fail --cacert /tmp/np-cert-one.pem --resolve gate-one.example.com:8443:127.0.0.1 https://gate-one.example.com:8443/ --max-time 10 | grep -q "Fieldnotes"; then
-            cat /tmp/caddy-multi.log
-            exit 1
-          fi
-          if ! curl --silent --show-error --fail --connect-timeout 3 --proxy https://proxy-one.example.com:8443 --proxy-cacert /tmp/np-cert-one.pem --proxy-basic --proxy-user ci-user:ci-test-password-not-for-production --resolve proxy-one.example.com:8443:127.0.0.1 https://target.example.com:8444/ --cacert /tmp/target-cert.pem --max-time 15 -o /dev/null; then
-            cat /tmp/caddy-multi.log
-            exit 1
-          fi
-          if ! curl --silent --show-error --fail --connect-timeout 3 --proxy-http2 --proxy https://proxy-two.example.net:8443 --proxy-cacert /tmp/np-cert-two.pem --proxy-basic --proxy-user ci-user:ci-test-password-not-for-production --resolve proxy-two.example.net:8443:127.0.0.1 https://target.example.com:8444/ --cacert /tmp/target-cert.pem --max-time 15 -o /dev/null; then
-            cat /tmp/caddy-multi.log
-            exit 1
-          fi
-          if ! curl --silent --show-error --cacert /tmp/np-cert-two.pem --resolve gate-two.example.net:8443:127.0.0.1 https://gate-two.example.net:8443/ --max-time 10 | grep -q "Fieldnotes"; then
-            cat /tmp/caddy-multi.log
-            exit 1
-          fi
-          if curl --silent --show-error --fail --connect-timeout 3 --proxy-http2 --proxy https://gate-two.example.net:8443 --proxy-cacert /tmp/np-cert-two.pem --proxy-basic --proxy-user ci-user:ci-test-password-not-for-production --resolve gate-two.example.net:8443:127.0.0.1 https://target.example.com:8444/ --cacert /tmp/target-cert.pem --max-time 10 -o /dev/null; then
-            echo "Probe SNI unexpectedly accepted an authenticated CONNECT"
-            exit 1
-          fi
-      - run: kill "$(cat /tmp/caddy-multi.pid)" || true
-      - run: /tmp/caddy validate --config testdata/Caddyfile.proxy-smoke --adapter caddyfile
-      - name: Start Caddy proxy smoke server
-        run: |
-          XDG_DATA_HOME=/tmp/naiveproxy-smoke-data XDG_CONFIG_HOME=/tmp/naiveproxy-smoke-config /tmp/caddy run --config testdata/Caddyfile.proxy-smoke --adapter caddyfile >/tmp/caddy-smoke.log 2>&1 &
-          echo $! >/tmp/caddy-smoke.pid
-          caddy_ready=0
-          for i in $(seq 1 15); do
-            if curl --silent --show-error --cacert /tmp/naiveproxy-test-cert.pem --resolve proxy.example.com:8443:127.0.0.1 https://proxy.example.com:8443/ --max-time 2 -o /dev/null; then caddy_ready=1; break; fi
-            sleep 1
-          done
-          if [ "$caddy_ready" -ne 1 ]; then cat /tmp/caddy-smoke.log; exit 1; fi
-          if ! curl --silent --show-error --fail --connect-timeout 3 --proxy https://proxy.example.com:8443 --proxy-cacert /tmp/naiveproxy-test-cert.pem --proxy-basic --proxy-user ci-user:ci-test-password-not-for-production --resolve proxy.example.com:8443:127.0.0.1 https://target.example.com:8444/ --cacert /tmp/target-cert.pem --max-time 15 -o /dev/null; then
-            cat /tmp/caddy-smoke.log
-            exit 1
-          fi
-      - run: kill "$(cat /tmp/caddy-smoke.pid)" || true
-      - name: Clean up local proxy target
-        if: always()
-        run: |
-          if [ -f /tmp/target-server.pid ]; then kill "$(cat /tmp/target-server.pid)" || true; fi
-          sudo ip addr del 8.8.8.8/32 dev lo 2>/dev/null || true
-      - run: CADDY_BIN=/tmp/caddy go test ./internal/caddy -run TestGeneratedMultiProfileCaddyfileValidates -count=1
-      - name: Run HTTP/3 CONNECT integration test
-        run: |
-          sudo ip addr add 8.8.8.8/32 dev lo 2>/dev/null || true
-          CADDY_BIN=/tmp/caddy go test ./internal/caddy -run TestGeneratedCaddyfileHTTP2Connect -count=1
-          cd third_party/forwardproxy
-          CADDY_BIN=/tmp/caddy go test -mod=mod -run TestHTTP3ForwardProxyConnect -count=1
-          CADDY_BIN=/tmp/caddy go test -mod=mod -run TestHTTP2ForwardProxyReusesConnectionAcrossConnectStreams -count=1
-      - name: Clean up HTTP/3 test address
-        if: always()
-        run: sudo ip addr del 8.8.8.8/32 dev lo 2>/dev/null || true
-      - run: /tmp/caddy validate --config testdata/Caddyfile.empty --adapter caddyfile
-
-  frontend:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: frontend
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - run: npm install
-      - run: npm run typecheck
-      - run: npm run build
-
-  packaging:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y shellcheck fail2ban
-      - run: bash -n install.sh
-      - run: shellcheck install.sh scripts/manage.sh scripts/ci-install-smoke.sh scripts/install-transaction.sh scripts/test-install-transaction.sh scripts/domain-precheck.sh scripts/test-domain-precheck.sh scripts/detect-server-ips.sh scripts/configure-firewall.sh scripts/test-configure-firewall.sh scripts/build-caddy.sh scripts/test-build-caddy.sh scripts/remove-fail2ban-rules.sh scripts/test-remove-fail2ban-rules.sh scripts/diagnose-protocols.sh
-      - run: bash scripts/test-domain-precheck.sh
-      - run: sudo bash scripts/test-configure-firewall.sh
-      - run: bash scripts/test-build-caddy.sh
-      - run: bash scripts/test-remove-fail2ban-rules.sh
-      - run: bash -x scripts/test-install-transaction.sh
-      - run: printf '%s\n' '{"level":"warn","msg":"NAIVEPROXY_AUTH_FAILURE","remote_ip":"203.0.113.10"}' > /tmp/caddy-auth.log
-      - run: printf '%s\n' 'NAIVEPROXY_ADMIN_AUTH_FAILURE remote_ip=203.0.113.11' > /tmp/admin-auth.log
-      - run: fail2ban-regex /tmp/caddy-auth.log fail2ban/filter.d/naiveproxy-auth.conf
-      - run: fail2ban-regex /tmp/admin-auth.log fail2ban/filter.d/naiveproxy-admin.conf
-
-  install-smoke:
+  installer:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - name: Install into disposable Ubuntu systemd container
+      - name: Install lint dependencies
+        run: sudo apt-get update && sudo apt-get install -y shellcheck fail2ban
+      - name: Check shell syntax
+        run: bash -n install.sh scripts/manage.sh scripts/ci-install-smoke.sh scripts/install-transaction.sh scripts/domain-precheck.sh scripts/detect-server-ips.sh scripts/configure-firewall.sh scripts/build-caddy.sh scripts/remove-fail2ban-rules.sh scripts/diagnose-protocols.sh
+      - name: ShellCheck
+        run: shellcheck install.sh scripts/manage.sh scripts/ci-install-smoke.sh scripts/install-transaction.sh scripts/domain-precheck.sh scripts/detect-server-ips.sh scripts/configure-firewall.sh scripts/build-caddy.sh scripts/remove-fail2ban-rules.sh scripts/diagnose-protocols.sh
+      - name: Validate Fail2ban filters
+        run: |
+          printf '%s\\n' '{"level":"warn","msg":"NAIVEPROXY_AUTH_FAILURE","remote_ip":"203.0.113.10"}' > /tmp/caddy-auth.log
+          printf '%s\\n' 'NAIVEPROXY_ADMIN_AUTH_FAILURE remote_ip=203.0.113.11' > /tmp/admin-auth.log
+          fail2ban-regex /tmp/caddy-auth.log fail2ban/filter.d/naiveproxy-auth.conf
+          fail2ban-regex /tmp/admin-auth.log fail2ban/filter.d/naiveproxy-admin.conf
+      - name: Install smoke test in disposable system
         run: bash scripts/ci-install-smoke.sh

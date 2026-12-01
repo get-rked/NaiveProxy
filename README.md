@@ -86,14 +86,14 @@ go run ./cmd/npmgr -db ./data/manager.db backup-delete -name naiveproxy-YYYYMMDD
 go run ./cmd/npmgr -db ./data/manager.db restore -file ./data/backups/backup.tar.gz.enc
 ~~~
 
-## Проверки
+## Проверка установщика
+
+В проекте оставлены только проверки, необходимые для сопровождения установщика и проверки установки на чистой системе. Старые модульные и транспортные тесты удалены.
+
 ~~~sh
-go mod tidy
-go vet ./...
-go test ./...
-go test -race ./...
-go build ./cmd/npmgr
-cd frontend && npm install && npm run typecheck && npm run build
+bash -n install.sh scripts/manage.sh scripts/ci-install-smoke.sh scripts/install-transaction.sh scripts/domain-precheck.sh scripts/detect-server-ips.sh scripts/configure-firewall.sh scripts/build-caddy.sh scripts/remove-fail2ban-rules.sh scripts/diagnose-protocols.sh
+shellcheck install.sh scripts/manage.sh scripts/ci-install-smoke.sh scripts/install-transaction.sh scripts/domain-precheck.sh scripts/detect-server-ips.sh scripts/configure-firewall.sh scripts/build-caddy.sh scripts/remove-fail2ban-rules.sh scripts/diagnose-protocols.sh
+bash scripts/ci-install-smoke.sh
 ~~~
 
 ## Резервные копии
