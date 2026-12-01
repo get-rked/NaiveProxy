@@ -179,19 +179,19 @@ func TestUoTPacketModeSupportsConcurrentIndependentSessions(t *testing.T) {
 		}()
 	}
 
-	payloads := [][]byte{[]byte("session-one"), []byte("session-two")}
+	payloads := [][2][]byte{{[]byte("session-one-A"), []byte("session-one-B")}, {[]byte("session-two-A"), []byte("session-two-B")}}
 	for i := range sessions {
-		writeUoTPacketFrame(t, sessions[i].writer, portA, payloads[i])
-		writeUoTPacketFrame(t, sessions[i].writer, portB, payloads[i])
+		writeUoTPacketFrame(t, sessions[i].writer, portA, payloads[i][0])
+		writeUoTPacketFrame(t, sessions[i].writer, portB, payloads[i][1])
 	}
 
 	for i := range sessions {
 		deadline := time.After(3 * time.Second)
-		for !sessions[i].output.contains(payloads[i]) {
+		for !sessions[i].output.contains(payloads[i][0]) || !sessions[i].output.contains(payloads[i][1]) {
 			select {
 			case <-sessions[i].output.notify:
 			case <-deadline:
-				t.Fatalf("session %d did not receive UDP response", i+1)
+				t.Fatalf("session %d did not receive responses from both UDP destinations", i+1)
 			}
 		}
 		_ = sessions[i].writer.Close()
