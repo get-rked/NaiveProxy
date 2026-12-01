@@ -222,7 +222,7 @@ func TestHTTP2ForwardProxyReusesConnectionAcrossConnectStreams(t *testing.T) {
 	uotHost := net.JoinHostPort(uotMagicAddressV2, "0")
 	uotRequest := &http.Request{
 		Method:        http.MethodConnect,
-		URL:           &url.URL{Host: uotHost},
+		URL:           &url.URL{Scheme: "https", Host: uotHost},
 		Host:          uotHost,
 		Header:        make(http.Header),
 		Body:          uotReader,
