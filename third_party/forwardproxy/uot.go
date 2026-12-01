@@ -48,7 +48,7 @@ func (h *Handler) serveUoT(w http.ResponseWriter, r *http.Request, username stri
 	if mode > 1 {
 		return fmt.Errorf("invalid UDP-over-TCP request mode %d", mode)
 	}
-	host, port, err := readUoTAddress(reader)
+	host, port, err := readUoTAddressV2(reader)
 	if err != nil {
 		return fmt.Errorf("read UDP-over-TCP destination: %w", err)
 	}
@@ -207,7 +207,7 @@ func (h *Handler) serveUoTConnected(ctx context.Context, reader *bufio.Reader, w
 
 func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, w http.ResponseWriter, quota *userQuota, uploaded, downloaded *atomic.Int64) error {
 	for {
-		host, port, err := readUoTAddress(reader)
+		host, port, err := readUoTAddressV1(reader)
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				return nil
@@ -290,7 +290,51 @@ func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, 
 	}
 }
 
-func readUoTAddress(reader io.Reader) (string, uint16, error) {
+// readUoTAddressV2 parses the request destination from the UoT v2
+// CONNECT preamble. Unlike the v1 packet framing, v2 uses SOCKS5 ATYP values.
+func readUoTAddressV2(reader io.Reader) (string, uint16, error) {
+	var atyp [1]byte
+	if _, err := io.ReadFull(reader, atyp[:]); err != nil {
+		return "", 0, err
+	}
+	var host string
+	switch atyp[0] {
+	case 0x01: // IPv4
+		var raw [4]byte
+		if _, err := io.ReadFull(reader, raw[:]); err != nil {
+			return "", 0, err
+		}
+		host = net.IP(raw[:]).String()
+	case 0x04: // IPv6
+		var raw [16]byte
+		if _, err := io.ReadFull(reader, raw[:]); err != nil {
+			return "", 0, err
+		}
+		host = net.IP(raw[:]).String()
+	case 0x03: // domain
+		var size [1]byte
+		if _, err := io.ReadFull(reader, size[:]); err != nil {
+			return "", 0, err
+		}
+		if size[0] == 0 {
+			return "", 0, errors.New("empty UDP destination hostname")
+		}
+		raw := make([]byte, int(size[0]))
+		if _, err := io.ReadFull(reader, raw); err != nil {
+			return "", 0, err
+		}
+		host = string(raw)
+	default:
+		return "", 0, fmt.Errorf("unsupported UDP-over-TCP v2 SOCKS address type %d", atyp[0])
+	}
+	var rawPort [2]byte
+	if _, err := io.ReadFull(reader, rawPort[:]); err != nil {
+		return "", 0, err
+	}
+	return host, binary.BigEndian.Uint16(rawPort[:]), nil
+}
+
+func readUoTAddressV1(reader io.Reader) (string, uint16, error) {
 	var atyp [1]byte
 	if _, err := io.ReadFull(reader, atyp[:]); err != nil {
 		return "", 0, err
@@ -320,7 +364,9 @@ func readUoTAddress(reader io.Reader) (string, uint16, error) {
 	return host, binary.BigEndian.Uint16(rawPort[:]), nil
 }
 
-func appendUoTAddress(dst []byte, host string, port uint16) ([]byte, error) {
+// appendUoTAddressV1 writes the address format used by UoT v1 and the
+// non-CONNECT packet framing of UoT v2.
+func appendUoTAddressV1(dst []byte, host string, port uint16) ([]byte, error) {
 	ip := net.ParseIP(host)
 	if ip4 := ip.To4(); ip4 != nil {
 		dst = append(dst, 0)
