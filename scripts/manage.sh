@@ -106,8 +106,14 @@ service_menu(){
         "$BIN_DIR/npmgr" -db "$DATA_DIR/manager.db" backup-list
         read -r -p "Имя файла backup: " file
         systemctl stop naiveproxy-manager.service naiveproxy-caddy.service
-        "$BIN_DIR/npmgr" -db "$DATA_DIR/manager.db" restore -file "$DATA_DIR/backups/$file"
+        restore_status=0
+        "$BIN_DIR/npmgr" -db "$DATA_DIR/manager.db" restore -file "$DATA_DIR/backups/$file" || restore_status=$?
         systemctl start naiveproxy-caddy.service naiveproxy-manager.service
+        if [[ $restore_status -ne 0 ]]; then
+          echo "Восстановление не выполнено (код $restore_status); службы повторно запущены."
+        else
+          echo "Резервная копия восстановлена; службы запущены."
+        fi
         pause ;;
       6) uninstall ;;
       0) return ;;
