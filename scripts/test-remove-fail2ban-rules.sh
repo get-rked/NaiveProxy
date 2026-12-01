@@ -32,6 +32,6 @@ grep -qx 'restart fail2ban.service' "$NAIVEPROXY_TEST_SYSTEMCTL_LOG"
 : > "$NAIVEPROXY_TEST_SYSTEMCTL_LOG"
 printf 'naiveproxy jail\n' > "$ROOT/etc/fail2ban/jail.d/naiveproxy.local"
 NAIVEPROXY_TEST_FAIL2BAN_ACTIVE=0 bash "$SCRIPT_DIR/remove-fail2ban-rules.sh"
-! grep -q '^restart ' "$NAIVEPROXY_TEST_SYSTEMCTL_LOG"
+if grep -q '^restart ' "$NAIVEPROXY_TEST_SYSTEMCTL_LOG"; then exit 1; fi
 [[ ! -e "$ROOT/etc/fail2ban/jail.d/naiveproxy.local" ]]
 echo 'Fail2ban rule removal tests: OK'
