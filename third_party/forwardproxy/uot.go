@@ -251,8 +251,6 @@ func (h *Handler) serveUoTConnected(ctx context.Context, reader *bufio.Reader, w
 func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, w io.Writer, quota *userQuota, uploaded, downloaded *atomic.Int64) error {
 	type packetFlow struct {
 		conn *net.UDPConn
-		host string
-		port uint16
 	}
 	var flowsMu sync.Mutex
 	var writeMu sync.Mutex
@@ -399,7 +397,7 @@ func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, 
 				flowsMu.Unlock()
 				return dialErr
 			}
-			flow = &packetFlow{conn: conn, host: host, port: port}
+			flow = &packetFlow{conn: conn}
 			flows[key] = flow
 			startFlow(flow, key)
 		}
@@ -434,7 +432,7 @@ func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, 
 }
 
 // uotResponseAddress returns the actual numeric source endpoint of a UDP reply.
- // UoT v1 responses must identify the packet's source address, not the original
+// UoT v1 responses must identify the packet's source address, not the original
  // hostname supplied by the client. The reference packet-connection model does
  // this by serializing the address returned by ReadFrom.
 func uotResponseAddress(conn *net.UDPConn) (string, uint16, error) {
