@@ -184,3 +184,18 @@ func (w *paddingWriter) Unwrap() http.ResponseWriter {
 	}
 	return nil
 }
+
+func preparePaddingStream(w http.ResponseWriter, r *http.Request) (io.ReadCloser, io.Writer, error) {
+	header, err := makePaddingHeader()
+	if err != nil {
+		return nil, nil, err
+	}
+	w.Header().Set("Padding", header)
+	body := r.Body
+	var destination io.Writer = w
+	if r.Header.Get("Padding") != "" {
+		body = newPaddingReadCloser(body)
+		destination = newPaddingWriter(destination)
+	}
+	return body, destination, nil
+}
