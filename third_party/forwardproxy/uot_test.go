@@ -87,3 +87,115 @@ func TestUoTLengthPrefixIsBigEndian(t *testing.T) {
 		t.Fatalf("unexpected UoT frame prefix: %x", raw)
 	}
 }
+
+
+// synchronizedBuffer records writes from UDP flow goroutines and lets tests
+// wait until a response has reached the CONNECT stream.
+type synchronizedBuffer struct {
+	mu sync.Mutex
+	data bytes.Buffer
+	notify chan struct{}
+}
+
+func (b *synchronizedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n, err := b.data.Write(p)
+	select {
+	case b.notify <- struct{}{}:
+	default:
+	}
+	return n, err
+}
+
+func (b *synchronizedBuffer) contains(want []byte) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return bytes.Contains(b.data.Bytes(), want)
+}
+
+func startUoTEchoServer(t *testing.T) (*net.UDPConn, uint16) {
+	t.Helper()
+	conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	go func() {
+		packet := make([]byte, uotMaxPacketSize)
+		for {
+			n, addr, readErr := conn.ReadFromUDP(packet)
+			if readErr != nil {
+				return
+			}
+			if _, writeErr := conn.WriteToUDP(packet[:n], addr); writeErr != nil {
+				return
+			}
+		}
+	}()
+	return conn, uint16(conn.LocalAddr().(*net.UDPAddr).Port)
+}
+
+func writeUoTPacketFrame(t *testing.T, w io.Writer, port uint16, payload []byte) {
+	t.Helper()
+	frame, err := appendUoTAddressV1(nil, "127.0.0.1", port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var size [2]byte
+	binary.BigEndian.PutUint16(size[:], uint16(len(payload)))
+	frame = append(frame, size[:]...)
+	frame = append(frame, payload...)
+	if _, err := w.Write(frame); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUoTPacketModeSupportsConcurrentIndependentSessions(t *testing.T) {
+	_, portA := startUoTEchoServer(t)
+	_, portB := startUoTEchoServer(t)
+
+	h := &Handler{aclRules: []aclRule{&aclAllRule{allow: true}}}
+	type session struct {
+		writer *io.PipeWriter
+		output *synchronizedBuffer
+		done chan error
+	}
+	sessions := make([]session, 2)
+
+	for i := range sessions {
+		reader, writer := io.Pipe()
+		output := &synchronizedBuffer{notify: make(chan struct{}, 1)}
+		done := make(chan error, 1)
+		sessions[i] = session{writer: writer, output: output, done: done}
+		go func() {
+			done <- h.serveUoTPacketMode(context.Background(), bufio.NewReader(reader), output, nil, &atomic.Int64{}, &atomic.Int64{})
+		}()
+	}
+
+	payloads := [][]byte{[]byte("session-one"), []byte("session-two")}
+	for i := range sessions {
+		writeUoTPacketFrame(t, sessions[i].writer, portA, payloads[i])
+		writeUoTPacketFrame(t, sessions[i].writer, portB, payloads[i])
+	}
+
+	for i := range sessions {
+		deadline := time.After(3 * time.Second)
+		for !sessions[i].output.contains(payloads[i]) {
+			select {
+			case <-sessions[i].output.notify:
+			case <-deadline:
+				t.Fatalf("session %d did not receive UDP response", i+1)
+			}
+		}
+		_ = sessions[i].writer.Close()
+		select {
+		case err := <-sessions[i].done:
+			if err != nil {
+				t.Fatalf("session %d returned error: %v", i+1, err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("session %d did not terminate after client stream close", i+1)
+		}
+	}
+}
