@@ -141,6 +141,14 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         )
         return result.stdout
 
+    def test_project_identity_uses_manager_names(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("NaiveProxy Server Manager", source)
+        self.assertIn("NAIVEPROXY_MANAGER_", source)
+        self.assertNotIn("NAIVE_WIZARD_", source)
+        self.assertNotIn("naiveproxy-server-wizard", source)
+        self.assertNotIn("naiveproxy-wizard", source)
+
     def test_version(self) -> None:
         result = self.run_manager("--version")
         self.assertEqual(result.stdout.strip(), "NaiveProxy Server Manager 0.1.0")
