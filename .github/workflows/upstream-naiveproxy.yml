@@ -1,0 +1,36 @@
+name: Upstream NaiveProxy tests
+
+on:
+  push:
+    branches:
+      - experiment/upstream-naiveproxy-baseline
+  pull_request:
+    branches:
+      - experiment/upstream-naiveproxy-baseline
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: upstream/NaiveProxy
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: Install ShellCheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck
+      - name: Bash syntax
+        run: bash -n naiveproxy-server-wizard.sh
+      - name: Unit tests
+        env:
+          BASH_BIN: /usr/bin/bash
+        run: python3 tests/test_wizard.py
+      - name: ShellCheck
+        run: shellcheck -x naiveproxy-server-wizard.sh
