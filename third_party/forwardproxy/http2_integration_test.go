@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"net"
@@ -199,6 +200,74 @@ func TestHTTP2ForwardProxyReusesConnectionAcrossConnectStreams(t *testing.T) {
 			t.Fatalf("%v\nCaddy log:\n%s", streamErr, caddyLog.String())
 		}
 	}
+
+	// Verify the actual sing-box UoT v2 CONNECT preamble and packet framing
+	// over HTTP/2, using SOCKS5 address type 0x01 for IPv4.
+	udpTarget, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP("8.8.8.8")})
+	if err != nil {
+		t.Fatalf("listen on CI UDP loopback alias 8.8.8.8: %v", err)
+	}
+	defer udpTarget.Close()
+	udpPort := udpTarget.LocalAddr().(*net.UDPAddr).Port
+	go func() {
+		buffer := make([]byte, 2048)
+		n, source, readErr := udpTarget.ReadFromUDP(buffer)
+		if readErr == nil {
+			_, _ = udpTarget.WriteToUDP(buffer[:n], source)
+		}
+	}()
+
+	uotReader, uotWriter := io.Pipe()
+	defer uotWriter.Close()
+	uotHost := net.JoinHostPort(uotMagicAddressV2, "0")
+	uotRequest := &http.Request{
+		Method:        http.MethodConnect,
+		URL:           &url.URL{Host: uotHost},
+		Host:          uotHost,
+		Header:        make(http.Header),
+		Body:          uotReader,
+		ContentLength: -1,
+	}
+	uotRequest.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("ci-user:ci-test-password-not-for-production")))
+	uotHeader := []byte{1, 1, 8, 8, 8, 8, byte(udpPort >> 8), byte(udpPort)}
+	headerWritten := make(chan error, 1)
+	go func() {
+		_, writeErr := uotWriter.Write(uotHeader)
+		headerWritten <- writeErr
+	}()
+	uotResponse, err := transport.RoundTrip(uotRequest.WithContext(ctx))
+	if err != nil {
+		t.Fatalf("HTTP/2 UoT v2 CONNECT failed: %v\nCaddy log:\n%s", err, caddyLog.String())
+	}
+	defer uotResponse.Body.Close()
+	if uotResponse.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(uotResponse.Body)
+		t.Fatalf("HTTP/2 UoT v2 CONNECT returned %d: %s", uotResponse.StatusCode, body)
+	}
+	if err := <-headerWritten; err != nil {
+		t.Fatalf("write UoT v2 request preamble: %v", err)
+	}
+	uotPayload := []byte("http2-uot-v2-udp-echo")
+	var uotLength [2]byte
+	binary.BigEndian.PutUint16(uotLength[:], uint16(len(uotPayload)))
+	if _, err := uotWriter.Write(uotLength[:]); err != nil {
+		t.Fatalf("write UoT v2 packet length: %v", err)
+	}
+	if _, err := uotWriter.Write(uotPayload); err != nil {
+		t.Fatalf("write UoT v2 packet: %v", err)
+	}
+	var echoedLength uint16
+	if err := binary.Read(uotResponse.Body, binary.BigEndian, &echoedLength); err != nil {
+		t.Fatalf("read UoT v2 response length: %v", err)
+	}
+	echoedUDP := make([]byte, int(echoedLength))
+	if _, err := io.ReadFull(uotResponse.Body, echoedUDP); err != nil {
+		t.Fatalf("read UoT v2 UDP response: %v", err)
+	}
+	if !bytes.Equal(echoedUDP, uotPayload) {
+		t.Fatalf("UoT v2 UDP echo mismatch: got %q want %q", echoedUDP, uotPayload)
+	}
+	_ = uotWriter.Close()
 
 	if got := dialCount.Load(); got != 1 {
 		t.Fatalf("HTTP/2 client opened %d TCP connections; want one reused connection", got)
