@@ -38,11 +38,12 @@ trap cleanup EXIT
 [[ "$ID" == ubuntu || "$ID" == debian ]] || die "Поддерживаются Ubuntu и Debian"
 command -v systemctl >/dev/null || die "Нужен systemd"
 [[ -d /run/systemd/system ]] || die "systemd не запущен"
-if [[ -d "$LEGACY_INSTALL_ROOT" && ! -e "$INSTALL_ROOT" ]]; then
+if [[ -d "$LEGACY_INSTALL_ROOT" && ! -L "$LEGACY_INSTALL_ROOT" && ! -e "$INSTALL_ROOT" ]]; then
   systemctl stop naiveproxy-manager.service naiveproxy-caddy.service 2>/dev/null || true
   mv "$LEGACY_INSTALL_ROOT" "$INSTALL_ROOT"
-elif [[ -d "$LEGACY_INSTALL_ROOT" && -d "$INSTALL_ROOT" ]]; then
-  die "Обнаружены оба каталога /opt/naiveproxy и /opt/NaiveProxy. Объедините их перед обновлением."
+  ln -s "$INSTALL_ROOT" "$LEGACY_INSTALL_ROOT"
+elif [[ -d "$LEGACY_INSTALL_ROOT" && ! -L "$LEGACY_INSTALL_ROOT" && -d "$INSTALL_ROOT" ]]; then
+  die "Обнаружены два реальных каталога установки: /opt/naiveproxy и /opt/NaiveProxy. Объедините их перед обновлением."
 fi
 install -d -o root -g root -m 0755 "$INSTALL_ROOT"
 install -d -o root -g root -m 0755 "$INSTALL_ROOT/cache/go-build" "$INSTALL_ROOT/cache/go-mod" "$INSTALL_ROOT/cache/npm" "$INSTALL_ROOT/cache/caddy" "$INSTALL_ROOT/toolchain/go"
