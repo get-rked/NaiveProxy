@@ -7,6 +7,7 @@ This first panel milestone is deliberately separate from the NaiveProxy data pla
 ```sh
 cd panel
 go test ./...
+mkdir -p ../build
 go build -o ../build/naiveproxy-panel .
 sudo ../build/naiveproxy-panel -listen 127.0.0.1:8787 -config-dir /opt/NaiveProxy/config
 ```
