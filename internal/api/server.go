@@ -11,6 +11,7 @@ import (
  "io"
  "net"
  "net/http"
+ "net/netip"
  "os"
  "path/filepath"
  "strings"
@@ -57,23 +58,23 @@ func requestClientIP(r *http.Request) string {
 	if err != nil {
 		remoteHost = r.RemoteAddr
 	}
-	remoteIP := net.ParseIP(remoteHost)
-	if remoteIP == nil {
+	remoteAddr, err := netip.ParseAddr(remoteHost)
+	if err != nil {
 		return remoteHost
 	}
-	remoteIP = remoteIP.To4()
-	if !remoteIP.IsLoopback() {
-		return remoteIP.String()
+	remoteAddr = remoteAddr.Unmap()
+	if !remoteAddr.IsLoopback() {
+		return remoteAddr.String()
 	}
 
 	forwarded := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
 	if len(forwarded) > 0 {
-		candidate := net.ParseIP(strings.TrimSpace(forwarded[len(forwarded)-1]))
-		if candidate != nil {
-			return candidate.To4().String()
+		candidate, parseErr := netip.ParseAddr(strings.TrimSpace(forwarded[len(forwarded)-1]))
+		if parseErr == nil {
+			return candidate.Unmap().String()
 		}
 	}
-	return remoteIP.String()
+	return remoteAddr.String()
 }
 
 func(s *Server)loginHandler(w http.ResponseWriter,r *http.Request){
