@@ -101,6 +101,13 @@ func TestHTTP3ForwardProxyConnect(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	defer udpTarget.Close()
 	udpPort := udpTarget.LocalAddr().(*net.UDPAddr).Port
+
+	// A second destination on the same UoT stream must use the same local UDP
+	// socket/source port, just like a shared PacketConn implementation.
+	udpTargetSecond, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP("8.8.8.8")})
+	if err != nil { t.Fatal(err) }
+	defer udpTargetSecond.Close()
+	udpPortSecond := udpTargetSecond.LocalAddr().(*net.UDPAddr).Port
 	type udpObservation struct { payload string; sourcePort int }
 	udpObservations := make(chan udpObservation, 16)
 	go func() {
@@ -112,6 +119,17 @@ func TestHTTP3ForwardProxyConnect(t *testing.T) {
 			}
 			udpObservations <- udpObservation{payload: string(buffer[:n]), sourcePort: source.Port}
 			_, _ = udpTarget.WriteToUDP(buffer[:n], source)
+		}
+	}()
+	go func() {
+		buffer := make([]byte, 2048)
+		for {
+			n, source, readErr := udpTargetSecond.ReadFromUDP(buffer)
+			if readErr != nil {
+				return
+			}
+			udpObservations <- udpObservation{payload: string(buffer[:n]), sourcePort: source.Port}
+			_, _ = udpTargetSecond.WriteToUDP(buffer[:n], source)
 		}
 	}()
 
@@ -202,9 +220,10 @@ func TestHTTP3ForwardProxyConnect(t *testing.T) {
 		t.Fatalf("HTTP/3 UoT v1 CONNECT returned %d: %s", v1Response.StatusCode, body)
 	}
 	v1Output := newPaddingWriter(v1Writer)
-	v1Payloads := [][]byte{[]byte("shadowrocket-uot-v1-udp-smoke"), []byte("shadowrocket-second-udp-packet"), []byte("shadowrocket-third-udp-packet")}
-	for _, packet := range v1Payloads {
-		v1Frame, frameErr := appendUoTAddressV1(nil, "8.8.8.8", uint16(udpPort))
+	v1Payloads := [][]byte{[]byte("shadowrocket-uot-v1-udp-smoke"), []byte("shadowrocket-second-udp-packet"), []byte("shadowrocket-third-udp-packet"), []byte("shadowrocket-fourth-destination-packet")}
+	v1DestinationPorts := []uint16{uint16(udpPort), uint16(udpPort), uint16(udpPort), uint16(udpPortSecond)}
+	for index, packet := range v1Payloads {
+		v1Frame, frameErr := appendUoTAddressV1(nil, "8.8.8.8", v1DestinationPorts[index])
 		if frameErr != nil { t.Fatal(frameErr) }
 		var v1Length [2]byte
 		binary.BigEndian.PutUint16(v1Length[:], uint16(len(packet)))
@@ -216,8 +235,8 @@ func TestHTTP3ForwardProxyConnect(t *testing.T) {
 	for index, packet := range v1Payloads {
 		v1EchoHost, v1EchoPort, err := readUoTAddressV1(v1Input)
 		if err != nil { t.Fatalf("read UoT v1 response destination %d: %v", index+1, err) }
-		if v1EchoHost != "8.8.8.8" || v1EchoPort != uint16(udpPort) {
-			t.Fatalf("UoT v1 response destination is %s:%d, want 8.8.8.8:%d", v1EchoHost, v1EchoPort, udpPort)
+		if v1EchoHost != "8.8.8.8" || v1EchoPort != v1DestinationPorts[index] {
+			t.Fatalf("UoT v1 response destination is %s:%d, want 8.8.8.8:%d", v1EchoHost, v1EchoPort, v1DestinationPorts[index])
 		}
 		var v1ResponseLength uint16
 		if err := binary.Read(v1Input, binary.BigEndian, &v1ResponseLength); err != nil { t.Fatalf("read UoT v1 response length %d: %v", index+1, err) }
@@ -254,7 +273,7 @@ func TestHTTP3ForwardProxyConnect(t *testing.T) {
 	_ = v1Writer.Close()
 	for _, packet := range v1Payloads {
 		port := observedPorts[string(packet)]
-		if expectedV1Port == 0 { expectedV1Port = port } else if port != expectedV1Port { t.Fatalf("UDP-over-TCP v1 changed source port: got %d want %d", port, expectedV1Port) }
+		if expectedV1Port == 0 { expectedV1Port = port } else if port != expectedV1Port { t.Fatalf("UDP-over-TCP v1 changed source port across destinations: got %d want %d", port, expectedV1Port) }
 	}
 }
 
