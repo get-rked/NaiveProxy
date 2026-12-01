@@ -1948,6 +1948,12 @@ install_self_copy() {
   if [[ -f "$source_path" && ! -L "$source_path" ]]; then
     install_file_atomically "$source_path" "$SELF_INSTALL_PATH" 0755 root root
     install -d -m 0755 -- "$(dirname "$MANAGEMENT_COMMAND_PATH")"
+    if [[ -e "$MANAGEMENT_COMMAND_PATH" || -L "$MANAGEMENT_COMMAND_PATH" ]]; then
+      [[ -L "$MANAGEMENT_COMMAND_PATH" ]] ||
+        die "Путь команды управления уже занят обычным файлом: $MANAGEMENT_COMMAND_PATH"
+      [[ "$(readlink -f -- "$MANAGEMENT_COMMAND_PATH" 2>/dev/null || true)" == "$SELF_INSTALL_PATH" ]] ||
+        die "Путь команды управления уже занят другой ссылкой: $MANAGEMENT_COMMAND_PATH"
+    fi
     ln -sfn -- "$SELF_INSTALL_PATH" "$MANAGEMENT_COMMAND_PATH"
   else
     warn 'Мастер запущен из stdin; постоянная копия не установлена. Скачайте файл и запустите повторно.'
@@ -2590,7 +2596,7 @@ collect_quick_configuration() {
   prompt_domain "$DOMAIN"
   prompt_probe_domain "$PROBE_SECRET"
   TLS_MODE='acme'
-  prompt_acme_email "$ACME_EMAIL"
+  ACME_EMAIL=''
   if [[ "$existing" == 'true' ]]; then
     validate_user_arrays || die 'Текущий набор пользователей повреждён.'
     info "Быстрый режим сохраняет ${#USERNAMES[@]} текущих пользователей и их пароли."
