@@ -826,6 +826,14 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         )[0]
         self.assertEqual(dependencies.count("DPkg::Lock::Timeout=300"), 2)
 
+    def test_source_build_pins_goroot_to_downloaded_toolchain(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        build = source.split("prepare_source_built_caddy() {", 1)[1].split(
+            "\n}", 1
+        )[0]
+        self.assertIn('export GOROOT="${build_dir}/toolchain/go"', build)
+        self.assertIn('export PATH="${GOROOT}/bin:${PATH}"', build)
+
     def test_source_build_reserves_disk_for_cache_and_temporary_swap(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
         build = source.split("prepare_source_built_caddy() {", 1)[1].split(
