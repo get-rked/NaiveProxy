@@ -1,74 +1,134 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-
-BRANCH="develop/core-user-manager"
-REPO_URL="https://github.com/get-rked/NaiveProxy.git"
-SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
-INSTALL_ROOT="/opt/naiveproxy"
-CONFIG_DIR="/etc/naiveproxy"
-
-[[ "${EUID}" -eq 0 ]] || { echo "Запустите от root: sudo bash install.sh"; exit 1; }
-
-pause(){ read -r -p "Нажмите Enter для продолжения..." _; }
+BRANCH="${NAIVEPROXY_BRANCH:-rewrite/bash-wizard-panel}"
+REPO_URL="${NAIVEPROXY_REPO_URL:-https://github.com/get-rked/NaiveProxy.git}"
+INSTALL_ROOT=/opt/naiveproxy
+CONFIG_DIR=/etc/naiveproxy
+DATA_DIR="$INSTALL_ROOT/data"
+BIN_DIR="$INSTALL_ROOT/bin"
+pause(){ read -r -p "Enter — продолжить..." _; }
+need_root(){ [[ $EUID -eq 0 ]] || { echo "Запустите: sudo get-naiveproxy" >&2; exit 1; }; }
 menu(){
   clear 2>/dev/null || true
-  echo "========================================"
-  echo "       NaiveProxy — управление"
-  echo "========================================"
-  echo "1) Установить / обновить NaiveProxy"
-  echo "2) Удалить NaiveProxy и все его данные"
-  echo "0) Выход"
-  echo
-  read -r -p "Выберите действие: " choice
+  printf '%s\n' '========================================' '       NaiveProxy — управление' '========================================' '1) Установка / обновление' '2) Выход'
+  read -r -p "> " choice
   case "$choice" in
     1) update ;;
-    2) uninstall ;;
-    0) exit 0 ;;
-    *) echo "Неверный пункт"; pause ;;
+    2) exit 0 ;;
+    *) echo "Введите 1 или 2"; pause ;;
   esac
 }
 update(){
-  local source="$SCRIPT_DIR"
-  if [[ ! -f "$source/install.sh" || ! -d "$source/.git" ]]; then
-    source="$(mktemp -d /tmp/naiveproxy-update.XXXXXX)"
-    echo "Загрузка актуальной ветки $BRANCH..."
-    git clone --depth 1 --branch "$BRANCH" "$REPO_URL" "$source" || { rm -rf "$source"; echo "Не удалось загрузить репозиторий"; pause; return; }
+  local source="$INSTALL_ROOT/installer" status=0
+  if [[ -d "$source/.git" ]]; then
+    git -C "$source" fetch --depth 1 origin "$BRANCH" && git -C "$source" reset --hard FETCH_HEAD || { echo "Не удалось получить обновление"; pause; return; }
   else
-    echo "Обновление checkout из origin/$BRANCH..."
-    git -C "$source" fetch origin "$BRANCH" || { echo "Не удалось получить обновления"; pause; return; }
-    git -C "$source" checkout "$BRANCH" >/dev/null 2>&1 || true
-    git -C "$source" reset --hard "origin/$BRANCH" || { echo "Не удалось обновить checkout"; pause; return; }
+    rm -rf -- "$source"
+    mkdir -p "$(dirname "$source")"
+    git clone --depth 1 --branch "$BRANCH" "$REPO_URL" "$source" || { echo "Не удалось загрузить исходники"; pause; return; }
   fi
-  echo "Запуск транзакционного установщика. Данные и настройки будут сохранены."
-  local status=0
-  if NAIVEPROXY_MENU_BYPASS=1 bash "$source/install.sh"; then status=0; else status=$?; fi
-  [[ "$source" != "$SCRIPT_DIR" ]] && rm -rf "$source"
+  NAIVEPROXY_BRANCH="$BRANCH" bash "$source/install.sh" || status=$?
   echo
-  [[ "$status" -eq 0 ]] && echo "Обновление завершено." || echo "Обновление завершилось с ошибкой (код $status)."
+  if [[ $status -eq 0 ]]; then echo "Установка / обновление завершены"; else echo "Установщик завершился с кодом $status"; fi
   pause
 }
-uninstall(){
+user_menu(){
+  local choice
+  while true; do
+    clear 2>/dev/null || true
+    echo "NaiveProxy — пользователи"
+    echo "1) Список пользователей"
+    echo "2) Создать пользователя"
+    echo "3) Включить / отключить пользователя"
+    echo "4) Сменить пароль"
+    echo "5) Удалить пользователя"
+    echo "0) Назад"
+    read -r -p "> " choice
+    case "$choice" in
+      1) "$BIN_DIR/npmgr" -db "$DATA_DIR/manager.db" user-list; pause ;;
+      2)
+        read -r -p "Логин: " username
+        read -r -s -p "Пароль: " password; echo
+        "$BIN_DIR/npmgr" -db "$DATA_DIR/manager.db" user-create -username "$username" <<<"$password"; unset password; pause ;;
+      3)
+        "$BIN_DIR/npmgr" -db "$DATA_DIR/manager.db" user-list
+        read -r -p "ID пользователя: " id
+        read -r -p "Действие (enable/disable): " action
+        case "$action" in enable) "$BIN_DIR/npmgr" -db "$DATA_DIR/manager.db" user-enable -id "$id";; disable) "$BIN_DIR/npmgr" -db "$DATA_DIR/manager.db" user-disable -id "$id";; *) echo "Неверное действие";; esac
+        pause ;;
+      4)
+        "$BIN_DIR/npmgr" -db "$DATA_DIR/manager.db" user-list
+        read -r -p "ID пользователя: " id
+        read -r -s -p "Новый пароль: " password; echo
+        "$BIN_DIR/npmgr" -db "$DATA_DIR/manager.db" user-password -id "$id" <<<"$password"; unset password; pause ;;
+      5)
+        "$BIN_DIR/npmgr" -db "$DATA_DIR/manager.db" user-list
+        read -r -p "ID пользователя для удаления: " id
+        read -r -p "Введите DELETE для подтверждения: " confirmation
+        [[ "$confirmation" == DELETE ]] && "$BIN_DIR/npmgr" -db "$DATA_DIR/manager.db" user-delete -id "$id" || true
+        pause ;;
+      0) return ;;
+      *) echo "Неверный пункт"; pause ;;
+    esac
+  done
+}
+diagnostics(){
+  echo "Статус служб:"
+  systemctl --no-pager --full status naiveproxy-caddy.service naiveproxy-manager.service || true
   echo
-  echo "ВНИМАНИЕ: будут удалены база пользователей, пароли, сертификаты,"
-  echo "резервные копии, конфигурации, сайты и службы NaiveProxy."
-  echo "Операцию нельзя отменить."
-  read -r -p 'Для подтверждения введите DELETE: ' confirmation
-  [[ "$confirmation" == "DELETE" ]] || { echo "Удаление отменено."; pause; return; }
-
+  echo "Протоколы и слушатели:"
+  "$BIN_DIR/diagnose-protocols" || true
+  pause
+}
+service_menu(){
+  local choice
+  while true; do
+    clear 2>/dev/null || true
+    echo "NaiveProxy — обслуживание"
+    echo "1) Пользователи"
+    echo "2) Диагностика"
+    echo "3) Резервная копия"
+    echo "4) Список резервных копий"
+    echo "5) Восстановление резервной копии"
+    echo "6) Удалить NaiveProxy"
+    echo "0) Назад"
+    read -r -p "> " choice
+    case "$choice" in
+      1) user_menu ;;
+      2) diagnostics ;;
+      3) "$BIN_DIR/npmgr" -db "$DATA_DIR/manager.db" backup; pause ;;
+      4) "$BIN_DIR/npmgr" -db "$DATA_DIR/manager.db" backup-list; pause ;;
+      5)
+        "$BIN_DIR/npmgr" -db "$DATA_DIR/manager.db" backup-list
+        read -r -p "Имя файла backup: " file
+        systemctl stop naiveproxy-manager.service naiveproxy-caddy.service
+        "$BIN_DIR/npmgr" -db "$DATA_DIR/manager.db" restore -file "$DATA_DIR/backups/$file"
+        systemctl start naiveproxy-caddy.service naiveproxy-manager.service
+        pause ;;
+      6) uninstall ;;
+      0) return ;;
+      *) echo "Неверный пункт"; pause ;;
+    esac
+  done
+}
+uninstall(){
+  echo "Будут удалены база данных, пользователи, ключи, сертификаты и конфигурация."
+  read -r -p "Для подтверждения введите DELETE: " confirmation
+  [[ "$confirmation" == DELETE ]] || { echo "Отменено"; pause; return; }
   systemctl disable --now naiveproxy-manager.service naiveproxy-caddy.service 2>/dev/null || true
   systemctl daemon-reload
   rm -f /etc/systemd/system/naiveproxy-manager.service /etc/systemd/system/naiveproxy-caddy.service
-  # Remove the shared Caddy command only when it is our symlink.
-  if [[ -L /usr/local/bin/caddy && "$(readlink -f /usr/local/bin/caddy 2>/dev/null || true)" == "$INSTALL_ROOT/bin/caddy" ]]; then
-    rm -f /usr/local/bin/caddy
-  fi
-  bash "$SCRIPT_DIR/scripts/remove-fail2ban-rules.sh"
+  if [[ -L /usr/local/bin/caddy && "$(readlink -f /usr/local/bin/caddy)" == "$BIN_DIR/caddy" ]]; then rm -f /usr/local/bin/caddy; fi
+  rm -f /usr/local/bin/get-naiveproxy
+  bash "$INSTALL_ROOT/installer/scripts/remove-fail2ban-rules.sh" 2>/dev/null || true
   rm -rf -- "$INSTALL_ROOT" "$CONFIG_DIR" /var/backups/naiveproxy
-  if id naiveproxy >/dev/null 2>&1; then userdel naiveproxy 2>/dev/null || true; fi
-
-  echo "Удалены только файлы, службы и правила NaiveProxy."
-  echo "Fail2ban, системные пакеты, Go и Node.js оставлены без изменений."
+  id naiveproxy >/dev/null 2>&1 && userdel naiveproxy 2>/dev/null || true
+  echo "NaiveProxy удалён; системные пакеты и Go/Node.js оставлены."
   pause
 }
-
-while true; do menu; done
+need_root
+if [[ ! -x "$BIN_DIR/npmgr" ]]; then
+  update
+else
+  while true; do menu; done
+fi
