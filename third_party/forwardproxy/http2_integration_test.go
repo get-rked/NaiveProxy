@@ -307,6 +307,7 @@ func TestHTTP2ForwardProxyReusesConnectionAcrossConnectStreams(t *testing.T) {
 	type v1Observation struct {
 		payload string
 		sourcePort int
+		replyError string
 	}
 	v1Observations := make(chan v1Observation, 8)
 	for _, target := range []*net.UDPConn{udpTargetV1, udpTargetV1Second} {
@@ -317,8 +318,12 @@ func TestHTTP2ForwardProxyReusesConnectionAcrossConnectStreams(t *testing.T) {
 				if readErr != nil {
 					return
 				}
-				v1Observations <- v1Observation{payload: string(buffer[:n]), sourcePort: source.Port}
-				_, _ = target.WriteToUDP(buffer[:n], source)
+				replyN, replyErr := target.WriteToUDP(buffer[:n], source)
+				observation := v1Observation{payload: string(buffer[:n]), sourcePort: source.Port}
+				if replyErr != nil || replyN != n {
+					observation.replyError = fmt.Sprintf("write %d/%d bytes: %v", replyN, n, replyErr)
+				}
+				v1Observations <- observation
 			}
 		}(target)
 	}
@@ -380,6 +385,9 @@ func TestHTTP2ForwardProxyReusesConnectionAcrossConnectStreams(t *testing.T) {
 	for len(observedSourcePorts) < len(v1Payloads) {
 		select {
 		case observation := <-v1Observations:
+			if observation.replyError != "" {
+				t.Fatalf("HTTP/2 UoT v1 echo target could not send reply: %s", observation.replyError)
+			}
 			observedSourcePorts[observation.payload] = observation.sourcePort
 		case <-observationDeadline:
 			t.Fatalf("timed out observing HTTP/2 UoT v1 packets; got %d of %d", len(observedSourcePorts), len(v1Payloads))
@@ -403,7 +411,7 @@ func TestHTTP2ForwardProxyReusesConnectionAcrossConnectStreams(t *testing.T) {
 	for index := range v1Payloads {
 		responseHost, responsePort, readErr := readUoTAddressV1(v1Input)
 		if readErr != nil {
-			t.Fatalf("read HTTP/2 UoT v1 response address %d: %v", index+1, readErr)
+			t.Fatalf("read HTTP/2 UoT v1 response address %d: %v\nCaddy log:\n%s", index+1, readErr, caddyLog.String())
 		}
 		if responseHost != "8.8.8.8" {
 			t.Fatalf("HTTP/2 UoT v1 response source host is %s, want 8.8.8.8", responseHost)
