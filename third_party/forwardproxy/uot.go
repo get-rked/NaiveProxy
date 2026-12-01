@@ -243,8 +243,7 @@ func (h *Handler) serveUoTConnected(ctx context.Context, reader *bufio.Reader, w
 			if err := flushUoTResponse(w); err != nil {
 				return fmt.Errorf("flush UoT response stream: %w", err)
 			}
-			h.logger.Info("UoT packet-mode: response frame flushed")
-			if quota.Exceeded() {
+				if quota.Exceeded() {
 				return ErrTrafficQuotaExceeded
 			}
 		}
@@ -276,7 +275,6 @@ func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, 
 	if err != nil {
 		return fmt.Errorf("open UDP socket for UoT stream: %w", err)
 	}
-	h.logger.Info("UoT packet-mode: opened UDP socket " + udpConn.LocalAddr().String())
 
 	inputErr := make(chan error, 1)
 	stopContext := context.AfterFunc(ctx, func() {
@@ -300,7 +298,6 @@ func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, 
 			host, port, readErr := readUoTAddressV1(reader)
 			if readErr != nil {
 				if errors.Is(readErr, io.EOF) {
-					h.logger.Info("UoT packet-mode: upload half-closed")
 					// The request body is the upload half of the CONNECT stream.
 					// EOF must not close the UDP socket: the client may still be
 					// waiting for replies on the response half.
@@ -359,7 +356,6 @@ func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, 
 				inputErr <- fmt.Errorf("write UDP-over-TCP packet: %w", writeErr)
 				return
 			}
-			h.logger.Info("UoT packet-mode: sent UDP packet")
 			if quota.Exceeded() {
 				_ = udpConn.Close()
 				inputErr <- ErrTrafficQuotaExceeded
@@ -373,7 +369,6 @@ func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, 
 		_ = udpConn.SetReadDeadline(time.Now().Add(uotIdleTimeout))
 		n, source, readErr := udpConn.ReadFromUDP(packet)
 		if n > 0 {
-			h.logger.Info("UoT packet-mode: received UDP reply")
 			reserved, tracked := quota.Reserve(int64(n))
 			if reserved == 0 {
 				return ErrTrafficQuotaExceeded
@@ -398,8 +393,7 @@ func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, 
 				downloaded.Add(int64(payloadWritten))
 			}
 			if writeErr != nil {
-				h.logger.Info("UoT packet-mode: response stream write failed")
-				return writeErr
+					return writeErr
 			}
 			if err := flushUoTResponse(w); err != nil {
 				return fmt.Errorf("flush UoT response stream: %w", err)
