@@ -289,7 +289,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("100::/64", config)
         self.assertIn("fc00::/7", config)
         self.assertIn("exclude http.handlers.forward_proxy", config)
-        self.assertIn("root * \"/var/www/naiveproxy\"", config)
+        self.assertIn("root * \"/opt/NaiveProxy/www\"", config)
         self.assertIn("file_server", config)
 
     def test_h2_only_config_disables_h3(self) -> None:
