@@ -50,6 +50,7 @@ function App(){
  const [linkOpen,setLinkOpen]=useState(false);
  const [proxyLink,setProxyLink]=useState("");
  const [qrCodeDataURL,setQrCodeDataURL]=useState("");
+ const [shadowrocketQrCodeDataURL,setShadowrocketQrCodeDataURL]=useState("");
  const [linkDomainID,setLinkDomainID]=useState("");
  const [linkCarrier,setLinkCarrier]=useState("https");
  const [shadowrocketLink,setShadowrocketLink]=useState("");
@@ -104,7 +105,8 @@ function App(){
   },3000);
   return ()=>window.clearInterval(timer);
  },[authorized,token]);
- useEffect(()=>{let current=true;if(!proxyLink){setQrCodeDataURL("");return ()=>{current=false;};}void QRCode.toDataURL(proxyLink,{width:240,margin:2,errorCorrectionLevel:"M"}).then(value=>{if(current)setQrCodeDataURL(value);}).catch(()=>{if(current)setQrCodeDataURL("");});return ()=>{current=false;};},[proxyLink]);
+useEffect(()=>{let current=true;if(!proxyLink){setQrCodeDataURL("");return ()=>{current=false;};}void QRCode.toDataURL(proxyLink,{width:240,margin:2,errorCorrectionLevel:"M"}).then(value=>{if(current)setQrCodeDataURL(value);}).catch(()=>{if(current)setQrCodeDataURL("");});return ()=>{current=false;};},[proxyLink]);
+ useEffect(()=>{let current=true;if(!shadowrocketLink){setShadowrocketQrCodeDataURL("");return ()=>{current=false;};}void QRCode.toDataURL(shadowrocketLink,{width:240,margin:2,errorCorrectionLevel:"M"}).then(value=>{if(current)setShadowrocketQrCodeDataURL(value);}).catch(()=>{if(current)setShadowrocketQrCodeDataURL("");});return ()=>{current=false;};},[shadowrocketLink]);
  function generatePassword(){const alphabet="ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%_-";const bytes=new Uint8Array(20);crypto.getRandomValues(bytes);return Array.from(bytes,value=>alphabet[value%alphabet.length]).join("");}
 
  async function login(){
@@ -446,7 +448,7 @@ function App(){
   </Modal>
 
 
-  <Modal title={`Ссылки подключения — ${selectedUser?.username||""}`} open={linkOpen} onCancel={()=>{setLinkOpen(false);setProxyLink("");setShadowrocketLink("");setSelectedUser(null);}} footer={null} destroyOnClose>
+  <Modal title={`Ссылки подключения — ${selectedUser?.username||""}`} open={linkOpen} onCancel={()=>{setLinkOpen(false);setProxyLink("");setShadowrocketLink("");setQrCodeDataURL("");setShadowrocketQrCodeDataURL("");setSelectedUser(null);}} footer={null} destroyOnClose>
    <Form layout="vertical">
     <Form.Item label="Домен подключения">
      <Select value={linkDomainID||undefined} options={domains.filter(d=>d.status==="ready").map(d=>({value:d.id,label:d.hostname}))} onChange={value=>void changeLinkDomain(value)} placeholder="Выберите домен"/>
@@ -463,8 +465,9 @@ function App(){
      <Input value={shadowrocketLink} readOnly placeholder="Формирование ссылки…"/>
     </Form.Item>
     <Button type="primary" icon={<CopyOutlined/>} block disabled={!shadowrocketLink} onClick={()=>void copyProxyLink(shadowrocketLink)}>Скопировать ссылку Shadowrocket</Button>
-    {proxyLink&&<Collapse style={{marginTop:16}} items={[
+    {(proxyLink||shadowrocketLink)&&<Collapse style={{marginTop:16}} items={[
      {key:"link-qr",label:"QR-код NaiveProxy",children:<div style={{display:"flex",justifyContent:"center",padding:"4px 0 8px"}}>{qrCodeDataURL?<img src={qrCodeDataURL} alt="QR-код NaiveProxy" width={240} height={240}/>:<Typography.Text type="secondary">Создание QR-кода…</Typography.Text>}</div>},
+     {key:"shadowrocket-qr",label:"QR-код Shadowrocket",children:<div style={{display:"flex",justifyContent:"center",padding:"4px 0 8px"}}>{shadowrocketQrCodeDataURL?<img src={shadowrocketQrCodeDataURL} alt="QR-код Shadowrocket" width={240} height={240}/>:<Typography.Text type="secondary">Создание QR-кода…</Typography.Text>}</div>},
     ]}/>}
    </Form>
   </Modal>
