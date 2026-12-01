@@ -251,8 +251,21 @@ bash "$SOURCE/scripts/configure-firewall.sh"
 systemctl daemon-reload
 if [[ "${NAIVEPROXY_SKIP_FAIL2BAN:-0}" != 1 ]]; then
   systemctl enable --now fail2ban.service
-  timeout 45s fail2ban-client ping >/dev/null || die "Fail2ban не запустился"
-  timeout 30s fail2ban-client reload || systemctl restart fail2ban.service
+  fail2ban_ready=0
+  for _ in $(seq 1 45); do
+    if timeout 3s fail2ban-client ping >/dev/null 2>&1; then fail2ban_ready=1; break; fi
+    sleep 1
+  done
+  [[ "$fail2ban_ready" -eq 1 ]] || die "Fail2ban не запустился за отведённое время"
+  if ! timeout 30s fail2ban-client reload; then
+    systemctl restart fail2ban.service
+    fail2ban_ready=0
+    for _ in $(seq 1 45); do
+      if timeout 3s fail2ban-client ping >/dev/null 2>&1; then fail2ban_ready=1; break; fi
+      sleep 1
+    done
+    [[ "$fail2ban_ready" -eq 1 ]] || die "Fail2ban не восстановился после перезагрузки конфигурации"
+  fi
 fi
 systemctl enable --now naiveproxy-caddy.service
 systemctl enable --now naiveproxy-manager.service
