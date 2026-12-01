@@ -345,7 +345,7 @@ func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, 
 			if int64(len(payload)) > reserved {
 				payload = payload[:reserved]
 			}
-			frame, frameErr := appendUoTAddressV1(nil, source.IP.String(), uint16(source.Port))
+			frame, frameErr := appendUoTResponseAddress(nil, source)
 			if frameErr != nil {
 				quota.Refund(reserved, 0, tracked)
 				return frameErr
@@ -385,6 +385,14 @@ func (h *Handler) serveUoTPacketMode(ctx context.Context, reader *bufio.Reader, 
 			}
 		}
 	}
+}
+
+// appendUoTResponseAddress encodes the actual UDP source endpoint in a UoT v1 reply.
+func appendUoTResponseAddress(dst []byte, source *net.UDPAddr) ([]byte, error) {
+	if source == nil || source.IP == nil || source.Port < 1 || source.Port > 65535 {
+		return nil, errors.New("invalid UDP response source address")
+	}
+	return appendUoTAddressV1(dst, source.IP.String(), uint16(source.Port))
 }
 
 // readUoTAddressV2 parses the request destination from the UoT v2
