@@ -878,9 +878,11 @@ else:
         hardened_denies = [
             "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10",
             "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
-            "192.0.0.0/24", "192.168.0.0/16", "198.18.0.0/15",
-            "224.0.0.0/4", "::/128", "::1/128", "fc00::/7",
-            "fe80::/10", "ff00::/8",
+            "192.0.0.0/24", "192.0.2.0/24", "192.168.0.0/16",
+            "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24",
+            "224.0.0.0/4", "240.0.0.0/4", "255.255.255.255/32",
+            "::/128", "::1/128", "::ffff:0:0/96", "64:ff9b:1::/48",
+            "100::/64", "2001:db8::/32", "fc00::/7", "fe80::/10", "ff00::/8",
         ]
         lines.append("            acl {")
         lines.append("                deny " + " ".join(hardened_denies))
@@ -1309,7 +1311,7 @@ validate_dns() {
   for domain in "$DOMAIN" "$PROBE_SECRET"; do
     info "Проверяю DNS для ${domain}."
     local -a records_v4=()
-    mapfile -t records_v4 < <(dig +short A "$domain" | awk '/^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$/')
+    mapfile -t records_v4 < <(dig +short A "$domain" | awk '/^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/')
     (( ${#records_v4[@]} > 0 )) || die "У домена ${domain} нет A-записи."
     for record in "${records_v4[@]}"; do
       [[ "$record" == "$public_v4" ]] || die "A-запись ${domain} содержит посторонний IPv4 ${record}."
@@ -2598,7 +2600,6 @@ collect_quick_configuration() {
   DECOY_MODE='static'
   DECOY_TITLE='Web Service'
   PROBE_MODE='secret_domain'
-  prompt_probe_domain "$PROBE_SECRET"
   PAC_ENABLED='false'
   HIDE_IP='true'
   HIDE_VIA='true'
@@ -2741,16 +2742,7 @@ run_install_flow() {
     confirm_drift_if_needed
   fi
 
-  local mode
-  mode=$(menu 'Режим настройки' \
-    'Быстрый — минимум вопросов и безопасные значения' \
-    'Пошаговый — основные варианты' \
-    'Экспертный — все поддерживаемые параметры')
-  case "$mode" in
-    1) collect_quick_configuration "$existing" ;;
-    2) collect_guided_configuration "$existing" ;;
-    3) collect_expert_configuration "$existing" ;;
-  esac
+  collect_quick_configuration "$existing"
 
   validate_settings
   validate_user_arrays || die 'Невалидный набор пользователей.'
@@ -3160,7 +3152,7 @@ apply_quick_noninteractive() {
   MAX_IDLE_CONNS_PER_HOST='8'
   MANAGE_UFW='true'
   OPEN_HTTP_PORT='true'
-  create_generated_users "$count" "$prefix"
+  create_generated_users 1 user
   apply_noninteractive_loaded_plan
 }
 
