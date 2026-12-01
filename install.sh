@@ -277,6 +277,11 @@ systemctl is-active --quiet naiveproxy-caddy.service || die "Caddy не запу
 systemctl is-active --quiet naiveproxy-manager.service || die "Менеджер не запущен"
 curl -fsS http://127.0.0.1:8787/api/health >/dev/null || die "Health-check панели не пройден"
 
+# CI-only fault injection verifies that the transaction trap restores a live installation.
+if [[ "${NAIVEPROXY_TEST_FAIL_AFTER_DEPLOY:-0}" == 1 ]]; then
+  die "Тестовый отказ после развёртывания"
+fi
+
 bash "$SOURCE/scripts/install-transaction.sh" commit "$TRANSACTION_DIR"
 TRANSACTION_DIR=""
 log "Установка / обновление завершены"
