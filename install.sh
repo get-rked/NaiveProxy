@@ -15,6 +15,7 @@ NODE_MAJOR=22
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 BUILD_DIR=""
 TRANSACTION_DIR=""
+TRANSACTION_SCRIPT=""
 
 log(){ printf '\n[NaiveProxy] %s\n' "$*"; }
 die(){ printf '[ОШИБКА] %s\n' "$*" >&2; exit 1; }
@@ -22,9 +23,9 @@ run(){ local label=$1; shift; log "$label"; "$@"; }
 
 cleanup(){
   local status=$?
-  if [[ $status -ne 0 && -n "$TRANSACTION_DIR" && -d "$TRANSACTION_DIR" ]]; then
+  if [[ $status -ne 0 && -n "$TRANSACTION_DIR" && -d "$TRANSACTION_DIR" && -n "$TRANSACTION_SCRIPT" && -f "$TRANSACTION_SCRIPT" ]]; then
     log "Сбой установки — возвращаю предыдущее состояние"
-    bash "$SCRIPT_DIR/scripts/install-transaction.sh" rollback "$TRANSACTION_DIR" || true
+    bash "$TRANSACTION_SCRIPT" rollback "$TRANSACTION_DIR" || true
   fi
   [[ -z "$BUILD_DIR" ]] || rm -rf -- "$BUILD_DIR"
   exit "$status"
@@ -133,6 +134,7 @@ else
   run "Получение исходников $BRANCH" git clone --depth 1 --branch "$BRANCH" "$REPO_URL" "$SOURCE"
 fi
 cd "$SOURCE"
+TRANSACTION_SCRIPT="$SOURCE/scripts/install-transaction.sh"
 run "Подготовка Go-модулей" go mod tidy
 mkdir -p "$BUILD_DIR/output"
 run "Сборка панели/API" env CGO_ENABLED=1 go build -trimpath -ldflags='-s -w' -o "$BUILD_DIR/output/npmgr" ./cmd/npmgr
