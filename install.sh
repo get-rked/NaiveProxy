@@ -35,14 +35,14 @@ trap cleanup EXIT
 # Interactive entry menu must run before package installation or any system changes.
 if [[ -t 0 && "${NAIVEPROXY_SKIP_MENU:-0}" != 1 ]]; then
   while true; do
-    printf '\\nNaiveProxy — главное меню\\n'
-    printf '1) Установка / обновление\\n'
-    printf '2) Выход\\n'
+    printf '\nNaiveProxy — главное меню\n'
+    printf '1) Установка / обновление\n'
+    printf '2) Выход\n'
     read -r -p 'Выберите действие [1-2]: ' menu_choice
     case "$menu_choice" in
       1) break ;;
       2) log "Выход без изменений"; exit 0 ;;
-      *) printf 'Введите 1 или 2.\\n' >&2 ;;
+      *) printf 'Введите 1 или 2.\n' >&2 ;;
     esac
   done
 fi
