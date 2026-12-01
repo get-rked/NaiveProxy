@@ -5,6 +5,7 @@ umask 077
 REPO_URL="${NAIVEPROXY_REPO_URL:-https://github.com/get-rked/NaiveProxy.git}"
 BRANCH="${NAIVEPROXY_BRANCH:-rewrite/bash-wizard-panel}"
 INSTALL_ROOT=/opt/NaiveProxy
+LEGACY_INSTALL_ROOT=/opt/naiveproxy
 DATA_DIR="$INSTALL_ROOT/data"
 BIN_DIR="$INSTALL_ROOT/bin"
 WEB_DIR="$INSTALL_ROOT/web"
@@ -37,6 +38,13 @@ trap cleanup EXIT
 [[ "$ID" == ubuntu || "$ID" == debian ]] || die "Поддерживаются Ubuntu и Debian"
 command -v systemctl >/dev/null || die "Нужен systemd"
 [[ -d /run/systemd/system ]] || die "systemd не запущен"
+if [[ -d "$LEGACY_INSTALL_ROOT" && ! -e "$INSTALL_ROOT" ]]; then
+  systemctl stop naiveproxy-manager.service naiveproxy-caddy.service 2>/dev/null || true
+  mv "$LEGACY_INSTALL_ROOT" "$INSTALL_ROOT"
+elif [[ -d "$LEGACY_INSTALL_ROOT" && -d "$INSTALL_ROOT" ]]; then
+  die "Обнаружены оба каталога /opt/naiveproxy и /opt/NaiveProxy. Объедините их перед обновлением."
+fi
+install -d -o root -g root -m 0755 "$INSTALL_ROOT"
 
 if [[ -t 0 ]]; then
   printf '\nNaiveProxy — установка / обновление\n'
@@ -99,7 +107,7 @@ PACKAGES=(build-essential pkg-config libsqlite3-dev iproute2 util-linux passwd)
 if [[ "${NAIVEPROXY_SKIP_FAIL2BAN:-0}" != 1 ]]; then PACKAGES+=(fail2ban); fi
 run "Установка пакетов" apt-get install -y "${PACKAGES[@]}"
 
-BUILD_DIR="$(mktemp -d /var/tmp/naiveproxy-build.XXXXXX)"
+BUILD_DIR="$(mktemp -d "$INSTALL_ROOT/.build.XXXXXX")"
 if ! command -v go >/dev/null 2>&1 || ! go version | grep -Fq "go$GO_VERSION "; then
   run "Загрузка Go $GO_VERSION" curl -fL --retry 3 "https://go.dev/dl/go$GO_VERSION.linux-$GO_ARCH.tar.gz" -o "$BUILD_DIR/go.tar.gz"
   rm -rf /usr/local/go
@@ -126,7 +134,7 @@ cd "$SOURCE"
 run "Подготовка Go-модулей" go mod tidy
 mkdir -p "$BUILD_DIR/output"
 run "Сборка панели/API" env CGO_ENABLED=1 go build -trimpath -ldflags='-s -w' -o "$BUILD_DIR/output/npmgr" ./cmd/npmgr
-run "Сборка Caddy с upstream forwardproxy" bash "$SOURCE/scripts/build-caddy.sh" "$SOURCE" "$BUILD_DIR/output/caddy"
+run "Сборка Caddy с upstream forwardproxy" env NAIVEPROXY_CADDY_CACHE_DIR="$INSTALL_ROOT/cache/caddy" bash "$SOURCE/scripts/build-caddy.sh" "$SOURCE" "$BUILD_DIR/output/caddy"
 cd "$SOURCE/frontend"
 run "Установка npm-зависимостей" npm install --no-audit --no-fund
 run "Проверка TypeScript" npm run typecheck
@@ -184,6 +192,14 @@ if [[ ! -s "$CONFIG_DIR/manager.env" ]]; then
 fi
 panel_login="$(sed -n 's/^NAIVEPROXY_ADMIN_LOGIN=//p' "$CONFIG_DIR/manager.env" | head -n1)"
 panel_password="$(sed -n 's/^NAIVEPROXY_ADMIN_PASSWORD=//p' "$CONFIG_DIR/manager.env" | head -n1)"
+if [[ -z "$panel_login" || -z "$panel_password" ]]; then
+  panel_login="admin-$(openssl rand -hex 4)"
+  panel_password="$(openssl rand -hex 32)"
+  migrated_env="$(mktemp "$CONFIG_DIR/.manager.credentials.XXXXXX")"
+  awk '!/^NAIVEPROXY_ADMIN_TOKEN=/ && !/^NAIVEPROXY_ADMIN_LOGIN=/ && !/^NAIVEPROXY_ADMIN_PASSWORD=/' "$CONFIG_DIR/manager.env" >"$migrated_env"
+  printf 'NAIVEPROXY_ADMIN_LOGIN=%s\nNAIVEPROXY_ADMIN_PASSWORD=%s\n' "$panel_login" "$panel_password" >>"$migrated_env"
+  chown root:root "$migrated_env"; chmod 0600 "$migrated_env"; mv -f "$migrated_env" "$CONFIG_DIR/manager.env"
+fi
 [[ "$panel_login" =~ ^[a-zA-Z0-9_-]{3,64}$ && "$panel_password" =~ ^[a-f0-9]{64}$ ]] || die "Некорректные учётные данные панели"
 env_tmp="$(mktemp "$CONFIG_DIR/.manager.env.XXXXXX")"
 awk -v path="$PANEL_BASE_PATH" '
