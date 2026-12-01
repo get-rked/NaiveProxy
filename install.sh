@@ -141,6 +141,15 @@ install -d -o root -g naiveproxy -m 0750 "$WEB_DIR" "$CONFIG_DIR"
 install -o root -g root -m 0755 "$BUILD_DIR/output/npmgr" "$BIN_DIR/npmgr"
 install -o root -g root -m 0755 "$BUILD_DIR/output/caddy" "$BIN_DIR/caddy"
 install -o root -g root -m 0755 "$SOURCE/scripts/diagnose-protocols.sh" "$BIN_DIR/diagnose-protocols"
+install -d -o root -g root -m 0755 /usr/local/lib/naiveproxy
+install -o root -g root -m 0755 "$SOURCE/scripts/manage.sh" /usr/local/lib/naiveproxy/manage.sh
+cat >/usr/local/bin/get-naiveproxy <<'ENTRY'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+exec /usr/local/lib/naiveproxy/manage.sh "$@"
+ENTRY
+chown root:root /usr/local/bin/get-naiveproxy
+chmod 0755 /usr/local/bin/get-naiveproxy
 ln -sfn "$BIN_DIR/caddy" /usr/local/bin/caddy
 find "$WEB_DIR" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
 cp -a "$SOURCE/frontend/dist/." "$WEB_DIR/"
