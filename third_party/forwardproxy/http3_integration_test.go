@@ -95,7 +95,7 @@ func TestHTTP3ForwardProxyConnect(t *testing.T) {
 	if _, err := io.ReadFull(response.Body, echoed); err != nil { t.Fatalf("read tunneled HTTP/3 response: %v\nCaddy log:\n%s", err, caddyLog.String()) }
 	if !bytes.Equal(echoed, payload) { t.Fatalf("HTTP/3 tunnel echo mismatch: got %q want %q", echoed, payload) }
 
-	// Exercise the sing-box UDP-over-TCP v2 path over the same authenticated
+	// Exercise the UDP-over-TCP v2 path over the same authenticated
 	// HTTP/3 CONNECT session used by the Naive QUIC carrier.
 	udpTarget, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP("8.8.8.8")})
 	if err != nil { t.Fatal(err) }
@@ -124,6 +124,7 @@ func TestHTTP3ForwardProxyConnect(t *testing.T) {
 		ContentLength: -1,
 	}
 	uotRequest.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("ci-user:ci-test-password-not-for-production")))
+	uotRequest.Header.Set("Padding", "ci-padding-capability")
 	type roundTripResult struct { response *http.Response; err error }
 	uotResponseCh := make(chan roundTripResult, 1)
 	go func() {
@@ -147,19 +148,28 @@ func TestHTTP3ForwardProxyConnect(t *testing.T) {
 	uotHeader := []byte{1, 1, 8, 8, 8, 8, byte(udpPort >> 8), byte(udpPort)}
 	var uotLength [2]byte
 	binary.BigEndian.PutUint16(uotLength[:], uint16(len(uotPayload)))
-	if _, err := pipeWriter.Write(uotHeader); err != nil { t.Fatalf("write UoT request header: %v", err) }
-	if _, err := pipeWriter.Write(uotLength[:]); err != nil { t.Fatalf("write UoT packet length: %v", err) }
-	if _, err := pipeWriter.Write(uotPayload); err != nil { t.Fatalf("write UoT packet: %v", err) }
-	var responseLength uint16
-	if err := binary.Read(uotResponse.Body, binary.BigEndian, &responseLength); err != nil {
-		t.Fatalf("read UoT response length: %v\\nCaddy log:\\n%s", err, caddyLog.String())
+	uotOutput := newPaddingWriter(pipeWriter)
+	if _, err := uotOutput.Write(uotHeader); err != nil { t.Fatalf("write UoT request header: %v", err) }
+	uotPayloads := [][]byte{uotPayload, []byte("second-uot-packet"), []byte("third-uot-packet")}
+	for _, packet := range uotPayloads {
+		var packetLength [2]byte
+		binary.BigEndian.PutUint16(packetLength[:], uint16(len(packet)))
+		if _, err := uotOutput.Write(packetLength[:]); err != nil { t.Fatalf("write UoT packet length: %v", err) }
+		if _, err := uotOutput.Write(packet); err != nil { t.Fatalf("write UoT packet: %v", err) }
 	}
-	uotEcho := make([]byte, int(responseLength))
-	if _, err := io.ReadFull(uotResponse.Body, uotEcho); err != nil {
-		t.Fatalf("read UoT UDP echo: %v\\nCaddy log:\\n%s", err, caddyLog.String())
-	}
-	if !bytes.Equal(uotEcho, uotPayload) {
-		t.Fatalf("UoT UDP echo mismatch: got %q want %q", uotEcho, uotPayload)
+	uotInput := &paddingReader{source: uotResponse.Body}
+	for index, packet := range uotPayloads {
+		var responseLength uint16
+		if err := binary.Read(uotInput, binary.BigEndian, &responseLength); err != nil {
+			t.Fatalf("read UoT response length %d: %v\\nCaddy log:\\n%s", index+1, err, caddyLog.String())
+		}
+		uotEcho := make([]byte, int(responseLength))
+		if _, err := io.ReadFull(uotInput, uotEcho); err != nil {
+			t.Fatalf("read UoT UDP echo %d: %v\\nCaddy log:\\n%s", index+1, err, caddyLog.String())
+		}
+		if !bytes.Equal(uotEcho, packet) {
+			t.Fatalf("UoT UDP echo %d mismatch: got %q want %q", index+1, uotEcho, packet)
+		}
 	}
 
 	// Shadowrocket currently supports UoT v1, not v2. Verify its legacy
@@ -175,6 +185,7 @@ func TestHTTP3ForwardProxyConnect(t *testing.T) {
 		ContentLength: -1,
 	}
 	v1Request.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("ci-user:ci-test-password-not-for-production")))
+	v1Request.Header.Set("Padding", "ci-padding-capability")
 	v1Response, err := transport.RoundTrip(v1Request.WithContext(ctx))
 	if err != nil {
 		_ = v1Writer.Close()
@@ -186,40 +197,30 @@ func TestHTTP3ForwardProxyConnect(t *testing.T) {
 		_ = v1Writer.Close()
 		t.Fatalf("HTTP/3 UoT v1 CONNECT returned %d: %s", v1Response.StatusCode, body)
 	}
-	v1Payload := []byte("shadowrocket-uot-v1-udp-smoke")
-	v1Frame, err := appendUoTAddressV1(nil, "8.8.8.8", uint16(udpPort))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var v1Length [2]byte
-	binary.BigEndian.PutUint16(v1Length[:], uint16(len(v1Payload)))
-	if _, err := v1Writer.Write(v1Frame); err != nil {
-		t.Fatalf("write UoT v1 destination: %v", err)
-	}
-	if _, err := v1Writer.Write(v1Length[:]); err != nil {
-		t.Fatalf("write UoT v1 packet length: %v", err)
-	}
-	if _, err := v1Writer.Write(v1Payload); err != nil {
-		t.Fatalf("write UoT v1 packet: %v", err)
+	v1Output := newPaddingWriter(v1Writer)
+	v1Payloads := [][]byte{[]byte("shadowrocket-uot-v1-udp-smoke"), []byte("shadowrocket-second-udp-packet"), []byte("shadowrocket-third-udp-packet")}
+	for _, packet := range v1Payloads {
+		v1Frame, frameErr := appendUoTAddressV1(nil, "8.8.8.8", uint16(udpPort))
+		if frameErr != nil { t.Fatal(frameErr) }
+		var v1Length [2]byte
+		binary.BigEndian.PutUint16(v1Length[:], uint16(len(packet)))
+		if _, err := v1Output.Write(v1Frame); err != nil { t.Fatalf("write UoT v1 destination: %v", err) }
+		if _, err := v1Output.Write(v1Length[:]); err != nil { t.Fatalf("write UoT v1 packet length: %v", err) }
+		if _, err := v1Output.Write(packet); err != nil { t.Fatalf("write UoT v1 packet: %v", err) }
 	}
 	_ = v1Writer.Close()
-	v1EchoHost, v1EchoPort, err := readUoTAddressV1(v1Response.Body)
-	if err != nil {
-		t.Fatalf("read UoT v1 response destination: %v", err)
-	}
-	if v1EchoHost != "8.8.8.8" || v1EchoPort != uint16(udpPort) {
-		t.Fatalf("UoT v1 response destination is %s:%d, want 8.8.8.8:%d", v1EchoHost, v1EchoPort, udpPort)
-	}
-	var v1ResponseLength uint16
-	if err := binary.Read(v1Response.Body, binary.BigEndian, &v1ResponseLength); err != nil {
-		t.Fatalf("read UoT v1 response length: %v", err)
-	}
-	v1Echo := make([]byte, int(v1ResponseLength))
-	if _, err := io.ReadFull(v1Response.Body, v1Echo); err != nil {
-		t.Fatalf("read UoT v1 UDP echo: %v", err)
-	}
-	if !bytes.Equal(v1Echo, v1Payload) {
-		t.Fatalf("UoT v1 UDP echo mismatch: got %q want %q", v1Echo, v1Payload)
+	v1Input := &paddingReader{source: v1Response.Body}
+	for index, packet := range v1Payloads {
+		v1EchoHost, v1EchoPort, err := readUoTAddressV1(v1Input)
+		if err != nil { t.Fatalf("read UoT v1 response destination %d: %v", index+1, err) }
+		if v1EchoHost != "8.8.8.8" || v1EchoPort != uint16(udpPort) {
+			t.Fatalf("UoT v1 response destination is %s:%d, want 8.8.8.8:%d", v1EchoHost, v1EchoPort, udpPort)
+		}
+		var v1ResponseLength uint16
+		if err := binary.Read(v1Input, binary.BigEndian, &v1ResponseLength); err != nil { t.Fatalf("read UoT v1 response length %d: %v", index+1, err) }
+		v1Echo := make([]byte, int(v1ResponseLength))
+		if _, err := io.ReadFull(v1Input, v1Echo); err != nil { t.Fatalf("read UoT v1 UDP echo %d: %v", index+1, err) }
+		if !bytes.Equal(v1Echo, packet) { t.Fatalf("UoT v1 UDP echo %d mismatch: got %q want %q", index+1, v1Echo, packet) }
 	}
 }
 
