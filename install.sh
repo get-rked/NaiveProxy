@@ -66,11 +66,13 @@ if [[ -z "$PANEL_BASE_PATH" && -f "$CONFIG_DIR/manager.env" ]]; then
   PANEL_BASE_PATH="$(sed -n 's/^NAIVEPROXY_PANEL_BASE_PATH=//p' "$CONFIG_DIR/manager.env" | head -n1)"
 fi
 
-if [[ -t 0 ]]; then
-  read -e -r -i "$DOMAIN_HOSTNAME" -p "Домен подключения и панели (A/AAAA этого сервера): " DOMAIN_HOSTNAME
-  read -e -r -i "$PROBE_DOMAIN" -p "Второй домен — probe-заглушка: " PROBE_DOMAIN
-else
-  [[ -n "$DOMAIN_HOSTNAME" && -n "$PROBE_DOMAIN" ]] || die "Задайте NAIVEPROXY_DOMAIN и NAIVEPROXY_PROBE_DOMAIN"
+if [[ -z "$DOMAIN_HOSTNAME" || -z "$PROBE_DOMAIN" ]]; then
+  if [[ -t 0 ]]; then
+    read -e -r -i "$DOMAIN_HOSTNAME" -p "Домен подключения и панели (A/AAAA этого сервера): " DOMAIN_HOSTNAME
+    read -e -r -i "$PROBE_DOMAIN" -p "Второй домен — probe-заглушка: " PROBE_DOMAIN
+  else
+    [[ -n "$DOMAIN_HOSTNAME" && -n "$PROBE_DOMAIN" ]] || die "Задайте NAIVEPROXY_DOMAIN и NAIVEPROXY_PROBE_DOMAIN"
+  fi
 fi
 DOMAIN_HOSTNAME="${DOMAIN_HOSTNAME,,}"
 PROBE_DOMAIN="${PROBE_DOMAIN,,}"
@@ -192,7 +194,6 @@ done
 if ss -H -lun 'sport = :443' | grep -q .; then die "UDP-порт 443 уже занят"; fi
 
 runuser -u naiveproxy -- "$BIN_DIR/npmgr" -db "$DATA_DIR/manager.db" init-db
-if ! runuser -u naiveproxy -- "$BIN_DIR/npmgr" -db "$DATA_DIR/manager.db" domain-list >/dev/null 2>&1; then :; fi
 # Domain creation is idempotent on upgrades: create only if DB currently has no profile.
 domain_count="$(python3 - "$DATA_DIR/manager.db" <<'PY'
 import sqlite3,sys
