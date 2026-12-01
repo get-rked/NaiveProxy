@@ -25,13 +25,27 @@ else
   exit 1
 fi
 
-echo "[2/2] Проверка HTTP/2 CONNECT с аутентификацией"
+echo "[2/3] Проверка одиночного HTTP/2 CONNECT с аутентификацией"
 if curl --silent --show-error --fail --connect-timeout 8 --max-time 25 \
   --proxy-http2 --proxy "https://$DOMAIN:443" --proxy-basic \
   --proxy-user "$USERNAME:$PASSWORD" --http1.1 \
   https://example.com/ -o /dev/null -w 'HTTP target status: %{http_code}\n'; then
-  echo "OK: HTTP/2 CONNECT прошёл успешно"
+  echo "OK: одиночный HTTP/2 CONNECT прошёл успешно"
 else
-  echo "FAIL: HTTP/2 CONNECT не прошёл. Проверьте DNS, firewall TCP/443, сертификат и учётные данные." >&2
+  echo "FAIL: одиночный HTTP/2 CONNECT не прошёл. Проверьте DNS, firewall TCP/443, сертификат и учётные данные." >&2
+  exit 1
+fi
+
+echo "[3/3] Проверка нескольких одновременных HTTP/2 CONNECT к разным сайтам"
+if curl --silent --show-error --fail --connect-timeout 8 --max-time 45 \
+  --parallel --parallel-immediate --parallel-max 3 \
+  --proxy-http2 --proxy "https://$DOMAIN:443" --proxy-basic \
+  --proxy-user "$USERNAME:$PASSWORD" \
+  --output /dev/null --write-out 'example.com: %{http_code}\n' https://example.com/ \
+  --output /dev/null --write-out '2ip.io: %{http_code}\n' https://2ip.io/ \
+  --output /dev/null --write-out 'cloudflare.com: %{http_code}\n' https://www.cloudflare.com/; then
+  echo "OK: все одновременные HTTP/2 CONNECT-туннели работают"
+else
+  echo "FAIL: параллельные CONNECT-запросы не прошли. Сохраните полный вывод для диагностики." >&2
   exit 1
 fi
