@@ -11,7 +11,7 @@ import unittest
 
 PROJECT = Path(__file__).resolve().parents[1]
 SCRIPT = PROJECT / "naiveproxy-server-wizard.sh"
-BASH = Path(os.environ.get("BASH_BIN", r"C:\Program Files\Git\bin\bash.exe"))
+BASH = Path(os.environ.get("BASH_BIN", shutil.which("bash") or "bash"))
 
 
 def to_msys(path: Path) -> str:
@@ -28,7 +28,7 @@ def base_plan(**overrides: object) -> dict:
         "server": {
             "domain": "proxy.example.com",
             "listen_port": 443,
-            "http3": True,
+            "http3": False,
             "auto_https_redirects": True,
         },
         "tls": {
@@ -45,8 +45,8 @@ def base_plan(**overrides: object) -> dict:
             "root": "/var/www/naiveproxy-wizard",
         },
         "privacy": {
-            "probe_mode": "fallthrough",
-            "probe_secret": "",
+            "probe_mode": "secret_domain",
+            "probe_secret": "probe.example.com",
             "hide_ip": True,
             "hide_via": True,
             "exclude_activity_error_log": True,
@@ -231,15 +231,21 @@ class WizardTestCase(unittest.TestCase):
     def test_default_config_is_authenticated_and_hardened(self) -> None:
         config = self.render_config()
         self.assertIn("order forward_proxy first", config)
-        self.assertIn("protocols h1 h2 h3", config)
-        self.assertIn(":443, proxy.example.com", config)
+        self.assertIn("protocols h1 h2", config)
+        self.assertNotIn("protocols h1 h2 h3", config)
+        self.assertIn(":443, proxy.example.com, probe.example.com", config)
         self.assertIn("admin off", config)
         self.assertNotIn("admin 127.0.0.1", config)
         self.assertEqual(config.count("basic_auth "), 2)
         self.assertIn('basic_auth "alice" "Abcdefghijk1_234"', config)
-        self.assertIn("probe_resistance", config)
+        self.assertIn('probe_resistance "probe.example.com"', config)
         self.assertIn("ports 80 443", config)
         self.assertIn("169.254.0.0/16", config)
+        self.assertIn("192.0.2.0/24", config)
+        self.assertIn("198.51.100.0/24", config)
+        self.assertIn("203.0.113.0/24", config)
+        self.assertIn("240.0.0.0/4", config)
+        self.assertIn("100::/64", config)
         self.assertIn("fc00::/7", config)
         self.assertIn("exclude http.handlers.forward_proxy", config)
         self.assertIn("root * \"/var/www/naiveproxy-wizard\"", config)
@@ -291,6 +297,7 @@ class WizardTestCase(unittest.TestCase):
         self.assertIn("deny all", config)
 
     def test_client_bundle_contains_native_and_sing_box_variants(self) -> None:
+        self.write_plan(base_plan(server__http3=True))
         output = self.temp / "bundle"
         output.mkdir()
         self.run_wizard(
