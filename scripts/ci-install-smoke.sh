@@ -53,7 +53,7 @@ docker exec "$container" bash -lc '
 set +e
 cd /root/NaiveProxy || { echo "NaiveProxy checkout is missing"; exit 99; }
 [[ -f install.sh ]] || { echo "install.sh is missing in /root/NaiveProxy"; ls -la; exit 99; }
-NAIVEPROXY_SKIP_DOMAIN_SETUP=1 bash ./install.sh 2>&1 | sed -E -e "s/^(NAIVEPROXY_ADMIN_TOKEN=)[a-f0-9]{64}$/\\1[REDACTED]/" -e "s/^([a-f0-9]{64})$/[ADMIN_TOKEN_REDACTED]/"
+NAIVEPROXY_DOMAIN=proxy.example.test NAIVEPROXY_PROBE_DOMAIN=gate.example.test NAIVEPROXY_SERVER_IPS=127.0.0.1 bash ./install.sh 2>&1 | sed -E -e "s/^(NAIVEPROXY_ADMIN_TOKEN=)[a-f0-9]{64}$/\\1[REDACTED]/" -e "s/^([a-f0-9]{64})$/[ADMIN_TOKEN_REDACTED]/"
 install_status="${PIPESTATUS[0]}"
 exit "$install_status"
 '
