@@ -61,7 +61,7 @@ func requestClientIP(r *http.Request) string {
 	if remoteIP == nil {
 		return remoteHost
 	}
-	remoteIP = remoteIP.Unmap()
+	remoteIP = remoteIP.To4()
 	if !remoteIP.IsLoopback() {
 		return remoteIP.String()
 	}
@@ -70,7 +70,7 @@ func requestClientIP(r *http.Request) string {
 	if len(forwarded) > 0 {
 		candidate := net.ParseIP(strings.TrimSpace(forwarded[len(forwarded)-1]))
 		if candidate != nil {
-			return candidate.Unmap().String()
+			return candidate.To4().String()
 		}
 	}
 	return remoteIP.String()
