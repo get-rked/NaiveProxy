@@ -122,6 +122,7 @@ bash scripts/ci-install-smoke.sh
 На чистом Ubuntu/Debian сервере с systemd и свободными TCP 80/443 и UDP 443 выполните:
 
 ```bash
+set -o pipefail
 curl -fsSL https://raw.githubusercontent.com/get-rked/NaiveProxy/rewrite/bash-wizard-panel/install.sh | sudo bash
 ```
 
