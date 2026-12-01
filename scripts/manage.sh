@@ -21,7 +21,16 @@ menu(){
 update(){
   local source="$INSTALL_ROOT/installer" status=0
   if [[ -d "$source/.git" ]]; then
-    git -C "$source" fetch --depth 1 origin "$BRANCH" && git -C "$source" reset --hard FETCH_HEAD || { echo "Не удалось получить обновление"; pause; return; }
+    if ! git -C "$source" fetch --depth 1 origin "$BRANCH"; then
+      echo "Не удалось получить обновление"
+      pause
+      return
+    fi
+    if ! git -C "$source" reset --hard FETCH_HEAD; then
+      echo "Не удалось применить обновление"
+      pause
+      return
+    fi
   else
     rm -rf -- "$source"
     mkdir -p "$(dirname "$source")"
