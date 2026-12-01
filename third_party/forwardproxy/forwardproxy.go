@@ -323,31 +323,26 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 				return h.serveUoT(w, r, userID)
 			}
 		}
-		var paddingBody io.ReadCloser
-		var paddingOutput io.Writer
+		padding := r.Header.Get("Padding") != ""
 		if r.ProtoMajor == 2 || r.ProtoMajor == 3 {
-			paddingBody, paddingOutput, err = preparePaddingStream(w, r)
-			if err != nil {
-				return caddyhttp.Error(http.StatusInternalServerError, fmt.Errorf("prepare NaiveProxy padding: %w", err))
+			// Keep the upstream klzgrad/forwardproxy NaiveProxy handshake:
+			// advertise padding, acknowledge CONNECT, then dial the target.
+			paddingHeader, headerErr := makePaddingHeader()
+			if headerErr != nil {
+				return caddyhttp.Error(http.StatusInternalServerError, fmt.Errorf("create NaiveProxy padding header: %w", headerErr))
 			}
-			// Match the upstream NaiveProxy fast-open flow: acknowledge CONNECT
-			// before dialing the destination, then stream both directions.
+			w.Header().Set("Padding", paddingHeader)
 			w.WriteHeader(http.StatusOK)
-			if err := http.NewResponseController(w).Flush(); err != nil {
-				_ = paddingBody.Close()
-				return caddyhttp.Error(http.StatusInternalServerError, fmt.Errorf("ResponseWriter flush error: %v", err))
+			if flushErr := http.NewResponseController(w).Flush(); flushErr != nil {
+				return caddyhttp.Error(http.StatusInternalServerError, fmt.Errorf("ResponseWriter flush error: %v", flushErr))
 			}
 		}
 
 		targetConn, err := h.dialContextCheckACL(ctx, "tcp", hostPort)
 		if err != nil {
-			if paddingBody != nil { _ = paddingBody.Close() }
 			return err
 		}
 		if targetConn == nil {
-			if paddingBody != nil { _ = paddingBody.Close() }
-			// safest to check both error and targetConn afterwards, in case fp.dial (potentially unstable
-			// from x/net/proxy) misbehaves and returns both nil or both non-nil
 			return caddyhttp.Error(http.StatusForbidden,
 				fmt.Errorf("hostname %s is not allowed", r.URL.Hostname()))
 		}
@@ -361,15 +356,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 			downloaded := &atomic.Int64{}
 			quota := h.quotas[userID]
 			quotaUserID := ""
-			if quota != nil { quotaUserID = quota.userID }
+			if quota != nil {
+				quotaUserID = quota.userID
+			}
 			stopReporter := startTrafficReporter(h.TrafficLogPath, userID, quotaUserID, uploaded, downloaded, h.logger)
 			defer stopReporter()
-			// Close the request body before stopping the traffic reporter so an
-			// outstanding upload read is unblocked before the final counters flush.
-			defer paddingBody.Close()
-			reader := &countingReadCloser{ReadCloser: paddingBody, counter: uploaded, quota: quota, closer: targetConn}
-			writer := &countingWriter{Writer: paddingOutput, counter: downloaded, quota: quota, closer: targetConn}
-			return dualStream(targetConn, reader, writer)
+			defer r.Body.Close()
+			countedTarget := &countingConn{
+				Conn: targetConn, readCounter: downloaded,
+				writeCounter: uploaded, quota: quota,
+			}
+			return dualStream(countedTarget, r.Body, w, padding)
 		}
 
 		panic("There was a check for http version, yet it's incorrect")
@@ -670,30 +667,34 @@ func serveHijack(w http.ResponseWriter, targetConn net.Conn, username, trafficLo
 		if reserved<int64(len(rbuf)){return caddyhttp.Error(http.StatusTooManyRequests,ErrTrafficQuotaExceeded)}
 	}
 	if err := brw.Flush(); err != nil { return caddyhttp.Error(http.StatusInternalServerError, fmt.Errorf("failed to flush to client: %v", err)) }
-	return dualStream(targetConn, countedClient, countedClient)
+	return dualStream(targetConn, countedClient, countedClient, false)
 }
-// Copies data target->clientReader and clientWriter->target, and flushes as needed
-// Returns when clientWriter-> target stream is done.
-// Caddy should finish writing target -> clientReader.
-// dualStream follows the upstream forwardproxy stream lifecycle: the
-// client-to-target pump runs independently, while the handler remains alive
-// for the target-to-client response stream. Do not close clientReader or wait
-// for the upload pump when the response direction ends; HTTP/2 CONNECT is
-// bidirectional and supports independent half-closes.
-func dualStream(target net.Conn, clientReader io.ReadCloser, clientWriter io.Writer) error {
-	stream := func(w io.Writer, r io.Reader) error {
+const (
+	NoPadding        = 0
+	AddPadding       = 1
+	RemovePadding    = 2
+	NumFirstPaddings = 8
+)
+
+// dualStream follows the upstream klzgrad/forwardproxy stream lifecycle.
+func dualStream(target net.Conn, clientReader io.ReadCloser, clientWriter io.Writer, padding bool) error {
+	stream := func(w io.Writer, r io.Reader, paddingType int) error {
 		bufPtr := bufferPool.Get().(*[]byte)
 		buf := *bufPtr
 		buf = buf[0:cap(buf)]
-		_, err := flushingIoCopy(w, r, buf)
+		_, err := flushingIoCopy(w, r, buf, paddingType)
 		bufferPool.Put(bufPtr)
 		if cw, ok := w.(closeWriter); ok {
 			_ = cw.CloseWrite()
 		}
 		return err
 	}
-	go stream(target, clientReader) //nolint:errcheck
-	return stream(clientWriter, target)
+	if padding {
+		go stream(target, clientReader, RemovePadding)
+		return stream(clientWriter, target, AddPadding)
+	}
+	go stream(target, clientReader, NoPadding) //nolint:errcheck
+	return stream(clientWriter, target, NoPadding)
 }
 type countingConn struct { net.Conn; readCounter *atomic.Int64; writeCounter *atomic.Int64; quota *userQuota; closeOnce sync.Once }
 func(c *countingConn) Read(p []byte)(int,error){
@@ -785,7 +786,7 @@ type closeWriter interface {
 // flushingIoCopy is analogous to buffering io.Copy(), but also attempts to flush on each iteration.
 // If dst does not implement http.Flusher(e.g. net.TCPConn), it will do a simple io.CopyBuffer().
 // Reasoning: http2ResponseWriter will not flush on its own, so we have to do it manually.
-func flushingIoCopy(dst io.Writer, src io.Reader, buf []byte) (written int64, err error) {
+func flushingIoCopy(dst io.Writer, src io.Reader, buf []byte, paddingType int) (written int64, err error) {
 	rw, ok := dst.(http.ResponseWriter)
 	if !ok {
 		if unwrapper, canUnwrap := dst.(interface{ Unwrap() http.ResponseWriter }); canUnwrap {
@@ -793,12 +794,55 @@ func flushingIoCopy(dst io.Writer, src io.Reader, buf []byte) (written int64, er
 			ok = rw != nil
 		}
 	}
-	if !ok {
-		return io.CopyBuffer(dst, src, buf)
+	var rc *http.ResponseController
+	if ok {
+		rc = http.NewResponseController(rw)
 	}
-	rc := http.NewResponseController(rw)
+
+	var numPadding int
 	for {
-		nr, er := src.Read(buf)
+		var nr int
+		var er error
+		switch {
+		case paddingType == AddPadding && numPadding < NumFirstPaddings:
+			numPadding++
+			paddingSize, randomErr := randomPaddingSize()
+			if randomErr != nil {
+				return written, randomErr
+			}
+			maxRead := 65536 - 3 - int(paddingSize)
+			if maxRead > len(buf)-3 {
+				maxRead = len(buf)-3
+			}
+			nr, er = src.Read(buf[3 : 3+maxRead])
+			if nr > 0 {
+				buf[0] = byte(nr / 256)
+				buf[1] = byte(nr % 256)
+				buf[2] = paddingSize
+				for i := 0; i < int(paddingSize); i++ {
+					buf[3+nr+i] = 0
+				}
+				nr += 3 + int(paddingSize)
+			}
+		case paddingType == RemovePadding && numPadding < NumFirstPaddings:
+			numPadding++
+			nr, er = io.ReadFull(src, buf[0:3])
+			if nr > 0 {
+				payloadSize := int(buf[0])*256 + int(buf[1])
+				paddingSize := int(buf[2])
+				if payloadSize > len(buf) {
+					return written, errInvalidPaddingFrame
+				}
+				nr, er = io.ReadFull(src, buf[0:payloadSize])
+				if nr > 0 && paddingSize > 0 {
+					var junk [maxPaddingBytes]byte
+					_, er = io.ReadFull(src, junk[0:paddingSize])
+				}
+			}
+		default:
+			nr, er = src.Read(buf)
+		}
+
 		if nr > 0 {
 			nw, ew := dst.Write(buf[0:nr])
 			if nw > 0 {
@@ -808,10 +852,11 @@ func flushingIoCopy(dst io.Writer, src io.Reader, buf []byte) (written int64, er
 				err = ew
 				break
 			}
-			ef := rc.Flush()
-			if ef != nil {
-				err = ef
-				break
+			if rc != nil {
+				if flushErr := rc.Flush(); flushErr != nil {
+					err = flushErr
+					break
+				}
 			}
 			if nr != nw {
 				err = io.ErrShortWrite
@@ -825,7 +870,7 @@ func flushingIoCopy(dst io.Writer, src io.Reader, buf []byte) (written int64, er
 			break
 		}
 	}
-	return
+	return written, err
 }
 
 // Removes hop-by-hop headers, and writes response into ResponseWriter.
@@ -880,7 +925,7 @@ function FindProxyForURL(url, host) {
 
 var bufferPool = sync.Pool{
 	New: func() interface{} {
-		buffer := make([]byte, 0, 32*1024)
+		buffer := make([]byte, 0, 64*1024)
 		return &buffer
 	},
 }
