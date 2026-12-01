@@ -177,9 +177,14 @@ backup_key="$(tr -d '\r\n' <"$CONFIG_DIR/backup.key")"
 chown root:naiveproxy "$CONFIG_DIR/backup.key"; chmod 0640 "$CONFIG_DIR/backup.key"
 
 if [[ -L "$CONFIG_DIR/manager.env" ]]; then die "manager.env не может быть symlink"; fi
-if [[ ! -s "$CONFIG_DIR/manager.env" ]]; then printf 'NAIVEPROXY_ADMIN_TOKEN=%s\n' "$(openssl rand -hex 32)" >"$CONFIG_DIR/manager.env"; fi
-token="$(sed -n 's/^NAIVEPROXY_ADMIN_TOKEN=//p' "$CONFIG_DIR/manager.env" | head -n1)"
-[[ "$token" =~ ^[a-f0-9]{64}$ ]] || die "Некорректный административный токен"
+if [[ ! -s "$CONFIG_DIR/manager.env" ]]; then
+  panel_login="admin-$(openssl rand -hex 4)"
+  panel_password="$(openssl rand -hex 32)"
+  printf 'NAIVEPROXY_ADMIN_LOGIN=%s\nNAIVEPROXY_ADMIN_PASSWORD=%s\n' "$panel_login" "$panel_password" >"$CONFIG_DIR/manager.env"
+fi
+panel_login="$(sed -n 's/^NAIVEPROXY_ADMIN_LOGIN=//p' "$CONFIG_DIR/manager.env" | head -n1)"
+panel_password="$(sed -n 's/^NAIVEPROXY_ADMIN_PASSWORD=//p' "$CONFIG_DIR/manager.env" | head -n1)"
+[[ "$panel_login" =~ ^[a-zA-Z0-9_-]{3,64}$ && "$panel_password" =~ ^[a-f0-9]{64}$ ]] || die "Некорректные учётные данные панели"
 env_tmp="$(mktemp "$CONFIG_DIR/.manager.env.XXXXXX")"
 awk -v path="$PANEL_BASE_PATH" '
  /^NAIVEPROXY_PANEL_BASE_PATH=/ {next}
@@ -244,6 +249,7 @@ TRANSACTION_DIR=""
 log "Установка / обновление завершены"
 printf '\nПанель: https://%s%s/\n' "$DOMAIN_HOSTNAME" "$PANEL_BASE_PATH"
 printf 'Домен probe: %s\n' "$PROBE_DOMAIN"
-printf 'Административный токен (сохраните):\n%s\n' "$token"
+printf 'Логин панели (сохраните): %s\n' "$panel_login"
+printf 'Пароль панели (сохраните): %s\n' "$panel_password"
 printf 'Ключ резервных копий: %s/backup.key (сохраните отдельно)\n' "$CONFIG_DIR"
 printf 'Логи: journalctl -u naiveproxy-caddy -u naiveproxy-manager -f\n'
