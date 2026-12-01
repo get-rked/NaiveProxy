@@ -95,7 +95,7 @@ func run(args []string)error{
  case "serve":
   cmd:=flag.NewFlagSet("serve",flag.ContinueOnError);addr:=cmd.String("listen","127.0.0.1:8787","адрес API");webDir:=cmd.String("web-dir","/usr/share/naiveproxy/web","каталог web UI")
   if err:=cmd.Parse(fs.Args()[1:]);err!=nil{return err}
-  h,err:=api.New(a.Users,os.Getenv("NAIVEPROXY_ADMIN_TOKEN"));if err!=nil{return err}
+  h,err:=api.New(a.Users,os.Getenv("NAIVEPROXY_ADMIN_LOGIN"),os.Getenv("NAIVEPROXY_ADMIN_PASSWORD"));if err!=nil{return err}
   h.WithDomains(a.Domains).WithTLS(a.TLS).WithRuntime(a.Caddy).WithBackups(a.Backups).WithUpstreams(a.Upstreams).WithWebDir(*webDir).WithMutationLock(&a.MutationMu)
   srv:=&http.Server{Addr:*addr,Handler:h.Handler(),ReadHeaderTimeout:5*time.Second,ReadTimeout:15*time.Second,WriteTimeout:10*time.Minute,IdleTimeout:60*time.Second,MaxHeaderBytes:16*1024}
   ctx,cancel:=context.WithCancel(context.Background());defer cancel()
