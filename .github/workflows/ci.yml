@@ -27,7 +27,7 @@ jobs:
       - name: Download Go modules
         run: go mod download
       - name: Test API package
-        run: go test ./internal/api
+        run: go test -mod=mod ./internal/api
       - name: Check shell syntax
         run: bash -n install.sh scripts/manage.sh scripts/ci-install-smoke.sh scripts/install-transaction.sh scripts/domain-precheck.sh scripts/detect-server-ips.sh scripts/configure-firewall.sh scripts/build-caddy.sh scripts/remove-fail2ban-rules.sh scripts/diagnose-protocols.sh
       - name: ShellCheck
