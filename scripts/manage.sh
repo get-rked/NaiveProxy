@@ -143,6 +143,7 @@ uninstall(){
   rm -f /usr/local/lib/naiveproxy/manage.sh
   rmdir /usr/local/lib/naiveproxy 2>/dev/null || true
   rm -rf -- "$INSTALL_ROOT" "$CONFIG_DIR" /var/backups/naiveproxy
+  if [[ -L /opt/naiveproxy && "$(readlink -f /opt/naiveproxy 2>/dev/null || true)" == "$INSTALL_ROOT" ]]; then rm -f /opt/naiveproxy; fi
   id naiveproxy >/dev/null 2>&1 && userdel naiveproxy 2>/dev/null || true
   echo "NaiveProxy удалён; системные пакеты и Go/Node.js оставлены."
   pause
