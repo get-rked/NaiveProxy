@@ -126,7 +126,7 @@ if [[ -f "$SCRIPT_DIR/go.mod" && -d "$SCRIPT_DIR/.git" && "${NAIVEPROXY_FORCE_RE
 else
   run "Получение исходников $BRANCH" git clone --depth 1 --branch "$BRANCH" "$REPO_URL" "$SOURCE"
 fi
-[[ -x "$SOURCE/scripts/detect-server-ips.sh" && -x "$SOURCE/scripts/domain-precheck.sh" ]] || die "В загруженных исходниках отсутствуют обязательные DNS/IP-проверки"
+[[ -f "$SOURCE/scripts/detect-server-ips.sh" && -f "$SOURCE/scripts/domain-precheck.sh" ]] || die "В загруженных исходниках отсутствуют обязательные DNS/IP-проверки"
 
 if [[ -z "$EXPECTED_SERVER_IPS" ]]; then
   EXPECTED_SERVER_IPS="$(bash "$SOURCE/scripts/detect-server-ips.sh")"
