@@ -26,15 +26,11 @@ type settings struct {
 		HTTP3 bool `json:"http3"`
 		ListenPort int `json:"listen_port"`
 	} `json:"server"`
-	Privacy struct {
-		ProbeSecret string `json:"probe_secret"`
-	} `json:"privacy"`
 }
 
 type statusResponse struct {
 	Status string `json:"status"`
 	Domain string `json:"domain,omitempty"`
-	ProbeDomain string `json:"probe_domain,omitempty"`
 	HTTP3 bool `json:"http3"`
 	ListenPort int `json:"listen_port,omitempty"`
 	UsersConfigured bool `json:"users_configured"`
@@ -106,7 +102,6 @@ func (s *server) status(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		result.Domain = cfg.Server.Domain
-		result.ProbeDomain = cfg.Privacy.ProbeSecret
 		result.HTTP3 = cfg.Server.HTTP3
 		result.ListenPort = cfg.Server.ListenPort
 		result.Status = "configured"
