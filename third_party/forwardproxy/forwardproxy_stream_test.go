@@ -51,7 +51,7 @@ func TestDualStreamReturnsDownstreamFailureWithoutWaitingForUpload(t *testing.T)
 	writerErr := errors.New("downstream closed")
 	done := make(chan error, 1)
 	go func() {
-		done <- dualStream(target, reader, testFailingWriter{err: writerErr})
+		done <- dualStream(target, reader, testFailingWriter{err: writerErr}, false)
 	}()
 	go func() {
 		_, _ = peer.Write([]byte("response"))
@@ -84,7 +84,7 @@ func TestDualStreamDoesNotWaitForUploadPump(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- dualStream(target, reader, writer)
+		done <- dualStream(target, reader, writer, false)
 	}()
 	go func() {
 		_, _ = peer.Write([]byte("response"))
