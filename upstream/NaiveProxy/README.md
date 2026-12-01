@@ -2,7 +2,7 @@
 
 Отчёт о проверках и известных ограничениях: [TESTING.md](TESTING.md).
 
-Автономная программа для установки и сопровождения для установки и сопровождения серверной части
+Автономная программа для установки и сопровождения серверной части
 NaïveProxy на чистом Ubuntu VPS.
 
 Версия программы: `0.1.0`
@@ -18,7 +18,7 @@ NaïveProxy на чистом Ubuntu VPS.
 > абсолютной гарантии незаметности или безопасности в среде, где ошибка может
 > угрожать свободе или физической безопасности пользователя.
 
-## Что устанавливается
+## Состав установки
 
 Сервер NaïveProxy — не отдельный процесс `naive`. Программа собирает Caddy с
 naïve-веткой `forwardproxy`, которая принимает HTTP CONNECT, выполняет Basic
@@ -151,7 +151,7 @@ firewall VPS-провайдера без отдельных API-доступов
 
 ```bash
 sudo apt-get update && sudo apt-get install -y curl
-curl -fL https://raw.githubusercontent.com/get-rked/NaiveProxy/experiment/upstream-naiveproxy-baseline/upstream/NaiveProxy/naiveproxy-server-manager.sh -o naiveproxy-server-manager.sh
+curl -fL https://raw.githubusercontent.com/get-rked/NaiveProxy/experiment/upstream-naiveproxy-baseline/upstream/NaiveProxy/naiveproxy-manager.sh -o naiveproxy-server-manager.sh
 chmod 700 naiveproxy-server-manager.sh
 sudo bash ./naiveproxy-server-manager.sh
 ```
@@ -307,7 +307,7 @@ Caddyfile, `clients.txt`, клиентских JSON и transaction backup. Basic
 определению требует обратимо доступного секрета; это не хеш пароля. Рабочие
 серверные файлы доступны только root и service group, client bundle — только
 root. Старые rotated/revoked credentials остаются в защищённых backup до их
-ручного удаления; автоматической retention-политики пока нет.
+ручного удаления; автоматическое удаление старых резервных копий пока не настроено.
 
 ## Диагностика
 
@@ -345,15 +345,15 @@ sudo naiveproxy-manager --diagnose
 Windows (Git Bash):
 
 ```powershell
-python tests/test_manager.py
-shellcheck -x naiveproxy-server-manager.sh
+python tests/test_naiveproxy_manager.py
+shellcheck -x naiveproxy-manager.sh
 ```
 
 Linux:
 
 ```bash
-bash -n naiveproxy-server-manager.sh
-python3 tests/test_manager.py
+bash -n naiveproxy-manager.sh
+python3 tests/test_naiveproxy_manager.py
 shellcheck -x naiveproxy-server-manager.sh
 ```
 
@@ -361,7 +361,7 @@ shellcheck -x naiveproxy-server-manager.sh
 reverse proxy, управление пользователями, URI encoding, client bundle,
 разделение установочного меню и CLI-управления.
 
-## Объективные ограничения
+## Ограничения
 
 - Нельзя гарантировать работу у любого VPS-провайдера.
 - HTTP/3 может блокироваться или ограничиваться сетью.
