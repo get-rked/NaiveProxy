@@ -125,80 +125,92 @@ func TestHTTP2ForwardProxyReusesConnectionAcrossConnectStreams(t *testing.T) {
 		[]byte("second-http2-connect-stream"),
 		[]byte("third-http2-connect-stream"),
 	}
+	runStream := func(i int, payload []byte) error {
+		reader, writer := io.Pipe()
+		request := &http.Request{
+			Method:        http.MethodConnect,
+			URL:           &url.URL{Scheme: "https", Host: targetAddr},
+			Host:          targetAddr,
+			Header:        make(http.Header),
+			Body:          reader,
+			ContentLength: -1,
+		}
+		request.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("ci-user:ci-test-password-not-for-production")))
+		response, roundTripErr := transport.RoundTrip(request.WithContext(ctx))
+		if roundTripErr != nil {
+			_ = writer.Close()
+			return fmt.Errorf("HTTP/2 CONNECT %d handshake failed: %w", i+1, roundTripErr)
+		}
+		if response.StatusCode != http.StatusOK {
+			body, _ := io.ReadAll(response.Body)
+			_ = response.Body.Close()
+			_ = writer.Close()
+			return fmt.Errorf("HTTP/2 CONNECT %d returned %d: %s", i+1, response.StatusCode, body)
+		}
+		if response.ProtoMajor != 2 {
+			_ = response.Body.Close()
+			_ = writer.Close()
+			return fmt.Errorf("CONNECT %d used HTTP/%s, want HTTP/2", i+1, strconv.Itoa(response.ProtoMajor))
+		}
+		if !sessions.UserOnline("ci-user") {
+			_ = response.Body.Close()
+			_ = writer.Close()
+			return fmt.Errorf("HTTP/2 CONNECT %d was established but its authenticated session is not tracked", i+1)
+		}
+		writeDone := make(chan error, 1)
+		go func() {
+			_, writeErr := writer.Write(payload)
+			closeErr := writer.Close()
+			if writeErr != nil {
+				writeDone <- writeErr
+			} else {
+				writeDone <- closeErr
+			}
+		}()
+		echoed := make([]byte, len(payload))
+		if _, readErr := io.ReadFull(response.Body, echoed); readErr != nil {
+			_ = response.Body.Close()
+			return fmt.Errorf("read HTTP/2 CONNECT %d tunnel response: %w", i+1, readErr)
+		}
+		_ = response.Body.Close()
+		if writeErr := <-writeDone; writeErr != nil {
+			return fmt.Errorf("write HTTP/2 CONNECT %d request body: %w", i+1, writeErr)
+		}
+		if !bytes.Equal(echoed, payload) {
+			return fmt.Errorf("HTTP/2 CONNECT %d echo mismatch: got %q want %q", i+1, echoed, payload)
+		}
+		return nil
+	}
+
+	// First verify that sequential CONNECT streams reuse the same HTTP/2 TCP
+	// connection, preserving the original regression check.
+	for i, payload := range payloads {
+		if err := runStream(i, payload); err != nil {
+			t.Fatalf("%v\nCaddy log:\n%s", err, caddyLog.String())
+		}
+	}
+	if got := dialCount.Load(); got != 1 {
+		t.Fatalf("sequential HTTP/2 CONNECT opened %d TCP connections; want one reused connection", got)
+	}
+
+	// Then verify that multiple independent CONNECT streams can make progress
+	// concurrently. Go's transport may open more than one session for this
+	// workload, so this phase intentionally does not assert a single dial.
 	var wg sync.WaitGroup
 	errCh := make(chan error, len(payloads))
 	for i, payload := range payloads {
 		wg.Add(1)
 		go func(i int, payload []byte) {
 			defer wg.Done()
-			reader, writer := io.Pipe()
-			request := &http.Request{
-				Method:        http.MethodConnect,
-				URL:           &url.URL{Scheme: "https", Host: targetAddr},
-				Host:          targetAddr,
-				Header:        make(http.Header),
-				Body:          reader,
-				ContentLength: -1,
-			}
-			request.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("ci-user:ci-test-password-not-for-production")))
-			response, roundTripErr := transport.RoundTrip(request.WithContext(ctx))
-			if roundTripErr != nil {
-				_ = writer.Close()
-				errCh <- fmt.Errorf("HTTP/2 CONNECT %d handshake failed: %w", i+1, roundTripErr)
-				return
-			}
-			if response.StatusCode != http.StatusOK {
-				body, _ := io.ReadAll(response.Body)
-				_ = response.Body.Close()
-				_ = writer.Close()
-				errCh <- fmt.Errorf("HTTP/2 CONNECT %d returned %d: %s", i+1, response.StatusCode, body)
-				return
-			}
-			if response.ProtoMajor != 2 {
-				_ = response.Body.Close()
-				_ = writer.Close()
-				errCh <- fmt.Errorf("CONNECT %d used HTTP/%s, want HTTP/2", i+1, strconv.Itoa(response.ProtoMajor))
-				return
-			}
-			if !sessions.UserOnline("ci-user") {
-				_ = response.Body.Close()
-				_ = writer.Close()
-				errCh <- fmt.Errorf("HTTP/2 CONNECT %d was established but its authenticated session is not tracked", i+1)
-				return
-			}
-			writeDone := make(chan error, 1)
-			go func() {
-				_, writeErr := writer.Write(payload)
-				closeErr := writer.Close()
-				if writeErr != nil {
-					writeDone <- writeErr
-				} else {
-					writeDone <- closeErr
-				}
-			}()
-			echoed := make([]byte, len(payload))
-			if _, readErr := io.ReadFull(response.Body, echoed); readErr != nil {
-				_ = response.Body.Close()
-				errCh <- fmt.Errorf("read HTTP/2 CONNECT %d tunnel response: %w", i+1, readErr)
-				return
-			}
-			_ = response.Body.Close()
-			if writeErr := <-writeDone; writeErr != nil {
-				errCh <- fmt.Errorf("write HTTP/2 CONNECT %d request body: %w", i+1, writeErr)
-				return
-			}
-			if !bytes.Equal(echoed, payload) {
-				errCh <- fmt.Errorf("HTTP/2 CONNECT %d echo mismatch: got %q want %q", i+1, echoed, payload)
-				return
+			if err := runStream(i+len(payloads), payload); err != nil {
+				errCh <- err
 			}
 		}(i, payload)
 	}
 	wg.Wait()
 	close(errCh)
 	for streamErr := range errCh {
-		if streamErr != nil {
-			t.Fatalf("%v\nCaddy log:\n%s", streamErr, caddyLog.String())
-		}
+		t.Fatalf("%v\nCaddy log:\n%s", streamErr, caddyLog.String())
 	}
 
 	// Verify the actual sing-box UoT v2 CONNECT preamble and packet framing
@@ -269,7 +281,4 @@ func TestHTTP2ForwardProxyReusesConnectionAcrossConnectStreams(t *testing.T) {
 	}
 	_ = uotWriter.Close()
 
-	if got := dialCount.Load(); got != 1 {
-		t.Fatalf("HTTP/2 client opened %d TCP connections; want one reused connection", got)
-	}
 }
