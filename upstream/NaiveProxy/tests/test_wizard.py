@@ -496,6 +496,64 @@ class WizardTestCase(unittest.TestCase):
         self.assertIn("Удалить управляемую установку", manager)
         self.assertIn('basename -- "$0")" == \'get-naiveproxy\'', source)
 
+    def test_dns_validation_checks_proxy_and_probe_domains(self) -> None:
+        code = (
+            "export NAIVE_WIZARD_SOURCE_ONLY=1 NAIVE_WIZARD_TEST_MODE=1; "
+            f"source {to_msys(SCRIPT)!r}; "
+            "DOMAIN=proxy.example.com; PROBE_SECRET=probe.example.com; "
+            "resolve_public_ipv4(){ printf '192.0.2.10'; }; "
+            "dig(){ if [[ \"$2\" == A ]]; then printf '192.0.2.10\\n'; fi; "
+            "printf '%s\\n' \"$3\" >> \"$DNS_LOG\"; }; "
+            "validate_dns"
+        )
+        log = self.temp / "dns-domains.txt"
+        env = os.environ.copy()
+        env["DNS_LOG"] = str(log)
+        result = subprocess.run(
+            [str(BASH), "-lc", code],
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            capture_output=True,
+            check=True,
+            env=env,
+            timeout=30,
+        )
+        self.assertIn("Обе DNS-записи", result.stderr)
+        self.assertEqual(
+            set(log.read_text(encoding="utf-8").splitlines()),
+            {"proxy.example.com", "probe.example.com"},
+        )
+
+    def test_upstream_hop_is_rejected_when_hardened_acl_is_required(self) -> None:
+        self.write_plan(
+            base_plan(
+                egress__upstream="https://hop-user:hop-pass@next.example.com:443",
+                egress__target_ports_mode="unrestricted",
+                egress__target_ports=[],
+                egress__acl_mode="plugin_default",
+            )
+        )
+        result = self.run_wizard(
+            "--internal-validate-settings",
+            to_msys(self.plan_path),
+            to_msys(self.users_path),
+            check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("hardened ACL", result.stderr)
+
+    def test_management_command_is_in_transaction_and_uninstall_allowlist(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        safe_remove = source.split("safe_remove_managed_target() {", 1)[1].split("\n}", 1)[0]
+        transaction = source.split("begin_transaction() {", 1)[1].split("\n}", 1)[0]
+        rollback = source.split("rollback_transaction() {", 1)[1].split("\n}", 1)[0]
+        uninstall = source.split("uninstall_flow() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("MANAGEMENT_COMMAND_PATH", safe_remove)
+        self.assertIn("snapshot_target 'management-command'", transaction)
+        self.assertIn("restore_target 'management-command'", rollback)
+        self.assertIn('safe_remove_managed_target "$MANAGEMENT_COMMAND_PATH"', uninstall)
+
     def test_default_proxy_smoke_is_skipped_for_restrictive_profiles(self) -> None:
         code = (
             "export NAIVE_WIZARD_SOURCE_ONLY=1; "
