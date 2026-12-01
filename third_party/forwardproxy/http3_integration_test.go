@@ -232,17 +232,28 @@ func TestHTTP3ForwardProxyConnect(t *testing.T) {
 		if _, err := v1Output.Write(packet); err != nil { t.Fatalf("write UoT v1 packet: %v", err) }
 	}
 	v1Input := &paddingReader{source: v1Response.Body}
+	expectedV1Replies := make(map[string]bool, len(v1Payloads))
 	for index, packet := range v1Payloads {
+		expectedV1Replies[fmt.Sprintf("%d:%s", v1DestinationPorts[index], packet)] = true
+	}
+	for index := range v1Payloads {
 		v1EchoHost, v1EchoPort, err := readUoTAddressV1(v1Input)
 		if err != nil { t.Fatalf("read UoT v1 response destination %d: %v", index+1, err) }
-		if v1EchoHost != "8.8.8.8" || v1EchoPort != v1DestinationPorts[index] {
-			t.Fatalf("UoT v1 response destination is %s:%d, want 8.8.8.8:%d", v1EchoHost, v1EchoPort, v1DestinationPorts[index])
+		if v1EchoHost != "8.8.8.8" {
+			t.Fatalf("UoT v1 response source host is %s, want 8.8.8.8", v1EchoHost)
 		}
 		var v1ResponseLength uint16
 		if err := binary.Read(v1Input, binary.BigEndian, &v1ResponseLength); err != nil { t.Fatalf("read UoT v1 response length %d: %v", index+1, err) }
 		v1Echo := make([]byte, int(v1ResponseLength))
 		if _, err := io.ReadFull(v1Input, v1Echo); err != nil { t.Fatalf("read UoT v1 UDP echo %d: %v", index+1, err) }
-		if !bytes.Equal(v1Echo, packet) { t.Fatalf("UoT v1 UDP echo %d mismatch: got %q want %q", index+1, v1Echo, packet) }
+		replyKey := fmt.Sprintf("%d:%s", v1EchoPort, v1Echo)
+		if !expectedV1Replies[replyKey] {
+			t.Fatalf("unexpected or duplicate UoT v1 reply from %s:%d with payload %q", v1EchoHost, v1EchoPort, v1Echo)
+		}
+		delete(expectedV1Replies, replyKey)
+	}
+	if len(expectedV1Replies) != 0 {
+		t.Fatalf("missing UoT v1 replies: %v", expectedV1Replies)
 	}
 
 
