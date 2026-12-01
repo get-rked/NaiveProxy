@@ -117,14 +117,17 @@ bash scripts/ci-install-smoke.sh
 
 ## Установка для первого тестирования
 
-Репозиторий приватный: клонируйте его с настроенным SSH-ключом или GitHub token. Установщик собирает локальный checkout, поэтому повторная авторизация GitHub от root не требуется.
+Репозиторий приватный: сначала клонируйте его по SSH (ключ должен иметь доступ к репозиторию) или через HTTPS с GitHub token. Не скачивайте одинокий `install.sh`: установщик использует соседние файлы из репозитория.
 
 На чистом Ubuntu/Debian сервере с systemd и свободными TCP 80/443 и UDP 443:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/get-rked/NaiveProxy/rewrite/bash-wizard-panel/install.sh -o install.sh
-sudo bash install.sh
+git clone --depth 1 --branch rewrite/bash-wizard-panel git@github.com:get-rked/NaiveProxy.git
+cd NaiveProxy
+sudo bash ./install.sh
 ```
+
+Если SSH-ключ доступен только обычному пользователю, клонируйте репозиторий до запуска `sudo`: установщик соберёт исходники из локального checkout и не потребует повторной авторизации GitHub от root.
 
 Сборка, бинарные файлы, web UI, кэш Caddy и данные размещаются в `/opt/NaiveProxy/`; конфигурация служб и секреты остаются в стандартном `/etc/naiveproxy/`. После установки команда `sudo get-naiveproxy` открывает главное меню из двух пунктов: `Установка / обновление` и `Выход`. Команда `sudo get-naiveproxy --services` открывает меню обслуживания: пользователи, диагностика, резервные копии, восстановление и удаление. Удаление требует явного подтверждения `DELETE`; системные пакеты, Go и Node.js остаются нетронутыми.
 
