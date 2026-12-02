@@ -72,11 +72,24 @@ func (b bridge) readSnapshot() (statusSnapshot, error) {
 	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0022 != 0 {
 		return snapshot, errors.New("unsafe status file")
 	}
-	file, err := os.Open(b.statusFile)
+	fd, err := syscall.Open(b.statusFile, syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return snapshot, err
 	}
+	file := os.NewFile(uintptr(fd), b.statusFile)
+	if file == nil {
+		_ = syscall.Close(fd)
+		return snapshot, errors.New("status file could not be opened safely")
+	}
 	defer file.Close()
+	openedInfo, err := file.Stat()
+	if err != nil {
+		return snapshot, err
+	}
+	openedStat, ok := openedInfo.Sys().(*syscall.Stat_t)
+	if !ok || openedStat.Uid != 0 || !openedInfo.Mode().IsRegular() || openedInfo.Mode().Perm()&0022 != 0 {
+		return snapshot, errors.New("status file ownership or permissions are unsafe")
+	}
 	decoder := json.NewDecoder(io.LimitReader(file, maxMessageSize))
 	if err := decoder.Decode(&snapshot); err != nil {
 		return snapshot, err
