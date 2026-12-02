@@ -44,6 +44,7 @@ type server struct {
 	statusFile string
 	serviceCheck func(context.Context) string
 	auth *authManager
+	manager *managerClient
 }
 
 func main() {
@@ -54,6 +55,7 @@ func main() {
 	generateAdmin := flag.Bool("generate-admin", false, "generate new administrator credentials and exit")
 	updateAdmin := flag.Bool("update-admin", false, "update administrator credentials from JSON on stdin and exit")
 	setBasePath := flag.String("set-basepath", "", "set the panel base path and exit")
+	managerSocket := flag.String("manager-socket", managerSocketDefault, "restricted root manager Unix socket")
 	flag.Parse()
 	if *initAdmin {
 		credentials, err := initializeAdmin(*authFile)
@@ -83,7 +85,7 @@ func main() {
 	}
 	auth, err := newAuthManager(*authFile)
 	if err != nil { fmt.Fprintln(os.Stderr, "panel authentication is unavailable:", err); os.Exit(1) }
-	s := &server{statusFile: *statusFile, serviceCheck: systemdServiceStatus, auth: auth}
+	s := &server{statusFile: *statusFile, serviceCheck: systemdServiceStatus, auth: auth, manager: newManagerClient(*managerSocket)}
 	httpServer := &http.Server{
 		Addr: *listen, Handler: s.routes(),
 		ReadHeaderTimeout: 5 * time.Second,
@@ -119,6 +121,7 @@ func (s *server) routes() http.Handler {
 	mux.Handle("GET /style.css", http.FileServer(http.FS(assets)))
 	mux.Handle("GET /login.js", http.FileServer(http.FS(assets)))
 	mux.Handle("GET /api/status", s.auth.require(http.HandlerFunc(s.status)))
+	mux.Handle("GET /api/manager/health", s.auth.require(http.HandlerFunc(s.managerHealth)))
 	mux.Handle("GET /api/users", s.auth.require(http.HandlerFunc(s.users)))
 	mux.Handle("GET /api/connection/diagnostics", s.auth.require(http.HandlerFunc(s.connectionDiagnostics)))
 	mux.Handle("POST /api/logout", s.auth.require(s.auth.csrf(http.HandlerFunc(s.auth.logout))))
@@ -181,6 +184,19 @@ func (s *server) users(w http.ResponseWriter, r *http.Request) {
 	usernames := cfg.Usernames
 	if usernames == nil { usernames = []string{} }
 	writeJSON(w, http.StatusOK, map[string]any{"users": usernames})
+}
+
+func (s *server) managerHealth(w http.ResponseWriter, r *http.Request) {
+	if s.manager == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status":"unavailable"})
+		return
+	}
+	var result map[string]string
+	if err := s.manager.call(r.Context(), "health", nil, &result); err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status":"unavailable"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status":"available"})
 }
 
 func systemdServiceStatus(ctx context.Context) string {
