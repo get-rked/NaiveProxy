@@ -98,3 +98,32 @@ func TestManagerClientHonorsDeadline(t *testing.T) {
 	if err == nil { t.Fatal("manager call unexpectedly succeeded without a response") }
 	if time.Since(started) > 120*time.Millisecond { t.Fatal("manager call did not honor its deadline") }
 }
+
+
+func TestManagerClientDoesNotEnableMutationOperationsPrematurely(t *testing.T) {
+	client := newManagerClient(filepath.Join(t.TempDir(), "missing.sock"))
+	for _, operation := range []string{"users.create", "users.delete", "users.rotate", "connections.create", "connections.update", "connections.delete"} {
+		if err := client.call(context.Background(), operation, map[string]string{"username":"alice"}, nil); err == nil {
+			t.Errorf("mutation operation %q was accepted before root-side transaction handler exists", operation)
+		}
+	}
+}
+
+func TestManagerClientRejectsUnknownResponseFields(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "strict.sock")
+	listener, err := net.Listen("unix", path)
+	if err != nil { t.Fatal(err) }
+	defer listener.Close()
+	if err := os.Chmod(path, 0660); err != nil { t.Fatal(err) }
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil { return }
+		defer conn.Close()
+		_, _ = bufio.NewReader(conn).ReadString('\\n')
+		_, _ = conn.Write([]byte("{\\"ok\\":true,\\"unexpected\\":\\"must-not-be-ignored\\"}\\n"))
+	}()
+	client := newManagerClient(path)
+	if err := client.call(context.Background(), "health", nil, nil); err == nil {
+		t.Fatal("response with an unknown field was accepted")
+	}
+}
