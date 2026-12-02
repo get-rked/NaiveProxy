@@ -201,7 +201,7 @@ async function startUserOperation(action, payload) {
 }
 
 async function waitForUserOperation(operationId) {
-  for (let attempt = 0; attempt < 240; attempt += 1) {
+  for (let attempt = 0; attempt < 300; attempt += 1) {
     await new Promise((resolve) => setTimeout(resolve, 1500));
     let response;
     try {
