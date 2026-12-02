@@ -557,8 +557,12 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertNotIn("Добавить пользователей", installer)
         self.assertIn("Добавить пользователей", manager)
         self.assertIn("Диагностика", manager)
-        self.assertIn("Дополнительные настройки", manager)
+        self.assertIn("Настройки панели", manager)
+        self.assertIn("Изменить basePath", source)
+        self.assertIn("Изменить данные администратора", source)
         self.assertIn("Удалить управляемую установку", manager)
+        for removed in ("Перенастроить сервер", "Пересоздать клиентские файлы", "Обновить/rebuild Caddy", "Откатить последнюю операцию", "Дополнительные настройки"):
+            self.assertNotIn(removed, manager)
         self.assertIn('basename -- "$0")" == \'get-naiveproxy\'', source)
 
     def test_dns_validation_checks_proxy_and_probe_domains(self) -> None:
