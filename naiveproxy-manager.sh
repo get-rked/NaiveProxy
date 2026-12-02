@@ -3653,7 +3653,8 @@ change_panel_basepath_flow() {
   install_file_atomically "$candidate" "$PANEL_AUTH_FILE" 0600 "$PANEL_USER" "$PANEL_GROUP"
   install_file_atomically "$caddy_candidate" "$CADDY_CONFIG" 0640 root "$SERVICE_GROUP"
   if ! systemctl restart "$PANEL_SERVICE_NAME" || ! systemctl restart "$SERVICE_NAME" ||
-     ! systemctl is-active --quiet "$PANEL_SERVICE_NAME" || ! systemctl is-active --quiet "$SERVICE_NAME"; then
+     ! systemctl is-active --quiet "$PANEL_SERVICE_NAME" || ! systemctl is-active --quiet "$SERVICE_NAME" ||
+     ! curl -k -fsS -o /dev/null --resolve "${DOMAIN}:443:127.0.0.1" --connect-timeout 3 --max-time 8 "https://${DOMAIN}/${PANEL_BASEPATH}/login"; then
     warn 'Не удалось применить новый адрес. Возвращаю прежние файлы конфигурации.'
     install_file_atomically "$old_auth" "$PANEL_AUTH_FILE" 0600 "$PANEL_USER" "$PANEL_GROUP"
     install_file_atomically "$old_caddy" "$CADDY_CONFIG" 0640 root "$SERVICE_GROUP"
@@ -3661,6 +3662,7 @@ change_panel_basepath_flow() {
     systemctl restart "$SERVICE_NAME" >/dev/null 2>&1 || true
     die 'Изменение basePath отменено; прежний адрес панели восстановлен.'
   fi
+  install_manifest
   success 'Секретный адрес панели изменён.'
   printf '\nНовый адрес панели: https://%s/%s/login\n\n' "$DOMAIN" "$PANEL_BASEPATH"
 }
@@ -3668,7 +3670,7 @@ change_panel_basepath_flow() {
 change_panel_admin_flow() {
   [[ -x "$PANEL_BIN" && -f "$PANEL_AUTH_FILE" && ! -L "$PANEL_AUTH_FILE" ]] ||
     die 'Панель или файл авторизации не найдены.'
-  local username password candidate python_bin
+  local username password candidate old_auth python_bin
   while true; do
     username=$(prompt_value 'Новый логин администратора')
     [[ "$username" =~ ^[A-Za-z0-9._-]{3,64}$ ]] || {
@@ -3688,14 +3690,20 @@ change_panel_admin_flow() {
   confirm 'Сохранить новые данные администратора? Текущие сессии панели будут завершены.' 'no' ||
     die 'Изменение данных администратора отменено.'
   candidate=$(mktemp "${RUNTIME_DIR}/panel-auth-admin.XXXXXX")
+  old_auth=$(mktemp "${RUNTIME_DIR}/panel-auth-admin-previous.XXXXXX")
   cp -- "$PANEL_AUTH_FILE" "$candidate"
-  chmod 0600 "$candidate"
+  cp -- "$PANEL_AUTH_FILE" "$old_auth"
+  chmod 0600 "$candidate" "$old_auth"
   python_bin=$(find_python)
   printf '%s\0%s' "$username" "$password" |
     "$python_bin" -c 'import json,sys; u,p=sys.stdin.buffer.read().split(b"\0",1); sys.stdout.write(json.dumps({"username":u.decode(),"password":p.decode()}))' |
     "$PANEL_BIN" -auth-file "$candidate" -update-admin
   install_file_atomically "$candidate" "$PANEL_AUTH_FILE" 0600 "$PANEL_USER" "$PANEL_GROUP"
-  systemctl restart "$PANEL_SERVICE_NAME"
+  if ! systemctl restart "$PANEL_SERVICE_NAME" || ! systemctl is-active --quiet "$PANEL_SERVICE_NAME"; then
+    install_file_atomically "$old_auth" "$PANEL_AUTH_FILE" 0600 "$PANEL_USER" "$PANEL_GROUP"
+    systemctl restart "$PANEL_SERVICE_NAME" >/dev/null 2>&1 || true
+    die 'Не удалось перезапустить панель. Прежние данные администратора восстановлены.'
+  fi
   success 'Данные администратора обновлены. Войдите в панель с новым логином и паролем.'
 }
 
