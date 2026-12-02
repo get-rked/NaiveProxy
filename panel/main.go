@@ -134,7 +134,7 @@ func (s *server) routes() http.Handler {
 	if err != nil { panic(err) }
 	mux.Handle("GET /style.css", http.FileServer(http.FS(assets)))
 	mux.Handle("GET /login.js", http.FileServer(http.FS(assets)))
-	distAssets, err := fs.Sub(webAssets, "web/dist")
+	distAssets, err := fs.Sub(webAssets, "web/dist/assets")
 	if err != nil { panic(err) }
 	mux.Handle("GET /assets/", s.auth.require(http.StripPrefix("/assets/", http.FileServer(http.FS(distAssets)))))
 	mux.Handle("GET /api/status", s.auth.require(http.HandlerFunc(s.status)))
