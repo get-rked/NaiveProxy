@@ -116,8 +116,8 @@ func (s *server) status(w http.ResponseWriter, r *http.Request) {
 	result := statusResponse{Status:"not_configured", Service:"unknown"}
 	settingsPath := filepath.Join(s.configDir, "panel-status.json")
 	data, err := os.ReadFile(settingsPath)
+	var cfg settings
 	if err == nil {
-		var cfg settings
 		if json.Unmarshal(data, &cfg) != nil { http.Error(w, "configuration file is invalid", http.StatusInternalServerError); return }
 		result.Domain, result.HTTP3, result.ListenPort, result.Status = cfg.Server.Domain, cfg.Server.HTTP3, cfg.Server.ListenPort, "configured"
 	} else if !errors.Is(err, os.ErrNotExist) { http.Error(w, "cannot read configuration", http.StatusInternalServerError); return }
