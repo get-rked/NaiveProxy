@@ -109,6 +109,12 @@ authenticate() {
   auth=(-H "Cookie: np_session=$session")
 }
 authenticate
+initial_users="$(curl -fsS "${auth[@]}" http://127.0.0.1:8787/api/v1/users)"
+[[ "$initial_users" == "[]" ]]
+if grep -Eq 'forward_proxy[[:space:]]*\{|probe_resistance' /opt/NaiveProxy/data/Caddyfile; then
+  echo "fresh installation must not enable an unauthenticated or synthetic proxy handler" >&2
+  exit 1
+fi
 panel_path="$(sed -n "s/^NAIVEPROXY_PANEL_BASE_PATH=//p" /etc/naiveproxy/manager.env)"
 [[ "$panel_path" =~ ^/p-[a-f0-9]{48}$ ]]
 panel_env_path="$(sed -n "s/^NAIVEPROXY_PANEL_BASE_PATH=//p" /etc/naiveproxy/panel.env)"
@@ -121,6 +127,11 @@ runuser -u naiveproxy -- env -u NAIVEPROXY_PANEL_BASE_PATH /opt/NaiveProxy/bin/n
 created="$(curl -fsS "${auth[@]}" -H "Content-Type: application/json" -d "{\"username\":\"ci-user\",\"password\":\"ci-password-for-install-smoke\"}" http://127.0.0.1:8787/api/v1/users)"
 [[ "$created" == *"ci-user"* ]]
 [[ "$created" != *"ci-password-for-install-smoke"* ]]
+created_id="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' <<<"$created")"
+[[ -n "$created_id" ]]
+grep -Fq "forward_proxy {" /opt/NaiveProxy/data/Caddyfile
+grep -Fq 'basic_auth "ci-user"' /opt/NaiveProxy/data/Caddyfile
+grep -Fq "probe_resistance gate.example.test" /opt/NaiveProxy/data/Caddyfile
 listed="$(curl -fsS "${auth[@]}" http://127.0.0.1:8787/api/v1/users)"
 [[ "$listed" == *"ci-user"* ]]
 backup="$(curl -fsS -X POST "${auth[@]}" http://127.0.0.1:8787/api/v1/backups)"
@@ -141,6 +152,11 @@ authenticate
 listed_after_restore="$(curl -fsS "${auth[@]}" http://127.0.0.1:8787/api/v1/users)"
 [[ "$listed_after_restore" == *"ci-user"* ]]
 curl -fsS -X DELETE "${auth[@]}" "http://127.0.0.1:8787/api/v1/backups/$backup_name" >/dev/null
+curl -fsS -X DELETE "${auth[@]}" "http://127.0.0.1:8787/api/v1/users/$created_id" >/dev/null
+if grep -Eq 'forward_proxy[[:space:]]*\{|probe_resistance' /opt/NaiveProxy/data/Caddyfile; then
+  echo "deleting the last user must disable the proxy and probe handler" >&2
+  exit 1
+fi
 
 # Exercise the install script real failure trap against an already-running install.
 old_npmgr="$(sha256sum /opt/NaiveProxy/bin/npmgr)"
