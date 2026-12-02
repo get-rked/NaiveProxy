@@ -6,10 +6,13 @@ on:
       - experiment/upstream-naiveproxy-baseline
       - feature/panel-user-management
       - feature/panel-connections-users
+      - feature/embedded-forwardproxy
   pull_request:
     branches:
       - experiment/upstream-naiveproxy-baseline
       - feature/panel-user-management
+      - feature/panel-connections-users
+      - feature/embedded-forwardproxy
   workflow_dispatch:
 
 jobs:
@@ -65,8 +68,9 @@ jobs:
           go test -race ./...
       - name: Verify Caddy module uses repository-local forwardproxy
         run: |
-          grep -Fq 'github.com/caddyserver/forwardproxy=${GITHUB_WORKSPACE}/vendor/forwardproxy' <(sed -n 's/.*--with "\(.*\)".*/\1/p' naiveproxy-manager.sh | sed "s#${SCRIPT_DIR}#${GITHUB_WORKSPACE}#")
+          grep -Fq 'github.com/caddyserver/forwardproxy=${SCRIPT_DIR}/vendor/forwardproxy' naiveproxy-manager.sh
           ! grep -Fq 'github.com/klzgrad/forwardproxy@' naiveproxy-manager.sh
+          ! grep -Fq 'CADDY_ARCHIVE_URL' naiveproxy-manager.sh
           test -f vendor/forwardproxy/LICENSE
           grep -Fq 'Apache License' vendor/forwardproxy/LICENSE
       - name: Set up Python
