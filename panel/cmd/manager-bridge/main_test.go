@@ -102,6 +102,36 @@ echo '{"ok":true,"username":"alice"}'
 	if err := validateManagerCommand(command); err != nil { t.Fatalf("safe manager command rejected: %v", err) }
 }
 
+func TestBridgeSerializesUserChangesAndReportsFailedCommand(t *testing.T) {
+	if runtime.GOOS == "windows" { t.Skip("Unix process permissions required") }
+	command := filepath.Join(t.TempDir(), "manager-command")
+	if err := os.WriteFile(command, []byte("#!/bin/sh\\nsleep 0.2\\nexit 7\\n"), 0700); err != nil { t.Fatal(err) }
+	b := bridge{managerCommand: command, operations: newOperationRegistry()}
+	first := b.handle(request{Operation:"users.create", Payload:json.RawMessage(`{"username":"alice","password":"Abcdefghijk1_234"}`)})
+	if !first.OK { t.Fatalf("first operation was not accepted: %+v", first) }
+	encoded, err := json.Marshal(first.Data)
+	if err != nil { t.Fatal(err) }
+	var accepted struct { ID string `json:"operation_id"` }
+	if err := json.Unmarshal(encoded, &accepted); err != nil { t.Fatal(err) }
+	second := b.handle(request{Operation:"users.rotate", Payload:json.RawMessage(`{"username":"alice","password":"Abcdefghijk1_234"}`)})
+	if second.OK { t.Fatal("concurrent user mutation was accepted") }
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		status := b.handle(request{Operation:"operation.status", Payload:json.RawMessage(`{"id":"`+accepted.ID+`"}`)})
+		if !status.OK { t.Fatalf("operation status failed: %+v", status) }
+		statusJSON, _ := json.Marshal(status.Data)
+		var value map[string]string
+		if err := json.Unmarshal(statusJSON, &value); err != nil { t.Fatal(err) }
+		if value["status"] == "failed" {
+			if b.operations.active { t.Fatal("failed operation left mutation lock active") }
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("failed manager command did not reach a terminal state")
+}
+
 func TestBridgeRejectsUnsafeUserMutationPayloads(t *testing.T) {
 	command := filepath.Join(t.TempDir(), "should-not-run")
 	if err := os.WriteFile(command, []byte("#!/bin/sh\nexit 99\n"), 0700); err != nil { t.Fatal(err) }
