@@ -376,40 +376,40 @@ async function loadConnections() {
     if (!response.ok) throw new Error("Сервер вернул ошибку " + response.status);
     const data = await response.json();
     const connections = Array.isArray(data.connections) ? data.connections : [];
-    total.textContent = "Всего: " + connections.length;
+    total.textContent = connections.length ? "1 подключение" : "Не настроено";
     list.replaceChildren();
     if (connections.length === 0) {
       const empty = document.createElement("p");
       empty.className = "diagnostic-empty";
       empty.textContent = "Подключения ещё не настроены.";
       list.append(empty);
-      setText("connection-domain", "—");
-      setText("connection-port", "—");
-      setText("connection-transport", "—");
+      show("connection-domain", "—");
+      show("connection-port", "—");
+      show("connection-transport", "—");
       return;
     }
     const primary = connections[0];
-    setText("connection-domain", primary.domain);
-    setText("connection-port", primary.port);
-    setText("connection-transport", (primary.protocols || []).join(" + ").toUpperCase());
-    connections.forEach((connection, index) => {
+    show("connection-domain", primary.domain);
+    show("connection-port", primary.port);
+    show("connection-transport", (primary.protocols || []).join(" + ").toUpperCase());
+    if (primary) {
       const item = document.createElement("div");
       item.className = "connection-list-item";
       item.setAttribute("role", "listitem");
       const number = document.createElement("span");
       number.className = "connection-list-index";
-      number.textContent = String(index + 1).padStart(2, "0");
+      number.textContent = "01";
       const main = document.createElement("div");
       main.className = "connection-list-main";
       const name = document.createElement("strong");
       name.className = "connection-list-name";
-      name.textContent = connection.name || connection.id;
+      name.textContent = "Основное подключение";
       const domain = document.createElement("span");
       domain.className = "connection-list-domain";
-      domain.textContent = connection.domain + ":" + connection.port;
+      domain.textContent = primary.domain + ":" + primary.port;
       const meta = document.createElement("div");
       meta.className = "connection-list-meta";
-      (connection.protocols || []).forEach((protocol) => {
+      (primary.protocols || []).forEach((protocol) => {
         const tag = document.createElement("span");
         tag.className = "connection-protocol";
         tag.textContent = protocol.toUpperCase();
@@ -418,7 +418,7 @@ async function loadConnections() {
       main.append(name, domain);
       item.append(number, main, meta);
       list.append(item);
-    });
+    }
   } catch (err) {
     list.replaceChildren();
     total.textContent = "Недоступно";
