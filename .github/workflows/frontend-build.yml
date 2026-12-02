@@ -4,6 +4,7 @@ on:
     branches:
       - feature/panel-connections-users
       - feature/embedded-forwardproxy
+      - feature/panel-architecture-migration
     paths:
       - 'frontend/**'
       - 'panel/main.go'
