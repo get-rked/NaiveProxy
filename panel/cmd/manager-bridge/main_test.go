@@ -278,3 +278,25 @@ func TestBridgeRejectsSymlinkStatusFile(t *testing.T) {
 		t.Fatal("symlink status file was accepted")
 	}
 }
+
+
+func TestBridgeRejectsMultipleConnections(t *testing.T) {
+	statusPath := filepath.Join(t.TempDir(), "panel-status.json")
+	status := `{"connections":[
+		{"id":"primary","name":"Main","domain":"proxy.example.com","port":443,"protocols":["http2"]},
+		{"id":"secondary","name":"Second","domain":"other.example.com","port":443,"protocols":["http2"]}
+	]}`
+	if err := os.WriteFile(statusPath, []byte(status), 0600); err != nil { t.Fatal(err) }
+	got := (bridge{statusFile: statusPath}).handle(request{Operation:"connections.list"})
+	if got.OK { t.Fatalf("multiple connections were accepted: %+v", got) }
+	if got.Error != "connection metadata is unavailable" { t.Fatalf("unexpected error: %s", got.Error) }
+}
+
+func TestBridgeRejectsNonPrimaryConnection(t *testing.T) {
+	statusPath := filepath.Join(t.TempDir(), "panel-status.json")
+	status := `{"connections":[{"id":"secondary","name":"Second","domain":"proxy.example.com","port":443,"protocols":["http2"]}]}`
+	if err := os.WriteFile(statusPath, []byte(status), 0600); err != nil { t.Fatal(err) }
+	got := (bridge{statusFile: statusPath}).handle(request{Operation:"connections.list"})
+	if got.OK { t.Fatalf("non-primary connection was accepted: %+v", got) }
+	if got.Error != "connection metadata is unavailable" { t.Fatalf("unexpected error: %s", got.Error) }
+}
