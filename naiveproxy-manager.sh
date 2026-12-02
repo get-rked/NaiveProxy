@@ -3579,6 +3579,19 @@ except Exception:
   (( ${#PANEL_CONNECTION_REQUEST_FIELDS[@]} == 2 )) || die 'Запрос изменения подключения неполон.'
 }
 
+validate_connection_dns() {
+  local previous_domain=$1
+  local previous_a current_a previous_aaaa current_aaaa
+  previous_a=$(dig +short A "$previous_domain" | awk '/^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ {print}' | sort -u)
+  current_a=$(dig +short A "$DOMAIN" | awk '/^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ {print}' | sort -u)
+  [[ -n "$previous_a" && -n "$current_a" && "$previous_a" == "$current_a" ]] ||
+    die "A-записи нового домена должны совпадать с адресами действующего домена ${previous_domain}."
+  previous_aaaa=$(dig +short AAAA "$previous_domain" | awk '/:/ {print tolower($0)}' | sort -u)
+  current_aaaa=$(dig +short AAAA "$DOMAIN" | awk '/:/ {print tolower($0)}' | sort -u)
+  [[ "$previous_aaaa" == "$current_aaaa" ]] ||
+    die "AAAA-записи нового домена должны совпадать с адресами действующего домена ${previous_domain}."
+  success "DNS нового домена ${DOMAIN} совпадает с текущим серверным адресом."
+}
 apply_panel_connection_state() {
   validate_settings
   validate_user_arrays || die 'Невалидный набор пользователей.'
@@ -3589,7 +3602,7 @@ apply_panel_connection_state() {
   if [[ "$TLS_MODE" == 'existing' ]]; then
     validate_existing_certificate
   fi
-  validate_dns
+  validate_connection_dns "$PREVIOUS_DOMAIN"
   PANEL_BASEPATH=$("$(find_python)" - "$CADDY_CONFIG" <<'PY'
 import re
 import sys
@@ -3628,6 +3641,7 @@ panel_connection_change_command() {
   parse_panel_connection_change_request
   load_settings
   load_users
+  PREVIOUS_DOMAIN=$DOMAIN
   DOMAIN=${PANEL_CONNECTION_REQUEST_FIELDS[0]}
   HTTP3_ENABLED=${PANEL_CONNECTION_REQUEST_FIELDS[1]}
   apply_panel_connection_state >/dev/null
