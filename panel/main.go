@@ -48,7 +48,7 @@ type server struct {
 func main() {
 	listen := flag.String("listen", "127.0.0.1:8787", "loopback address for the panel API")
 	statusFile := flag.String("status-file", "/opt/NaiveProxy/panel-data/panel-status.json", "sanitized panel status snapshot")
-	authFile := flag.String("auth-file", "/opt/NaiveProxy/config/panel-auth.json", "administrator authentication file")
+	authFile := flag.String("auth-file", "/opt/NaiveProxy/panel-data/auth/panel-auth.json", "administrator authentication file")
 	initAdmin := flag.Bool("init-admin", false, "create initial administrator credentials and exit")
 	flag.Parse()
 	if *initAdmin {
