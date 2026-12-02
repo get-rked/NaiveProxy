@@ -58,7 +58,7 @@ type statusSnapshot struct {
 	Server struct {
 		Domain string `json:"domain"`
 		ListenPort int `json:"listen_port"`
-		HTTP3 bool `json:"http3"`
+		HTTP3 *bool `json:"http3"`
 	} `json:"server"`
 }
 
@@ -141,7 +141,7 @@ func (b bridge) startConnectionChange(req request) response {
 	decoder := json.NewDecoder(bytes.NewReader(req.Payload))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&payload); err != nil || decoder.Decode(new(any)) != io.EOF ||
-		!validConnectionDomain(payload.Domain) {
+		payload.HTTP3 == nil || !validConnectionDomain(payload.Domain) {
 		return response{Error: "invalid connection change request"}
 	}
 	payload.Domain = strings.ToLower(strings.TrimSuffix(payload.Domain, "."))
