@@ -373,7 +373,7 @@ func (b bridge) operationStatus(req request) response {
 
 func validConnectionDomain(domain string) bool {
 	domain = strings.TrimSuffix(strings.ToLower(domain), ".")
-	if len(domain) == 0 || len(domain) > 253 || net.ParseIP(domain) != nil {
+	if len(domain) < 4 || len(domain) > 253 || !strings.Contains(domain, ".") || net.ParseIP(domain) != nil {
 		return false
 	}
 	for _, label := range strings.Split(domain, ".") {
