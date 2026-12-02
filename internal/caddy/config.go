@@ -70,7 +70,7 @@ func RenderMany(configs []Config)(string,error){
    fmt.Fprintf(&out,"\t\t@np_profile_%d expression %s\n\t\thandle @np_profile_%d {\n\t\t\tforward_proxy {\n",i,strconv.Quote(expr),i)
   } else {
    expr:=fmt.Sprintf("{http.request.tls.server_name} == %s || {http.request.tls.server_name} == %s",strconv.Quote(domain),strconv.Quote(probe))
-   fmt.Fprintf(&out,"\t\t@np_empty_profile_%d expression %s\n\t\thandle @np_empty_profile_%d {\n\t\t\trespond 404\n\t\t}\n",i,strconv.Quote(expr),i)
+   fmt.Fprintf(&out,"\t\t@np_empty_profile_%d expression %s\n\t\thandle @np_empty_profile_%d {\n\t\t\trespond \"\" 404\n\t\t}\n",i,strconv.Quote(expr),i)
   }
   localUsers:=map[string]bool{}
   for _,user:=range cfg.Users{
