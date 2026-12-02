@@ -3543,6 +3543,7 @@ apply_state_change() {
 
 parse_panel_connection_change_request() {
   local parsed
+  # shellcheck disable=SC2016
   parsed=$("$(find_python)" -c '
 import json
 import re
