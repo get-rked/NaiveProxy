@@ -388,7 +388,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "manager command is unavailable or unsafe")
 		os.Exit(1)
 	}
-	bridge := bridge{statusFile: *statusFile, managerCommand: *managerCommand, operations: newOperationRegistry(), startDelay: time.Second}
+	bridge := bridge{statusFile: *statusFile, managerCommand: *managerCommand, operations: newOperationRegistry(), startDelay: 2 * time.Second}
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
