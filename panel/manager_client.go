@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	managerSocketDefault = "/run/naiveproxy-manager/panel.sock"
+	managerSocketDefault = "/run/naiveproxy-manager-panel/panel.sock"
 	managerMessageLimit  = 64 * 1024
 	managerCallTimeout   = 5 * time.Second
 )
