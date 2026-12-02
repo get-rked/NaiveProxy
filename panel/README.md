@@ -14,7 +14,7 @@ go build -o ../build/naiveproxy-panel .
 Create the first administrator once:
 
 ```sh
-sudo ./build/naiveproxy-panel -init-admin -auth-file /opt/NaiveProxy/panel-data/panel-auth.json
+sudo ./build/naiveproxy-panel -init-admin -auth-file /opt/NaiveProxy/panel-data/auth/panel-auth.json
 ```
 
 The command writes an Argon2id password hash and a random base path, then prints the initial login, password, and base path as JSON. Treat the output as a one-time secret. The password itself is not stored. Do not run initialization again over an existing auth file.
@@ -22,7 +22,7 @@ The command writes an Argon2id password hash and a random base path, then prints
 Run the service only on loopback:
 
 ```sh
-sudo ./build/naiveproxy-panel -listen 127.0.0.1:8787 -config-dir /opt/NaiveProxy/config -auth-file /opt/NaiveProxy/panel-data/panel-auth.json
+sudo ./build/naiveproxy-panel -listen 127.0.0.1:8787 -status-file /opt/NaiveProxy/panel-data/panel-status.json -auth-file /opt/NaiveProxy/panel-data/auth/panel-auth.json
 ```
 
 The installer runs the process as a dedicated `naiveproxy-panel` account. Caddy is the only public entry point; never expose this listener directly to the Internet.
