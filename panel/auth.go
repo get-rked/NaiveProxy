@@ -95,7 +95,7 @@ func writeAuthFile(path string, record authFile) error {
 
 func newAuthManager(path string) (*authManager, error) {
 	info, err := os.Lstat(path); if err != nil { return nil, err }
-	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0007 != 0 { return nil, errors.New("auth file must be a regular file with permissions 0600 or stricter") }
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0037 != 0 { return nil, errors.New("auth file must be a regular file with permissions 0600 or 0640") }
 	data, err := os.ReadFile(path); if err != nil { return nil, err }
 	var record authFile
 	if err := json.Unmarshal(data, &record); err != nil { return nil, err }
@@ -156,7 +156,7 @@ func (a *authManager) login(w http.ResponseWriter,r *http.Request) {
 	csrf,err:=randomToken(24); if err!=nil { http.Error(w,"session unavailable",http.StatusInternalServerError); return }
 	a.mu.Lock(); a.sessions[id]=panelSession{CSRF:csrf,Expires:time.Now().Add(12*time.Hour)}; delete(a.attempts,ip); a.mu.Unlock()
 	http.SetCookie(w,&http.Cookie{Name:authCookieName,Value:id,Path:"/",HttpOnly:true,Secure:true,SameSite:http.SameSiteStrictMode,Expires:time.Now().Add(12*time.Hour),MaxAge:43200})
-	writeJSON(w,http.StatusOK,map[string]string{"csrf_token":csrf,"username":a.file.Username})
+	writeJSON(w,http.StatusOK,map[string]string{"csrf_token":csrf,"username":record.Username})
 }
 
 func (a *authManager) session(r *http.Request) (string,panelSession,bool) {
@@ -195,6 +195,12 @@ func (a *authManager) changeCredentials(w http.ResponseWriter,r *http.Request) {
 	r.Body=http.MaxBytesReader(w,r.Body,4096)
 	var input struct{ CurrentPassword string `json:"current_password"`; Username string `json:"username"`; NewPassword string `json:"new_password"` }
 	if json.NewDecoder(r.Body).Decode(&input)!=nil { http.Error(w,"invalid request",http.StatusBadRequest); return }
+	if len(input.Username)<3 || len(input.Username)>64 || strings.TrimSpace(input.Username)!=input.Username {
+		http.Error(w,"username must be 3–64 characters",http.StatusBadRequest); return
+	}
+	if len(input.NewPassword)<16 || len(input.NewPassword)>256 {
+		http.Error(w,"new password must be 16–256 characters",http.StatusBadRequest); return
+	}
 	a.mu.Lock()
 	record := a.file
 	if !passwordMatchesRecord(record, input.CurrentPassword) {
@@ -202,9 +208,11 @@ func (a *authManager) changeCredentials(w http.ResponseWriter,r *http.Request) {
 		http.Error(w,"current password is incorrect",http.StatusUnauthorized)
 		return
 	}
-	if len(input.Username)<3 || len(input.Username)>64 || strings.TrimSpace(input.Username)!=input.Username { http.Error(w,"username must be 3–64 characters",http.StatusBadRequest); return }
-	if len(input.NewPassword)<16 || len(input.NewPassword)>256 { http.Error(w,"new password must be 16–256 characters",http.StatusBadRequest); return }
-	salt:=make([]byte,16); if _,err:=rand.Read(salt); err!=nil { http.Error(w,"cannot update credentials",http.StatusInternalServerError); return }
+	salt:=make([]byte,16)
+	if _,err:=rand.Read(salt); err!=nil {
+		a.mu.Unlock()
+		http.Error(w,"cannot update credentials",http.StatusInternalServerError); return
+	}
 	hash:=argon2.IDKey([]byte(input.NewPassword),salt,authIterations,authMemoryKiB,authParallelism,authKeyLength)
 	record.Username=input.Username; record.Salt=base64.RawStdEncoding.EncodeToString(salt); record.Hash=base64.RawStdEncoding.EncodeToString(hash)
 	if err:=writeAuthFile(a.path,record); err!=nil {
