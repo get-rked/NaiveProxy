@@ -83,11 +83,11 @@ func (c *managerClient) call(ctx context.Context, operation string, payload any,
 	if deadline, ok := callCtx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
 	}
-	if _, err := conn.Write(append(request, '\\n')); err != nil {
+	if _, err := conn.Write(append(request, '\n')); err != nil {
 		return errors.New("manager request could not be sent")
 	}
 	reader := bufio.NewReader(io.LimitReader(conn, managerMessageLimit+1))
-	line, err := reader.ReadBytes('\\n')
+	line, err := reader.ReadBytes('\n')
 	if err != nil {
 		if errors.Is(err, io.EOF) { return errors.New("manager bridge closed without a response") }
 		return errors.New("manager response could not be read")
