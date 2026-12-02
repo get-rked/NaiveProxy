@@ -119,6 +119,8 @@ ROLLBACK_IN_PROGRESS=0
 CURRENT_BACKUP=''
 SERVICE_WAS_ACTIVE=0
 SERVICE_WAS_ENABLED=0
+PANEL_SERVICE_WAS_ACTIVE=0
+PANEL_SERVICE_WAS_ENABLED=0
 BUILD_SWAP_FILE=''
 PREPARED_CANDIDATE=''
 LOCK_ACQUIRED=0
@@ -1619,6 +1621,19 @@ ensure_service_identity() {
   fi
 }
 
+ensure_panel_identity() {
+  if ! getent group "$PANEL_GROUP" >/dev/null; then
+    groupadd --system "$PANEL_GROUP"
+  fi
+  if ! id "$PANEL_USER" >/dev/null 2>&1; then
+    useradd --system --gid "$PANEL_GROUP" --groups "$SERVICE_GROUP" \
+      --home-dir "$PANEL_STATE_DIR" --no-create-home --shell /usr/sbin/nologin \
+      --comment 'NaiveProxy management panel' "$PANEL_USER"
+  else
+    usermod --append --groups "$SERVICE_GROUP" "$PANEL_USER"
+  fi
+}
+
 install_layout() {
   install -d -m 0755 -o root -g root -- "$INSTALL_ROOT"
   chown root:root -- "$INSTALL_ROOT"
@@ -1684,7 +1699,6 @@ render_panel_service_unit() {
 [Unit]
 Description=NaiveProxy management panel
 After=network.target
-Wants=naiveproxy-caddy.service
 
 [Service]
 Type=simple
@@ -1863,9 +1877,6 @@ rollback_transaction() {
   restore_target 'management-command' "$MANAGEMENT_COMMAND_PATH" || failed=1
   restore_target 'caddy-data' "$CADDY_DATA_DIR" || failed=1
   restore_target 'logs' "$LOG_DIR" || failed=1
-  restore_target 'panel-state' "$PANEL_STATE_DIR" || failed=1
-  restore_target 'panel-binary' "$PANEL_BIN" || failed=1
-  restore_target 'panel-unit' "$PANEL_SERVICE_FILE" || failed=1
   rollback_firewall_rules || failed=1
   systemctl daemon-reload >/dev/null 2>&1 || failed=1
   if (( PANEL_SERVICE_WAS_ENABLED == 1 )); then
@@ -2058,8 +2069,25 @@ install_candidate_service() {
   systemctl daemon-reload
 }
 
+install_candidate_panel() {
+  local candidate=$1
+  [[ -x "$candidate" ]] || die 'Кандидат панели не создан.'
+  install_file_atomically "$candidate" "$PANEL_BIN" 0755 root root
+}
+
+install_candidate_panel_service() {
+  local unit_temp
+  unit_temp=$(mktemp "${RUNTIME_DIR}/naiveproxy-panel-candidate.XXXXXX.service")
+  render_panel_service_unit "$unit_temp"
+  validate_panel_service_unit "$unit_temp"
+  install_file_atomically "$unit_temp" "$PANEL_SERVICE_FILE" 0644 root root
+  systemctl daemon-reload
+}
+
 validate_live_candidate() {
   [[ -x "$CADDY_BIN" ]] || die 'Caddy binary не установлен.'
+  [[ -x "$PANEL_BIN" && -f "$PANEL_AUTH_FILE" && ! -L "$PANEL_AUTH_FILE" ]] ||
+    die 'Панель или файл авторизации не установлен.'
   caddy_has_forwardproxy "$CADDY_BIN" ||
     die 'Установленный Caddy потерял forwardproxy module.'
   chown root:"$SERVICE_GROUP" "$CADDY_CONFIG" "$SETTINGS_FILE" "$USERS_FILE"
