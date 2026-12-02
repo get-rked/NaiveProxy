@@ -70,14 +70,16 @@ func TestLoginReturnsSessionAndStatusOnlySafeMetadata(t *testing.T) {
 	config:=`{"server":{"domain":"`+injectionText+`","http3":false,"listen_port":443},"privacy":{"probe_secret":"do-not-disclose-this"}}`
 	if err:=os.WriteFile(filepath.Join(s.configDir,"settings.json"),[]byte(config),0600);err!=nil { t.Fatal(err) }
 	if err:=os.WriteFile(filepath.Join(s.configDir,"users.tsv"),[]byte("alice\tsecret-one\nbob\tsecret-two\n"),0600);err!=nil { t.Fatal(err) }
+	panelStatus:=`{"server":{"domain":"proxy.example.com","http3":false,"listen_port":443},"users_configured":true,"user_count":2}`
+	if err:=os.WriteFile(filepath.Join(s.configDir,"panel-status.json"),[]byte(panelStatus),0600);err!=nil { t.Fatal(err) }
 	cookie:=loginRequest(t,s,credentials)
 	req:=httptest.NewRequest(http.MethodGet,"/api/status",nil);req.AddCookie(cookie)
 	rec:=httptest.NewRecorder();s.routes().ServeHTTP(rec,req)
 	if rec.Code!=http.StatusOK { t.Fatalf("status returned %d: %s",rec.Code,rec.Body.String()) }
 	var got statusResponse
 	if err:=json.Unmarshal(rec.Body.Bytes(),&got);err!=nil { t.Fatal(err) }
-	if got.Domain!=injectionText || got.UserCount!=2 || got.Service!="active" { t.Fatalf("unexpected status payload: %+v",got) }
-	for _,secret:=range []string{"secret-one","secret-two","do-not-disclose-this","probe_secret"} { if bytes.Contains(rec.Body.Bytes(),[]byte(secret)) { t.Fatalf("response leaked sensitive value %q",secret) } }
+	if got.Domain!="proxy.example.com" || got.UserCount!=2 || got.Service!="active" { t.Fatalf("unexpected status payload: %+v",got) }
+	for _,secret:=range []string{"secret-one","secret-two","do-not-disclose-this","probe_secret",injectionText} { if bytes.Contains(rec.Body.Bytes(),[]byte(secret)) { t.Fatalf("response leaked sensitive value %q",secret) } }
 }
 
 func TestCSRFProtectsCredentialRotationAndOldSessionExpires(t *testing.T) {
