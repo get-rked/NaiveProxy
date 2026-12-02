@@ -34,3 +34,25 @@ func TestProxyURLForShadowrocketUsesHTTP2AndUoT(t *testing.T) {
  if parsed.Query().Get("uot")!="1" { t.Fatalf("uot = %q",parsed.Query().Get("uot")) }
  if parsed.Fragment!="alice" { t.Fatalf("fragment = %q",parsed.Fragment) }
 }
+
+func TestProxyURLForCarrierUsesNaiveShareScheme(t *testing.T) {
+ db,err:=sql.Open("sqlite3",":memory:")
+ if err!=nil { t.Fatal(err) }
+ defer db.Close()
+ if err=database.Migrate(db);err!=nil { t.Fatal(err) }
+ secrets,err:=secretstore.Open(t.TempDir()+"/manager.key")
+ if err!=nil { t.Fatal(err) }
+ service:=New(db,secrets)
+ created,err:=service.Create("bob","AnotherLongPassword123","",0)
+ if err!=nil { t.Fatal(err) }
+ link,err:=service.ProxyURLForCarrier(created.ID,"proxy.example.com","https")
+ if err!=nil { t.Fatal(err) }
+ parsed,err:=url.Parse(link)
+ if err!=nil { t.Fatal(err) }
+ if parsed.Scheme!="naive+https" { t.Fatalf("scheme = %q",parsed.Scheme) }
+ if parsed.User.Username()!="bob" { t.Fatalf("username = %q",parsed.User.Username()) }
+ password,ok:=parsed.User.Password()
+ if !ok||password!="AnotherLongPassword123" { t.Fatalf("password = %q",password) }
+ if parsed.Query().Get("padding")!="true" { t.Fatalf("padding = %q",parsed.Query().Get("padding")) }
+ if parsed.Fragment!="bob" { t.Fatalf("fragment = %q",parsed.Fragment) }
+}
