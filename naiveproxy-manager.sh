@@ -1649,20 +1649,21 @@ prepare_panel_binary() {
     die 'В закреплённом исходном архиве не найдены файлы панели.'
 
   info 'Собираю изолированный бинарный файл панели.'
-  # shellcheck disable=SC2030,SC2031
+  local -a go_env=(
+    "GOROOT=${go_root}"
+    "PATH=${go_root}/bin:${PATH}"
+    'GOTOOLCHAIN=local'
+    "GOPATH=${build_dir}/gopath"
+    "GOCACHE=${build_dir}/gocache"
+    'CGO_ENABLED=0'
+    'GOMAXPROCS=1'
+    'GOFLAGS=-p=1'
+  )
   (
     cd "$source_dir"
-    export GOROOT="$go_root"
-    export PATH="${GOROOT}/bin:${PATH}"
-    export GOTOOLCHAIN=local
-    export GOPATH="${build_dir}/gopath"
-    export GOCACHE="${build_dir}/gocache"
-    export CGO_ENABLED=0
-    export GOMAXPROCS=1
-    export GOFLAGS='-p=1'
-    "$go_bin" mod tidy
-    "$go_bin" test ./...
-    "$go_bin" build -trimpath -ldflags '-s -w' -o "${build_dir}/naiveproxy-panel" .
+    env "${go_env[@]}" "$go_bin" mod tidy
+    env "${go_env[@]}" "$go_bin" test ./...
+    env "${go_env[@]}" "$go_bin" build -trimpath -ldflags '-s -w' -o "${build_dir}/naiveproxy-panel" .
   )
   PREPARED_PANEL_CANDIDATE="${build_dir}/naiveproxy-panel"
   [[ -x "$PREPARED_PANEL_CANDIDATE" ]] || die 'Сборка панели не создала исполняемый файл.'
