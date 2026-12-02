@@ -1119,17 +1119,17 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn('restore_target \'bridge-binary\' "$BRIDGE_BIN"', source)
         self.assertIn('restore_target \'bridge-unit\' "$BRIDGE_SERVICE_FILE"', source)
         self.assertIn('systemctl restart "$BRIDGE_SERVICE_NAME"', source)
-        transaction = source.split("begin_panel_user_transaction() {", 1)[1].split("\\n}", 1)[0]
+        transaction = source.split("begin_panel_user_transaction() {", 1)[1].split("\n}\n\nrestore_panel_user_target", 1)[0]
         self.assertIn('snapshot_target \'panel-settings\' "$SETTINGS_FILE"', transaction)
         self.assertIn('snapshot_target \'panel-users\' "$USERS_FILE"', transaction)
         self.assertIn('snapshot_target \'panel-caddyfile\' "$CADDY_CONFIG"', transaction)
         self.assertNotIn("$CONFIG_DIR", transaction)
         self.assertNotIn("$MANAGED_KEY", transaction)
-        drift = source.split("verify_panel_user_drift() {", 1)[1].split("\\n}", 1)[0]
+        drift = source.split("verify_panel_user_drift() {", 1)[1].split("\n}\n\ninstall_panel_user_manifest", 1)[0]
         self.assertIn("assert_sensitive_file_security", drift)
         self.assertNotIn("$MANAGED_KEY", drift)
         self.assertNotIn("$CADDY_DATA_DIR", drift)
-        apply = source.split("apply_panel_user_state() {", 1)[1].split("\\n}", 1)[0]
+        apply = source.split("apply_panel_user_state() {", 1)[1].split("\n}\n\nvalidate_panel_user_change_request", 1)[0]
         self.assertIn("validate_panel_user_candidate", apply)
         self.assertNotIn("validate_live_candidate", apply)
         self.assertIn("install_panel_user_manifest", apply)
