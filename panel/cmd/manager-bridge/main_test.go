@@ -300,3 +300,21 @@ func TestBridgeRejectsNonPrimaryConnection(t *testing.T) {
 	if got.OK { t.Fatalf("non-primary connection was accepted: %+v", got) }
 	if got.Error != "connection metadata is unavailable" { t.Fatalf("unexpected error: %s", got.Error) }
 }
+
+
+func TestBridgeValidatesConnectionUpdateRequests(t *testing.T) {
+	command := filepath.Join(t.TempDir(), "manager-command")
+	if err := os.WriteFile(command, []byte("#!/bin/sh\\necho '{\\"ok\\":true}'\\n"), 0700); err != nil { t.Fatal(err) }
+	b := bridge{managerCommand: command, operations: newOperationRegistry()}
+	for _, payload := range []string{
+		`{"domain":"bad domain","http3":false}`,
+		`{"domain":"proxy.example.com","http3":"true"}`,
+		`{"domain":"proxy.example.com","http3":false,"extra":true}`,
+		`{"domain":"127.0.0.1","http3":false}`,
+	} {
+		got := b.handle(request{Operation:"connection.update", Payload:json.RawMessage(payload)})
+		if got.OK { t.Errorf("unsafe connection update was accepted: %s", payload) }
+	}
+	got := b.handle(request{Operation:"connection.update", Payload:json.RawMessage(`{"domain":"Proxy.Example.com","http3":true}`)})
+	if !got.OK { t.Fatalf("valid connection update was rejected: %+v", got) }
+}
