@@ -1,0 +1,46 @@
+name: Frontend build
+on:
+  push:
+    branches:
+      - feature/panel-connections-users
+    paths:
+      - 'frontend/**'
+      - 'panel/main.go'
+      - '.github/workflows/frontend-build.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm install
+      - name: Type-check and build Vite frontend
+        working-directory: frontend
+        run: npm run build
+      - name: Commit embedded frontend assets
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add panel/web/dist
+          if ! git diff --cached --quiet; then
+            git commit -m "build(frontend): update embedded Vite assets [skip ci]"
+            git push
+          fi
+      - name: Test panel API
+        working-directory: panel
+        run: go test ./...
+      - name: Build panel with embedded React UI
+        working-directory: panel
+        run: go build -trimpath -o /tmp/naiveproxy-panel .
