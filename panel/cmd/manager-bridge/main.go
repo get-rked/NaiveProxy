@@ -183,7 +183,7 @@ func (b bridge) runUserChange(id, username string, encoded []byte) {
 		}
 		return err
 	}
-	command.WaitDelay = 15 * time.Second
+	command.WaitDelay = 90 * time.Second
 	command.Stdin = bytes.NewReader(encoded)
 	output, err := command.Output()
 	succeeded := err == nil && ctx.Err() == nil
