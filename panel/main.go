@@ -93,6 +93,7 @@ func (s *server) routes() http.Handler {
 	})
 	mux.HandleFunc("POST /api/login", s.auth.login)
 	mux.HandleFunc("GET /login", s.loginPage)
+	mux.HandleFunc("GET /{$}", s.homePage)
 	assets, err := fs.Sub(webAssets, "web")
 	if err != nil { panic(err) }
 	mux.Handle("GET /style.css", http.FileServer(http.FS(assets)))
@@ -102,6 +103,20 @@ func (s *server) routes() http.Handler {
 	mux.Handle("POST /api/account", s.auth.require(s.auth.csrf(http.HandlerFunc(s.auth.changeCredentials))))
 	mux.Handle("/", s.auth.require(http.FileServer(http.FS(assets))))
 	return securityHeaders(mux)
+}
+
+func (s *server) homePage(w http.ResponseWriter, r *http.Request) {
+	if _, _, ok := s.auth.session(r); !ok {
+		http.Redirect(w, r, "login", http.StatusSeeOther)
+		return
+	}
+	data, err := webAssets.ReadFile("web/index.html")
+	if err != nil {
+		http.Error(w, "dashboard unavailable", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write(data)
 }
 
 func (s *server) loginPage(w http.ResponseWriter, r *http.Request) {
