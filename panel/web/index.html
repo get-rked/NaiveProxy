@@ -12,7 +12,7 @@
   <main class="shell">
     <header class="topbar">
       <div class="brand"><span class="brand-mark">N</span><div><strong>NaiveProxy</strong><small>Панель управления</small></div></div>
-      <div class="top-actions"><span class="local-indicator">Локальный режим</span><button id="refresh" class="refresh" type="button">Обновить</button></div>
+      <div class="top-actions"><span class="local-indicator">Защищённая сессия</span><button id="refresh" class="refresh" type="button">Обновить</button><button id="logout" class="refresh" type="button">Выйти</button></div>
     </header>
     <section class="intro">
       <div><p class="eyebrow">СОСТОЯНИЕ СЕРВЕРА</p><h1>Обзор</h1><p class="muted">Информация о текущей установке и работе сервиса</p></div>
@@ -30,7 +30,20 @@
         <div class="domain-item"><span class="metric-label">Порт</span><strong id="port">—</strong></div>
       </div>
     </section>
-    <footer><span>NaiveProxy Manager</span><span>Режим только для чтения · локальный доступ</span></footer>
+    <section class="panel-card">
+      <div class="section-heading"><div><p class="eyebrow">УЧЁТНАЯ ЗАПИСЬ</p><h2>Настройки администратора</h2></div></div>
+      <form id="account-form">
+        <label class="metric-label" for="account-username">Новый логин</label>
+        <input id="account-username" name="username" autocomplete="username" minlength="3" maxlength="64" required>
+        <label class="metric-label" for="current-password">Текущий пароль</label>
+        <input id="current-password" name="current_password" type="password" autocomplete="current-password" required>
+        <label class="metric-label" for="new-password">Новый пароль (не менее 16 символов)</label>
+        <input id="new-password" name="new_password" type="password" autocomplete="new-password" minlength="16" maxlength="256" required>
+        <button class="refresh" type="submit">Сменить данные входа</button>
+        <p id="account-message" class="muted" role="status"></p>
+      </form>
+    </section>
+    <footer><span>NaiveProxy Manager</span><span>Доступ по защищённой сессии</span></footer>
     <p id="error" class="error" role="alert" hidden></p>
   </main>
 </body>
