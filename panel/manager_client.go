@@ -1,0 +1,120 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"strings"
+	"time"
+)
+
+const (
+	managerSocketDefault = "/run/naiveproxy-manager/panel.sock"
+	managerMessageLimit  = 64 * 1024
+	managerCallTimeout   = 5 * time.Second
+)
+
+var allowedManagerOperations = map[string]bool{
+	"health": true,
+	"users.list": true,
+	"users.create": true,
+	"users.delete": true,
+	"users.rotate": true,
+	"connections.list": true,
+	"connections.create": true,
+	"connections.update": true,
+	"connections.delete": true,
+}
+
+type managerRequest struct {
+	Operation string          `json:"operation"`
+	Payload   json.RawMessage `json:"payload,omitempty"`
+}
+
+type managerResponse struct {
+	OK      bool            `json:"ok"`
+	Data    json.RawMessage `json:"data,omitempty"`
+	Error   string          `json:"error,omitempty"`
+}
+
+type managerClient struct {
+	socketPath string
+	timeout    time.Duration
+}
+
+func newManagerClient(socketPath string) *managerClient {
+	if strings.TrimSpace(socketPath) == "" {
+		socketPath = managerSocketDefault
+	}
+	return &managerClient{socketPath: socketPath, timeout: managerCallTimeout}
+}
+
+func (c *managerClient) call(ctx context.Context, operation string, payload any, output any) error {
+	if c == nil || c.socketPath == "" {
+		return errors.New("manager bridge is not configured")
+	}
+	if !allowedManagerOperations[operation] {
+		return errors.New("manager operation is not permitted")
+	}
+	var raw json.RawMessage
+	if payload != nil {
+		encoded, err := json.Marshal(payload)
+		if err != nil { return errors.New("invalid manager request") }
+		if len(encoded) > managerMessageLimit/2 { return errors.New("manager request is too large") }
+		raw = encoded
+	}
+	request, err := json.Marshal(managerRequest{Operation: operation, Payload: raw})
+	if err != nil { return errors.New("invalid manager request") }
+	if len(request) > managerMessageLimit { return errors.New("manager request is too large") }
+
+	timeout := c.timeout
+	if timeout <= 0 { timeout = managerCallTimeout }
+	callCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	dialer := net.Dialer{}
+	conn, err := dialer.DialContext(callCtx, "unix", c.socketPath)
+	if err != nil { return fmt.Errorf("manager bridge unavailable: %w", err) }
+	defer conn.Close()
+	if deadline, ok := callCtx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	}
+	if _, err := conn.Write(append(request, '\\n')); err != nil {
+		return errors.New("manager request could not be sent")
+	}
+	reader := bufio.NewReader(io.LimitReader(conn, managerMessageLimit+1))
+	line, err := reader.ReadBytes('\\n')
+	if err != nil {
+		if errors.Is(err, io.EOF) { return errors.New("manager bridge closed without a response") }
+		return errors.New("manager response could not be read")
+	}
+	if len(line) > managerMessageLimit { return errors.New("manager response is too large") }
+	var response managerResponse
+	if err := json.Unmarshal(line, &response); err != nil {
+		return errors.New("manager returned an invalid response")
+	}
+	if !response.OK {
+		message := strings.TrimSpace(response.Error)
+		if message == "" { message = "manager operation failed" }
+		if len(message) > 256 { message = message[:256] }
+		return errors.New(message)
+	}
+	if output != nil && len(response.Data) > 0 {
+		if err := json.Unmarshal(response.Data, output); err != nil {
+			return errors.New("manager returned invalid operation data")
+		}
+	}
+	return nil
+}
+
+func managerSocketPermissions(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil { return err }
+	if info.Mode()&os.ModeSocket == 0 { return errors.New("manager bridge path is not a socket") }
+	if info.Mode().Perm()&0007 != 0 { return errors.New("manager bridge socket is accessible by other users") }
+	return nil
+}
