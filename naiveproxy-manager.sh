@@ -3652,7 +3652,7 @@ panel_user_change_command() {
       ;;
   esac
 
-  apply_panel_user_state
+  apply_panel_user_state >/dev/null
   printf '{"ok":true,"username":"%s"}\n' "$username"
 }
 
