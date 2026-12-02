@@ -49,7 +49,7 @@ func loginRequestWithCSRF(t *testing.T, s *server, credentials initialCredential
 	rec := httptest.NewRecorder()
 	s.routes().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK { t.Fatalf("login returned %d: %s", rec.Code, rec.Body.String()) }
-	var result struct { CSRFToken string }
+	var result struct { CSRFToken string `json:"csrf_token"` }
 	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || result.CSRFToken == "" { t.Fatal("login did not return a CSRF token") }
 	cookies := rec.Result().Cookies()
 	if len(cookies) == 0 { t.Fatal("login did not set a session cookie") }
