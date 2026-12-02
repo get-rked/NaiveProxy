@@ -22,3 +22,18 @@ export type Bundle = {
   naive_qr: string;
   shadowrocket_qr: string;
 };
+
+export type ConnectionDiagnostics = {
+  status: string; domain: string; port: number; resolved_ips: string[];
+  tls_valid: boolean; tls_version?: string; cipher_suite?: string;
+  subject?: string; issuer?: string; serial_number?: string;
+  not_before?: string; not_after?: string; days_remaining: number;
+  error?: string; checked_at: string;
+};
+export type AcceptedOperation = { operation_id: string; status: "accepted"; username?: string };
+export type UserMutation =
+  | { action: "create"; payload: { username: string; password: string } }
+  | { action: "rotate"; payload: { username: string; password: string } }
+  | { action: "delete"; payload: { username: string } };
+export type ConnectionUpdate = { domain: string; http3: boolean };
+export type AccountUpdate = { username: string; current_password: string; new_password: string };
