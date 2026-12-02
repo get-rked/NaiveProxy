@@ -97,7 +97,8 @@ func TestBridgeRejectsUnsafeUserMutationPayloads(t *testing.T) {
 
 func TestBridgeRejectsWritableManagerCommand(t *testing.T) {
 	command := filepath.Join(t.TempDir(), "manager-command")
-	if err := os.WriteFile(command, []byte("#!/bin/sh\nexit 0\n"), 0777); err != nil { t.Fatal(err) }
+	if err := os.WriteFile(command, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil { t.Fatal(err) }
+	if err := os.Chmod(command, 0777); err != nil { t.Fatal(err) }
 	if err := validateManagerCommand(command); err == nil {
 		t.Fatal("group/world-writable manager command was accepted")
 	}
