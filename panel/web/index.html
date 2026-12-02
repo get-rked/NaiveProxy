@@ -99,7 +99,7 @@
             </div>
           </section>
           <section class="panel-card account-card">
-            <div class="section-heading"><div><p class="eyebrow">ИЗМЕНЕНИЕ ПОДКЛЮЧЕНИЯ</p><h2>Домен и транспорт</h2><p class="section-description">Перед применением проверяются DNS, конфигурация Caddy, доступность TLS и работа прокси. При ошибке прежние настройки восстанавливаются.</p></div></div>
+            <div class="section-heading"><div><p class="eyebrow">ИЗМЕНЕНИЕ ПОДКЛЮЧЕНИЯ</p><h2>Домен и транспорт</h2><p class="section-description">Новая DNS-запись должна указывать на те же IP, что и текущий домен. Перед применением проверяются DNS, конфигурация Caddy, TLS и работа прокси. При ошибке прежние настройки восстанавливаются.</p></div></div>
             <form id="connection-form" class="account-form">
               <div class="form-field"><label for="connection-domain-input">DNS-домен</label><input id="connection-domain-input" name="domain" type="text" inputmode="url" autocomplete="off" maxlength="253" placeholder="proxy.example.com" required></div>
               <div class="form-field"><label for="connection-http3-input">Транспорт</label><select id="connection-http3-input" name="http3"><option value="false">HTTP/2</option><option value="true">HTTP/2 + HTTP/3</option></select></div>
