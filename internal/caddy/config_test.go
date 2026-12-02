@@ -28,7 +28,7 @@ func TestRenderWithoutUsersAndWithoutSiteDirectoriesReturns404(t *testing.T) {
  if strings.Contains(rendered,"forward_proxy {")||strings.Contains(rendered,"probe_resistance ") {
   t.Fatalf("empty-user config must not enable proxy or probe resistance:\n%s",rendered)
  }
- if !strings.Contains(rendered,"respond 404") { t.Fatalf("empty profile must fail closed with 404:\n%s",rendered) }
+ if !strings.Contains(rendered,`respond "" 404`) { t.Fatalf("empty profile must fail closed with 404:\n%s",rendered) }
 }
 
 func TestRenderWithUsersKeepsAuthenticatedProxyAndProbeResistance(t *testing.T) {
