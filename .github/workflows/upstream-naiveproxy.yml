@@ -1,6 +1,9 @@
 name: NaiveProxy Manager CI
 
 on:
+  push:
+    branches:
+      - feature/embedded-forwardproxy
   pull_request:
     branches:
       - experiment/upstream-naiveproxy-baseline
