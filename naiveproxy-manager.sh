@@ -61,6 +61,7 @@ BUILD_ROOT="${NAIVEPROXY_MANAGER_BUILD_ROOT:-${INSTALL_ROOT}/.build}"
 
 SETTINGS_FILE="${CONFIG_DIR}/settings.json"
 USERS_FILE="${CONFIG_DIR}/users.tsv"
+PANEL_STATUS_FILE="${CONFIG_DIR}/panel-status.json"
 CADDY_CONFIG="${CONFIG_DIR}/Caddyfile"
 MANIFEST_FILE="${CONFIG_DIR}/manifest.json"
 MANAGED_CERT="${CONFIG_DIR}/tls/fullchain.pem"
@@ -219,8 +220,8 @@ assert_sensitive_file_security() {
   case "$mode" in
     600) ;;
     640)
-      [[ "$group" == 'root' || "$group" == "$SERVICE_GROUP" ]] ||
-        die "${label} с правами 0640 должен принадлежать группе root или ${SERVICE_GROUP}."
+      [[ "$group" == 'root' || "$group" == "$SERVICE_GROUP" || "$group" == "$PANEL_GROUP" ]] ||
+        die "${label} с правами 0640 принадлежит недопустимой группе."
       ;;
     *) die "${label} должен иметь права 0600 или контролируемые 0640." ;;
   esac
@@ -231,7 +232,8 @@ assert_runtime_paths() {
   for path in \
     "$INSTALL_ROOT" "$CONFIG_DIR" "$STATE_DIR" "$BACKUP_ROOT" "$WEB_ROOT" "$LOG_DIR" \
     "$OUTPUT_DIR" "$CADDY_BIN" "$SELF_INSTALL_PATH" "$MANAGEMENT_COMMAND_PATH" "$SERVICE_FILE" \
-    "$LOCK_FILE" "$RUNTIME_DIR" "$BUILD_ROOT"; do
+    "$LOCK_FILE" "$RUNTIME_DIR" "$BUILD_ROOT" "$PANEL_STATE_DIR" "$PANEL_BIN" \
+    "$PANEL_SERVICE_FILE" "$PANEL_STATUS_FILE"; do
     is_safe_absolute_path "$path" || die "Небезопасный служебный путь: ${path}"
   done
 }
@@ -1698,11 +1700,11 @@ ensure_panel_identity() {
     groupadd --system "$PANEL_GROUP"
   fi
   if ! id "$PANEL_USER" >/dev/null 2>&1; then
-    useradd --system --gid "$PANEL_GROUP" --groups "$SERVICE_GROUP" \
+    useradd --system --gid "$PANEL_GROUP" \
       --home-dir "$PANEL_STATE_DIR" --no-create-home --shell /usr/sbin/nologin \
       --comment 'NaiveProxy management panel' "$PANEL_USER"
   else
-    usermod --append --groups "$SERVICE_GROUP" "$PANEL_USER"
+    usermod --gid "$PANEL_GROUP" --groups '' "$PANEL_USER"
   fi
 }
 
@@ -1711,7 +1713,10 @@ install_layout() {
   chown root:root -- "$INSTALL_ROOT"
   chmod 0755 -- "$INSTALL_ROOT"
   install -d -m 0755 -o root -g root -- "$(dirname "$CADDY_BIN")"
-  install -d -m 0750 -o root -g "$SERVICE_GROUP" -- "$CONFIG_DIR"
+  [[ ! -L "$CONFIG_DIR" ]] || die 'Каталог конфигурации является symlink.'
+  install -d -m 0711 -o root -g root -- "$CONFIG_DIR"
+  chown root:root "$CONFIG_DIR"
+  chmod 0711 "$CONFIG_DIR"
   install -d -m 0750 -o root -g "$SERVICE_GROUP" -- "$STATE_DIR"
   install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_GROUP" -- "$CADDY_DATA_DIR" "$LOG_DIR"
   install -d -m 0700 -o root -g root -- "$BACKUP_ROOT"
@@ -1778,7 +1783,6 @@ After=network.target
 Type=simple
 User=${PANEL_USER}
 Group=${PANEL_GROUP}
-SupplementaryGroups=${SERVICE_GROUP}
 ExecStart=${PANEL_BIN} -listen 127.0.0.1:${PANEL_PORT} -config-dir ${CONFIG_DIR} -auth-file ${PANEL_AUTH_FILE}
 Restart=on-failure
 RestartSec=3s
