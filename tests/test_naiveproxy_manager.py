@@ -1176,9 +1176,9 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertLess(command.index("PREVIOUS_DOMAIN=$DOMAIN"), command.index("DOMAIN="))
 
     def test_panel_connection_updates_are_exposed_only_through_manager_bridge(self) -> None:
-        panel = (ROOT / "panel" / "main.go").read_text(encoding="utf-8")
-        client = (ROOT / "panel" / "manager_client.go").read_text(encoding="utf-8")
-        bridge = (ROOT / "panel" / "cmd" / "manager-bridge" / "main.go").read_text(encoding="utf-8")
+        panel = (PROJECT / "panel" / "main.go").read_text(encoding="utf-8")
+        client = (PROJECT / "panel" / "manager_client.go").read_text(encoding="utf-8")
+        bridge = (PROJECT / "panel" / "cmd" / "manager-bridge" / "main.go").read_text(encoding="utf-8")
         self.assertIn('POST /api/connection/update', panel)
         self.assertIn('"connection.update": true', client)
         self.assertIn('case "connection.update":', bridge)
