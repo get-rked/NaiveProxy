@@ -38,7 +38,7 @@ readonly PANEL_SERVICE_NAME='naiveproxy-panel.service'
 readonly PANEL_USER='naiveproxy-panel'
 readonly PANEL_GROUP='naiveproxy-panel'
 readonly PANEL_PORT='8787'
-readonly PANEL_SOURCE_REF='eb159964790a89a9504c9d77ce7c8e768bc9fcad'
+readonly PANEL_SOURCE_REF='4cdc4c5a880d2c62051dc42a27168578ea5b371a'
 
 INSTALL_ROOT="${NAIVEPROXY_MANAGER_INSTALL_ROOT:-/opt/NaiveProxy}"
 CONFIG_DIR="${NAIVEPROXY_MANAGER_CONFIG_DIR:-${INSTALL_ROOT}/config}"
@@ -3619,25 +3619,99 @@ apply_manifest_noninteractive() {
   apply_noninteractive_loaded_plan
 }
 
-additional_settings_flow() {
+
+change_panel_basepath_flow() {
   load_settings
   load_users
+  [[ -x "$PANEL_BIN" && -f "$PANEL_AUTH_FILE" && ! -L "$PANEL_AUTH_FILE" ]] ||
+    die 'Панель или файл авторизации не найдены.'
+  local python_bin candidate plan_file users_file caddy_candidate old_auth old_caddy new_basepath
+  python_bin=$(find_python)
+  new_basepath=$("$python_bin" -c 'import secrets; print(secrets.token_urlsafe(24))')
+  [[ "$new_basepath" =~ ^[A-Za-z0-9_-]{32,64}$ ]] || die 'Не удалось создать безопасный basePath.'
+  confirm 'Изменить секретный адрес панели? Старый адрес после применения перестанет работать.' 'no' ||
+    die 'Изменение basePath отменено.'
+  candidate=$(mktemp "${RUNTIME_DIR}/panel-auth-basepath.XXXXXX")
+  plan_file=$(mktemp "${RUNTIME_DIR}/panel-plan-basepath.XXXXXX")
+  users_file=$(mktemp "${RUNTIME_DIR}/panel-users-basepath.XXXXXX")
+  caddy_candidate=$(mktemp "${RUNTIME_DIR}/panel-caddy-basepath.XXXXXX")
+  old_auth=$(mktemp "${RUNTIME_DIR}/panel-auth-previous.XXXXXX")
+  old_caddy=$(mktemp "${RUNTIME_DIR}/panel-caddy-previous.XXXXXX")
+  cp -- "$PANEL_AUTH_FILE" "$candidate"
+  cp -- "$PANEL_AUTH_FILE" "$old_auth"
+  cp -- "$CADDY_CONFIG" "$old_caddy"
+  chmod 0600 "$candidate" "$old_auth" "$old_caddy" "$plan_file" "$users_file" "$caddy_candidate"
+  "$PANEL_BIN" -auth-file "$candidate" -set-basepath "$new_basepath"
+  PANEL_BASEPATH=$new_basepath
+  write_plan_json "$plan_file"
+  write_users_file "$users_file"
+  render_caddyfile "$plan_file" "$users_file" "$PANEL_BASEPATH" >"$caddy_candidate"
+  if ! runuser -u "$SERVICE_USER" -- env "HOME=$CADDY_DATA_DIR" "XDG_DATA_HOME=$CADDY_DATA_DIR" "XDG_CONFIG_HOME=$CADDY_DATA_DIR" \
+      "$CADDY_BIN" adapt --config "$caddy_candidate" --adapter caddyfile --validate >/dev/null; then
+    die 'Новая конфигурация Caddy не прошла проверку; действующие настройки не изменены.'
+  fi
+  install_file_atomically "$candidate" "$PANEL_AUTH_FILE" 0600 "$PANEL_USER" "$PANEL_GROUP"
+  install_file_atomically "$caddy_candidate" "$CADDY_CONFIG" 0640 root "$SERVICE_GROUP"
+  if ! systemctl restart "$PANEL_SERVICE_NAME" || ! systemctl restart "$SERVICE_NAME" ||
+     ! systemctl is-active --quiet "$PANEL_SERVICE_NAME" || ! systemctl is-active --quiet "$SERVICE_NAME"; then
+    warn 'Не удалось применить новый адрес. Возвращаю прежние файлы конфигурации.'
+    install_file_atomically "$old_auth" "$PANEL_AUTH_FILE" 0600 "$PANEL_USER" "$PANEL_GROUP"
+    install_file_atomically "$old_caddy" "$CADDY_CONFIG" 0640 root "$SERVICE_GROUP"
+    systemctl restart "$PANEL_SERVICE_NAME" >/dev/null 2>&1 || true
+    systemctl restart "$SERVICE_NAME" >/dev/null 2>&1 || true
+    die 'Изменение basePath отменено; прежний адрес панели восстановлен.'
+  fi
+  success 'Секретный адрес панели изменён.'
+  printf '\nНовый адрес панели: https://%s/%s/login\n\n' "$DOMAIN" "$PANEL_BASEPATH"
+}
+
+change_panel_admin_flow() {
+  [[ -x "$PANEL_BIN" && -f "$PANEL_AUTH_FILE" && ! -L "$PANEL_AUTH_FILE" ]] ||
+    die 'Панель или файл авторизации не найдены.'
+  local username password candidate python_bin
+  while true; do
+    username=$(prompt_value 'Новый логин администратора')
+    [[ "$username" =~ ^[A-Za-z0-9._-]{3,64}$ ]] || {
+      warn 'Логин должен содержать 3–64 символа: латинские буквы, цифры, точка, дефис или подчёркивание.'
+      continue
+    }
+    break
+  done
+  while true; do
+    password=$(prompt_secret 'Новый пароль администратора')
+    (( ${#password} >= 16 && ${#password} <= 256 )) || {
+      warn 'Пароль должен содержать от 16 до 256 символов.'
+      continue
+    }
+    break
+  done
+  confirm 'Сохранить новые данные администратора? Текущие сессии панели будут завершены.' 'no' ||
+    die 'Изменение данных администратора отменено.'
+  candidate=$(mktemp "${RUNTIME_DIR}/panel-auth-admin.XXXXXX")
+  cp -- "$PANEL_AUTH_FILE" "$candidate"
+  chmod 0600 "$candidate"
+  python_bin=$(find_python)
+  printf '%s\0%s' "$username" "$password" |
+    "$python_bin" -c 'import json,sys; u,p=sys.stdin.buffer.read().split(b"\0",1); sys.stdout.write(json.dumps({"username":u.decode(),"password":p.decode()}))' |
+    "$PANEL_BIN" -auth-file "$candidate" -update-admin
+  install_file_atomically "$candidate" "$PANEL_AUTH_FILE" 0600 "$PANEL_USER" "$PANEL_GROUP"
+  systemctl restart "$PANEL_SERVICE_NAME"
+  success 'Данные администратора обновлены. Войдите в панель с новым логином и паролем.'
+}
+
+panel_settings_flow() {
   local choice
-  choice=$(menu 'Дополнительные настройки' \
-    'Разрешённые порты назначения' \
-    'Правила доступа к адресам назначения' \
-    'Обычный сайт на домене прокси' \
-    'Сетевой протокол: HTTP/2 или HTTP/3' \
+  choice=$(menu 'Настройки панели' \
+    'Изменить basePath' \
+    'Изменить данные администратора' \
     'Назад')
   case "$choice" in
-    1) collect_target_ports ;;
-    2) collect_acl ;;
-    3) collect_decoy ;;
-    4) collect_transport ;;
-    5) return 0 ;;
+    1) change_panel_basepath_flow ;;
+    2) change_panel_admin_flow ;;
+    3) return 0 ;;
   esac
-  apply_state_change 'Сохранить дополнительные настройки и перезапустить NaiveProxy'
 }
+
 
 interactive_main() {
   require_root
@@ -3669,42 +3743,19 @@ management_main() {
   if [[ -f "$SETTINGS_FILE" && -f "$USERS_FILE" ]]; then
     local action
     action=$(menu 'Управление NaiveProxy' \
-      'Перенастроить сервер' \
       'Добавить пользователей' \
       'Удалить пользователя' \
       'Сменить пароль пользователя' \
-      'Пересоздать клиентские файлы' \
       'Диагностика' \
-      'Обновить/rebuild Caddy' \
-      'Откатить последнюю операцию' \
-      'Удалить управляемую установку' \
-      'Дополнительные настройки')
+      'Настройки панели' \
+      'Удалить управляемую установку')
     case "$action" in
-      1) run_install_flow ;;
-      2) add_users_flow ;;
-      3) remove_user_flow ;;
-      4) rotate_user_flow ;;
-      5) export_clients_flow ;;
-      6) diagnose_installation ;;
-      7)
-        load_settings
-        load_users
-        SERVER_BUILD_MODE='source_patched'
-        confirm 'Пересобрать и применить закреплённый Caddy?' 'no' || die 'Операция отменена.'
-        install_dependencies
-        run_preflight
-        local rebuilt
-        prepare_candidate_binary
-        rebuilt=$PREPARED_CANDIDATE
-        prepare_panel_binary
-        prepare_panel_auth_candidate
-        local -a rebuilt_artifacts=()
-        mapfile -t rebuilt_artifacts < <(prepare_plan_artifacts)
-        apply_installation "$rebuilt" "${rebuilt_artifacts[0]}" "${rebuilt_artifacts[1]}" "${rebuilt_artifacts[2]}"
-        ;;
-      8) rollback_previous_operation_flow ;;
-      9) uninstall_flow ;;
-      10) additional_settings_flow ;;
+      1) add_users_flow ;;
+      2) remove_user_flow ;;
+      3) rotate_user_flow ;;
+      4) diagnose_installation ;;
+      5) panel_settings_flow ;;
+      6) uninstall_flow ;;
     esac
   else
     die 'NaiveProxy ещё не установлен. Сначала запустите sudo naiveproxy-manager.'
