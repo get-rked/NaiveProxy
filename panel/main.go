@@ -21,34 +21,6 @@ var panelUsernamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 var panelPasswordPattern = regexp.MustCompile(`^[A-Za-z0-9._~!$()*+,=@%/-]{12,128}$`)
 var panelOperationIDPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
-type settings struct {
-	Server struct {
-		Domain string `json:"domain"`
-		HTTP3 bool `json:"http3"`
-		ListenPort int `json:"listen_port"`
-	} `json:"server"`
-	UsersConfigured bool `json:"users_configured"`
-	UserCount int `json:"user_count"`
-	Usernames []string `json:"usernames"`
-}
-
-type statusResponse struct {
-	Status string `json:"status"`
-	Domain string `json:"domain,omitempty"`
-	HTTP3 bool `json:"http3"`
-	ListenPort int `json:"listen_port,omitempty"`
-	UsersConfigured bool `json:"users_configured"`
-	UserCount int `json:"user_count"`
-	Service string `json:"service"`
-}
-
-type panelConnection struct {
-	ID string `json:"id"`
-	Name string `json:"name"`
-	Domain string `json:"domain"`
-	Port int `json:"port"`
-	Protocols []string `json:"protocols"`
-}
 
 type server struct {
 	statusFile string
@@ -117,30 +89,6 @@ func validateListenAddress(address string) error {
 	if ip == nil || !ip.IsLoopback() { return errors.New("panel API must bind to a loopback IP address") }
 	return nil
 }
-
-func (s *server) homePage(w http.ResponseWriter, r *http.Request) {
-	if _, _, ok := s.auth.session(r); !ok {
-		w.Header().Set("Location", "login")
-		w.WriteHeader(http.StatusSeeOther)
-		return
-	}
-	data, err := webAssets.ReadFile("web/dist/index.html")
-	if err != nil {
-		http.Error(w, "dashboard unavailable", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write(data)
-}
-
-func (s *server) loginPage(w http.ResponseWriter, r *http.Request) {
-	data, err := webAssets.ReadFile("web/login.html")
-	if err != nil { http.Error(w, "login page unavailable", http.StatusInternalServerError); return }
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write(data)
-}
-
-
 
 
 func writeJSON(w http.ResponseWriter, code int, value any) {
