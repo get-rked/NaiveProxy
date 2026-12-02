@@ -28,7 +28,7 @@ var panelOperationIDPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 type settings struct {
 	Server struct {
 		Domain string `json:"domain"`
-		HTTP3 bool `json:"http3"`
+		HTTP3 *bool `json:"http3"`
 		ListenPort int `json:"listen_port"`
 	} `json:"server"`
 	UsersConfigured bool `json:"users_configured"`
@@ -321,7 +321,7 @@ func (s *server) updateConnection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	input.Domain = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(input.Domain)), ".")
-	if !validDNSName(input.Domain) {
+	if input.HTTP3 == nil || !validDNSName(input.Domain) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid domain"})
 		return
 	}
