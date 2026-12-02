@@ -134,6 +134,9 @@ func (s *server) routes() http.Handler {
 	if err != nil { panic(err) }
 	mux.Handle("GET /style.css", http.FileServer(http.FS(assets)))
 	mux.Handle("GET /login.js", http.FileServer(http.FS(assets)))
+	distAssets, err := fs.Sub(webAssets, "web/dist")
+	if err != nil { panic(err) }
+	mux.Handle("GET /assets/", s.auth.require(http.StripPrefix("/assets/", http.FileServer(http.FS(distAssets)))))
 	mux.Handle("GET /api/status", s.auth.require(http.HandlerFunc(s.status)))
 	mux.Handle("GET /api/manager/health", s.auth.require(http.HandlerFunc(s.managerHealth)))
 	mux.Handle("GET /api/users", s.auth.require(http.HandlerFunc(s.users)))
@@ -157,7 +160,7 @@ func (s *server) homePage(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusSeeOther)
 		return
 	}
-	data, err := webAssets.ReadFile("web/index.html")
+	data, err := webAssets.ReadFile("web/dist/index.html")
 	if err != nil {
 		http.Error(w, "dashboard unavailable", http.StatusInternalServerError)
 		return
