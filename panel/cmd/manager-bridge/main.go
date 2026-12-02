@@ -424,7 +424,7 @@ func validateManagerCommand(path string) error {
 		}
 		if requireRootOwnership {
 			parentStat, ok := parentInfo.Sys().(*syscall.Stat_t)
-			if !ok || parentStat.Uid != 0 || parentInfo.Mode().Perm()&0022 != 0 {
+			if !ok || parentStat.Uid != 0 || (parentInfo.Mode().Perm()&0022 != 0 && parentInfo.Mode()&os.ModeSticky == 0) {
 				return errors.New("manager command parent directory must be root-owned and not writable by others")
 			}
 		}

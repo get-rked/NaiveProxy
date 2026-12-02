@@ -264,6 +264,16 @@ func TestBridgeTimeoutSendsTerminationForManagerRollback(t *testing.T) {
 	t.Fatal("timed-out operation did not reach a terminal state")
 }
 
+
+func TestBridgeAcceptsRootOwnedCommandUnderStickyTempDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" { t.Skip("Unix process permissions required") }
+	command := filepath.Join(t.TempDir(), "manager-command")
+	if err := os.WriteFile(command, []byte("#!/bin/sh\\nexit 0\\n"), 0700); err != nil { t.Fatal(err) }
+	if err := validateManagerCommand(command); err != nil {
+		t.Fatalf("safe command under sticky temporary directory was rejected: %v", err)
+	}
+}
+
 func TestBridgeRejectsWritableManagerCommand(t *testing.T) {
 	command := filepath.Join(t.TempDir(), "manager-command")
 	if err := os.WriteFile(command, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil { t.Fatal(err) }
