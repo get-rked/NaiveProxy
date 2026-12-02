@@ -321,3 +321,21 @@ func updatePanelBasePath(path, basePath string) error {
 	record.BasePath = basePath
 	return writeAuthFile(path, record)
 }
+
+
+// generateAdminCredentials creates new random administrator credentials and
+// replaces the stored Argon2id verifier while preserving the panel base path.
+func generateAdminCredentials(path string) (initialCredentials, error) {
+	var result initialCredentials
+	data, err := os.ReadFile(path)
+	if err != nil { return result, err }
+	var record authFile
+	if err := json.Unmarshal(data, &record); err != nil { return result, err }
+	if !basePathPattern.MatchString(record.BasePath) { return result, errors.New("invalid administrator auth record") }
+	username, err := randomToken(9)
+	if err != nil { return result, err }
+	password, err := randomToken(32)
+	if err != nil { return result, err }
+	if err := updateAdminCredentials(path, username, password); err != nil { return result, err }
+	return initialCredentials{Username: username, Password: password, BasePath: record.BasePath}, nil
+}
