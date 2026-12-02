@@ -39,6 +39,49 @@ func TestBridgeListsOnlyValidatedUsernamesFromSanitizedSnapshot(t *testing.T) {
 	if string(data) != `{"users":["alice","bob"]}` { t.Fatalf("unexpected user data: %s", data) }
 }
 
+func TestBridgeListsValidatedConnectionsFromSanitizedSnapshot(t *testing.T) {
+	statusPath := filepath.Join(t.TempDir(), "panel-status.json")
+	status := `{"usernames":["alice"],"connections":[{"id":"primary","name":"Main","domain":"proxy.example.com","port":443,"protocols":["http2","http3"]}]}`
+	if err := os.WriteFile(statusPath, []byte(status), 0600); err != nil { t.Fatal(err) }
+	b := bridge{statusFile: statusPath}
+	got := b.handle(request{Operation:"connections.list"})
+	if !got.OK { t.Fatalf("connections.list failed: %+v", got) }
+	encoded, err := json.Marshal(got.Data)
+	if err != nil { t.Fatal(err) }
+	var result struct { Connections []connectionSnapshot `json:"connections"` }
+	if err := json.Unmarshal(encoded, &result); err != nil { t.Fatal(err) }
+	if len(result.Connections) != 1 || result.Connections[0].ID != "primary" ||
+		result.Connections[0].Domain != "proxy.example.com" || result.Connections[0].Port != 443 ||
+		len(result.Connections[0].Protocols) != 2 {
+		t.Fatalf("unexpected connection inventory: %+v", result.Connections)
+	}
+}
+
+func TestBridgeMigratesLegacyServerMetadataToPrimaryConnection(t *testing.T) {
+	statusPath := filepath.Join(t.TempDir(), "panel-status.json")
+	status := `{"usernames":[],"server":{"domain":"proxy.example.com","listen_port":8443,"http3":true}}`
+	if err := os.WriteFile(statusPath, []byte(status), 0600); err != nil { t.Fatal(err) }
+	b := bridge{statusFile: statusPath}
+	got := b.handle(request{Operation:"connections.list"})
+	if !got.OK { t.Fatalf("legacy connections.list failed: %+v", got) }
+	encoded, _ := json.Marshal(got.Data)
+	var result struct { Connections []connectionSnapshot `json:"connections"` }
+	if err := json.Unmarshal(encoded, &result); err != nil { t.Fatal(err) }
+	if len(result.Connections) != 1 || result.Connections[0].ID != "primary" ||
+		result.Connections[0].Port != 8443 || len(result.Connections[0].Protocols) != 2 {
+		t.Fatalf("legacy server was not migrated to a primary connection: %+v", result.Connections)
+	}
+}
+
+func TestBridgeRejectsInvalidConnectionMetadata(t *testing.T) {
+	statusPath := filepath.Join(t.TempDir(), "panel-status.json")
+	status := `{"connections":[{"id":"primary","name":"Main","domain":"proxy.example.com","port":0,"protocols":["http2"]}]}`
+	if err := os.WriteFile(statusPath, []byte(status), 0600); err != nil { t.Fatal(err) }
+	b := bridge{statusFile: statusPath}
+	got := b.handle(request{Operation:"connections.list"})
+	if got.OK { t.Fatalf("invalid connection metadata was accepted: %+v", got) }
+}
+
 func TestBridgeRejectsInvalidUsernamesAndOversizedDirectory(t *testing.T) {
 	for _, body := range []string{
 		`{"usernames":["alice\nadmin"]}`,
