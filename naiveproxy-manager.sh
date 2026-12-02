@@ -2738,6 +2738,7 @@ install_manifest() {
 
 verify_panel_user_drift() {
   [[ -f "$MANIFEST_FILE" && ! -L "$MANIFEST_FILE" ]] || return 1
+  assert_sensitive_file_security "$MANIFEST_FILE" 'manifest.json'
   "$(find_python)" - "$MANIFEST_FILE" "$CONFIG_DIR" "$SETTINGS_FILE" "$USERS_FILE" "$CADDY_CONFIG" "$PANEL_STATE_DIR" "$PANEL_STATUS_FILE" "$OUTPUT_DIR" <<'PY'
 import hashlib
 import json
