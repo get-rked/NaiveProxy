@@ -246,7 +246,8 @@ func TestInspectConnectionTLSReportsUntrustedCertificateMetadata(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
-	host, portText, err := net.SplitHostPort(strings.TrimPrefix(server.URL, "https://"))
+	_, portText, err := net.SplitHostPort(strings.TrimPrefix(server.URL, "https://"))
+	host := "localhost"
 	if err != nil { t.Fatal(err) }
 	port, err := strconv.Atoi(portText)
 	if err != nil { t.Fatal(err) }
