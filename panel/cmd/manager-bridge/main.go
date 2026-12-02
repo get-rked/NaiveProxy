@@ -114,6 +114,8 @@ func (b bridge) handle(req request) response {
 		return response{OK: true, Data: map[string][]connectionSnapshot{"connections": snapshot.Connections}}
 	case "users.create", "users.delete", "users.rotate":
 		return b.startUserChange(req)
+	case "connection.update":
+		return b.startConnectionChange(req)
 	case "operation.status":
 		return b.operationStatus(req)
 	default:
@@ -124,6 +126,103 @@ func (b bridge) handle(req request) response {
 type userChangePayload struct {
 	Username string
 	Password *string
+}
+
+type connectionChangePayload struct {
+	Domain string `json:"domain"`
+	HTTP3 bool `json:"http3"`
+}
+
+func (b bridge) startConnectionChange(req request) response {
+	if b.managerCommand == "" || b.operations == nil {
+		return response{Error: "connection management is unavailable"}
+	}
+	var payload connectionChangePayload
+	decoder := json.NewDecoder(bytes.NewReader(req.Payload))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&payload); err != nil || decoder.Decode(new(any)) != io.EOF ||
+		!validConnectionDomain(payload.Domain) {
+		return response{Error: "invalid connection change request"}
+	}
+	payload.Domain = strings.ToLower(strings.TrimSuffix(payload.Domain, "."))
+	if err := validateManagerCommand(b.managerCommand); err != nil {
+		return response{Error: "connection management is unavailable"}
+	}
+	encoded, err := json.Marshal(req)
+	if err != nil || len(encoded) > maxMessageSize {
+		return response{Error: "invalid connection change request"}
+	}
+	var token [32]byte
+	if _, err := rand.Read(token[:]); err != nil {
+		return response{Error: "connection management is unavailable"}
+	}
+	id := hex.EncodeToString(token[:])
+	now := time.Now()
+	b.operations.mu.Lock()
+	if b.operations.active {
+		b.operations.mu.Unlock()
+		return response{Error: "another manager change is already running"}
+	}
+	for key, job := range b.operations.jobs {
+		if now.Sub(job.Created) > 10*time.Minute && job.Status != "accepted" && job.Status != "running" {
+			delete(b.operations.jobs, key)
+		}
+	}
+	if len(b.operations.jobs) >= 128 {
+		b.operations.mu.Unlock()
+		return response{Error: "operation history is full; retry later"}
+	}
+	b.operations.active = true
+	b.operations.jobs[id] = operationRecord{ID: id, Status: "accepted", Created: now}
+	b.operations.mu.Unlock()
+	go b.runConnectionChange(id, encoded)
+	return response{OK: true, Data: map[string]string{
+		"operation_id": id,
+		"status": "accepted",
+	}}
+}
+
+func (b bridge) runConnectionChange(id string, encoded []byte) {
+	if b.startDelay > 0 {
+		time.Sleep(b.startDelay)
+	}
+	b.updateOperation(id, "running")
+	timeout := b.commandTimeout
+	if timeout <= 0 {
+		timeout = managerCommandTimeout
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	command := exec.CommandContext(ctx, b.managerCommand, "--internal-panel-connection-change")
+	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	command.Cancel = func() error {
+		if command.Process == nil {
+			return os.ErrProcessDone
+		}
+		err := syscall.Kill(-command.Process.Pid, syscall.SIGTERM)
+		if errors.Is(err, syscall.ESRCH) {
+			return os.ErrProcessDone
+		}
+		return err
+	}
+	command.WaitDelay = 90 * time.Second
+	command.Stdin = bytes.NewReader(encoded)
+	output, err := command.Output()
+	succeeded := err == nil && ctx.Err() == nil
+	if succeeded {
+		var result struct {
+			OK bool `json:"ok"`
+		}
+		resultDecoder := json.NewDecoder(bytes.NewReader(output))
+		resultDecoder.DisallowUnknownFields()
+		succeeded = resultDecoder.Decode(&result) == nil &&
+			resultDecoder.Decode(new(any)) == io.EOF && result.OK
+	}
+	if succeeded {
+		b.updateOperation(id, "succeeded")
+	} else {
+		b.updateOperation(id, "failed")
+	}
 }
 
 func (b bridge) startUserChange(req request) response {
