@@ -73,8 +73,6 @@ func TestCSRFProtectsCredentialRotationAndOldSessionExpires(t *testing.T) {
 	req:=httptest.NewRequest(http.MethodPost,"/api/account",bytes.NewReader(body));req.AddCookie(cookie)
 	rec:=httptest.NewRecorder();s.routes().ServeHTTP(rec,req)
 	if rec.Code!=http.StatusForbidden { t.Fatalf("credential change without CSRF returned %d",rec.Code) }
-	_,session,ok:=s.auth.session(httptest.NewRequest(http.MethodGet,"/",nil).WithContext(context.Background()))
-	_ = session; _ = ok
 	s.auth.mu.Lock()
 	var csrf string
 	for _,entry:=range s.auth.sessions { csrf=entry.CSRF }
