@@ -2545,8 +2545,8 @@ apply_installation() {
   install_candidate_panel_auth "$PANEL_AUTH_CANDIDATE"
   install_candidate_config "$plan_file" "$users_file" "$caddy_file"
   maybe_fail 'config_committed'
-  install_candidate_service
   install_candidate_panel_service
+  install_candidate_service
   validate_live_candidate
   apply_firewall
   install_self_copy
