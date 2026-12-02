@@ -2238,10 +2238,21 @@ validate_live_candidate() {
     die 'Панель или файл авторизации не установлен.'
   caddy_has_forwardproxy "$CADDY_BIN" ||
     die 'Установленный Caddy потерял forwardproxy module.'
-  chown root:"$SERVICE_GROUP" "$CADDY_CONFIG" "$SETTINGS_FILE" "$USERS_FILE" "$PANEL_STATUS_FILE"
-  chmod 0640 "$CADDY_CONFIG" "$SETTINGS_FILE" "$USERS_FILE" "$PANEL_STATUS_FILE"
+  chown root:"$SERVICE_GROUP" "$CADDY_CONFIG"
+  chmod 0640 "$CADDY_CONFIG"
+  chown root:root "$SETTINGS_FILE" "$USERS_FILE"
+  chmod 0600 "$SETTINGS_FILE" "$USERS_FILE"
+  chown root:"$PANEL_GROUP" "$PANEL_STATUS_FILE"
+  chmod 0640 "$PANEL_STATUS_FILE"
   runuser -u "$PANEL_USER" -- test -r "$PANEL_AUTH_FILE" ||
     die 'Служба панели не может прочитать файл авторизации.'
+  runuser -u "$PANEL_USER" -- test -r "$PANEL_STATUS_FILE" ||
+    die 'Служба панели не может прочитать безопасные метаданные.'
+  if runuser -u "$PANEL_USER" -- test -r "$SETTINGS_FILE" ||
+     runuser -u "$PANEL_USER" -- test -r "$USERS_FILE" ||
+     runuser -u "$PANEL_USER" -- test -r "$CADDY_CONFIG"; then
+    die 'Служба панели получила доступ к закрытым настройкам или proxy credentials.'
+  fi
 
   local validation_log
   validation_log=$(mktemp "${RUNTIME_DIR}/caddy-validation.XXXXXX")
