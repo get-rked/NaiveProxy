@@ -856,6 +856,14 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         )[0]
         self.assertIn("assert_sensitive_file_security", settings_body)
         self.assertIn("assert_sensitive_file_security", users_body)
+    def test_legacy_prebuilt_mode_is_migrated_on_settings_load(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        settings_body = source.split("load_settings() {", 1)[1].split(
+            "\n}", 1
+        )[0]
+        self.assertIn('if [[ "$SERVER_BUILD_MODE" == \'upstream_prebuilt\' ]]; then', settings_body)
+        self.assertIn("SERVER_BUILD_MODE='source_patched'", settings_body)
+
 
     def test_failed_rollback_keeps_transaction_marker(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
