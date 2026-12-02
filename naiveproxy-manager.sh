@@ -1630,6 +1630,7 @@ install_layout() {
   install -d -m 0700 -o root -g root -- "$BACKUP_ROOT"
   install -d -m 0755 -o root -g root -- "$WEB_ROOT"
   install -d -m 0700 -o root -g root -- "$OUTPUT_DIR"
+  install -d -m 0700 -o "$PANEL_USER" -g "$PANEL_GROUP" -- "$PANEL_STATE_DIR"
 }
 
 render_service_unit() {
@@ -1677,12 +1678,61 @@ validate_service_unit() {
   systemd-analyze verify "$unit" >/dev/null
 }
 
+render_panel_service_unit() {
+  local target=$1
+  cat <<EOF >"$target"
+[Unit]
+Description=NaiveProxy management panel
+After=network.target
+Wants=naiveproxy-caddy.service
+
+[Service]
+Type=simple
+User=${PANEL_USER}
+Group=${PANEL_GROUP}
+SupplementaryGroups=${SERVICE_GROUP}
+ExecStart=${PANEL_BIN} -listen 127.0.0.1:${PANEL_PORT} -config-dir ${CONFIG_DIR} -auth-file ${PANEL_AUTH_FILE}
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=5s
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=${CONFIG_DIR}
+ReadWritePaths=${PANEL_STATE_DIR}
+NoNewPrivileges=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+ProtectProc=invisible
+ProcSubset=pid
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  chmod 0644 "$target"
+}
+
+validate_panel_service_unit() {
+  local unit=$1
+  systemd-analyze verify "$unit" >/dev/null
+}
+
 safe_remove_managed_target() {
   local target=$1
   local allowed=0 item
   for item in \
     "$CONFIG_DIR" "$CADDY_BIN" "$SERVICE_FILE" "$WEB_ROOT" "$OUTPUT_DIR" \
-    "$SELF_INSTALL_PATH" "$MANAGEMENT_COMMAND_PATH" "$CADDY_DATA_DIR" "$LOG_DIR"; do
+    "$SELF_INSTALL_PATH" "$MANAGEMENT_COMMAND_PATH" "$CADDY_DATA_DIR" "$LOG_DIR" \
+    "$PANEL_STATE_DIR" "$PANEL_BIN" "$PANEL_SERVICE_FILE"; do
     [[ "$target" == "$item" ]] && allowed=1
   done
   (( allowed == 1 )) || die "Отмена удаления: путь не принадлежит NaiveProxy: ${target}"
@@ -1714,8 +1764,10 @@ begin_transaction() {
 
   service_is_active && SERVICE_WAS_ACTIVE=1 || SERVICE_WAS_ACTIVE=0
   service_is_enabled && SERVICE_WAS_ENABLED=1 || SERVICE_WAS_ENABLED=0
-  printf 'service_active=%s\nservice_enabled=%s\n' \
-    "$SERVICE_WAS_ACTIVE" "$SERVICE_WAS_ENABLED" >"${CURRENT_BACKUP}/service.state"
+  systemctl is-active --quiet "$PANEL_SERVICE_NAME" && PANEL_SERVICE_WAS_ACTIVE=1 || PANEL_SERVICE_WAS_ACTIVE=0
+  systemctl is-enabled --quiet "$PANEL_SERVICE_NAME" && PANEL_SERVICE_WAS_ENABLED=1 || PANEL_SERVICE_WAS_ENABLED=0
+  printf 'service_active=%s\nservice_enabled=%s\npanel_active=%s\npanel_enabled=%s\n' \
+    "$SERVICE_WAS_ACTIVE" "$SERVICE_WAS_ENABLED" "$PANEL_SERVICE_WAS_ACTIVE" "$PANEL_SERVICE_WAS_ENABLED" >"${CURRENT_BACKUP}/service.state"
 
   snapshot_target 'config' "$CONFIG_DIR"
   snapshot_target 'binary' "$CADDY_BIN"
@@ -1726,6 +1778,9 @@ begin_transaction() {
   snapshot_target 'management-command' "$MANAGEMENT_COMMAND_PATH"
   snapshot_target 'caddy-data' "$CADDY_DATA_DIR"
   snapshot_target 'logs' "$LOG_DIR"
+  snapshot_target 'panel-state' "$PANEL_STATE_DIR"
+  snapshot_target 'panel-binary' "$PANEL_BIN"
+  snapshot_target 'panel-unit' "$PANEL_SERVICE_FILE"
 
   install -d -m 0750 -o root -g "$SERVICE_GROUP" -- "$STATE_DIR"
   local transaction_tmp
@@ -1793,7 +1848,12 @@ rollback_transaction() {
   set +e
   local failed=0
   systemctl stop "$SERVICE_NAME" >/dev/null 2>&1 || true
+  systemctl stop "$PANEL_SERVICE_NAME" >/dev/null 2>&1 || true
   service_is_active && failed=1
+  systemctl is-active --quiet "$PANEL_SERVICE_NAME" && failed=1
+  restore_target 'panel-state' "$PANEL_STATE_DIR" || failed=1
+  restore_target 'panel-binary' "$PANEL_BIN" || failed=1
+  restore_target 'panel-unit' "$PANEL_SERVICE_FILE" || failed=1
   restore_target 'config' "$CONFIG_DIR" || failed=1
   restore_target 'binary' "$CADDY_BIN" || failed=1
   restore_target 'unit' "$SERVICE_FILE" || failed=1
@@ -1803,8 +1863,22 @@ rollback_transaction() {
   restore_target 'management-command' "$MANAGEMENT_COMMAND_PATH" || failed=1
   restore_target 'caddy-data' "$CADDY_DATA_DIR" || failed=1
   restore_target 'logs' "$LOG_DIR" || failed=1
+  restore_target 'panel-state' "$PANEL_STATE_DIR" || failed=1
+  restore_target 'panel-binary' "$PANEL_BIN" || failed=1
+  restore_target 'panel-unit' "$PANEL_SERVICE_FILE" || failed=1
   rollback_firewall_rules || failed=1
   systemctl daemon-reload >/dev/null 2>&1 || failed=1
+  if (( PANEL_SERVICE_WAS_ENABLED == 1 )); then
+    systemctl enable "$PANEL_SERVICE_NAME" >/dev/null 2>&1 || failed=1
+  else
+    systemctl disable "$PANEL_SERVICE_NAME" >/dev/null 2>&1 || true
+  fi
+  if (( PANEL_SERVICE_WAS_ACTIVE == 1 )); then
+    systemctl start "$PANEL_SERVICE_NAME" >/dev/null 2>&1 || failed=1
+    systemctl is-active --quiet "$PANEL_SERVICE_NAME" || failed=1
+  else
+    systemctl is-active --quiet "$PANEL_SERVICE_NAME" && failed=1
+  fi
   if (( SERVICE_WAS_ENABLED == 1 )); then
     systemctl enable "$SERVICE_NAME" >/dev/null 2>&1 || failed=1
     service_is_enabled || failed=1
