@@ -678,7 +678,7 @@ document = {
     "server_build_mode": v["server_build_mode"],
     "upstream_versions": {
         "caddy_core": "'"$CADDY_CORE_VERSION"'",
-        "server_release": "'"$CADDY_RELEASE_TAG"'",
+        "server_release": "'"$CADDY_CORE_VERSION"'",
         "vendored_forwardproxy_upstream_commit": "'"$FORWARDPROXY_UPSTREAM_COMMIT"'",
         "recommended_client_release": "'"$NAIVE_CLIENT_RELEASE"'",
     },
