@@ -1148,13 +1148,13 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
     def test_panel_connection_updates_are_dns_validated_and_transactional(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
         parser = source.split("parse_panel_connection_change_request() {", 1)[1].split(
-            "\\n}", 1
+            "\n}", 1
         )[0]
         apply = source.split("apply_panel_connection_state() {", 1)[1].split(
-            "\\n}", 1
+            "\n}", 1
         )[0]
         command = source.split("panel_connection_change_command() {", 1)[1].split(
-            "\\n}", 1
+            "\n}", 1
         )[0]
         self.assertIn("object_pairs_hook=unique_object", parser)
         self.assertIn("type(http3) is not bool", parser)
