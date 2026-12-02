@@ -1,7 +1,7 @@
 name: Installer checks
 on:
   push:
-    branches: [main, "develop/**"]
+    branches: [main, "develop/**", "rewrite/bash-wizard-panel"]
   pull_request:
   workflow_dispatch:
 
@@ -36,8 +36,11 @@ jobs:
           restore-keys: naiveproxy-caddy-${{ runner.os }}-caddy-v2.11.9-xcaddy-v0.4.7-go1.26.11-
       - name: Download Go modules
         run: go mod download
-      - name: Test API package
-        run: go test -mod=mod ./internal/api
+      - name: Test Go packages
+        run: go test -mod=mod ./...
+      - name: Build and type-check web panel
+        working-directory: frontend
+        run: npm ci && npm run build
       - name: Check shell syntax
         run: bash -n install.sh scripts/manage.sh scripts/ci-install-smoke.sh scripts/install-transaction.sh scripts/domain-precheck.sh scripts/detect-server-ips.sh scripts/configure-firewall.sh scripts/build-caddy.sh scripts/remove-fail2ban-rules.sh scripts/diagnose-protocols.sh
       - name: ShellCheck
