@@ -321,7 +321,7 @@ func (s *server) updateConnection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	input.Domain = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(input.Domain)), ".")
-	if input.HTTP3 == nil || !validDNSName(input.Domain) {
+	if input.HTTP3 == nil || len(input.Domain) < 4 || !strings.Contains(input.Domain, ".") || !validDNSName(input.Domain) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid domain"})
 		return
 	}
