@@ -810,9 +810,6 @@ with open(users_path, "r", encoding="utf-8") as fh:
         username, password = raw.split("\t")
         users.append((username, password))
 
-if not users:
-    raise SystemExit("at least one user is required")
-
 def q(value):
     return json.dumps(str(value), ensure_ascii=False)
 
