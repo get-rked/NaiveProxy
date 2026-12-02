@@ -2584,7 +2584,7 @@ report_acme_rate_limit() {
   if [[ -n "$retry_after" ]]; then
     die "Let's Encrypt ограничил выпуск сертификата для домена (HTTP 429: превышен лимит сертификатов). Повторите запуск после: $retry_after. Не удаляйте хранилище Caddy и не переключайте staging-сертификат в рабочий режим."
   fi
-  die 'Let's Encrypt ограничил выпуск сертификата для домена (HTTP 429: превышен лимит сертификатов). Дождитесь снятия ограничения; подробности: journalctl -u naiveproxy-caddy.service.'
+  die "Let's Encrypt ограничил выпуск сертификата для домена (HTTP 429: превышен лимит сертификатов). Дождитесь снятия ограничения; подробности: journalctl -u naiveproxy-caddy.service."
 }
 
 wait_for_tls_and_decoy() {
