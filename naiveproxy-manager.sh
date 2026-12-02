@@ -4204,6 +4204,10 @@ main() {
     --help | -h)
       print_help
       ;;
+    --internal-render-bridge-unit)
+      [[ $# == 2 ]] || die 'Укажите путь для временного systemd unit.'
+      render_bridge_service_unit "$2"
+      ;;
     --internal-validate-panel-user-change)
       [[ $# == 1 ]] || die 'Команда принимает только JSON из stdin.'
       validate_panel_user_change_request
