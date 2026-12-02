@@ -31,6 +31,21 @@ jobs:
       - name: Build isolated panel API
         working-directory: panel
         run: go build -o /tmp/naiveproxy-panel .
+      - name: Test installer-pinned panel source archive
+        run: |
+          panel_ref=$(sed -n "s/^readonly PANEL_SOURCE_REF='\\([^']*\\)'/\\1/p" naiveproxy-manager.sh)
+          [[ "$panel_ref" =~ ^[0-9a-f]{40}$ ]]
+          archive="$RUNNER_TEMP/naiveproxy-panel-source.tar.gz"
+          source_root="$RUNNER_TEMP/naiveproxy-panel-source"
+          mkdir -p "$source_root"
+          curl -fsSL "https://codeload.github.com/get-rked/NaiveProxy/tar.gz/$panel_ref" -o "$archive"
+          tar -xzf "$archive" -C "$source_root"
+          panel_dir=$(find "$source_root" -mindepth 2 -maxdepth 2 -type d -name panel -print -quit)
+          test -n "$panel_dir"
+          cd "$panel_dir"
+          go mod tidy
+          go test ./...
+          go build -o "$RUNNER_TEMP/naiveproxy-panel-pinned" .
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
