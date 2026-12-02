@@ -57,6 +57,18 @@ jobs:
           sudo "$(command -v go)" test ./...
           go build -o "$RUNNER_TEMP/naiveproxy-panel-pinned" .
           go build -o "$RUNNER_TEMP/naiveproxy-manager-bridge-pinned" ./cmd/manager-bridge
+      - name: Test vendored forwardproxy module
+        working-directory: vendor/forwardproxy
+        run: |
+          go mod tidy
+          go test ./...
+          go test -race ./...
+      - name: Verify Caddy module uses repository-local forwardproxy
+        run: |
+          grep -Fq 'github.com/caddyserver/forwardproxy=${GITHUB_WORKSPACE}/vendor/forwardproxy' <(sed -n 's/.*--with "\(.*\)".*/\1/p' naiveproxy-manager.sh | sed "s#${SCRIPT_DIR}#${GITHUB_WORKSPACE}#")
+          ! grep -Fq 'github.com/klzgrad/forwardproxy@' naiveproxy-manager.sh
+          test -f vendor/forwardproxy/LICENSE
+          grep -Fq 'Apache License' vendor/forwardproxy/LICENSE
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
