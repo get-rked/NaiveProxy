@@ -1723,6 +1723,12 @@ install_layout() {
   install -d -m 0700 -o root -g root -- "$BACKUP_ROOT"
   install -d -m 0755 -o root -g root -- "$WEB_ROOT"
   install -d -m 0700 -o root -g root -- "$OUTPUT_DIR"
+  [[ ! -L "$PANEL_STATE_DIR" && ! -L "$PANEL_AUTH_DIR" ]] ||
+    die 'Каталог состояния или авторизации панели является symlink.'
+  if [[ -e "$PANEL_STATE_DIR" && ! -d "$PANEL_STATE_DIR" ]] ||
+     [[ -e "$PANEL_AUTH_DIR" && ! -d "$PANEL_AUTH_DIR" ]]; then
+    die 'Путь состояния панели занят не каталогом.'
+  fi
   install -d -m 0750 -o root -g "$PANEL_GROUP" -- "$PANEL_STATE_DIR"
   chown root:"$PANEL_GROUP" "$PANEL_STATE_DIR"
   chmod 0750 "$PANEL_STATE_DIR"
