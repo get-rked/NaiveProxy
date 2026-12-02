@@ -176,10 +176,60 @@ async function checkConnectionTLS() {
 byId("tls-check").addEventListener("click", checkConnectionTLS);
 
 
+function setUserMessage(id, message, state) {
+  const target = byId(id);
+  if (!target) return;
+  target.textContent = message;
+  if (state) target.dataset.state = state;
+  else delete target.dataset.state;
+}
+
+async function startUserOperation(action, payload) {
+  const response = await fetch("api/users/" + action, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken() },
+    credentials: "same-origin",
+    body: JSON.stringify(payload),
+  });
+  if (response.status === 401) { location.replace("login"); throw new Error("Сессия завершена"); }
+  if (response.status === 403) throw new Error("Сессия истекла или CSRF-токен недействителен");
+  if (response.status === 400) throw new Error("Проверьте логин и пароль");
+  if (!response.ok) throw new Error("Не удалось запустить изменение пользователя");
+  const accepted = await response.json();
+  if (!accepted.operation_id) throw new Error("Сервер не вернул идентификатор операции");
+  return waitForUserOperation(accepted.operation_id);
+}
+
+async function waitForUserOperation(operationId) {
+  for (let attempt = 0; attempt < 120; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    let response;
+    try {
+      response = await fetch("api/operations/" + encodeURIComponent(operationId), {
+        cache: "no-store",
+        credentials: "same-origin",
+      });
+    } catch (_) {
+      continue;
+    }
+    if (response.status === 401) { location.replace("login"); throw new Error("Сессия завершена"); }
+    if (response.status === 503 || response.status >= 500) continue;
+    if (!response.ok) throw new Error("Не удалось получить состояние операции");
+    const result = await response.json();
+    if (result.status === "succeeded") return result;
+    if (result.status === "failed") throw new Error("Изменение не применено. Предыдущая конфигурация сохранена");
+    if (result.status !== "accepted" && result.status !== "running") {
+      throw new Error("Сервер вернул неизвестное состояние операции");
+    }
+  }
+  throw new Error("Операция выполняется дольше ожидаемого. Обновите список пользователей позже");
+}
+
 async function loadUsers() {
   const list = byId("users-list");
   const total = byId("users-total");
   const error = byId("users-load-error");
+  const selector = byId("user-rotate-username");
   if (!list || !total || !error) return;
   error.hidden = true;
   list.replaceChildren();
@@ -194,6 +244,20 @@ async function loadUsers() {
     const data = await response.json();
     const usernames = Array.isArray(data.users) ? data.users : [];
     total.textContent = "Всего: " + usernames.length;
+    if (selector) {
+      selector.replaceChildren();
+      const placeholder = document.createElement("option");
+      placeholder.value = "";
+      placeholder.textContent = usernames.length ? "Выберите пользователя" : "Нет пользователей";
+      selector.append(placeholder);
+      usernames.forEach((username) => {
+        const option = document.createElement("option");
+        option.value = username;
+        option.textContent = username;
+        selector.append(option);
+      });
+      selector.disabled = usernames.length === 0;
+    }
     list.replaceChildren();
     if (usernames.length === 0) {
       const empty = document.createElement("p");
@@ -215,7 +279,28 @@ async function loadUsers() {
       const state = document.createElement("span");
       state.className = "user-list-state";
       state.textContent = "Активен";
-      item.append(number, name, state);
+      const actions = document.createElement("div");
+      actions.className = "user-list-actions";
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "button button-secondary";
+      remove.textContent = "Удалить";
+      remove.addEventListener("click", async () => {
+        if (!window.confirm("Удалить пользователя " + username + "?")) return;
+        remove.disabled = true;
+        setUserMessage("users-action-message", "Применяем удаление пользователя…");
+        try {
+          await startUserOperation("delete", { username });
+          setUserMessage("users-action-message", "Пользователь удалён", "success");
+          await loadUsers();
+          refreshStatus();
+        } catch (mutationError) {
+          setUserMessage("users-action-message", mutationError.message, "error");
+          remove.disabled = false;
+        }
+      });
+      actions.append(remove);
+      item.append(number, name, state, actions);
       list.append(item);
     });
   } catch (err) {
@@ -224,4 +309,51 @@ async function loadUsers() {
     error.textContent = "Не удалось загрузить пользователей: " + err.message;
     error.hidden = false;
   }
+}
+
+const createUserForm = byId("user-create-form");
+if (createUserForm) {
+  createUserForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const username = createUserForm.elements.namedItem("username").value.trim();
+    const password = createUserForm.elements.namedItem("password").value;
+    const submit = createUserForm.querySelector('button[type="submit"]');
+    submit.disabled = true;
+    setUserMessage("user-create-message", "Применяем изменение…");
+    try {
+      await startUserOperation("create", { username, password });
+      createUserForm.reset();
+      setUserMessage("user-create-message", "Пользователь добавлен", "success");
+      await loadUsers();
+      refreshStatus();
+    } catch (err) {
+      setUserMessage("user-create-message", err.message, "error");
+    } finally {
+      submit.disabled = false;
+    }
+  });
+}
+
+const rotateUserForm = byId("user-rotate-form");
+if (rotateUserForm) {
+  rotateUserForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const username = rotateUserForm.elements.namedItem("username").value;
+    const password = rotateUserForm.elements.namedItem("password").value;
+    if (!username) return;
+    const submit = rotateUserForm.querySelector('button[type="submit"]');
+    submit.disabled = true;
+    setUserMessage("user-rotate-message", "Применяем новый пароль…");
+    try {
+      await startUserOperation("rotate", { username, password });
+      rotateUserForm.reset();
+      setUserMessage("user-rotate-message", "Пароль обновлён", "success");
+      await loadUsers();
+      refreshStatus();
+    } catch (err) {
+      setUserMessage("user-rotate-message", err.message, "error");
+    } finally {
+      submit.disabled = false;
+    }
+  });
 }
