@@ -2,18 +2,18 @@ package main
 
 import (
 	"context"
-	"encoding/json"
-	"io"
 	"embed"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
-	"regexp"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -266,9 +266,9 @@ func (s *server) operationStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var result struct {
-		OperationID string
-		Status string
-		Username string
+		OperationID string `json:"operation_id"`
+		Status string `json:"status"`
+		Username string `json:"username"`
 	}
 	if err := s.manager.call(r.Context(), "operation.status", map[string]string{"id": id}, &result); err != nil || result.OperationID != id {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "operation status is unavailable"})
