@@ -118,6 +118,7 @@ func (s *server) routes() http.Handler {
 	mux.Handle("GET /style.css", http.FileServer(http.FS(assets)))
 	mux.Handle("GET /login.js", http.FileServer(http.FS(assets)))
 	mux.Handle("GET /api/status", s.auth.require(http.HandlerFunc(s.status)))
+	mux.Handle("GET /api/connection/diagnostics", s.auth.require(http.HandlerFunc(s.connectionDiagnostics)))
 	mux.Handle("POST /api/logout", s.auth.require(s.auth.csrf(http.HandlerFunc(s.auth.logout))))
 	mux.Handle("POST /api/account", s.auth.require(s.auth.csrf(http.HandlerFunc(s.auth.changeCredentials))))
 	mux.Handle("/", s.auth.require(http.FileServer(http.FS(assets))))
