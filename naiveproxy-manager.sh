@@ -2651,7 +2651,7 @@ apply_installation() {
     python_bin=$(find_python)
     panel_login=$("$python_bin" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["username"])' "$PANEL_CREDENTIALS_FILE")
     panel_password=$("$python_bin" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["password"])' "$PANEL_CREDENTIALS_FILE")
-    panel_url="https://${DOMAIN}/${PANEL_BASEPATH}/"
+    panel_url="https://${DOMAIN}/${PANEL_BASEPATH}/login"
     printf '\nДоступ к панели (сохраните эти данные сейчас):\nURL: %s\nЛогин: %s\nПароль: %s\n\n' "$panel_url" "$panel_login" "$panel_password" >&2
   fi
   success "NaiveProxy установлен. Файлы подключения сохранены в: ${OUTPUT_DIR}"
