@@ -119,6 +119,19 @@ func TestBridgeRejectsUnsafeUserMutationPayloads(t *testing.T) {
 	}
 }
 
+func TestBridgeRejectsManagerCommandThroughSymlinkedParent(t *testing.T) {
+	root := t.TempDir()
+	realDir := filepath.Join(root, "real")
+	if err := os.Mkdir(realDir, 0700); err != nil { t.Fatal(err) }
+	command := filepath.Join(realDir, "manager-command")
+	if err := os.WriteFile(command, []byte("#!/bin/sh\\nexit 0\\n"), 0700); err != nil { t.Fatal(err) }
+	linkDir := filepath.Join(root, "linked")
+	if err := os.Symlink(realDir, linkDir); err != nil { t.Fatal(err) }
+	if err := validateManagerCommand(filepath.Join(linkDir, "manager-command")); err == nil {
+		t.Fatal("manager command through a symlinked parent was accepted")
+	}
+}
+
 func TestBridgeRejectsWritableManagerCommand(t *testing.T) {
 	command := filepath.Join(t.TempDir(), "manager-command")
 	if err := os.WriteFile(command, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil { t.Fatal(err) }
