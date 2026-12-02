@@ -20,6 +20,7 @@ function activateModule(name) {
     else link.removeAttribute("aria-current");
   });
   show("breadcrumb-current", moduleNames[selected]);
+  if (selected === "users") loadUsers();
 }
 
 document.querySelectorAll("[data-module-link]").forEach((link) => {
@@ -173,3 +174,54 @@ async function checkConnectionTLS() {
   }
 }
 byId("tls-check").addEventListener("click", checkConnectionTLS);
+
+
+async function loadUsers() {
+  const list = byId("users-list");
+  const total = byId("users-total");
+  const error = byId("users-load-error");
+  if (!list || !total || !error) return;
+  error.hidden = true;
+  list.replaceChildren();
+  const loading = document.createElement("p");
+  loading.className = "diagnostic-empty";
+  loading.textContent = "Загружаем список пользователей…";
+  list.append(loading);
+  try {
+    const response = await fetch("api/users", { cache: "no-store", credentials: "same-origin" });
+    if (response.status === 401) { location.replace("login"); return; }
+    if (!response.ok) throw new Error("Сервер вернул ошибку " + response.status);
+    const data = await response.json();
+    const usernames = Array.isArray(data.users) ? data.users : [];
+    total.textContent = "Всего: " + usernames.length;
+    list.replaceChildren();
+    if (usernames.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "diagnostic-empty";
+      empty.textContent = "Пользователи ещё не добавлены.";
+      list.append(empty);
+      return;
+    }
+    usernames.forEach((username, index) => {
+      const item = document.createElement("div");
+      item.className = "user-list-item";
+      item.setAttribute("role", "listitem");
+      const number = document.createElement("span");
+      number.className = "user-list-index";
+      number.textContent = String(index + 1).padStart(2, "0");
+      const name = document.createElement("strong");
+      name.className = "user-list-name";
+      name.textContent = username;
+      const state = document.createElement("span");
+      state.className = "user-list-state";
+      state.textContent = "Активен";
+      item.append(number, name, state);
+      list.append(item);
+    });
+  } catch (err) {
+    list.replaceChildren();
+    total.textContent = "Недоступно";
+    error.textContent = "Не удалось загрузить пользователей: " + err.message;
+    error.hidden = false;
+  }
+}
