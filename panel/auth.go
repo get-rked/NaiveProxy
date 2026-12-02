@@ -56,6 +56,7 @@ type authManager struct {
 	file authFile
 	sessions map[string]panelSession
 	attempts map[string]loginAttempt
+	hashSlots chan struct{}
 }
 
 var basePathPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{32,64}$`)
@@ -102,7 +103,7 @@ func newAuthManager(path string) (*authManager, error) {
 	salt, e1 := base64.RawStdEncoding.DecodeString(record.Salt)
 	hash, e2 := base64.RawStdEncoding.DecodeString(record.Hash)
 	if e1 != nil || e2 != nil || len(salt)<16 || len(hash)!=int(authKeyLength) || !basePathPattern.MatchString(record.BasePath) || record.Username=="" { return nil, errors.New("invalid auth file") }
-	return &authManager{path:path,file:record,sessions:map[string]panelSession{},attempts:map[string]loginAttempt{}},nil
+	return &authManager{path:path,file:record,sessions:map[string]panelSession{},attempts:map[string]loginAttempt{},hashSlots:make(chan struct{},2)},nil
 }
 
 func passwordMatchesRecord(record authFile, password string) bool {
@@ -116,6 +117,19 @@ func passwordMatchesRecord(record authFile, password string) bool {
 	}
 	actual := argon2.IDKey([]byte(password), salt, authIterations, authMemoryKiB, authParallelism, authKeyLength)
 	return subtle.ConstantTimeCompare(actual, expected) == 1
+}
+
+func (a *authManager) acquireHashSlot() bool {
+	select {
+	case a.hashSlots <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (a *authManager) releaseHashSlot() {
+	<-a.hashSlots
 }
 
 func (a *authManager) passwordMatches(password string) bool {
@@ -165,6 +179,8 @@ func (a *authManager) login(w http.ResponseWriter,r *http.Request) {
 	r.Body=http.MaxBytesReader(w,r.Body,4096)
 	var input struct{ Username string `json:"username"`; Password string `json:"password"` }
 	if json.NewDecoder(r.Body).Decode(&input)!=nil { http.Error(w,"invalid request",http.StatusBadRequest); return }
+	if !a.acquireHashSlot() { http.Error(w,"authentication is busy",http.StatusTooManyRequests); return }
+	defer a.releaseHashSlot()
 	a.mu.Lock()
 	record := a.file
 	a.mu.Unlock()
@@ -228,6 +244,8 @@ func (a *authManager) changeCredentials(w http.ResponseWriter,r *http.Request) {
 	if len(input.NewPassword)<16 || len(input.NewPassword)>256 {
 		http.Error(w,"new password must be 16–256 characters",http.StatusBadRequest); return
 	}
+	if !a.acquireHashSlot() { http.Error(w,"authentication is busy",http.StatusTooManyRequests); return }
+	defer a.releaseHashSlot()
 	a.mu.Lock()
 	record := a.file
 	if !passwordMatchesRecord(record, input.CurrentPassword) {
