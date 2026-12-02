@@ -4,11 +4,11 @@ import {Alert,Button,Card,Col,Collapse,ConfigProvider,Descriptions,Form,Input,In
 import type {ColumnsType} from "antd/es/table";
 import {AppstoreOutlined,TeamOutlined,CloudServerOutlined,SettingOutlined,ReloadOutlined,LogoutOutlined,PlusOutlined,LinkOutlined,DeleteOutlined,LockOutlined,EditOutlined,CheckCircleOutlined,PauseCircleOutlined,SafetyCertificateOutlined,CopyOutlined,ApiOutlined} from "@ant-design/icons";
 import "antd/dist/reset.css";import "./style.css";
-const {Header,Sider,Content}=Layout;
 import {$,post} from "./shared/api";
 import type {Status,Conn,Bundle} from "./shared/models";
-
 import Login from "./features/auth/Login";
+
+const {Header,Sider,Content}=Layout;
 function App(){const [authorized,setAuthorized]=useState(false),[active,setActive]=useState(location.hash.slice(1)||"overview"),[status,setStatus]=useState<Status>(),[users,setUsers]=useState<string[]>([]),[connections,setConnections]=useState<Conn[]>([]),[loading,setLoading]=useState(false),[userOpen,setUserOpen]=useState(false),[editOpen,setEditOpen]=useState(false),[linkUser,setLinkUser]=useState(""),[bundle,setBundle]=useState<Bundle>(),[diagnostic,setDiagnostic]=useState<any>(),[userForm]=Form.useForm(),[editForm]=Form.useForm(),[accountForm]=Form.useForm();const [toast,holder]=message.useMessage();
 async function refresh(){setLoading(true);try{const [s,u,c]=await Promise.all([$("api/status"),$("api/users"),$("api/connections")]);setStatus(s);setUsers(u.users||[]);setConnections(c.connections||[])}catch(e){toast.error(e instanceof Error?e.message:"Не удалось обновить данные")}finally{setLoading(false)}}
 useEffect(()=>{setAuthorized(true);void refresh()},[]);useEffect(()=>{const f=()=>setActive(location.hash.slice(1)||"overview");window.addEventListener("hashchange",f);return()=>window.removeEventListener("hashchange",f)},[]);
