@@ -133,12 +133,15 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
             timeout=60,
         )
 
-    def render_config(self) -> str:
-        result = self.run_manager(
+    def render_config(self, panel_basepath: str = "") -> str:
+        args = [
             "--internal-render-config",
             to_msys(self.plan_path),
             to_msys(self.users_path),
-        )
+        ]
+        if panel_basepath:
+            args.append(panel_basepath)
+        result = self.run_manager(*args)
         return result.stdout
 
     def test_project_identity_uses_manager_names(self) -> None:
@@ -872,6 +875,29 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("show_installation_status", status_branch)
         self.assertNotIn("diagnose_installation", status_branch)
 
+
+
+    def test_panel_route_is_scoped_and_precedes_forward_proxy(self) -> None:
+        basepath = "aBcdEF0123456789_aBcdEF0123456789"
+        self.write_users([("alice", "Abcdefghijk1_234")])
+        config = self.render_config(basepath)
+        panel_route = config.index(f"handle_path /{basepath}/*")
+        proxy_route = config.index("forward_proxy {")
+        self.assertLess(panel_route, proxy_route)
+        self.assertIn("reverse_proxy 127.0.0.1:8787", config)
+        self.assertIn(f"redir /{basepath}/ 308", config)
+
+    def test_panel_route_rejects_untrusted_basepath(self) -> None:
+        self.write_users([])
+        result = self.run_manager(
+            "--internal-render-config",
+            to_msys(self.plan_path),
+            to_msys(self.users_path),
+            "../not-a-secret",
+            check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("invalid panel base path", result.stderr)
 
     def test_empty_user_list_disables_proxy_and_probe(self) -> None:
         self.write_users([])
