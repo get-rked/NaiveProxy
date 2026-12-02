@@ -1841,6 +1841,9 @@ EOF
 
 render_bridge_service_unit() {
   local target=$1
+  local inaccessible_paths="$PANEL_AUTH_FILE"
+  [[ -e "$MANAGED_CERT" ]] && inaccessible_paths+=" $MANAGED_CERT"
+  [[ -e "$MANAGED_KEY" ]] && inaccessible_paths+=" $MANAGED_KEY"
   cat <<EOF >"$target"
 [Unit]
 Description=NaiveProxy privileged management bridge
@@ -1863,12 +1866,15 @@ PrivateDevices=true
 ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths=${CONFIG_DIR} ${STATE_DIR} ${BACKUP_ROOT} ${OUTPUT_DIR} ${RUNTIME_DIR} ${PANEL_STATE_DIR} /run/lock
-InaccessiblePaths=${MANAGED_CERT} ${MANAGED_KEY} ${PANEL_AUTH_FILE}
+InaccessiblePaths=${inaccessible_paths}
 NoNewPrivileges=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
-RestrictAddressFamilies=AF_UNIX
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+CapabilityBoundingSet=CAP_CHOWN
 RestrictNamespaces=true
 RestrictSUIDSGID=true
 LockPersonality=true
