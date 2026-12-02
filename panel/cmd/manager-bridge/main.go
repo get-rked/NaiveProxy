@@ -374,7 +374,7 @@ func (b bridge) readSnapshot() (statusSnapshot, error) {
 	if len(snapshot.Usernames) > 500 {
 		return statusSnapshot{}, errors.New("too many users in status metadata")
 	}
-	if len(snapshot.Connections) == 0 && snapshot.Server.Domain != "" && snapshot.Server.ListenPort > 0 {
+	if snapshot.Connections == nil && snapshot.Server.Domain != "" && snapshot.Server.ListenPort > 0 {
 		protocols := []string{"http2"}
 		if snapshot.Server.HTTP3 {
 			protocols = append(protocols, "http3")
