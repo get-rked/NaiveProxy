@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -59,6 +61,42 @@ func TestBridgeRejectsMutationsAndUnknownOperations(t *testing.T) {
 		if got := b.handle(request{Operation:op}); got.OK {
 			t.Errorf("operation %q unexpectedly enabled", op)
 		}
+	}
+}
+
+func TestBridgeRunsOnlyValidatedUserMutationThroughFixedCommand(t *testing.T) {
+	if runtime.GOOS == "windows" { t.Skip("Unix process permissions required") }
+	command := filepath.Join(t.TempDir(), "manager-command")
+	script := "#!/bin/sh\ncat >/dev/null\nprintf '{\\"ok\\":true,\\"username\\":\\"alice\\"}\\n'\n"
+	if err := os.WriteFile(command, []byte(script), 0700); err != nil { t.Fatal(err) }
+	b := bridge{managerCommand: command}
+	got := b.handle(request{Operation:"users.create", Payload:json.RawMessage(`{"username":"alice","password":"Abcdefghijk1_234"}`)})
+	if !got.OK { t.Fatalf("valid user create failed: %+v", got) }
+	if err := validateManagerCommand(command); err != nil { t.Fatalf("safe manager command rejected: %v", err) }
+}
+
+func TestBridgeRejectsUnsafeUserMutationPayloads(t *testing.T) {
+	command := filepath.Join(t.TempDir(), "should-not-run")
+	if err := os.WriteFile(command, []byte("#!/bin/sh\nexit 99\n"), 0700); err != nil { t.Fatal(err) }
+	b := bridge{managerCommand: command}
+	cases := []request{
+		{Operation:"users.create", Payload:json.RawMessage(`{"username":"alice","password":"short"}`)},
+		{Operation:"users.create", Payload:json.RawMessage(`{"username":"alice","password":"Abcdefghijk1_234","extra":true}`)},
+		{Operation:"users.delete", Payload:json.RawMessage(`{"username":"alice","password":"Abcdefghijk1_234"}`)},
+		{Operation:"users.rotate", Payload:json.RawMessage(`{"username":"bad user","password":"Abcdefghijk1_234"}`)},
+	}
+	for _, req := range cases {
+		if got := b.handle(req); got.OK {
+			t.Errorf("unsafe request unexpectedly succeeded: %s", fmt.Sprint(req.Operation))
+		}
+	}
+}
+
+func TestBridgeRejectsWritableManagerCommand(t *testing.T) {
+	command := filepath.Join(t.TempDir(), "manager-command")
+	if err := os.WriteFile(command, []byte("#!/bin/sh\nexit 0\n"), 0777); err != nil { t.Fatal(err) }
+	if err := validateManagerCommand(command); err == nil {
+		t.Fatal("group/world-writable manager command was accepted")
 	}
 }
 
