@@ -3541,6 +3541,99 @@ apply_state_change() {
   apply_installation "$candidate_binary" "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
 }
 
+parse_panel_connection_change_request() {
+  local parsed
+  parsed=$("$(find_python)" -c '
+import json
+import re
+import sys
+
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate key")
+        result[key] = value
+    return result
+
+try:
+    request = json.load(sys.stdin, object_pairs_hook=unique_object)
+    if type(request) is not dict or set(request) != {"operation", "payload"}:
+        raise ValueError("invalid request")
+    payload = request["payload"]
+    if request["operation"] != "connection.update" or type(payload) is not dict or set(payload) != {"domain", "http3"}:
+        raise ValueError("invalid operation")
+    domain = payload["domain"]
+    http3 = payload["http3"]
+    if type(domain) is not str or type(http3) is not bool:
+        raise ValueError("invalid types")
+    domain = domain.lower().rstrip(".")
+    if len(domain) > 253 or not re.fullmatch(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}", domain):
+        raise ValueError("invalid domain")
+    print(domain)
+    print("true" if http3 else "false")
+except Exception:
+    raise SystemExit("invalid panel connection request")
+') || die 'Запрос изменения подключения имеет неверный формат.'
+  mapfile -t PANEL_CONNECTION_REQUEST_FIELDS <<<"$parsed"
+  (( ${#PANEL_CONNECTION_REQUEST_FIELDS[@]} == 2 )) || die 'Запрос изменения подключения неполон.'
+}
+
+apply_panel_connection_state() {
+  validate_settings
+  validate_user_arrays || die 'Невалидный набор пользователей.'
+  verify_manifest_drift >/dev/null 2>&1 ||
+    die 'Обнаружено внешнее изменение управляемых файлов; изменение подключения остановлено.'
+  [[ -x "$CADDY_BIN" && ! -L "$CADDY_BIN" ]] && caddy_has_forwardproxy "$CADDY_BIN" ||
+    die 'Установленный Caddy не прошёл проверку.'
+  if [[ "$TLS_MODE" == 'existing' ]]; then
+    validate_existing_certificate
+  fi
+  validate_dns
+  PANEL_BASEPATH=$("$(find_python)" - "$CADDY_CONFIG" <<'PY'
+import re
+import sys
+with open(sys.argv[1], encoding="utf-8") as fh:
+    text = fh.read()
+match = re.search(r'handle_path "([A-Za-z0-9_-]{32,64})/\\*" \\{', text)
+if not match:
+    raise SystemExit("panel base path could not be read from managed Caddyfile")
+print(match.group(1))
+PY
+)
+  local -a artifacts=()
+  mapfile -t artifacts < <(prepare_plan_artifacts)
+  (( ${#artifacts[@]} == 3 )) || die 'Не удалось подготовить новую конфигурацию подключения.'
+
+  begin_transaction
+  install_candidate_config "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
+  maybe_fail 'config_committed'
+  validate_panel_user_candidate
+  systemctl restart "$SERVICE_NAME"
+  service_is_active || die 'Служба прокси не запустилась после изменения подключения.'
+  maybe_fail 'service_started'
+  apply_firewall
+  wait_for_tls_and_decoy
+  run_panel_user_health_checks
+  replace_client_bundle "${artifacts[0]}" "${artifacts[1]}"
+  maybe_fail 'client_bundle_written'
+  install_manifest
+  commit_transaction
+}
+
+panel_connection_change_command() {
+  noninteractive_guard
+  [[ -f "$SETTINGS_FILE" && ! -L "$SETTINGS_FILE" && -f "$USERS_FILE" && ! -L "$USERS_FILE" ]] ||
+    die 'Управляемая конфигурация подключения не найдена.'
+  parse_panel_connection_change_request
+  load_settings
+  load_users
+  DOMAIN=${PANEL_CONNECTION_REQUEST_FIELDS[0]}
+  HTTP3_ENABLED=${PANEL_CONNECTION_REQUEST_FIELDS[1]}
+  apply_panel_connection_state >/dev/null
+  printf '{"ok":true}\\n'
+}
+
 parse_panel_user_change_request() {
   local parsed
   # shellcheck disable=SC2016
@@ -4223,6 +4316,10 @@ main() {
     --internal-validate-panel-user-change)
       [[ $# == 1 ]] || die 'Команда принимает только JSON из stdin.'
       validate_panel_user_change_request
+      ;;
+    --internal-panel-connection-change)
+      [[ $# == 1 ]] || die 'Команда принимает только JSON из stdin.'
+      panel_connection_change_command
       ;;
     --internal-panel-user-change)
       [[ $# == 1 ]] || die 'Команда принимает только JSON из stdin.'
