@@ -729,8 +729,8 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
 
     def test_install_health_checks_panel_through_caddy_tls(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
-        health = source.split("run_local_health_checks() {", 1)[1].split("\\n}", 1)[0]
-        route_check = source.split("wait_for_panel_public_route() {", 1)[1].split("\\n}", 1)[0]
+        health = source.split("run_local_health_checks() {", 1)[1].split("\n}", 1)[0]
+        route_check = source.split("wait_for_panel_public_route() {", 1)[1].split("\n}", 1)[0]
         self.assertIn("wait_for_panel_public_route", health)
         self.assertIn('https://${DOMAIN}:${LISTEN_PORT}/${PANEL_BASEPATH}/api/health', route_check)
         self.assertIn('--resolve "${DOMAIN}:${LISTEN_PORT}:127.0.0.1"', route_check)
@@ -1100,7 +1100,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
 
     def test_root_bridge_service_is_isolated_and_transactional(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
-        unit = source.split("render_bridge_service_unit() {", 1)[1].split("\\n}", 1)[0]
+        unit = source.split("render_bridge_service_unit() {", 1)[1].split("\n}", 1)[0]
         self.assertIn("User=root", unit)
         self.assertIn("Group=${PANEL_GROUP}", unit)
         self.assertIn("RuntimeDirectoryMode=0750", unit)
@@ -1111,7 +1111,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("IPAddressDeny=any", unit)
         self.assertIn("IPAddressAllow=localhost", unit)
         self.assertIn("CapabilityBoundingSet=CAP_CHOWN", unit)
-        caddy_unit = source.split("render_service_unit() {", 1)[1].split("\\n}", 1)[0]
+        caddy_unit = source.split("render_service_unit() {", 1)[1].split("\n}", 1)[0]
         self.assertIn("TimeoutStopSec=90s", caddy_unit)
         self.assertIn("KillMode=control-group", caddy_unit)
         self.assertIn("-manager-command ${SELF_INSTALL_PATH}", unit)
