@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -227,4 +229,50 @@ func TestGenerateAdminCredentialsReplacesCredentialsAndPreservesBasePath(t *test
 	if auth.file.Username != generated.Username { t.Fatal("generated username was not persisted") }
 	if !auth.passwordMatches(generated.Password) { t.Fatal("generated password does not match stored Argon2id hash") }
 	if auth.passwordMatches(initial.Password) { t.Fatal("previous password remained valid") }
+}
+
+
+func TestValidDNSNameRejectsUnsafeTargets(t *testing.T) {
+	for _, domain := range []string{"proxy.example.com", "node-1.example.org", "proxy.example.com."} {
+		if !validDNSName(domain) { t.Errorf("valid domain %q was rejected", domain) }
+	}
+	for _, domain := range []string{"", ".", "-bad.example.com", "bad-.example.com", "bad..example.com", "https://example.com", "127.0.0.1", "bad_name.example.com"} {
+		if validDNSName(domain) { t.Errorf("invalid domain %q was accepted", domain) }
+	}
+}
+
+func TestInspectConnectionTLSReportsUntrustedCertificateMetadata(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	host, portText, err := net.SplitHostPort(strings.TrimPrefix(server.URL, "https://"))
+	if err != nil { t.Fatal(err) }
+	port, err := strconv.Atoi(portText)
+	if err != nil { t.Fatal(err) }
+
+	result := inspectConnectionTLS(context.Background(), host, port)
+	if result.Status != "tls_invalid" || result.TLSValid {
+		t.Fatalf("self-signed certificate should fail trust validation: %+v", result)
+	}
+	if result.Subject == "" || result.Issuer == "" || result.NotAfter == "" {
+		t.Fatalf("certificate metadata was not retained for diagnostics: %+v", result)
+	}
+	if result.TLSVersion == "" || result.CipherSuite == "" {
+		t.Fatalf("TLS handshake metadata is missing: %+v", result)
+	}
+}
+
+func TestConnectionDiagnosticsRejectsInvalidConfiguredDomain(t *testing.T) {
+	s, credentials := testServer(t)
+	panelStatus := `{"server":{"domain":"https://example.com","http3":false,"listen_port":443}}`
+	if err := os.WriteFile(s.statusFile, []byte(panelStatus), 0600); err != nil { t.Fatal(err) }
+	cookie := loginRequest(t, s, credentials)
+	req := httptest.NewRequest(http.MethodGet, "/api/connection/diagnostics", nil)
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	s.routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("invalid configured domain returned %d: %s", rec.Code, rec.Body.String())
+	}
 }
