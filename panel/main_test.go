@@ -80,7 +80,8 @@ func TestCSRFProtectsCredentialRotationAndOldSessionExpires(t *testing.T) {
 	req=httptest.NewRequest(http.MethodPost,"/api/account",bytes.NewReader(body));req.AddCookie(cookie);req.Header.Set("X-CSRF-Token",csrf)
 	rec=httptest.NewRecorder();s.routes().ServeHTTP(rec,req)
 	if rec.Code!=http.StatusOK { t.Fatalf("credential change returned %d: %s",rec.Code,rec.Body.String()) }
-	if _,_,ok:=s.auth.session(httptest.NewRequest(http.MethodGet,"/",nil));ok { t.Fatal("session survived credential rotation") }
+	check:=httptest.NewRequest(http.MethodGet,"/",nil);check.AddCookie(cookie)
+	if _,_,ok:=s.auth.session(check);ok { t.Fatal("session survived credential rotation") }
 	if s.auth.file.Username!="new-admin" || !s.auth.passwordMatches("a-strong-new-password-that-is-long-enough") { t.Fatal("new credentials were not persisted") }
 }
 
