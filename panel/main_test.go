@@ -465,3 +465,32 @@ func TestManagerHealthReportsBridgeAvailabilityWithoutLeakingDetails(t *testing.
 	}
 	if strings.Contains(rec.Body.String(), "internal") { t.Fatalf("internal bridge data leaked: %s", rec.Body.String()) }
 }
+
+
+func TestAuthenticatedRootServesViteDashboardAndAssets(t *testing.T) {
+	s, credentials := testServer(t)
+	cookie := loginRequest(t, s, credentials)
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	s.routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("dashboard returned %d: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `id="root"`) || !strings.Contains(rec.Body.String(), "./assets/index-") {
+		t.Fatalf("dashboard did not serve the embedded Vite entry point: %s", rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "data-module-link") {
+		t.Fatal("legacy dashboard HTML was served instead of the Vite dashboard")
+	}
+
+	assetPath := strings.Split(strings.Split(rec.Body.String(), `src="./`)[1], `"`)[0]
+	assetReq := httptest.NewRequest(http.MethodGet, "/"+assetPath, nil)
+	assetReq.AddCookie(cookie)
+	assetRec := httptest.NewRecorder()
+	s.routes().ServeHTTP(assetRec, assetReq)
+	if assetRec.Code != http.StatusOK || assetRec.Body.Len() == 0 {
+		t.Fatalf("Vite asset %q returned %d", assetPath, assetRec.Code)
+	}
+}
