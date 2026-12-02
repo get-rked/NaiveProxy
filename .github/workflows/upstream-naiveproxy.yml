@@ -4,9 +4,11 @@ on:
   push:
     branches:
       - experiment/upstream-naiveproxy-baseline
+      - feature/panel-user-management
   pull_request:
     branches:
       - experiment/upstream-naiveproxy-baseline
+      - feature/panel-user-management
   workflow_dispatch:
 
 jobs:
