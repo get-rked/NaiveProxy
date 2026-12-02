@@ -217,7 +217,7 @@ async function waitForUserOperation(operationId) {
     if (!response.ok) throw new Error("Не удалось получить состояние операции");
     const result = await response.json();
     if (result.status === "succeeded") return result;
-    if (result.status === "failed") throw new Error("Изменение не применено. Предыдущая конфигурация сохранена");
+    if (result.status === "failed") throw new Error("Изменение не завершено. Проверьте состояние сервера через менеджер");
     if (result.status !== "accepted" && result.status !== "running") {
       throw new Error("Сервер вернул неизвестное состояние операции");
     }
