@@ -162,6 +162,18 @@ func TestBridgeRejectsManagerCommandThroughSymlinkedParent(t *testing.T) {
 	}
 }
 
+func TestBridgeRejectsManagerCommandInWritableParent(t *testing.T) {
+	root := t.TempDir()
+	parent := filepath.Join(root, "writable")
+	if err := os.Mkdir(parent, 0700); err != nil { t.Fatal(err) }
+	command := filepath.Join(parent, "manager-command")
+	if err := os.WriteFile(command, []byte("#!/bin/sh\\nexit 0\\n"), 0700); err != nil { t.Fatal(err) }
+	if err := os.Chmod(parent, 0777); err != nil { t.Fatal(err) }
+	if err := validateManagerCommand(command); err == nil {
+		t.Fatal("manager command in a writable parent directory was accepted")
+	}
+}
+
 func TestBridgeRejectsWritableManagerCommand(t *testing.T) {
 	command := filepath.Join(t.TempDir(), "manager-command")
 	if err := os.WriteFile(command, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil { t.Fatal(err) }
