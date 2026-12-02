@@ -3529,6 +3529,7 @@ apply_state_change() {
 
 parse_panel_user_change_request() {
   local parsed
+  # shellcheck disable=SC2016
   parsed=$("$(find_python)" -c '
 import json
 import re
@@ -3574,8 +3575,9 @@ apply_panel_user_state() {
   validate_user_arrays || die 'Невалидный набор пользователей.'
   verify_panel_user_drift >/dev/null 2>&1 ||
     die 'Обнаружено внешнее изменение файлов пользователей; операция панели остановлена.'
-  [[ -x "$CADDY_BIN" && ! -L "$CADDY_BIN" ]] && caddy_has_forwardproxy "$CADDY_BIN" ||
+  if [[ ! -x "$CADDY_BIN" || -L "$CADDY_BIN" ]] || ! caddy_has_forwardproxy "$CADDY_BIN"; then
     die 'Установленный Caddy не прошёл проверку.'
+  fi
   PANEL_BASEPATH=$("$(find_python)" - "$CADDY_CONFIG" <<'PY'
 import re
 import sys
