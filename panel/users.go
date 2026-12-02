@@ -7,21 +7,12 @@ import (
 )
 
 func (s *server) users(w http.ResponseWriter, r *http.Request) {
-	if s.manager == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "manager bridge unavailable"})
-		return
-	}
-	var result struct {
-		Users []string `json:"users"`
-	}
-	if err := s.manager.call(r.Context(), "users.list", nil, &result); err != nil {
+	users, err := (panelServices{manager: s.manager}).ListUsers(r.Context())
+	if err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "user directory is temporarily unavailable"})
 		return
 	}
-	if result.Users == nil {
-		result.Users = []string{}
-	}
-	writeJSON(w, http.StatusOK, result)
+	writeJSON(w, http.StatusOK, map[string]any{"users": users})
 }
 
 func (s *server) userClientBundle(w http.ResponseWriter, r *http.Request) {
@@ -30,17 +21,9 @@ func (s *server) userClientBundle(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid username"})
 		return
 	}
-	if s.manager == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "client exports are unavailable"})
-		return
-	}
-	var result userClientBundleResponse
-	if err := s.manager.call(r.Context(), "users.clients", map[string]string{"username": username}, &result); err != nil {
+	result, err := (panelServices{manager: s.manager}).UserClients(r.Context(), username)
+	if err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "client data is unavailable for this user"})
-		return
-	}
-	if result.NaiveLink == "" || result.ShadowrocketLink == "" || result.NaiveQR == "" || result.ShadowrocketQR == "" {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "client data is incomplete"})
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
@@ -89,21 +72,8 @@ func (s *server) mutateUser(w http.ResponseWriter, r *http.Request, operation st
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "password is not accepted for this operation"})
 		return
 	}
-	if s.manager == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "user management is unavailable"})
-		return
-	}
-	payload := map[string]string{"username": input.Username}
-	if passwordRequired {
-		payload["password"] = *input.Password
-	}
-	var result struct {
-		OperationID string `json:"operation_id"`
-		Status string `json:"status"`
-		Username string `json:"username"`
-	}
-	if err := s.manager.call(r.Context(), operation, payload, &result); err != nil ||
-		!panelOperationIDPattern.MatchString(result.OperationID) || result.Status != "accepted" || result.Username != input.Username {
+	result, err := (panelServices{manager: s.manager}).MutateUser(r.Context(), operation, input.Username, input.Password)
+	if err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "user change could not be started"})
 		return
 	}
@@ -112,9 +82,7 @@ func (s *server) mutateUser(w http.ResponseWriter, r *http.Request, operation st
 		"operation_id": result.OperationID,
 		"username": result.Username,
 	})
-	if flusher, ok := w.(http.Flusher); ok {
-		flusher.Flush()
-	}
+	if flusher, ok := w.(http.Flusher); ok { flusher.Flush() }
 }
 
 func (s *server) operationStatus(w http.ResponseWriter, r *http.Request) {
@@ -123,16 +91,8 @@ func (s *server) operationStatus(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid operation identifier"})
 		return
 	}
-	if s.manager == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "operation status is unavailable"})
-		return
-	}
-	var result struct {
-		OperationID string `json:"operation_id"`
-		Status string `json:"status"`
-		Username string `json:"username"`
-	}
-	if err := s.manager.call(r.Context(), "operation.status", map[string]string{"id": id}, &result); err != nil || result.OperationID != id {
+	result, err := (panelServices{manager: s.manager}).OperationStatus(r.Context(), id)
+	if err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "operation status is unavailable"})
 		return
 	}
