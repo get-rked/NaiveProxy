@@ -1770,7 +1770,8 @@ Environment=HOME=${CADDY_DATA_DIR}
 Environment=XDG_DATA_HOME=${CADDY_DATA_DIR}
 Environment=XDG_CONFIG_HOME=${CADDY_DATA_DIR}
 ExecStart=${CADDY_BIN} run --environ --config ${CADDY_CONFIG} --adapter caddyfile
-TimeoutStopSec=15s
+TimeoutStopSec=90s
+KillMode=control-group
 LimitNOFILE=1048576
 PrivateTmp=true
 PrivateDevices=true
