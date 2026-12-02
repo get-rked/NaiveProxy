@@ -22,13 +22,7 @@ const (
 var allowedManagerOperations = map[string]bool{
 	"health": true,
 	"users.list": true,
-	"users.create": true,
-	"users.delete": true,
-	"users.rotate": true,
 	"connections.list": true,
-	"connections.create": true,
-	"connections.update": true,
-	"connections.delete": true,
 }
 
 type managerRequest struct {
@@ -97,8 +91,13 @@ func (c *managerClient) call(ctx context.Context, operation string, payload any,
 	}
 	if len(line) > managerMessageLimit { return errors.New("manager response is too large") }
 	var response managerResponse
-	if err := json.Unmarshal(line, &response); err != nil {
+	decoder := json.NewDecoder(strings.NewReader(string(line)))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&response); err != nil {
 		return errors.New("manager returned an invalid response")
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return errors.New("manager returned trailing response data")
 	}
 	if !response.OK {
 		message := strings.TrimSpace(response.Error)
