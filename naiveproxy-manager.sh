@@ -1862,9 +1862,8 @@ PrivateTmp=true
 PrivateDevices=true
 ProtectSystem=strict
 ProtectHome=true
-ReadOnlyPaths=${PANEL_STATUS_FILE}
 ReadWritePaths=${CONFIG_DIR} ${STATE_DIR} ${BACKUP_ROOT} ${OUTPUT_DIR} ${RUNTIME_DIR} ${PANEL_STATE_DIR} /run/lock
-InaccessiblePaths=${MANAGED_CERT} ${MANAGED_KEY}
+InaccessiblePaths=${MANAGED_CERT} ${MANAGED_KEY} ${PANEL_AUTH_FILE}
 NoNewPrivileges=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
@@ -2789,7 +2788,7 @@ for raw in paths:
     resources[str(path)] = entry
 with open(target, "w", encoding="utf-8") as fh:
     json.dump(manifest, fh, indent=2, sort_keys=True)
-    fh.write("\\n")
+    fh.write("\n")
 os.chmod(target, 0o640)
 PY
   install_file_atomically "$temp" "$MANIFEST_FILE" 0640 root "$SERVICE_GROUP"
@@ -3571,8 +3570,17 @@ apply_panel_user_state() {
     die 'Обнаружено внешнее изменение файлов пользователей; операция панели остановлена.'
   [[ -x "$CADDY_BIN" && ! -L "$CADDY_BIN" ]] && caddy_has_forwardproxy "$CADDY_BIN" ||
     die 'Установленный Caddy не прошёл проверку.'
-  PREPARED_PANEL_CANDIDATE=$PANEL_BIN
-  prepare_panel_auth_candidate
+  PANEL_BASEPATH=$("$(find_python)" - "$CADDY_CONFIG" <<'PY'
+import re
+import sys
+with open(sys.argv[1], encoding="utf-8") as fh:
+    text = fh.read()
+match = re.search(r'handle_path "([A-Za-z0-9_-]{32,64})/\\*" \\{', text)
+if not match:
+    raise SystemExit("panel base path could not be read from managed Caddyfile")
+print(match.group(1))
+PY
+)
   local -a artifacts=()
   mapfile -t artifacts < <(prepare_plan_artifacts)
   (( ${#artifacts[@]} == 3 )) || die 'Не удалось подготовить конфигурацию пользователей.'
