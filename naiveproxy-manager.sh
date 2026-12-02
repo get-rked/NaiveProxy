@@ -395,7 +395,7 @@ is_valid_password() {
 is_valid_url_token() {
   local value=$1
   (( ${#value} >= 8 && ${#value} <= 2048 )) || return 1
-  [[ "$value" != *[[:space:]]* && "$value" != *\"* && "$value" != *\* ]]
+  [[ "$value" != *[[:space:]]* && "$value" != *\"* && "$value" != *\\* ]]
 }
 
 is_valid_upstream_url() {
