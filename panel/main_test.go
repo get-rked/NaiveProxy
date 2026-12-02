@@ -343,7 +343,7 @@ func TestUserMutationAPIsRequireAuthenticationCSRFAndUseBridge(t *testing.T) {
 		if payload["username"] != "alice" || payload["password"] != "Abcdefghijk1_234" {
 			t.Errorf("unexpected manager payload: %+v", payload)
 		}
-		return managerResponse{OK:true, Data:json.RawMessage(`{"username":"alice"}`)}
+		return managerResponse{OK:true, Data:json.RawMessage(`{"operation_id":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","status":"accepted","username":"alice"}`)}
 	})
 	s.manager = newManagerClient(path)
 	body := []byte(`{"username":"alice","password":"Abcdefghijk1_234"}`)
@@ -357,9 +357,35 @@ func TestUserMutationAPIsRequireAuthenticationCSRFAndUseBridge(t *testing.T) {
 	req.Header.Set("X-CSRF-Token", csrf)
 	rec := httptest.NewRecorder()
 	s.routes().ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "alice") {
+	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), "alice") {
 		t.Fatalf("authenticated user creation failed: %d %s", rec.Code, rec.Body.String())
 	}
+}
+
+func TestOperationStatusEndpointRequiresAuthAndReturnsOnlyJobMetadata(t *testing.T) {
+	s, credentials := testServer(t)
+	const operationID = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	path := startManagerTestSocket(t, func(request managerRequest) managerResponse {
+		if request.Operation != "operation.status" { t.Errorf("unexpected manager operation %q", request.Operation) }
+		var payload map[string]string
+		if err := json.Unmarshal(request.Payload, &payload); err != nil { t.Errorf("invalid status payload: %v", err) }
+		if payload["id"] != operationID { t.Errorf("unexpected operation id: %+v", payload) }
+		return managerResponse{OK:true, Data:json.RawMessage(`{"operation_id":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","status":"succeeded","username":"alice"}`)}
+	})
+	s.manager = newManagerClient(path)
+	unauthorized := httptest.NewRecorder()
+	s.routes().ServeHTTP(unauthorized, httptest.NewRequest(http.MethodGet, "/api/operations/"+operationID, nil))
+	if unauthorized.Code != http.StatusUnauthorized { t.Fatalf("unauthenticated status returned %d", unauthorized.Code) }
+
+	cookie := loginRequest(t, s, credentials)
+	req := httptest.NewRequest(http.MethodGet, "/api/operations/"+operationID, nil)
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	s.routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "succeeded") {
+		t.Fatalf("operation status failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "password") { t.Fatalf("operation status leaked secrets: %s", rec.Body.String()) }
 }
 
 func TestUserMutationRejectsInvalidInputAndMissingCSRF(t *testing.T) {
