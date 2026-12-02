@@ -39,7 +39,7 @@ readonly BRIDGE_SERVICE_NAME='naiveproxy-manager-bridge.service'
 readonly PANEL_USER='naiveproxy-panel'
 readonly PANEL_GROUP='naiveproxy-panel'
 readonly PANEL_PORT='8787'
-readonly PANEL_SOURCE_REF='76190df50c8a353833c2431e97c41832dcc50a40'
+readonly PANEL_SOURCE_REF='220e721cf2a7096e6773e94d9b5d36197c043700'
 
 INSTALL_ROOT="${NAIVEPROXY_MANAGER_INSTALL_ROOT:-/opt/NaiveProxy}"
 CONFIG_DIR="${NAIVEPROXY_MANAGER_CONFIG_DIR:-${INSTALL_ROOT}/config}"
