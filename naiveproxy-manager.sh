@@ -2155,7 +2155,7 @@ with open(sys.argv[2], encoding="utf-8") as fh:
     for line_number, line in enumerate(fh, 1):
         if not line.strip():
             continue
-        fields = line.rstrip("\\r\\n").split("\\t")
+        fields = line.rstrip("\r\n").split("\t")
         if len(fields) != 2 or not fields[0] or not fields[1]:
             raise SystemExit(f"invalid user record at line {line_number}")
         username, password = fields
