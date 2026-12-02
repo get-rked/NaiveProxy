@@ -67,10 +67,19 @@
 
         <section class="module-page" data-module="connections" hidden>
           <section class="page-heading"><div><p class="eyebrow">ТЕКУЩЕЕ ПОДКЛЮЧЕНИЕ</p><h1>Подключение</h1><p class="page-subtitle">Транспорт, DNS-домен и состояние TLS-сертификата</p></div></section>
-          <section class="panel-card module-placeholder">
-            <div class="placeholder-icon">⇄</div><h2>Настройки подключения</h2>
-            <p>Здесь можно будет изменить транспорт и DNS-домен единственного подключения, а также проверить TLS-сертификат для текущего домена. Дополнительные подключения и DNS-записи не создаются.</p>
-            <span class="state-pill">Подключение backend в разработке</span>
+          <section class="panel-card">
+            <div class="section-heading"><div><p class="eyebrow">АКТИВНОЕ ПОДКЛЮЧЕНИЕ</p><h2>Параметры подключения</h2><p class="section-description">Единственный домен и транспорт текущего сервера</p></div><span class="state-pill">Одно подключение</span></div>
+            <div class="details-grid">
+              <div class="detail-item"><span class="detail-label">DNS-домен</span><strong id="connection-domain">—</strong></div>
+              <div class="detail-item"><span class="detail-label">Транспорт</span><strong id="connection-transport">—</strong></div>
+              <div class="detail-item"><span class="detail-label">Порт</span><strong id="connection-port">—</strong></div>
+              <div class="detail-item"><span class="detail-label">TLS</span><strong id="connection-tls-summary">Проверка не выполнялась</strong></div>
+            </div>
+          </section>
+          <section class="panel-card">
+            <div class="section-heading"><div><p class="eyebrow">ДИАГНОСТИКА</p><h2>Проверка DNS и TLS</h2><p class="section-description">Проверяется DNS-разрешение и сертификат, который сервер отдаёт на текущем домене и порту</p></div></div>
+            <div class="diagnostic-actions"><button id="tls-check" class="button button-primary" type="button">Проверить DNS и TLS</button><span id="tls-checked-at" class="updated-label">Проверка ещё не выполнялась</span></div>
+            <div id="tls-results" class="diagnostic-result" role="status" aria-live="polite"><p class="diagnostic-empty">Запустите проверку, чтобы получить состояние DNS и TLS-сертификата.</p></div>
           </section>
         </section>
 
