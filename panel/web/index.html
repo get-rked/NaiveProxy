@@ -63,10 +63,21 @@
             <div id="users-list" class="users-list" role="list" aria-live="polite"><p class="diagnostic-empty">Загружаем список пользователей…</p></div>
             <p id="users-load-error" class="diagnostic-error" hidden></p>
           </section>
-          <section class="panel-card module-placeholder">
-            <h2>Изменение доступа</h2>
-            <p>Создание учётных записей, удаление и смена паролей будут подключены через ограниченный системный интерфейс с транзакционным применением конфигурации.</p>
-            <span class="state-pill">Изменение данных пока отключено</span>
+          <section class="panel-card">
+            <div class="section-heading"><div><p class="eyebrow">НОВАЯ УЧЁТНАЯ ЗАПИСЬ</p><h2>Добавить пользователя</h2><p class="section-description">Пароль должен содержать от 12 до 128 символов из допустимого набора.</p></div></div>
+            <form id="user-create-form" class="account-form">
+              <div class="form-field"><label for="user-new-username">Логин</label><input id="user-new-username" name="username" type="text" minlength="1" maxlength="64" pattern="[A-Za-z0-9._-]+" autocomplete="off" required></div>
+              <div class="form-field"><label for="user-new-password">Пароль</label><input id="user-new-password" name="password" type="password" minlength="12" maxlength="128" pattern="[A-Za-z0-9._~!$()*+,=@%/-]+" autocomplete="new-password" required></div>
+              <div class="form-actions"><button class="button button-primary" type="submit">Добавить пользователя</button><p id="user-create-message" class="form-message" aria-live="polite"></p></div>
+            </form>
+          </section>
+          <section class="panel-card">
+            <div class="section-heading"><div><p class="eyebrow">ОБНОВЛЕНИЕ ДОСТУПА</p><h2>Сменить пароль</h2></div></div>
+            <form id="user-rotate-form" class="account-form">
+              <div class="form-field"><label for="user-rotate-username">Пользователь</label><select id="user-rotate-username" name="username" required><option value="">Сначала загрузите пользователей</option></select></div>
+              <div class="form-field"><label for="user-rotate-password">Новый пароль</label><input id="user-rotate-password" name="password" type="password" minlength="12" maxlength="128" pattern="[A-Za-z0-9._~!$()*+,=@%/-]+" autocomplete="new-password" required></div>
+              <div class="form-actions"><button class="button button-secondary" type="submit">Сменить пароль</button><p id="user-rotate-message" class="form-message" aria-live="polite"></p></div>
+            </form>
           </section>
         </section>
 
