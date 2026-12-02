@@ -105,7 +105,7 @@ echo '{"ok":true,"username":"alice"}'
 func TestBridgeSerializesUserChangesAndReportsFailedCommand(t *testing.T) {
 	if runtime.GOOS == "windows" { t.Skip("Unix process permissions required") }
 	command := filepath.Join(t.TempDir(), "manager-command")
-	if err := os.WriteFile(command, []byte("#!/bin/sh\\nsleep 0.2\\nexit 7\\n"), 0700); err != nil { t.Fatal(err) }
+	if err := os.WriteFile(command, []byte("#!/bin/sh\nsleep 0.2\nexit 7\n"), 0700); err != nil { t.Fatal(err) }
 	b := bridge{managerCommand: command, operations: newOperationRegistry()}
 	first := b.handle(request{Operation:"users.create", Payload:json.RawMessage(`{"username":"alice","password":"Abcdefghijk1_234"}`)})
 	if !first.OK { t.Fatalf("first operation was not accepted: %+v", first) }
