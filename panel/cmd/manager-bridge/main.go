@@ -26,7 +26,7 @@ import (
 )
 
 const maxMessageSize = 64 * 1024
-const managerCommandTimeout = 150 * time.Second
+const managerCommandTimeout = 300 * time.Second
 
 var usernamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 var passwordPattern = regexp.MustCompile(`^[A-Za-z0-9._~!$()*+,=@%/-]{12,128}$`)
@@ -171,6 +171,18 @@ func (b bridge) runUserChange(id, username string, encoded []byte) {
 	ctx, cancel := context.WithTimeout(context.Background(), managerCommandTimeout)
 	defer cancel()
 	command := exec.CommandContext(ctx, b.managerCommand, "--internal-panel-user-change")
+	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	command.Cancel = func() error {
+		if command.Process == nil {
+			return os.ErrProcessDone
+		}
+		err := syscall.Kill(-command.Process.Pid, syscall.SIGTERM)
+		if errors.Is(err, syscall.ESRCH) {
+			return os.ErrProcessDone
+		}
+		return err
+	}
+	command.WaitDelay = 15 * time.Second
 	command.Stdin = bytes.NewReader(encoded)
 	output, err := command.Output()
 	succeeded := err == nil && ctx.Err() == nil
