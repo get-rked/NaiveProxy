@@ -33,7 +33,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add panel/web/dist
+          git add -f panel/web/dist
           if ! git diff --cached --quiet; then
             git commit -m "build(frontend): update embedded Vite assets [skip ci]"
             git push
