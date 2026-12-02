@@ -15,7 +15,8 @@ async function refreshStatus() {
     show("users", data.users_configured ? data.user_count : "Не настроены");
     show("transport", data.http3 ? "HTTP/3" : "HTTP/2");
     show("domain", data.domain);
-    show("port", data.listen_port ? "TCP/" + data.listen_port : "—");
+    show("port", data.listen_port || "—");
+    show("port-detail", data.listen_port ? "TCP/" + data.listen_port : "—");
     show("config-state", data.status === "configured" ? "Настроено" : "Не установлено");
     show("updated", "Обновлено: " + new Date().toLocaleTimeString());
   } catch (err) {
