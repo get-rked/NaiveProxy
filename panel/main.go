@@ -23,6 +23,7 @@ var webAssets embed.FS
 
 var panelUsernamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 var panelPasswordPattern = regexp.MustCompile(`^[A-Za-z0-9._~!$()*+,=@%/-]{12,128}$`)
+var panelOperationIDPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 type settings struct {
 	Server struct {
@@ -95,7 +96,7 @@ func main() {
 		Addr: *listen, Handler: s.routes(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 10 * time.Second,
-		WriteTimeout: 180 * time.Second,
+		WriteTimeout: 15 * time.Second,
 		IdleTimeout: 30 * time.Second,
 		MaxHeaderBytes: 1 << 20,
 	}
@@ -131,6 +132,7 @@ func (s *server) routes() http.Handler {
 	mux.Handle("POST /api/users/create", s.auth.require(s.auth.csrf(http.HandlerFunc(s.createUser))))
 	mux.Handle("POST /api/users/delete", s.auth.require(s.auth.csrf(http.HandlerFunc(s.deleteUser))))
 	mux.Handle("POST /api/users/rotate", s.auth.require(s.auth.csrf(http.HandlerFunc(s.rotateUser))))
+	mux.Handle("GET /api/operations/{id}", s.auth.require(http.HandlerFunc(s.operationStatus)))
 	mux.Handle("GET /api/connection/diagnostics", s.auth.require(http.HandlerFunc(s.connectionDiagnostics)))
 	mux.Handle("POST /api/logout", s.auth.require(s.auth.csrf(http.HandlerFunc(s.auth.logout))))
 	mux.Handle("POST /api/account", s.auth.require(s.auth.csrf(http.HandlerFunc(s.auth.changeCredentials))))
@@ -237,13 +239,42 @@ func (s *server) mutateUser(w http.ResponseWriter, r *http.Request, operation st
 		payload["password"] = *input.Password
 	}
 	var result struct {
+		OperationID string
+		Status string
 		Username string
 	}
-	if err := s.manager.call(r.Context(), operation, payload, &result); err != nil || result.Username != input.Username {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "user change could not be applied"})
+	if err := s.manager.call(r.Context(), operation, payload, &result); err != nil ||
+		!panelOperationIDPattern.MatchString(result.OperationID) || result.Status != "accepted" || result.Username != input.Username {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "user change could not be started"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "updated", "username": result.Username})
+	writeJSON(w, http.StatusAccepted, map[string]string{
+		"status": result.Status,
+		"operation_id": result.OperationID,
+		"username": result.Username,
+	})
+}
+
+func (s *server) operationStatus(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !panelOperationIDPattern.MatchString(id) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid operation identifier"})
+		return
+	}
+	if s.manager == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "operation status is unavailable"})
+		return
+	}
+	var result struct {
+		OperationID string
+		Status string
+		Username string
+	}
+	if err := s.manager.call(r.Context(), "operation.status", map[string]string{"id": id}, &result); err != nil || result.OperationID != id {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "operation status is unavailable"})
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 func (s *server) managerHealth(w http.ResponseWriter, r *http.Request) {
