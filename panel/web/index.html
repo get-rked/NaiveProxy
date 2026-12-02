@@ -83,9 +83,14 @@
         </section>
 
         <section class="module-page" data-module="connections" hidden>
-          <section class="page-heading"><div><p class="eyebrow">ТЕКУЩЕЕ ПОДКЛЮЧЕНИЕ</p><h1>Подключение</h1><p class="page-subtitle">Транспорт, DNS-домен и состояние TLS-сертификата</p></div></section>
+          <section class="page-heading"><div><p class="eyebrow">СЕТЕВАЯ КОНФИГУРАЦИЯ</p><h1>Подключения</h1><p class="page-subtitle">Домены, порты и транспортные протоколы сервера</p></div></section>
           <section class="panel-card">
-            <div class="section-heading"><div><p class="eyebrow">АКТИВНОЕ ПОДКЛЮЧЕНИЕ</p><h2>Параметры подключения</h2><p class="section-description">Единственный домен и транспорт текущего сервера</p></div><span class="state-pill">Одно подключение</span></div>
+            <div class="section-heading"><div><p class="eyebrow">КОНФИГУРАЦИЯ СЕРВЕРА</p><h2>Список подключений</h2><p class="section-description">Сейчас отображаются настроенные домены и доступные транспортные протоколы</p></div><span id="connections-total" class="state-pill">Загрузка…</span></div>
+            <div id="connections-list" class="connection-list" role="list"><p class="diagnostic-empty">Загружаем подключения…</p></div>
+            <p id="connections-load-error" class="diagnostic-error" hidden></p>
+          </section>
+          <section class="panel-card">
+            <div class="section-heading"><div><p class="eyebrow">ОСНОВНОЕ ПОДКЛЮЧЕНИЕ</p><h2>Параметры подключения</h2><p class="section-description">Транспорт, домен и порт основного профиля</p></div><span class="state-pill">Основное</span></div>
             <div class="details-grid">
               <div class="detail-item"><span class="detail-label">DNS-домен</span><strong id="connection-domain">—</strong></div>
               <div class="detail-item"><span class="detail-label">Транспорт</span><strong id="connection-transport">—</strong></div>
