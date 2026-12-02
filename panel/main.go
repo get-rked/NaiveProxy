@@ -50,6 +50,7 @@ func main() {
 	statusFile := flag.String("status-file", "/opt/NaiveProxy/panel-data/panel-status.json", "sanitized panel status snapshot")
 	authFile := flag.String("auth-file", "/opt/NaiveProxy/panel-data/auth/panel-auth.json", "administrator authentication file")
 	initAdmin := flag.Bool("init-admin", false, "create initial administrator credentials and exit")
+	generateAdmin := flag.Bool("generate-admin", false, "generate new administrator credentials and exit")
 	updateAdmin := flag.Bool("update-admin", false, "update administrator credentials from JSON on stdin and exit")
 	setBasePath := flag.String("set-basepath", "", "set the panel base path and exit")
 	flag.Parse()
