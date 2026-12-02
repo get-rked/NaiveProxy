@@ -2158,6 +2158,37 @@ target.chmod(0o640)
 PY
 }
 
+write_panel_status() {
+  local plan_file=$1
+  local users_file=$2
+  local temp
+  temp=$(mktemp "${RUNTIME_DIR}/panel-status.XXXXXX")
+  "$(find_python)" - "$plan_file" "$users_file" "$temp" <<'PY'
+import json
+import pathlib
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as fh:
+    plan = json.load(fh)
+with open(sys.argv[2], encoding="utf-8") as fh:
+    users = [line for line in fh if line.strip()]
+server = plan["server"]
+document = {
+    "server": {
+        "domain": server["domain"],
+        "http3": bool(server["http3"]),
+        "listen_port": int(server["listen_port"]),
+    },
+    "users_configured": bool(users),
+    "user_count": len(users),
+}
+pathlib.Path(sys.argv[3]).write_text(
+    json.dumps(document, sort_keys=True) + "\n", encoding="utf-8"
+)
+PY
+  install_file_atomically "$temp" "$PANEL_STATUS_FILE" 0640 root "$SERVICE_GROUP"
+}
+
 install_candidate_config() {
   local plan_file=$1
   local users_file=$2
@@ -2207,8 +2238,8 @@ validate_live_candidate() {
     die 'Панель или файл авторизации не установлен.'
   caddy_has_forwardproxy "$CADDY_BIN" ||
     die 'Установленный Caddy потерял forwardproxy module.'
-  chown root:"$SERVICE_GROUP" "$CADDY_CONFIG" "$SETTINGS_FILE" "$USERS_FILE"
-  chmod 0640 "$CADDY_CONFIG" "$SETTINGS_FILE" "$USERS_FILE"
+  chown root:"$SERVICE_GROUP" "$CADDY_CONFIG" "$SETTINGS_FILE" "$USERS_FILE" "$PANEL_STATUS_FILE"
+  chmod 0640 "$CADDY_CONFIG" "$SETTINGS_FILE" "$USERS_FILE" "$PANEL_STATUS_FILE"
   runuser -u "$PANEL_USER" -- test -r "$PANEL_AUTH_FILE" ||
     die 'Служба панели не может прочитать файл авторизации.'
 
