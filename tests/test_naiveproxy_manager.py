@@ -1060,5 +1060,21 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("No client accounts are configured.", report)
         self.assertFalse(any(path.suffix == ".png" for path in output.iterdir()))
 
+    def test_root_bridge_service_is_isolated_and_transactional(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        unit = source.split("render_bridge_service_unit() {", 1)[1].split("\\n}", 1)[0]
+        self.assertIn("User=root", unit)
+        self.assertIn("Group=${PANEL_GROUP}", unit)
+        self.assertIn("RuntimeDirectoryMode=0750", unit)
+        self.assertIn("ReadOnlyPaths=${PANEL_STATUS_FILE}", unit)
+        self.assertIn("RestrictAddressFamilies=AF_UNIX", unit)
+        self.assertIn("NoNewPrivileges=true", unit)
+        self.assertIn("RestrictSUIDSGID=true", unit)
+        self.assertIn('snapshot_target \'bridge-binary\' "$BRIDGE_BIN"', source)
+        self.assertIn('snapshot_target \'bridge-unit\' "$BRIDGE_SERVICE_FILE"', source)
+        self.assertIn('restore_target \'bridge-binary\' "$BRIDGE_BIN"', source)
+        self.assertIn('restore_target \'bridge-unit\' "$BRIDGE_SERVICE_FILE"', source)
+        self.assertIn('systemctl restart "$BRIDGE_SERVICE_NAME"', source)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
