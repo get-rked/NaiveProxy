@@ -1173,7 +1173,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
             "commit_transaction",
         ):
             self.assertIn(required, apply)
-        self.assertLess(command.index("PREVIOUS_DOMAIN=$DOMAIN"), command.index("DOMAIN="))
+        self.assertLess(command.index("PREVIOUS_DOMAIN=$DOMAIN"), command.index("DOMAIN=" + "${PANEL_CONNECTION_REQUEST_FIELDS[0]}"))
 
     def test_panel_connection_updates_are_exposed_only_through_manager_bridge(self) -> None:
         panel = (PROJECT / "panel" / "main.go").read_text(encoding="utf-8")
