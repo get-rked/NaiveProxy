@@ -5,6 +5,8 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
+	"encoding/json"
+	"os"
 	"errors"
 	"fmt"
 	"net"
@@ -50,13 +52,13 @@ func validDNSName(domain string) bool {
 }
 
 func (s *server) connectionDiagnostics(w http.ResponseWriter, r *http.Request) {
-	data, err := osReadStatus(s.statusFile)
+	data, err := os.ReadFile(s.statusFile)
 	if err != nil {
 		http.Error(w, "connection settings are unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	var cfg settings
-	if err := jsonUnmarshal(data, &cfg); err != nil {
+	if err := json.Unmarshal(data, &cfg); err != nil {
 		http.Error(w, "connection settings are invalid", http.StatusInternalServerError)
 		return
 	}
