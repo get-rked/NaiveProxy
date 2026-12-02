@@ -1783,7 +1783,7 @@ NoNewPrivileges=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 RestrictNamespaces=true
 LockPersonality=true
 
@@ -2737,7 +2737,7 @@ install_manifest() {
 }
 
 verify_panel_user_drift() {
-  [[ -f "$MANIFEST_FILE" && ! -L "$MANIFEST_FILE" ]] || return 0
+  [[ -f "$MANIFEST_FILE" && ! -L "$MANIFEST_FILE" ]] || return 1
   "$(find_python)" - "$MANIFEST_FILE" "$CONFIG_DIR" "$SETTINGS_FILE" "$USERS_FILE" "$CADDY_CONFIG" "$PANEL_STATE_DIR" "$PANEL_STATUS_FILE" "$OUTPUT_DIR" <<'PY'
 import hashlib
 import json
@@ -3897,20 +3897,26 @@ rollback_previous_operation_flow() {
 
 recover_incomplete_transaction() {
   [[ -f "$TRANSACTION_FILE" && ! -L "$TRANSACTION_FILE" ]] || return 0
-  local python_bin backup
+  local python_bin backup scope
   python_bin=$(find_python) || die 'Для восстановления transaction нужен Python 3.'
   backup=$("$python_bin" -c '
 import json,sys
 with open(sys.argv[1], "r", encoding="utf-8") as fh:
     print(json.load(fh)["backup"])
 ' "$TRANSACTION_FILE")
-  [[ "$backup" == "${BACKUP_ROOT}/transaction-"* && -d "$backup" ]] ||
-    die 'Найдена повреждённая незавершённая transaction.'
+  scope=$("$python_bin" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("scope", "full"))' "$TRANSACTION_FILE")
+  if [[ "$scope" == 'panel_users' ]]; then
+    [[ "$backup" == "${BACKUP_ROOT}/panel-users-transaction-"* && -d "$backup" ]] ||
+      die 'Найдена повреждённая transaction пользователей.'
+  else
+    [[ "$scope" == 'full' && "$backup" == "${BACKUP_ROOT}/transaction-"* && -d "$backup" ]] ||
+      die 'Найдена повреждённая незавершённая transaction.'
+  fi
   warn "Найдена незавершённая операция: $(basename "$backup")."
   confirm 'Автоматически восстановить состояние из её snapshot?' 'yes' ||
     die 'Сначала завершите восстановление незавершённой transaction.'
   CURRENT_BACKUP=$backup
-  TRANSACTION_SCOPE=$("$python_bin" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("scope", "full"))' "$TRANSACTION_FILE")
+  TRANSACTION_SCOPE=$scope
   SERVICE_WAS_ACTIVE=$(awk -F= '$1=="service_active"{print $2}' "${backup}/service.state")
   SERVICE_WAS_ENABLED=$(awk -F= '$1=="service_enabled"{print $2}' "${backup}/service.state")
   PANEL_SERVICE_WAS_ACTIVE=$(awk -F= '$1=="panel_active"{print $2}' "${backup}/service.state")
