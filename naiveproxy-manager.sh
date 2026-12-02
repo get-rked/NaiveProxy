@@ -2574,15 +2574,31 @@ wait_for_panel_public_route() {
   die 'Маршрут панели через Caddy и TLS не прошёл проверку.'
 }
 
+report_acme_rate_limit() {
+  local recent retry_after
+  recent=$(journalctl -u "$SERVICE_NAME" --since '5 minutes ago' -o cat --no-pager 2>/dev/null || true)
+  [[ "$recent" == *'too many certificates'* ]] || return 1
+  retry_after=$(printf '%s\\n' "$recent" |
+    grep -Eo 'retry after [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} UTC' |
+    tail -n 1 | sed 's/^retry after //')
+  if [[ -n "$retry_after" ]]; then
+    die "Let’s Encrypt ограничил выпуск сертификата для домена (HTTP 429: превышен лимит сертификатов). Повторите запуск после: $retry_after. Не удаляйте хранилище Caddy и не переключайте staging-сертификат в рабочий режим."
+  fi
+  die 'Let’s Encrypt ограничил выпуск сертификата для домена (HTTP 429: превышен лимит сертификатов). Дождитесь снятия ограничения; подробности: journalctl -u naiveproxy-caddy.service.'
+}
+
 wait_for_tls_and_decoy() {
-  local _ code
-  for _ in $(seq 1 90); do
+  local attempt code
+  for ((attempt = 1; attempt <= 90; attempt++)); do
     code=$(curl -sS -o /dev/null -w '%{http_code}' \
       --resolve "${DOMAIN}:443:127.0.0.1" \
       --connect-timeout 3 --max-time 8 \
       "https://${DOMAIN}/" 2>/dev/null || true)
     if [[ "$code" =~ ^[234][0-9][0-9]$ ]]; then
       return 0
+    fi
+    if (( attempt == 1 || attempt % 5 == 0 )); then
+      report_acme_rate_limit
     fi
     sleep 2
   done

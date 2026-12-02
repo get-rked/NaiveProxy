@@ -741,6 +741,17 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn('https://${DOMAIN}:${LISTEN_PORT}/${PANEL_BASEPATH}/api/health', route_check)
         self.assertIn('--resolve "${DOMAIN}:${LISTEN_PORT}:127.0.0.1"', route_check)
 
+    def test_tls_check_reports_letsencrypt_exact_domain_rate_limit(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        rate_limit = source.split("report_acme_rate_limit() {", 1)[1].split("\\n}", 1)[0]
+        tls_check = source.split("wait_for_tls_and_decoy() {", 1)[1].split("\\n}", 1)[0]
+        self.assertIn("too many certificates", rate_limit)
+        self.assertIn("retry after", rate_limit)
+        self.assertIn("HTTP 429", rate_limit)
+        self.assertIn("report_acme_rate_limit", tls_check)
+        self.assertIn("attempt % 5 == 0", tls_check)
+        self.assertIn("Не удаляйте хранилище Caddy", rate_limit)
+
     def test_panel_service_unit_is_loopback_only_and_hardened(self) -> None:
         target = self.temp / "naiveproxy-panel.service"
         code = (
