@@ -935,6 +935,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         proxy_route = config.index("forward_proxy {")
         self.assertLess(panel_route, proxy_route)
         self.assertIn("reverse_proxy 127.0.0.1:8787", config)
+        self.assertIn("header_up X-Real-IP {remote_host}", config)
         self.assertIn(f'redir "/{basepath}/" 308', config)
 
     def test_panel_route_rejects_untrusted_basepath(self) -> None:
