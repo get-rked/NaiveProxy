@@ -76,6 +76,9 @@ func (c *managerClient) call(ctx context.Context, operation string, payload any,
 	if timeout <= 0 { timeout = managerCallTimeout }
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	if err := managerSocketPermissions(c.socketPath); err != nil {
+		return errors.New("manager bridge socket is missing or has unsafe permissions")
+	}
 	dialer := net.Dialer{}
 	conn, err := dialer.DialContext(callCtx, "unix", c.socketPath)
 	if err != nil { return fmt.Errorf("manager bridge unavailable: %w", err) }
