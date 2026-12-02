@@ -73,6 +73,19 @@ func TestBridgeMigratesLegacyServerMetadataToPrimaryConnection(t *testing.T) {
 	}
 }
 
+func TestBridgePreservesExplicitlyEmptyConnectionInventory(t *testing.T) {
+	statusPath := filepath.Join(t.TempDir(), "panel-status.json")
+	status := `{"connections":[],"server":{"domain":"proxy.example.com","listen_port":443,"http3":false}}`
+	if err := os.WriteFile(statusPath, []byte(status), 0600); err != nil { t.Fatal(err) }
+	b := bridge{statusFile: statusPath}
+	got := b.handle(request{Operation:"connections.list"})
+	if !got.OK { t.Fatalf("connections.list failed: %+v", got) }
+	encoded, _ := json.Marshal(got.Data)
+	var result struct { Connections []connectionSnapshot `json:"connections"` }
+	if err := json.Unmarshal(encoded, &result); err != nil { t.Fatal(err) }
+	if len(result.Connections) != 0 { t.Fatalf("explicitly empty inventory was repopulated: %+v", result.Connections) }
+}
+
 func TestBridgeRejectsInvalidConnectionMetadata(t *testing.T) {
 	statusPath := filepath.Join(t.TempDir(), "panel-status.json")
 	status := `{"connections":[{"id":"primary","name":"Main","domain":"proxy.example.com","port":0,"protocols":["http2"]}]}`
