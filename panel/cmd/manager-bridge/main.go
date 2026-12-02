@@ -65,6 +65,7 @@ type bridge struct {
 	managerCommand string
 	operations *operationRegistry
 	startDelay time.Duration
+	commandTimeout time.Duration
 }
 
 func newOperationRegistry() *operationRegistry {
@@ -169,7 +170,11 @@ func (b bridge) runUserChange(id, username string, encoded []byte) {
 		time.Sleep(b.startDelay)
 	}
 	b.updateOperation(id, "running")
-	ctx, cancel := context.WithTimeout(context.Background(), managerCommandTimeout)
+	timeout := b.commandTimeout
+	if timeout <= 0 {
+		timeout = managerCommandTimeout
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	command := exec.CommandContext(ctx, b.managerCommand, "--internal-panel-user-change")
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
