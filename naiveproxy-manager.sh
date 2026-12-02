@@ -38,7 +38,7 @@ readonly PANEL_SERVICE_NAME='naiveproxy-panel.service'
 readonly PANEL_USER='naiveproxy-panel'
 readonly PANEL_GROUP='naiveproxy-panel'
 readonly PANEL_PORT='8787'
-readonly PANEL_SOURCE_REF='371ebb6dff561da31b140ca7bf135cafbeba8408'
+readonly PANEL_SOURCE_REF='c8128cba6d84cb934a1170e58388b9ea7f9ae74b'
 
 INSTALL_ROOT="${NAIVEPROXY_MANAGER_INSTALL_ROOT:-/opt/NaiveProxy}"
 CONFIG_DIR="${NAIVEPROXY_MANAGER_CONFIG_DIR:-${INSTALL_ROOT}/config}"
