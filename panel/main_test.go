@@ -311,3 +311,29 @@ func TestUsersEndpointRequiresAuthenticationAndReturnsOnlyUsernames(t *testing.T
 		t.Fatalf("user endpoint leaked sensitive data: %s", rec.Body.String())
 	}
 }
+
+
+func TestManagerHealthRequiresAuthentication(t *testing.T) {
+	s, _ := testServer(t)
+	rec := httptest.NewRecorder()
+	s.routes().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/manager/health", nil))
+	if rec.Code != http.StatusUnauthorized { t.Fatalf("manager health returned %d without a session", rec.Code) }
+}
+
+func TestManagerHealthReportsBridgeAvailabilityWithoutLeakingDetails(t *testing.T) {
+	s, credentials := testServer(t)
+	path := startManagerTestSocket(t, func(request managerRequest) managerResponse {
+		if request.Operation != "health" { t.Errorf("unexpected manager operation %q", request.Operation) }
+		return managerResponse{OK:true, Data:json.RawMessage(`{"version":"internal"}`)}
+	})
+	s.manager = newManagerClient(path)
+	cookie := loginRequest(t, s, credentials)
+	req := httptest.NewRequest(http.MethodGet, "/api/manager/health", nil)
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	s.routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "available") {
+		t.Fatalf("available bridge was not reported: %d %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "internal") { t.Fatalf("internal bridge data leaked: %s", rec.Body.String()) }
+}
