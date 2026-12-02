@@ -1255,10 +1255,15 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertLess(command.index("PREVIOUS_DOMAIN=$DOMAIN"), command.index("DOMAIN=" + "${PANEL_CONNECTION_REQUEST_FIELDS[0]}"))
 
     def test_panel_connection_updates_are_exposed_only_through_manager_bridge(self) -> None:
-        panel = (PROJECT / "panel" / "main.go").read_text(encoding="utf-8")
+        routes = (PROJECT / "panel" / "routes.go").read_text(encoding="utf-8")
+        handler = (PROJECT / "panel" / "connections.go").read_text(encoding="utf-8")
         client = (PROJECT / "panel" / "manager_client.go").read_text(encoding="utf-8")
         bridge = (PROJECT / "panel" / "cmd" / "manager-bridge" / "main.go").read_text(encoding="utf-8")
-        self.assertIn('POST /api/connection/update', panel)
+        self.assertIn(
+            'POST /api/connection/update", s.auth.require(s.auth.csrf(http.HandlerFunc(s.updateConnection)))',
+            routes,
+        )
+        self.assertIn('(panelServices{manager: s.manager}).UpdateConnection', handler)
         self.assertIn('"connection.update": true', client)
         self.assertIn('case "connection.update":', bridge)
         self.assertIn('b.runConnectionChange(id, encoded)', bridge)
