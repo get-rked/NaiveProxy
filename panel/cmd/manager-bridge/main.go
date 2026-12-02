@@ -304,6 +304,24 @@ func (b bridge) operationStatus(req request) response {
 	}}
 }
 
+func validConnectionDomain(domain string) bool {
+	domain = strings.TrimSuffix(strings.ToLower(domain), ".")
+	if len(domain) == 0 || len(domain) > 253 || net.ParseIP(domain) != nil {
+		return false
+	}
+	for _, label := range strings.Split(domain, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, character := range label {
+			if !(character >= 'a' && character <= 'z' || character >= '0' && character <= '9' || character == '-') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func validateManagerCommand(path string) error {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return errors.New("manager command path is invalid")
@@ -406,7 +424,7 @@ func (b bridge) readSnapshot() (statusSnapshot, error) {
 	for _, connection := range snapshot.Connections {
 		if !connectionIDPattern.MatchString(connection.ID) ||
 			len(connection.Name) == 0 || len(connection.Name) > 80 || strings.ContainsAny(connection.Name, "\r\n\t") ||
-			!validDNSName(strings.ToLower(connection.Domain)) || connection.Port < 1 || connection.Port > 65535 ||
+			!validConnectionDomain(connection.Domain) || connection.Port < 1 || connection.Port > 65535 ||
 			seenIDs[connection.ID] {
 			return statusSnapshot{}, errors.New("invalid connection in status metadata")
 		}
