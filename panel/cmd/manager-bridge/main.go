@@ -73,7 +73,7 @@ func (b bridge) handle(req request) response {
 
 type userChangePayload struct {
 	Username string
-	Password string
+	Password *string
 }
 
 func (b bridge) changeUser(req request) response {
@@ -93,10 +93,10 @@ func (b bridge) changeUser(req request) response {
 		return response{Error: "invalid username"}
 	}
 	if req.Operation == "users.delete" {
-		if payload.Password != "" {
+		if payload.Password != nil {
 			return response{Error: "delete operation does not accept a password"}
 		}
-	} else if !passwordPattern.MatchString(payload.Password) {
+	} else if payload.Password == nil || !passwordPattern.MatchString(*payload.Password) {
 		return response{Error: "invalid password"}
 	}
 	if err := validateManagerCommand(b.managerCommand); err != nil {
