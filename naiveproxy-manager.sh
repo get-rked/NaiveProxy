@@ -2336,12 +2336,23 @@ with open(sys.argv[2], encoding="utf-8") as fh:
 if len(usernames) > 500 or len(set(usernames)) != len(usernames):
     raise SystemExit("user list exceeds limits or contains duplicate names")
 server = plan["server"]
+protocols = ["http2"]
+if bool(server["http3"]):
+    protocols.append("http3")
+connections = [{
+    "id": "primary",
+    "name": "Основное подключение",
+    "domain": server["domain"],
+    "port": int(server["listen_port"]),
+    "protocols": protocols,
+}]
 status = {
     "server": {
         "domain": server["domain"],
         "http3": bool(server["http3"]),
         "listen_port": int(server["listen_port"]),
     },
+    "connections": connections,
     "users_configured": bool(usernames),
     "user_count": len(usernames),
     "usernames": usernames,
