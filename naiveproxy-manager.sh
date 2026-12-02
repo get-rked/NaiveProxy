@@ -129,6 +129,8 @@ SERVICE_WAS_ACTIVE=0
 SERVICE_WAS_ENABLED=0
 PANEL_SERVICE_WAS_ACTIVE=0
 PANEL_SERVICE_WAS_ENABLED=0
+BRIDGE_SERVICE_WAS_ACTIVE=0
+BRIDGE_SERVICE_WAS_ENABLED=0
 BUILD_SWAP_FILE=''
 PREPARED_CANDIDATE=''
 LOCK_ACQUIRED=0
@@ -1847,7 +1849,7 @@ RequiresMountsFor=${PANEL_STATUS_FILE}
 [Service]
 Type=simple
 User=root
-Group=root
+Group=${PANEL_GROUP}
 ExecStart=${BRIDGE_BIN} -socket ${BRIDGE_SOCKET_PATH} -status-file ${PANEL_STATUS_FILE} -group ${PANEL_GROUP}
 Restart=on-failure
 RestartSec=2s
@@ -1930,8 +1932,10 @@ begin_transaction() {
   service_is_enabled && SERVICE_WAS_ENABLED=1 || SERVICE_WAS_ENABLED=0
   systemctl is-active --quiet "$PANEL_SERVICE_NAME" && PANEL_SERVICE_WAS_ACTIVE=1 || PANEL_SERVICE_WAS_ACTIVE=0
   systemctl is-enabled --quiet "$PANEL_SERVICE_NAME" && PANEL_SERVICE_WAS_ENABLED=1 || PANEL_SERVICE_WAS_ENABLED=0
-  printf 'service_active=%s\nservice_enabled=%s\npanel_active=%s\npanel_enabled=%s\n' \
-    "$SERVICE_WAS_ACTIVE" "$SERVICE_WAS_ENABLED" "$PANEL_SERVICE_WAS_ACTIVE" "$PANEL_SERVICE_WAS_ENABLED" >"${CURRENT_BACKUP}/service.state"
+  systemctl is-active --quiet "$BRIDGE_SERVICE_NAME" && BRIDGE_SERVICE_WAS_ACTIVE=1 || BRIDGE_SERVICE_WAS_ACTIVE=0
+  systemctl is-enabled --quiet "$BRIDGE_SERVICE_NAME" && BRIDGE_SERVICE_WAS_ENABLED=1 || BRIDGE_SERVICE_WAS_ENABLED=0
+  printf 'service_active=%s\nservice_enabled=%s\npanel_active=%s\npanel_enabled=%s\nbridge_active=%s\nbridge_enabled=%s\n' \
+    "$SERVICE_WAS_ACTIVE" "$SERVICE_WAS_ENABLED" "$PANEL_SERVICE_WAS_ACTIVE" "$PANEL_SERVICE_WAS_ENABLED" "$BRIDGE_SERVICE_WAS_ACTIVE" "$BRIDGE_SERVICE_WAS_ENABLED" >"${CURRENT_BACKUP}/service.state"
 
   snapshot_target 'config' "$CONFIG_DIR"
   snapshot_target 'binary' "$CADDY_BIN"
@@ -2035,6 +2039,17 @@ rollback_transaction() {
   restore_target 'logs' "$LOG_DIR" || failed=1
   rollback_firewall_rules || failed=1
   systemctl daemon-reload >/dev/null 2>&1 || failed=1
+  if (( BRIDGE_SERVICE_WAS_ENABLED == 1 )); then
+    systemctl enable "$BRIDGE_SERVICE_NAME" >/dev/null 2>&1 || failed=1
+  else
+    systemctl disable "$BRIDGE_SERVICE_NAME" >/dev/null 2>&1 || true
+  fi
+  if (( BRIDGE_SERVICE_WAS_ACTIVE == 1 )); then
+    systemctl start "$BRIDGE_SERVICE_NAME" >/dev/null 2>&1 || failed=1
+    systemctl is-active --quiet "$BRIDGE_SERVICE_NAME" || failed=1
+  else
+    systemctl is-active --quiet "$BRIDGE_SERVICE_NAME" && failed=1
+  fi
   if (( PANEL_SERVICE_WAS_ENABLED == 1 )); then
     systemctl enable "$PANEL_SERVICE_NAME" >/dev/null 2>&1 || failed=1
   else
@@ -2311,6 +2326,8 @@ validate_live_candidate() {
   [[ -x "$CADDY_BIN" ]] || die 'Caddy binary не установлен.'
   [[ -x "$PANEL_BIN" && -f "$PANEL_AUTH_FILE" && ! -L "$PANEL_AUTH_FILE" ]] ||
     die 'Панель или файл авторизации не установлен.'
+  [[ -x "$BRIDGE_BIN" && ! -L "$BRIDGE_BIN" && -f "$BRIDGE_SERVICE_FILE" ]] ||
+    die 'Manager bridge или его systemd unit не установлен.'
   caddy_has_forwardproxy "$CADDY_BIN" ||
     die 'Установленный Caddy потерял forwardproxy module.'
   chown root:"$SERVICE_GROUP" "$CADDY_CONFIG"
@@ -3609,7 +3626,11 @@ with open(sys.argv[1], "r", encoding="utf-8") as fh:
   SERVICE_WAS_ENABLED=$(awk -F= '$1=="service_enabled"{print $2}' "${backup}/service.state")
   PANEL_SERVICE_WAS_ACTIVE=$(awk -F= '$1=="panel_active"{print $2}' "${backup}/service.state")
   PANEL_SERVICE_WAS_ENABLED=$(awk -F= '$1=="panel_enabled"{print $2}' "${backup}/service.state")
+  BRIDGE_SERVICE_WAS_ACTIVE=$(awk -F= '$1=="bridge_active"{print $2}' "${backup}/service.state")
+  BRIDGE_SERVICE_WAS_ENABLED=$(awk -F= '$1=="bridge_enabled"{print $2}' "${backup}/service.state")
   PANEL_SERVICE_WAS_ACTIVE=${PANEL_SERVICE_WAS_ACTIVE:-0}
+  BRIDGE_SERVICE_WAS_ACTIVE=${BRIDGE_SERVICE_WAS_ACTIVE:-0}
+  BRIDGE_SERVICE_WAS_ENABLED=${BRIDGE_SERVICE_WAS_ENABLED:-0}
   PANEL_SERVICE_WAS_ENABLED=${PANEL_SERVICE_WAS_ENABLED:-0}
   TRANSACTION_ARMED=1
   TRANSACTION_COMMITTED=0
