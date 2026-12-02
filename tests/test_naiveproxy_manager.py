@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import io
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import unittest
 
@@ -1023,6 +1025,60 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         )[0]
         self.assertIn('export GOROOT="${build_dir}/toolchain/go"', build)
         self.assertIn('export PATH="${GOROOT}/bin:${PATH}"', build)
+
+    def test_standalone_installer_downloads_pinned_forwardproxy_source(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        source_ref = "852a666b392795381f1877e0c4ae8b1782472240"
+        self.assertIn(f"readonly FORWARDPROXY_SOURCE_REF='{source_ref}'", source)
+        self.assertIn(
+            'https://codeload.github.com/get-rked/NaiveProxy/tar.gz/${FORWARDPROXY_SOURCE_REF}',
+            source,
+        )
+
+        archive_path = self.temp / "repository-source.tar.gz"
+        archive_root = f"NaiveProxy-{source_ref}/vendor/forwardproxy"
+        with tarfile.open(archive_path, "w:gz") as archive:
+            for name, content in (
+                ("go.mod", "module github.com/caddyserver/forwardproxy\\n"),
+                ("forwardproxy.go", "package forwardproxy\\n"),
+            ):
+                payload = content.encode("utf-8")
+                entry = tarfile.TarInfo(f"{archive_root}/{name}")
+                entry.size = len(payload)
+                archive.addfile(entry, io.BytesIO(payload))
+
+        standalone_dir = self.temp / "standalone"
+        standalone_dir.mkdir()
+        build_dir = self.temp / "build"
+        build_dir.mkdir()
+        env = os.environ.copy()
+        env.update({
+            "NAIVEPROXY_MANAGER_SOURCE_ONLY": "1",
+            "NAIVEPROXY_MANAGER_TEST_MODE": "1",
+            "TEST_ARCHIVE": str(archive_path),
+            "TEST_BUILD_DIR": str(build_dir),
+        })
+        code = (
+            f"source {to_msys(SCRIPT)!r}; "
+            f"SCRIPT_DIR={to_msys(standalone_dir)!r}; "
+            'download_file() { cp -- "$TEST_ARCHIVE" "$2"; }; '
+            'resolve_forwardproxy_module "$TEST_BUILD_DIR"; '
+            'printf "%s\\n" "$FORWARDPROXY_MODULE_DIR"'
+        )
+        result = subprocess.run(
+            [str(BASH), "-lc", code],
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            capture_output=True,
+            check=True,
+            env=env,
+            timeout=30,
+        )
+        module_dir = Path(result.stdout.strip().splitlines()[-1])
+        self.assertTrue((module_dir / "go.mod").is_file())
+        self.assertTrue((module_dir / "forwardproxy.go").is_file())
+        self.assertIn("forwardproxy-source", str(module_dir))
 
     def test_source_build_reserves_disk_for_cache_and_temporary_swap(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")

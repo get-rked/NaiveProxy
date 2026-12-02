@@ -20,6 +20,8 @@ readonly APP_VERSION='0.0.0'
 # Forwardproxy source is maintained in this repository; the commit below identifies its upstream origin.
 readonly FORWARDPROXY_UPSTREAM_COMMIT='d62c80d3dd2c706b6b87579844d2397bddd18317'
 readonly FORWARDPROXY_DIR='vendor/forwardproxy'
+# Immutable repository snapshot containing the adapted, build-tested vendored module.
+readonly FORWARDPROXY_SOURCE_REF='852a666b392795381f1877e0c4ae8b1782472240'
 readonly NAIVE_CLIENT_RELEASE='v150.0.7871.63-1'
 
 # Default secure build: current patched Caddy with the pinned naïve plugin commit.
@@ -1506,6 +1508,33 @@ download_file() {
     --max-time 600 "$url" -o "$target"
 }
 
+resolve_forwardproxy_module() {
+  local build_dir=$1
+  local module_dir="${SCRIPT_DIR}/${FORWARDPROXY_DIR}"
+  if [[ -f "${module_dir}/go.mod" && -f "${module_dir}/forwardproxy.go" ]]; then
+    FORWARDPROXY_MODULE_DIR=$module_dir
+    return 0
+  fi
+
+  local archive="${build_dir}/forwardproxy-source.tar.gz"
+  local source_root="${build_dir}/forwardproxy-source"
+  local source_url="https://codeload.github.com/get-rked/NaiveProxy/tar.gz/${FORWARDPROXY_SOURCE_REF}"
+  info "Локальных исходников нет; загружаю закреплённый исходный модуль forwardproxy."
+  install -d -m 0700 -- "$source_root"
+  download_file "$source_url" "$archive"
+  tar -xzf "$archive" -C "$source_root"
+
+  local manifest_path
+  manifest_path=$(find "$source_root" -type f -path "*/${FORWARDPROXY_DIR}/go.mod" -print -quit)
+  [[ -n "$manifest_path" ]] ||
+    die "В закреплённом архиве не найден ${FORWARDPROXY_DIR}/go.mod."
+  module_dir=${manifest_path%/go.mod}
+  [[ -f "${module_dir}/forwardproxy.go" ]] ||
+    die "В загруженном модуле отсутствует forwardproxy.go."
+  FORWARDPROXY_MODULE_DIR=$module_dir
+  info "Исходный модуль forwardproxy подготовлен из закреплённого снимка репозитория."
+}
+
 prepare_source_built_caddy() {
   local build_dir=$1
   local arch go_arch go_sha xcaddy_sha
@@ -1524,9 +1553,8 @@ prepare_source_built_caddy() {
     *) die "Source build не поддерживает архитектуру ${arch}." ;;
   esac
 
-  local module_dir="${SCRIPT_DIR}/${FORWARDPROXY_DIR}"
-  [[ -f "${module_dir}/go.mod" && -f "${module_dir}/forwardproxy.go" ]] ||
-    die "Локальный исходный модуль forwardproxy не найден: ${module_dir}"
+  resolve_forwardproxy_module "$build_dir"
+  local module_dir=$FORWARDPROXY_MODULE_DIR
 
   local go_archive="${build_dir}/go.tar.gz"
   local xcaddy_archive="${build_dir}/xcaddy.tar.gz"

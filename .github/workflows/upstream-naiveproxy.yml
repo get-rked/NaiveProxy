@@ -35,6 +35,8 @@ jobs:
       - name: Verify Caddy module uses repository-local forwardproxy
         run: |
           grep -Fq "readonly FORWARDPROXY_DIR='vendor/forwardproxy'" naiveproxy-manager.sh
+          grep -Fq "readonly FORWARDPROXY_SOURCE_REF='852a666b392795381f1877e0c4ae8b1782472240'" naiveproxy-manager.sh
+          grep -Fq 'https://codeload.github.com/get-rked/NaiveProxy/tar.gz/${FORWARDPROXY_SOURCE_REF}' naiveproxy-manager.sh
           grep -Fq 'local module_dir="${SCRIPT_DIR}/${FORWARDPROXY_DIR}"' naiveproxy-manager.sh
           grep -Fq -- '--with "github.com/caddyserver/forwardproxy=${module_dir}"' naiveproxy-manager.sh
           ! grep -Fq 'github.com/klzgrad/forwardproxy@' naiveproxy-manager.sh
