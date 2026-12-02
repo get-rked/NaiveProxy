@@ -58,7 +58,7 @@ type statusSnapshot struct {
 	Server struct {
 		Domain string `json:"domain"`
 		ListenPort int `json:"listen_port"`
-		HTTP3 *bool `json:"http3"`
+		HTTP3 bool `json:"http3"`
 	} `json:"server"`
 }
 
@@ -130,7 +130,7 @@ type userChangePayload struct {
 
 type connectionChangePayload struct {
 	Domain string `json:"domain"`
-	HTTP3 bool `json:"http3"`
+	HTTP3 *bool `json:"http3"`
 }
 
 func (b bridge) startConnectionChange(req request) response {
