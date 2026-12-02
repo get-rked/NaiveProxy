@@ -22,6 +22,7 @@ const (
 var allowedManagerOperations = map[string]bool{
 	"health": true,
 	"users.list": true,
+	"connections.list": true,
 	"users.create": true,
 	"users.delete": true,
 	"users.rotate": true,
