@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"sync"
 	"time"
 
@@ -94,9 +95,26 @@ func writeAuthFile(path string, record authFile) error {
 	return os.Rename(tmpName, path)
 }
 
+func ownedByCurrentUser(info os.FileInfo) bool {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	return ok && stat.Uid == uint32(os.Geteuid())
+}
+
 func newAuthManager(path string) (*authManager, error) {
-	info, err := os.Lstat(path); if err != nil { return nil, err }
-	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0037 != 0 { return nil, errors.New("auth file must be a regular file with permissions 0600 or 0640") }
+	dirInfo, err := os.Lstat(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	if !dirInfo.IsDir() || dirInfo.Mode()&os.ModeSymlink != 0 || dirInfo.Mode().Perm() != 0700 || !ownedByCurrentUser(dirInfo) {
+		return nil, errors.New("auth directory must be owned by the service account with permissions 0700")
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0600 || !ownedByCurrentUser(info) {
+		return nil, errors.New("auth file must be owned by the service account with permissions 0600")
+	}
 	data, err := os.ReadFile(path); if err != nil { return nil, err }
 	var record authFile
 	if err := json.Unmarshal(data, &record); err != nil { return nil, err }
