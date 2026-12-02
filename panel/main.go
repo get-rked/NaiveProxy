@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -41,14 +40,14 @@ type statusResponse struct {
 }
 
 type server struct {
-	configDir string
+	statusFile string
 	serviceCheck func(context.Context) string
 	auth *authManager
 }
 
 func main() {
 	listen := flag.String("listen", "127.0.0.1:8787", "loopback address for the panel API")
-	configDir := flag.String("config-dir", "/opt/NaiveProxy/config", "NaiveProxy configuration directory")
+	statusFile := flag.String("status-file", "/opt/NaiveProxy/panel-data/panel-status.json", "sanitized panel status snapshot")
 	authFile := flag.String("auth-file", "/opt/NaiveProxy/config/panel-auth.json", "administrator authentication file")
 	initAdmin := flag.Bool("init-admin", false, "create initial administrator credentials and exit")
 	flag.Parse()
@@ -64,7 +63,7 @@ func main() {
 	}
 	auth, err := newAuthManager(*authFile)
 	if err != nil { fmt.Fprintln(os.Stderr, "panel authentication is unavailable:", err); os.Exit(1) }
-	s := &server{configDir: *configDir, serviceCheck: systemdServiceStatus, auth: auth}
+	s := &server{statusFile: *statusFile, serviceCheck: systemdServiceStatus, auth: auth}
 	httpServer := &http.Server{
 		Addr: *listen, Handler: s.routes(),
 		ReadHeaderTimeout: 5 * time.Second,
@@ -114,8 +113,7 @@ func (s *server) loginPage(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) status(w http.ResponseWriter, r *http.Request) {
 	result := statusResponse{Status:"not_configured", Service:"unknown"}
-	settingsPath := filepath.Join(s.configDir, "panel-status.json")
-	data, err := os.ReadFile(settingsPath)
+	data, err := os.ReadFile(s.statusFile)
 	var cfg settings
 	if err == nil {
 		if json.Unmarshal(data, &cfg) != nil { http.Error(w, "configuration file is invalid", http.StatusInternalServerError); return }
