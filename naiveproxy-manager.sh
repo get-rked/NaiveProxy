@@ -2570,12 +2570,17 @@ PY
 
 prepare_panel_auth_candidate() {
   ensure_runtime_dir
-  PANEL_AUTH_CANDIDATE=$(mktemp "${RUNTIME_DIR}/panel-auth.XXXXXX")
   PANEL_CREDENTIALS_FILE=''
   if [[ -f "$PANEL_AUTH_FILE" && ! -L "$PANEL_AUTH_FILE" ]]; then
+    PANEL_AUTH_CANDIDATE=$(mktemp "${RUNTIME_DIR}/panel-auth.XXXXXX")
     install -m 0600 -o root -g root -- "$PANEL_AUTH_FILE" "$PANEL_AUTH_CANDIDATE"
   else
     [[ -x "$PREPARED_PANEL_CANDIDATE" ]] || die 'Сначала необходимо собрать бинарный файл панели.'
+    # The initializer refuses to overwrite an existing auth file. Create a
+    # private staging directory, then pass a path that does not exist yet.
+    local auth_stage_dir
+    auth_stage_dir=$(mktemp -d "${RUNTIME_DIR}/panel-auth.XXXXXX")
+    PANEL_AUTH_CANDIDATE="${auth_stage_dir}/panel-auth.json"
     PANEL_CREDENTIALS_FILE=$(mktemp "${RUNTIME_DIR}/panel-first-login.XXXXXX")
     chmod 0600 "$PANEL_CREDENTIALS_FILE"
     "$PREPARED_PANEL_CANDIDATE" -init-admin -auth-file "$PANEL_AUTH_CANDIDATE" >"$PANEL_CREDENTIALS_FILE"
