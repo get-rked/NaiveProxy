@@ -25,62 +25,8 @@ import (
 const maxMessageSize = 64 * 1024
 const managerCommandTimeout = 150 * time.Second
 
-var usernamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}package main
-
-import (
-	"bufio"
-	"bytes"
-	"context"
-	"encoding/json"
-	"errors"
-	"flag"
-	"fmt"
-	"io"
-	"net"
-	"os"
-	"os/exec"
-	"os/signal"
-	"os/user"
-	"path/filepath"
-	"regexp"
-	"strconv"
-	"strings"
-	"syscall"
-	"time"
-)
-
-const maxMessageSize = 64 * 1024
-const managerCommandTimeout = 150 * time.Second
-
-)
-var passwordPattern = regexp.MustCompile(`^[A-Za-z0-9._~!$()*+,=@%/-]{12,128}package main
-
-import (
-	"bufio"
-	"bytes"
-	"context"
-	"encoding/json"
-	"errors"
-	"flag"
-	"fmt"
-	"io"
-	"net"
-	"os"
-	"os/exec"
-	"os/signal"
-	"os/user"
-	"path/filepath"
-	"regexp"
-	"strconv"
-	"strings"
-	"syscall"
-	"time"
-)
-
-const maxMessageSize = 64 * 1024
-const managerCommandTimeout = 150 * time.Second
-
-)
+var usernamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+var passwordPattern = regexp.MustCompile(`^[A-Za-z0-9._~!$()*+,=@%/-]{12,128}$`)
 
 type request struct {
 	Operation string          `json:"operation"`
