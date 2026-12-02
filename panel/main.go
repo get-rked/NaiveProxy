@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"embed"
 	"errors"
 	"flag"
@@ -10,6 +11,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"regexp"
 	"os"
 	"os/exec"
 	"strings"
@@ -18,6 +20,49 @@ import (
 
 //go:embed web/*
 var webAssets embed.FS
+
+var panelUsernamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}package main
+
+import (
+	"context"
+	"encoding/json"
+	"embed"
+	"errors"
+	"flag"
+	"fmt"
+	"io/fs"
+	"net"
+	"net/http"
+	"regexp"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+)
+
+//go:embed web/*
+)
+var panelPasswordPattern = regexp.MustCompile(`^[A-Za-z0-9._~!$()*+,=@%/-]{12,128}package main
+
+import (
+	"context"
+	"encoding/json"
+	"embed"
+	"errors"
+	"flag"
+	"fmt"
+	"io/fs"
+	"net"
+	"net/http"
+	"regexp"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+)
+
+//go:embed web/*
+)
 
 type settings struct {
 	Server struct {
@@ -90,7 +135,7 @@ func main() {
 		Addr: *listen, Handler: s.routes(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 10 * time.Second,
-		WriteTimeout: 15 * time.Second,
+		WriteTimeout: 180 * time.Second,
 		IdleTimeout: 30 * time.Second,
 		MaxHeaderBytes: 1 << 20,
 	}
@@ -123,6 +168,9 @@ func (s *server) routes() http.Handler {
 	mux.Handle("GET /api/status", s.auth.require(http.HandlerFunc(s.status)))
 	mux.Handle("GET /api/manager/health", s.auth.require(http.HandlerFunc(s.managerHealth)))
 	mux.Handle("GET /api/users", s.auth.require(http.HandlerFunc(s.users)))
+	mux.Handle("POST /api/users/create", s.auth.require(s.auth.csrf(http.HandlerFunc(s.createUser))))
+	mux.Handle("POST /api/users/delete", s.auth.require(s.auth.csrf(http.HandlerFunc(s.deleteUser))))
+	mux.Handle("POST /api/users/rotate", s.auth.require(s.auth.csrf(http.HandlerFunc(s.rotateUser))))
 	mux.Handle("GET /api/connection/diagnostics", s.auth.require(http.HandlerFunc(s.connectionDiagnostics)))
 	mux.Handle("POST /api/logout", s.auth.require(s.auth.csrf(http.HandlerFunc(s.auth.logout))))
 	mux.Handle("POST /api/account", s.auth.require(s.auth.csrf(http.HandlerFunc(s.auth.changeCredentials))))
@@ -182,6 +230,60 @@ func (s *server) users(w http.ResponseWriter, r *http.Request) {
 		result.Users = []string{}
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+func (s *server) createUser(w http.ResponseWriter, r *http.Request) {
+	s.mutateUser(w, r, "users.create", true)
+}
+
+func (s *server) deleteUser(w http.ResponseWriter, r *http.Request) {
+	s.mutateUser(w, r, "users.delete", false)
+}
+
+func (s *server) rotateUser(w http.ResponseWriter, r *http.Request) {
+	s.mutateUser(w, r, "users.rotate", true)
+}
+
+func (s *server) mutateUser(w http.ResponseWriter, r *http.Request, operation string, passwordRequired bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	var input struct {
+		Username string
+		Password string
+	}
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&input); err != nil || decoder.Decode(new(any)) != io.EOF {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
+		return
+	}
+	if !panelUsernamePattern.MatchString(input.Username) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid username"})
+		return
+	}
+	if passwordRequired && !panelPasswordPattern.MatchString(input.Password) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid password"})
+		return
+	}
+	if !passwordRequired && input.Password != "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "password is not accepted for this operation"})
+		return
+	}
+	if s.manager == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "user management is unavailable"})
+		return
+	}
+	payload := map[string]string{"username": input.Username}
+	if passwordRequired {
+		payload["password"] = input.Password
+	}
+	var result struct {
+		Username string
+	}
+	if err := s.manager.call(r.Context(), operation, payload, &result); err != nil || result.Username != input.Username {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "user change could not be applied"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "updated", "username": result.Username})
 }
 
 func (s *server) managerHealth(w http.ResponseWriter, r *http.Request) {
