@@ -155,6 +155,10 @@ func (a *authManager) allowLogin(ip string) bool {
 	return true
 }
 
+func (a *authManager) cookiePath() string {
+	return "/" + a.file.BasePath + "/"
+}
+
 func (a *authManager) login(w http.ResponseWriter,r *http.Request) {
 	if r.Method!=http.MethodPost { http.Error(w,"method not allowed",http.StatusMethodNotAllowed); return }
 	ip:=clientIP(r); if !a.allowLogin(ip) { http.Error(w,"too many attempts",http.StatusTooManyRequests); return }
@@ -178,7 +182,7 @@ func (a *authManager) login(w http.ResponseWriter,r *http.Request) {
 	a.sessions[id]=panelSession{CSRF:csrf,Expires:time.Now().Add(12*time.Hour)}
 	delete(a.attempts,ip)
 	a.mu.Unlock()
-	http.SetCookie(w,&http.Cookie{Name:authCookieName,Value:id,Path:"/",HttpOnly:true,Secure:true,SameSite:http.SameSiteStrictMode,Expires:time.Now().Add(12*time.Hour),MaxAge:43200})
+	http.SetCookie(w,&http.Cookie{Name:authCookieName,Value:id,Path:a.cookiePath(),HttpOnly:true,Secure:true,SameSite:http.SameSiteStrictMode,Expires:time.Now().Add(12*time.Hour),MaxAge:43200})
 	writeJSON(w,http.StatusOK,map[string]string{"csrf_token":csrf,"username":record.Username})
 }
 
@@ -210,7 +214,7 @@ func (a *authManager) csrf(next http.Handler) http.Handler {
 
 func (a *authManager) logout(w http.ResponseWriter,r *http.Request) {
 	id,_,ok:=a.session(r); if ok { a.mu.Lock(); delete(a.sessions,id); a.mu.Unlock() }
-	http.SetCookie(w,&http.Cookie{Name:authCookieName,Value:"",Path:"/",HttpOnly:true,Secure:true,SameSite:http.SameSiteStrictMode,MaxAge:-1})
+	http.SetCookie(w,&http.Cookie{Name:authCookieName,Value:"",Path:a.cookiePath(),HttpOnly:true,Secure:true,SameSite:http.SameSiteStrictMode,MaxAge:-1})
 	writeJSON(w,http.StatusOK,map[string]string{"status":"logged_out"})
 }
 
