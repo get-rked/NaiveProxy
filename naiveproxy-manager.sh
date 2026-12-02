@@ -1654,7 +1654,7 @@ prepare_panel_binary() {
   info 'Собираю изолированный бинарный файл панели.'
   local -a go_env=(
     "GOROOT=${go_root}"
-    "PATH=${go_root}/bin:${PATH}"
+    "PATH=${go_root}/bin:${ORIGINAL_PATH}"
     'GOTOOLCHAIN=local'
     "GOPATH=${build_dir}/gopath"
     "GOCACHE=${build_dir}/gocache"
