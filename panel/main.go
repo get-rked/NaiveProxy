@@ -28,7 +28,7 @@ var panelOperationIDPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 type settings struct {
 	Server struct {
 		Domain string `json:"domain"`
-		HTTP3 *bool `json:"http3"`
+		HTTP3 bool `json:"http3"`
 		ListenPort int `json:"listen_port"`
 	} `json:"server"`
 	UsersConfigured bool `json:"users_configured"`
@@ -312,7 +312,7 @@ func (s *server) updateConnection(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	var input struct {
 		Domain string `json:"domain"`
-		HTTP3 bool `json:"http3"`
+		HTTP3 *bool `json:"http3"`
 	}
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
