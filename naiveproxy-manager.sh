@@ -1606,6 +1606,73 @@ prepare_candidate_binary() {
   maybe_fail 'binary_staged'
 }
 
+prepare_panel_binary() {
+  ensure_runtime_dir
+  ensure_build_root
+  PREPARED_PANEL_CANDIDATE=''
+  local build_dir arch go_arch go_sha go_archive go_root go_bin
+  local source_archive source_root source_dir
+  build_dir=$(mktemp -d "${BUILD_ROOT}/panel-build.XXXXXX")
+  chmod 0700 "$build_dir"
+  arch=$(uname -m)
+  case "$arch" in
+    x86_64) go_arch='amd64'; go_sha=$GO_AMD64_SHA256 ;;
+    aarch64 | arm64) go_arch='arm64'; go_sha=$GO_ARM64_SHA256 ;;
+    *) die "Сборка панели не поддерживает архитектуру ${arch}." ;;
+  esac
+
+  if [[ -n "$PREPARED_CANDIDATE" ]]; then
+    go_root="$(dirname "$PREPARED_CANDIDATE")/toolchain/go"
+  else
+    go_root=''
+  fi
+  if [[ -x "${go_root}/bin/go" ]]; then
+    go_bin="${go_root}/bin/go"
+  else
+    go_archive="${build_dir}/go.tar.gz"
+    download_file "https://go.dev/dl/go${GO_VERSION}.linux-${go_arch}.tar.gz" "$go_archive"
+    verify_download "$go_archive" "$go_sha"
+    install -d -m 0700 -- "${build_dir}/toolchain"
+    tar -xzf "$go_archive" -C "${build_dir}/toolchain"
+    go_root="${build_dir}/toolchain/go"
+    go_bin="${go_root}/bin/go"
+  fi
+  [[ -x "$go_bin" ]] || die 'Не удалось подготовить Go toolchain для панели.'
+
+  source_archive="${build_dir}/naiveproxy-source.tar.gz"
+  source_root="${build_dir}/source"
+  install -d -m 0700 -- "$source_root"
+  download_file "https://codeload.github.com/get-rked/NaiveProxy/tar.gz/${PANEL_SOURCE_REF}" "$source_archive"
+  tar -xzf "$source_archive" -C "$source_root"
+  source_dir=$(find "$source_root" -mindepth 2 -maxdepth 2 -type d -name panel -print -quit)
+  [[ -n "$source_dir" && -f "${source_dir}/go.mod" ]] ||
+    die 'В закреплённом исходном архиве не найдены файлы панели.'
+
+  info 'Собираю изолированный бинарный файл панели.'
+  (
+    cd "$source_dir"
+    export GOROOT="$go_root"
+    export PATH="${GOROOT}/bin:${PATH}"
+    export GOTOOLCHAIN=local
+    export GOPATH="${build_dir}/gopath"
+    export GOCACHE="${build_dir}/gocache"
+    export CGO_ENABLED=0
+    export GOMAXPROCS=1
+    export GOFLAGS='-p=1'
+    "$go_bin" mod tidy
+    "$go_bin" test ./...
+    "$go_bin" build -trimpath -ldflags '-s -w' -o "${build_dir}/naiveproxy-panel" .
+  )
+  PREPARED_PANEL_CANDIDATE="${build_dir}/naiveproxy-panel"
+  [[ -x "$PREPARED_PANEL_CANDIDATE" ]] || die 'Сборка панели не создала исполняемый файл.'
+}
+
+stage_installed_panel_binary() {
+  [[ -x "$PANEL_BIN" && ! -L "$PANEL_BIN" ]] ||
+    die 'Установленная панель отсутствует; выполните обновление менеджера.'
+  PREPARED_PANEL_CANDIDATE=$PANEL_BIN
+}
+
 ensure_service_identity() {
   if ! getent group "$SERVICE_GROUP" >/dev/null; then
     groupadd --system "$SERVICE_GROUP"
@@ -2456,11 +2523,1109 @@ apply_installation() {
   commit_transaction
   if [[ -n "$PANEL_CREDENTIALS_FILE" && -f "$PANEL_CREDENTIALS_FILE" ]]; then
     local panel_login panel_password panel_url
-    read -r panel_login panel_password panel_url < <("$(find_python)" - "$PANEL_CREDENTIALS_FILE" "$DOMAIN" "$PANEL_BASEPATH" <<'PY'
+    IFS=
+    printf '\nДоступ к панели (сохраните эти данные сейчас):\nURL: %s\nЛогин: %s\nПароль: %s\n\n' "$panel_url" "$panel_login" "$panel_password" >&2
+  fi
+  success "NaiveProxy установлен. Файлы подключения сохранены в: ${OUTPUT_DIR}"
+}
+
+prompt_domain() {
+  local default_value=${1:-}
+  local value
+  while true; do
+    value=$(prompt_value 'Домен с готовой A/AAAA-записью' "$default_value")
+    value=${value,,}
+    if is_valid_domain "$value"; then
+      DOMAIN=$value
+      return 0
+    fi
+    warn 'Укажите домен в формате proxy.example.com.'
+  done
+}
+
+prompt_probe_domain() {
+  local default_value=${1:-}
+  local value
+  while true; do
+    value=$(prompt_value 'Второй домен для probe resistance (отдельная DNS-запись)' "$default_value")
+    value=${value,,}
+    if is_valid_domain "$value" && [[ "$value" != "${DOMAIN,,}" ]]; then
+      PROBE_SECRET=$value
+      PROBE_MODE='secret_domain'
+      return 0
+    fi
+    warn 'Укажите второй домен. Он должен отличаться от адреса прокси.'
+  done
+}
+
+prompt_acme_email() {
+  local default_value=${1:-}
+  local value
+  while true; do
+    value=$(prompt_value 'Email для уведомлений ACME (можно оставить пустым)' "$default_value")
+    if is_valid_email_or_empty "$value"; then
+      ACME_EMAIL=$value
+      return 0
+    fi
+    warn 'Некорректный email.'
+  done
+}
+
+prompt_count() {
+  local label=$1
+  local default_value=${2:-1}
+  local value
+  while true; do
+    value=$(prompt_value "$label" "$default_value")
+    if is_valid_count "$value"; then
+      printf '%s' "$((10#$value))"
+      return 0
+    fi
+    warn 'Введите число от 1 до 500.'
+  done
+}
+
+prompt_positive_int() {
+  local label=$1
+  local default_value=$2
+  local value
+  while true; do
+    value=$(prompt_value "$label" "$default_value")
+    if is_valid_positive_int "$value"; then
+      printf '%s' "$((10#$value))"
+      return 0
+    fi
+    warn 'Введите положительное целое число.'
+  done
+}
+
+prompt_duration() {
+  local label=$1
+  local default_value=$2
+  local value
+  while true; do
+    value=$(prompt_value "$label" "$default_value")
+    if is_valid_duration "$value"; then
+      printf '%s' "$value"
+      return 0
+    fi
+    warn 'Используйте формат 500ms, 30s, 2m или 1h.'
+  done
+}
+
+collect_manual_users() {
+  local count=$1
+  USERNAMES=()
+  PASSWORDS=()
+  local index username password
+  for ((index = 1; index <= count; index++)); do
+    while true; do
+      username=$(prompt_value "Логин пользователя ${index}")
+      is_valid_username "$username" || {
+        warn 'Логин: 1–64 символа A-Z, a-z, 0-9, точка, _ или -.'
+        continue
+      }
+      username_exists "$username" && {
+        warn 'Такой логин уже добавлен.'
+        continue
+      }
+      break
+    done
+    while true; do
+      password=$(prompt_secret "Пароль пользователя ${username}")
+      is_valid_password "$password" || {
+        warn 'Пароль: 12–128 URI-safe ASCII символов без пробелов, кавычек и двоеточия.'
+        continue
+      }
+      break
+    done
+    USERNAMES+=("$username")
+    PASSWORDS+=("$password")
+  done
+}
+
+collect_imported_users() {
+  local path
+  while true; do
+    path=$(prompt_value 'Абсолютный путь к TSV-файлу login<TAB>password')
+    if is_safe_absolute_path "$path" && [[ -f "$path" && ! -L "$path" ]]; then
+      load_users "$path"
+      return 0
+    fi
+    warn 'Нужен обычный абсолютный файл, не symlink.'
+  done
+}
+
+collect_users() {
+  local allow_keep=${1:-false}
+  local choice count prefix
+  local -a labels=(
+    'Сгенерировать логины и стойкие пароли'
+    'Ввести логины и пароли вручную'
+    'Импортировать защищённый TSV'
+  )
+  if [[ "$allow_keep" == 'true' && ${#USERNAMES[@]} -gt 0 ]]; then
+    labels+=("Сохранить текущих пользователей (${#USERNAMES[@]})")
+  fi
+  choice=$(menu 'Пользователи и доступы' "${labels[@]}")
+  case "$choice" in
+    1)
+      count=$(prompt_count 'Количество пользователей' '1')
+      while true; do
+        prefix=$(prompt_value 'Префикс логинов' 'user')
+        is_valid_username "$prefix" && break
+        warn 'Недопустимый префикс.'
+      done
+      create_generated_users 1 user
+      ;;
+    2)
+      count=$(prompt_count 'Количество пользователей' '1')
+      collect_manual_users "$count"
+      ;;
+    3)
+      collect_imported_users
+      ;;
+    4)
+      [[ "$allow_keep" == 'true' ]] || die 'Некорректный выбор пользователей.'
+      validate_user_arrays || die 'Текущий набор пользователей повреждён.'
+      ;;
+    *) die 'Некорректный выбор пользователей.' ;;
+  esac
+}
+
+collect_tls() {
+  local choice
+  choice=$(menu 'Настройка TLS' \
+    'Автоматический публичный сертификат Caddy/ACME' \
+    'Существующие fullchain.pem и private key')
+  if [[ "$choice" == '1' ]]; then
+    TLS_MODE='acme'
+    SOURCE_CERT_PATH=''
+    SOURCE_KEY_PATH=''
+    prompt_acme_email "$ACME_EMAIL"
+  else
+    TLS_MODE='existing'
+    while true; do
+      SOURCE_CERT_PATH=$(prompt_value 'Абсолютный путь к fullchain.pem' "$SOURCE_CERT_PATH")
+      is_safe_absolute_path "$SOURCE_CERT_PATH" && break
+      warn 'Некорректный абсолютный путь.'
+    done
+    while true; do
+      SOURCE_KEY_PATH=$(prompt_value 'Абсолютный путь к private key' "$SOURCE_KEY_PATH")
+      is_safe_absolute_path "$SOURCE_KEY_PATH" && break
+      warn 'Некорректный абсолютный путь.'
+    done
+    ACME_EMAIL=''
+  fi
+}
+
+collect_transport() {
+  local choice
+  choice=$(menu 'Сетевой протокол' \
+    'HTTPS / HTTP/2 (TCP 443)' \
+    'HTTPS / HTTP/2 + QUIC / HTTP/3 (TCP и UDP 443)')
+  if [[ "$choice" == '1' ]]; then
+    HTTP3_ENABLED='false'
+  else
+    HTTP3_ENABLED='true'
+  fi
+}
+
+collect_decoy() {
+  local choice
+  choice=$(menu 'Содержимое основного домена' \
+    'Встроенный многофайловый сайт-заглушка' \
+    'Reverse proxy на существующий HTTPS-сайт' \
+    'Перенаправление на другой HTTPS-сайт' \
+    'Нейтральный ответ 404')
+  case "$choice" in
+    1)
+      DECOY_MODE='static'
+      DECOY_UPSTREAM=''
+      DECOY_REDIRECT=''
+      DECOY_TITLE=$(prompt_value 'Заголовок сайта' "${DECOY_TITLE:-Welcome}")
+      ;;
+    2)
+      DECOY_MODE='reverse_proxy'
+      while true; do
+        DECOY_UPSTREAM=$(prompt_value 'HTTPS URL upstream-сайта' "$DECOY_UPSTREAM")
+        is_valid_decoy_url "$DECOY_UPSTREAM" && break
+        warn 'Нужен HTTPS URL без пробелов и кавычек.'
+      done
+      ;;
+    3)
+      DECOY_MODE='redirect'
+      while true; do
+        DECOY_REDIRECT=$(prompt_value 'HTTPS URL перенаправления' "$DECOY_REDIRECT")
+        is_valid_decoy_url "$DECOY_REDIRECT" && break
+        warn 'Нужен HTTPS URL без пробелов и кавычек.'
+      done
+      ;;
+    4)
+      DECOY_MODE='respond'
+      ;;
+  esac
+}
+
+collect_target_ports() {
+  local choice value
+  choice=$(menu 'Доступные порты для исходящих подключений' \
+    'Только web: 80 и 443 (рекомендуется)' \
+    'Расширенный безопасный набор' \
+    'Собственный список' \
+    'Без ограничения портов (опаснее)')
+  case "$choice" in
+    1)
+      TARGET_PORTS_MODE='web'
+      TARGET_PORTS='80 443'
+      ;;
+    2)
+      TARGET_PORTS_MODE='common'
+      TARGET_PORTS='53 80 123 443 465 587 853 993 995 5222 5223 8080 8443'
+      ;;
+    3)
+      TARGET_PORTS_MODE='custom'
+      while true; do
+        value=$(prompt_value 'Порты через пробел или запятую' "$TARGET_PORTS")
+        if validate_port_list "$value"; then
+          TARGET_PORTS=$(normalize_space_list "$value")
+          break
+        fi
+        warn 'Некорректный список портов.'
+      done
+      ;;
+    4)
+      TARGET_PORTS_MODE='unrestricted'
+      TARGET_PORTS=''
+      warn 'Без ports-ограничения пользователи смогут обращаться к любому внешнему TCP-порту.'
+      ;;
+  esac
+}
+
+collect_acl() {
+  local choice value
+  choice=$(menu 'Правила доступа к адресам назначения' \
+    'Усиленная блокировка private/link-local/metadata (рекомендуется)' \
+    'Усиленная блокировка + собственный deny-list' \
+    'Разрешать только собственный allow-list')
+  case "$choice" in
+    1)
+      ACL_MODE='hardened'
+      ACL_CUSTOM=''
+      ;;
+    2)
+      ACL_MODE='custom_deny'
+      while true; do
+        value=$(prompt_value 'CIDR/домены для дополнительной блокировки')
+        if validate_acl_list "$value"; then
+          ACL_CUSTOM=$(normalize_space_list "$value")
+          break
+        fi
+        warn 'Некорректный ACL.'
+      done
+      ;;
+    3)
+      ACL_MODE='allowlist'
+      while true; do
+        value=$(prompt_value 'Разрешённые CIDR/домены')
+        if validate_acl_list "$value"; then
+          ACL_CUSTOM=$(normalize_space_list "$value")
+          break
+        fi
+        warn 'Некорректный ACL.'
+      done
+      ;;
+  esac
+}
+
+collect_probe_and_pac() {
+  local choice
+  choice=$(menu 'Защита от обнаружения прокси' \
+    'Неверная авторизация незаметно попадает на обычный сайт' \
+    'Секретный домен для browser-auth challenge')
+  if [[ "$choice" == '1' ]]; then
+    PROBE_MODE='fallthrough'
+    PROBE_SECRET=''
+  else
+    PROBE_MODE='secret_domain'
+    while true; do
+      PROBE_SECRET=$(prompt_secret 'Secret-domain (ввод скрыт)')
+      is_valid_domain "$PROBE_SECRET" && break
+      warn 'Некорректный secret-domain.'
+    done
+  fi
+
+  if confirm 'Создать секретный PAC endpoint?' 'no'; then
+    PAC_ENABLED='true'
+    PAC_PATH="/$(generate_secret_label)/proxy.pac"
+  else
+    PAC_ENABLED='false'
+    PAC_PATH=''
+  fi
+}
+
+collect_upstream() {
+  local choice
+  choice=$(menu 'Маршрут внешнего трафика' \
+    'Напрямую с этого VPS' \
+    'Через следующий HTTPS/SOCKS5 proxy hop')
+  if [[ "$choice" == '1' ]]; then
+    UPSTREAM_URL=''
+  else
+    while true; do
+      UPSTREAM_URL=$(prompt_secret 'Upstream URL (ввод скрыт; значение сохранится в root-owned config)')
+      is_valid_upstream_url "$UPSTREAM_URL" && break
+      warn 'Разрешены https://remote или http/socks5 на 127.0.0.1 без пробелов и кавычек.'
+    done
+    TARGET_PORTS_MODE='unrestricted'
+    TARGET_PORTS=''
+    ACL_MODE='plugin_default'
+    ACL_CUSTOM=''
+    warn 'Upstream несовместим с ports/ACL плагина; эти ограничения отключены.'
+  fi
+}
+
+collect_quick_configuration() {
+  local existing=${1:-false}
+  INSTALL_MODE='quick'
+  SERVER_BUILD_MODE='source_patched'
+  prompt_domain "$DOMAIN"
+  prompt_probe_domain "$PROBE_SECRET"
+  TLS_MODE='acme'
+  ACME_EMAIL=''
+  if [[ "$existing" == 'true' ]]; then
+    validate_user_arrays || die 'Текущий набор пользователей повреждён.'
+    info "Сохранено существующих пользователей: ${#USERNAMES[@]}."
+  else
+    USERNAMES=()
+    PASSWORDS=()
+    info 'Новая установка будет создана без учётных записей; прокси останется выключенным до добавления первого пользователя.'
+  fi
+  HTTP3_ENABLED='false'
+  AUTO_HTTPS_REDIRECTS='true'
+  DECOY_MODE='static'
+  DECOY_TITLE='Web Service'
+  PROBE_MODE='secret_domain'
+  PAC_ENABLED='false'
+  HIDE_IP='true'
+  HIDE_VIA='true'
+  TARGET_PORTS_MODE='web'
+  TARGET_PORTS='80 443'
+  ACL_MODE='hardened'
+  ACL_CUSTOM=''
+  UPSTREAM_URL=''
+  DIAL_TIMEOUT='30s'
+  MAX_IDLE_CONNS='256'
+  MAX_IDLE_CONNS_PER_HOST='8'
+  MANAGE_UFW='true'
+  OPEN_HTTP_PORT='true'
+}
+
+collect_guided_configuration() {
+  local allow_keep=${1:-false}
+  INSTALL_MODE='guided'
+  SERVER_BUILD_MODE='source_patched'
+  prompt_domain "$DOMAIN"
+  collect_tls
+  collect_transport
+  if [[ "$allow_keep" == 'true' ]]; then
+    validate_user_arrays || die 'Текущий набор пользователей повреждён.'
+  else
+    USERNAMES=()
+    PASSWORDS=()
+  fi
+  collect_decoy
+  collect_target_ports
+  collect_acl
+  collect_probe_and_pac
+  HIDE_IP='true'
+  HIDE_VIA='true'
+  UPSTREAM_URL=''
+  DIAL_TIMEOUT='30s'
+  MAX_IDLE_CONNS='256'
+  MAX_IDLE_CONNS_PER_HOST='8'
+  MANAGE_UFW='true'
+  OPEN_HTTP_PORT='true'
+}
+
+collect_expert_configuration() {
+  local allow_keep=${1:-false}
+  INSTALL_MODE='expert'
+  prompt_domain "$DOMAIN"
+  collect_tls
+  collect_transport
+  if [[ "$allow_keep" == 'true' ]]; then
+    validate_user_arrays || die 'Текущий набор пользователей повреждён.'
+  else
+    USERNAMES=()
+    PASSWORDS=()
+  fi
+  collect_decoy
+  collect_probe_and_pac
+  collect_upstream
+  if [[ -z "$UPSTREAM_URL" ]]; then
+    collect_target_ports
+    collect_acl
+  fi
+  confirm 'Скрывать IP пользователя в Forwarded?' 'yes' && HIDE_IP='true' || HIDE_IP='false'
+  confirm 'Удалять Via header?' 'yes' && HIDE_VIA='true' || HIDE_VIA='false'
+  confirm 'Оставить автоматический HTTP→HTTPS redirect?' 'yes' &&
+    AUTO_HTTPS_REDIRECTS='true' || AUTO_HTTPS_REDIRECTS='false'
+  confirm 'Открывать TCP/80 в UFW?' 'yes' && OPEN_HTTP_PORT='true' || OPEN_HTTP_PORT='false'
+  confirm 'Синхронизировать правила активного UFW?' 'yes' && MANAGE_UFW='true' || MANAGE_UFW='false'
+  DIAL_TIMEOUT=$(prompt_duration 'Таймаут подключения к сайту назначения' "$DIAL_TIMEOUT")
+  MAX_IDLE_CONNS=$(prompt_positive_int 'Максимум idle-соединений всего' "$MAX_IDLE_CONNS")
+  MAX_IDLE_CONNS_PER_HOST=$(prompt_positive_int 'Максимум idle-соединений на host' "$MAX_IDLE_CONNS_PER_HOST")
+  local build_choice
+  if [[ "$(uname -m)" != 'x86_64' ]]; then
+    SERVER_BUILD_MODE='source_patched'
+    info 'Для arm64 доступна только актуальная source build; legacy upstream asset опубликован лишь для amd64.'
+  else
+    build_choice=$(menu 'Сборка Caddy' \
+      "Caddy ${CADDY_CORE_VERSION} + pinned plugin commit (рекомендуется)" \
+      "Официальный upstream asset ${CADDY_RELEASE_TAG} (устаревший Caddy, только amd64)")
+    if [[ "$build_choice" == '1' ]]; then
+      SERVER_BUILD_MODE='source_patched'
+    else
+      SERVER_BUILD_MODE='upstream_prebuilt'
+    fi
+  fi
+}
+
+stage_installed_binary() {
+  [[ -x "$CADDY_BIN" && ! -L "$CADDY_BIN" ]] || return 1
+  caddy_has_forwardproxy "$CADDY_BIN" || return 1
+  local installed_version
+  installed_version=$("$CADDY_BIN" version 2>/dev/null) || return 1
+  if [[ "$SERVER_BUILD_MODE" == 'source_patched' ]]; then
+    grep -Fq "${CADDY_CORE_VERSION}" <<<"$installed_version" || return 1
+  else
+    grep -Fq 'v2.11.2' <<<"$installed_version" || return 1
+  fi
+  ensure_runtime_dir
+  local candidate
+  candidate=$(mktemp "${RUNTIME_DIR}/caddy-existing.XXXXXX")
+  install -m 0700 -- "$CADDY_BIN" "$candidate"
+  printf '%s' "$candidate"
+}
+
+confirm_drift_if_needed() {
+  local drift_output
+  if ! drift_output=$(verify_manifest_drift 2>&1); then
+    warn 'Управляемые файлы изменены вне менеджера:'
+    printf '%s\n' "$drift_output" >&2
+    confirm 'Принять текущие изменения и продолжить?' 'no' ||
+      die 'Операция отменена из-за config drift.'
+  fi
+}
+
+run_preflight() {
+  check_supported_platform
+  check_unmanaged_conflicts
+  check_port_conflicts
+  validate_dns
+  if [[ "$TLS_MODE" == 'existing' ]]; then
+    validate_existing_certificate
+  fi
+  success 'Preflight завершён без блокирующих ошибок.'
+}
+
+run_install_flow() {
+  local existing='false'
+  if [[ -f "$SETTINGS_FILE" && -f "$USERS_FILE" ]]; then
+    existing='true'
+    load_settings
+    load_users
+    confirm_drift_if_needed
+  fi
+
+  collect_quick_configuration "$existing"
+
+  validate_settings
+  validate_user_arrays || die 'Невалидный набор пользователей.'
+  install_dependencies
+  run_preflight
+
+  local candidate_binary
+  if [[ "$existing" == 'true' ]]; then
+    candidate_binary=$(stage_installed_binary || true)
+  fi
+  if [[ -z "${candidate_binary:-}" ]]; then
+    prepare_candidate_binary
+    candidate_binary=$PREPARED_CANDIDATE
+  fi
+
+  local -a artifacts=()
+  mapfile -t artifacts < <(prepare_plan_artifacts)
+  (( ${#artifacts[@]} == 3 )) || die 'Не удалось подготовить plan artifacts.'
+  apply_installation "$candidate_binary" "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
+}
+
+append_generated_users() {
+  local count=$1
+  local prefix=$2
+  local index=1 added=0 username
+  while (( added < count )); do
+    printf -v username '%s-%03d' "$prefix" "$index"
+    ((++index))
+    username_exists "$username" && continue
+    is_valid_username "$username" || die "Невалидное сгенерированное имя: ${username}"
+    USERNAMES+=("$username")
+    PASSWORDS+=("$(generate_password)")
+    ((++added))
+  done
+}
+
+append_manual_users() {
+  local count=$1
+  local index username password
+  for ((index = 1; index <= count; index++)); do
+    while true; do
+      username=$(prompt_value "Новый логин ${index}")
+      is_valid_username "$username" || {
+        warn 'Недопустимый логин.'
+        continue
+      }
+      username_exists "$username" && {
+        warn 'Такой логин уже существует.'
+        continue
+      }
+      break
+    done
+    while true; do
+      password=$(prompt_secret "Пароль ${username}")
+      is_valid_password "$password" && break
+      warn 'Пароль не соответствует безопасному формату.'
+    done
+    USERNAMES+=("$username")
+    PASSWORDS+=("$password")
+  done
+}
+
+apply_state_change() {
+  local action_label=$1
+  validate_settings
+  validate_user_arrays || die 'Невалидный набор пользователей.'
+  confirm "${action_label}?" 'no' || die 'Изменения не применены.'
+  confirm_drift_if_needed
+  check_port_conflicts
+
+  local candidate_binary
+  candidate_binary=$(stage_installed_binary) || die 'Установленный Caddy не прошёл проверку.'
+  local -a artifacts=()
+  mapfile -t artifacts < <(prepare_plan_artifacts)
+  (( ${#artifacts[@]} == 3 )) || die 'Не удалось подготовить plan artifacts.'
+  apply_installation "$candidate_binary" "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
+}
+
+add_users_flow() {
+  load_settings
+  load_users
+  local choice count prefix
+  choice=$(menu 'Создание учётных записей' \
+    'Создать случайный пароль' \
+    'Задать свой пароль')
+  count=$(prompt_count 'Сколько пользователей добавить' '1')
+  (( ${#USERNAMES[@]} + count <= 500 )) || die 'Итоговое количество превысит 500.'
+  if [[ "$choice" == '1' ]]; then
+    while true; do
+      prefix=$(prompt_value 'Префикс новых логинов' 'user')
+      is_valid_username "$prefix" && break
+      warn 'Недопустимый префикс.'
+    done
+    append_generated_users "$count" "$prefix"
+  else
+    append_manual_users "$count"
+  fi
+  apply_state_change 'Добавить пользователей и перезагрузить конфигурацию'
+}
+
+remove_user_flow() {
+  load_settings
+  load_users
+  (( ${#USERNAMES[@]} > 0 )) || die 'Пользователей для удаления нет.'
+  local value index=-1 current
+  value=$(prompt_value 'Точный логин для удаления')
+  for current in "${!USERNAMES[@]}"; do
+    [[ "${USERNAMES[$current]}" == "$value" ]] && index=$current
+  done
+  (( index >= 0 )) || die 'Пользователь не найден.'
+  unset 'USERNAMES[index]' 'PASSWORDS[index]'
+  USERNAMES=("${USERNAMES[@]}")
+  PASSWORDS=("${PASSWORDS[@]}")
+  apply_state_change "Удалить пользователя ${value}"
+}
+
+rotate_user_flow() {
+  load_settings
+  load_users
+  local value index=-1 current choice password
+  value=$(prompt_value 'Точный логин для смены пароля')
+  for current in "${!USERNAMES[@]}"; do
+    [[ "${USERNAMES[$current]}" == "$value" ]] && index=$current
+  done
+  (( index >= 0 )) || die 'Пользователь не найден.'
+  choice=$(menu 'Обновление пароля' 'Создать случайный пароль' 'Задать свой пароль')
+  if [[ "$choice" == '1' ]]; then
+    password=$(generate_password)
+  else
+    while true; do
+      password=$(prompt_secret "Обновление пароля ${value}")
+      is_valid_password "$password" && break
+      warn 'Пароль не соответствует безопасному формату.'
+    done
+  fi
+  PASSWORDS[index]=$password
+  apply_state_change "Сменить пароль пользователя ${value}"
+}
+
+export_clients_flow() {
+  load_settings
+  load_users
+  confirm_drift_if_needed
+  confirm "Пересоздать защищённый клиентский bundle в ${OUTPUT_DIR}?" 'yes' ||
+    die 'Экспорт отменён.'
+  begin_transaction
+  replace_client_bundle "$SETTINGS_FILE" "$USERS_FILE"
+  commit_transaction
+  success "Файлы подключения пересозданы: ${OUTPUT_DIR}"
+}
+
+show_installation_status() {
+  load_settings
+  load_users
+  printf '\nСтатус %s\n' "$APP_NAME"
+  printf 'Домен прокси: %s\n' "$DOMAIN"
+  printf 'Домен probe: %s\n' "$PROBE_SECRET"
+  printf 'Учётных записей: %d\n' "${#USERNAMES[@]}"
+  printf 'HTTP/3: %s\n' "$HTTP3_ENABLED"
+  printf 'Сервис active: %s\n' "$(service_is_active && printf yes || printf no)"
+  printf 'Сервис enabled: %s\n' "$(service_is_enabled && printf yes || printf no)"
+  if [[ -x "$CADDY_BIN" ]]; then
+    printf 'Caddy: %s\n' "$("$CADDY_BIN" version 2>/dev/null || printf unknown)"
+    printf 'Forwardproxy module: %s\n' \
+      "$(caddy_has_forwardproxy "$CADDY_BIN" && printf yes || printf no)"
+  fi
+  printf 'TCP/443 listener: %s\n' "$( [[ -n "$(socket_lines tcp 443 || true)" ]] && printf yes || printf no )"
+  printf 'UDP/443 listener: %s\n' "$( [[ -n "$(socket_lines udp 443 || true)" ]] && printf yes || printf no )"
+  if verify_manifest_drift >/dev/null 2>&1; then
+    printf 'Config drift: no\n'
+  else
+    printf 'Config drift: YES\n'
+  fi
+}
+
+diagnose_installation() {
+  show_installation_status
+  if service_is_active; then
+    wait_for_tls_and_decoy
+    verify_h2_alpn
+    verify_listeners
+    verify_proxy_connect_if_supported
+    success 'Проверка сервера завершена успешно.'
+  else
+    die 'Сервис не активен.'
+  fi
+}
+
+remove_all_managed_ufw_rules() {
+  ufw_is_active || return 0
+  local rule
+  for rule in '80/tcp' '443/tcp' '443/udp'; do
+    remove_managed_ufw_rule "$rule"
+  done
+}
+
+uninstall_flow() {
+  load_settings
+  load_users
+  warn 'Будут удалены сервис, binary, Caddy config, сертификаты и сайт, управляемые только этим менеджером.'
+  warn "Клиентские файлы ${OUTPUT_DIR} и backup ${BACKUP_ROOT} будут сохранены."
+  local phrase
+  phrase=$(prompt_value 'Для подтверждения введите УДАЛИТЬ NAIVEPROXY')
+  [[ "$phrase" == 'УДАЛИТЬ NAIVEPROXY' ]] || die 'Удаление не выполнено.'
+  confirm_drift_if_needed
+  begin_transaction
+  systemctl stop "$SERVICE_NAME" >/dev/null 2>&1 || true
+  systemctl disable "$SERVICE_NAME" >/dev/null 2>&1 || true
+  safe_remove_managed_target "$CONFIG_DIR"
+  safe_remove_managed_target "$CADDY_BIN"
+  safe_remove_managed_target "$SERVICE_FILE"
+  safe_remove_managed_target "$WEB_ROOT"
+  safe_remove_managed_target "$SELF_INSTALL_PATH"
+  safe_remove_managed_target "$MANAGEMENT_COMMAND_PATH"
+  safe_remove_managed_target "$CADDY_DATA_DIR"
+  safe_remove_managed_target "$LOG_DIR"
+  remove_all_managed_ufw_rules
+  systemctl daemon-reload
+  commit_transaction
+  success 'NaiveProxy удалён. Резервные копии и файлы подключений сохранены.'
+}
+
+restore_target_from_backup() {
+  local backup=$1
+  local label=$2
+  local target=$3
+  safe_remove_managed_target "$target"
+  if grep -Fxq "$label" "${backup}/present.list"; then
+    cp -a -- "${backup}/payload/${label}" "$target"
+  fi
+}
+
+rollback_previous_operation_flow() {
+  local -a backups=()
+  mapfile -t backups < <(
+    find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -name 'transaction-*' \
+      -exec test -f '{}/status' ';' -print | sort -r
+  )
+  (( ${#backups[@]} > 0 )) || die 'Нет завершённых backup для отката.'
+  local index=0 backup
+  printf '\nДоступные backup:\n' >&2
+  for backup in "${backups[@]}"; do
+    ((++index))
+    printf '  %d) %s\n' "$index" "$(basename "$backup")" >&2
+    (( index >= 10 )) && break
+  done
+  local selected
+  selected=$(prompt_value 'Номер backup' '1')
+  [[ "$selected" =~ ^[0-9]+$ ]] || die 'Некорректный номер.'
+  (( 10#$selected >= 1 && 10#$selected <= index )) || die 'Некорректный номер.'
+  backup=${backups[$((10#$selected - 1))]}
+  confirm "Восстановить состояние до операции из $(basename "$backup")?" 'no' ||
+    die 'Восстановление отменено.'
+
+  begin_transaction
+  systemctl stop "$SERVICE_NAME" >/dev/null 2>&1 || true
+  restore_target_from_backup "$backup" 'config' "$CONFIG_DIR"
+  restore_target_from_backup "$backup" 'binary' "$CADDY_BIN"
+  restore_target_from_backup "$backup" 'unit' "$SERVICE_FILE"
+  restore_target_from_backup "$backup" 'web' "$WEB_ROOT"
+  restore_target_from_backup "$backup" 'clients' "$OUTPUT_DIR"
+  restore_target_from_backup "$backup" 'self' "$SELF_INSTALL_PATH"
+  restore_target_from_backup "$backup" 'management-command' "$MANAGEMENT_COMMAND_PATH"
+  restore_target_from_backup "$backup" 'caddy-data' "$CADDY_DATA_DIR"
+  restore_target_from_backup "$backup" 'logs' "$LOG_DIR"
+  systemctl daemon-reload
+
+  local old_active old_enabled
+  old_active=$(awk -F= '$1=="service_active"{print $2}' "${backup}/service.state")
+  old_enabled=$(awk -F= '$1=="service_enabled"{print $2}' "${backup}/service.state")
+  if [[ "$old_enabled" == '1' && -f "$SERVICE_FILE" ]]; then
+    systemctl enable "$SERVICE_NAME" >/dev/null
+  else
+    systemctl disable "$SERVICE_NAME" >/dev/null 2>&1 || true
+  fi
+  if [[ "$old_active" == '1' && -f "$SERVICE_FILE" ]]; then
+    systemctl start "$SERVICE_NAME"
+    load_settings
+    load_users
+    run_local_health_checks
+  fi
+  if [[ -f "$SETTINGS_FILE" ]]; then
+    load_settings
+    apply_firewall
+  else
+    remove_all_managed_ufw_rules
+  fi
+  commit_transaction
+  success 'Предыдущее состояние восстановлено.'
+}
+
+recover_incomplete_transaction() {
+  [[ -f "$TRANSACTION_FILE" && ! -L "$TRANSACTION_FILE" ]] || return 0
+  local python_bin backup
+  python_bin=$(find_python) || die 'Для восстановления transaction нужен Python 3.'
+  backup=$("$python_bin" -c '
+import json,sys
+with open(sys.argv[1], "r", encoding="utf-8") as fh:
+    print(json.load(fh)["backup"])
+' "$TRANSACTION_FILE")
+  [[ "$backup" == "${BACKUP_ROOT}/transaction-"* && -d "$backup" ]] ||
+    die 'Найдена повреждённая незавершённая transaction.'
+  warn "Найдена незавершённая операция: $(basename "$backup")."
+  confirm 'Автоматически восстановить состояние из её snapshot?' 'yes' ||
+    die 'Сначала завершите восстановление незавершённой transaction.'
+  CURRENT_BACKUP=$backup
+  SERVICE_WAS_ACTIVE=$(awk -F= '$1=="service_active"{print $2}' "${backup}/service.state")
+  SERVICE_WAS_ENABLED=$(awk -F= '$1=="service_enabled"{print $2}' "${backup}/service.state")
+  TRANSACTION_ARMED=1
+  TRANSACTION_COMMITTED=0
+  rollback_transaction
+}
+
+print_help() {
+  cat <<EOF
+${APP_NAME} ${APP_VERSION}
+
+Использование:
+  sudo bash naiveproxy-manager.sh
+  sudo naiveproxy-manager --status
+  sudo naiveproxy-manager --diagnose
+  sudo naiveproxy-manager --apply-quick PROXY_DOMAIN PROBE_DOMAIN --yes
+  sudo get-naiveproxy
+  sudo naiveproxy-manager --apply-manifest SETTINGS_JSON USERS_TSV --yes
+  naiveproxy-manager.sh --version
+
+Внутренние тестовые команды:
+  --internal-render-config SETTINGS_JSON USERS_TSV
+  --internal-render-clients SETTINGS_JSON USERS_TSV OUTPUT_DIR
+  --internal-render-site OUTPUT_DIR TITLE
+  --internal-validate-settings SETTINGS_JSON USERS_TSV
+
+Внимание: render-config выводит credentials, а render-clients/render-site записывают файлы.
+
+По умолчанию используется HTTP/2 и отдельный домен для probe resistance.
+Пользователи, диагностика, настройки и удаление доступны в меню get-naiveproxy.
+Дополнительно поддерживаются ACME/existing TLS, H2/H3,
+несколько пользователей, PAC, decoy site, ACL, destination ports,
+upstream hop, lifecycle-операции, backup и автоматический rollback.
+EOF
+}
+
+noninteractive_guard() {
+  require_root
+  assert_runtime_paths
+  acquire_lock
+  ensure_runtime_dir
+  [[ ! -e "$TRANSACTION_FILE" && ! -L "$TRANSACTION_FILE" ]] ||
+    die 'Есть незавершённая transaction; запустите установщик интерактивно для восстановления.'
+}
+
+apply_noninteractive_loaded_plan() {
+  validate_settings
+  validate_user_arrays || die 'Невалидный набор пользователей.'
+  check_supported_platform
+  install_dependencies
+  run_preflight
+  local candidate_binary
+  if [[ -f "$MANIFEST_FILE" ]]; then
+    verify_manifest_drift >/dev/null ||
+      die 'Обнаружен config drift; non-interactive apply запрещён.'
+    candidate_binary=$(stage_installed_binary || true)
+  fi
+  if [[ -z "${candidate_binary:-}" ]]; then
+    prepare_candidate_binary
+    candidate_binary=$PREPARED_CANDIDATE
+  fi
+  local -a artifacts=()
+  mapfile -t artifacts < <(prepare_plan_artifacts)
+  (( ${#artifacts[@]} == 3 )) || die 'Не удалось подготовить plan artifacts.'
+  apply_installation "$candidate_binary" "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
+}
+
+apply_quick_noninteractive() {
+  [[ $# == 3 && "$3" == '--yes' ]] ||
+    die 'Формат: --apply-quick PROXY_DOMAIN PROBE_DOMAIN --yes'
+  noninteractive_guard
+  DOMAIN=${1,,}
+  PROBE_SECRET=${2,,}
+  is_valid_domain "$DOMAIN" || die 'Некорректный домен прокси.'
+  is_valid_domain "$PROBE_SECRET" || die 'Некорректный домен probe.'
+  [[ "$DOMAIN" != "$PROBE_SECRET" ]] || die 'Домены должны различаться.'
+  INSTALL_MODE='quick'
+  SERVER_BUILD_MODE='source_patched'
+  TLS_MODE='acme'
+  ACME_EMAIL=''
+  HTTP3_ENABLED='false'
+  AUTO_HTTPS_REDIRECTS='true'
+  DECOY_MODE='static'
+  DECOY_TITLE='Web Service'
+  PROBE_MODE='secret_domain'
+  PROBE_SECRET=${2,,}
+  is_valid_domain "$PROBE_SECRET" || die 'Некорректный домен probe.'
+  PAC_ENABLED='false'
+  HIDE_IP='true'
+  HIDE_VIA='true'
+  TARGET_PORTS_MODE='web'
+  TARGET_PORTS='80 443'
+  ACL_MODE='hardened'
+  ACL_CUSTOM=''
+  UPSTREAM_URL=''
+  DIAL_TIMEOUT='30s'
+  MAX_IDLE_CONNS='256'
+  MAX_IDLE_CONNS_PER_HOST='8'
+  MANAGE_UFW='true'
+  OPEN_HTTP_PORT='true'
+  create_generated_users 1 user
+  apply_noninteractive_loaded_plan
+}
+
+apply_manifest_noninteractive() {
+  [[ $# == 3 && "$3" == '--yes' ]] ||
+    die 'Формат: --apply-manifest SETTINGS_JSON USERS_TSV --yes'
+  noninteractive_guard
+  load_settings "$1"
+  load_users "$2"
+  apply_noninteractive_loaded_plan
+}
+
+additional_settings_flow() {
+  load_settings
+  load_users
+  local choice
+  choice=$(menu 'Дополнительные настройки' \
+    'Разрешённые порты назначения' \
+    'Правила доступа к адресам назначения' \
+    'Обычный сайт на домене прокси' \
+    'Сетевой протокол: HTTP/2 или HTTP/3' \
+    'Назад')
+  case "$choice" in
+    1) collect_target_ports ;;
+    2) collect_acl ;;
+    3) collect_decoy ;;
+    4) collect_transport ;;
+    5) return 0 ;;
+  esac
+  apply_state_change 'Сохранить дополнительные настройки и перезапустить NaiveProxy'
+}
+
+interactive_main() {
+  require_root
+  require_tty
+  assert_runtime_paths
+  acquire_lock
+  ensure_runtime_dir
+  recover_incomplete_transaction
+  print_banner
+
+  local action
+  action=$(menu 'Действие' \
+    'Установка / обновление' \
+    'Выход')
+  case "$action" in
+    1) run_install_flow ;;
+    2) return 0 ;;
+  esac
+}
+
+management_main() {
+  require_root
+  require_tty
+  assert_runtime_paths
+  acquire_lock
+  ensure_runtime_dir
+  recover_incomplete_transaction
+  print_banner
+  if [[ -f "$SETTINGS_FILE" && -f "$USERS_FILE" ]]; then
+    local action
+    action=$(menu 'Управление NaiveProxy' \
+      'Перенастроить сервер' \
+      'Добавить пользователей' \
+      'Удалить пользователя' \
+      'Сменить пароль пользователя' \
+      'Пересоздать клиентские файлы' \
+      'Диагностика' \
+      'Обновить/rebuild Caddy' \
+      'Откатить последнюю операцию' \
+      'Удалить управляемую установку' \
+      'Дополнительные настройки')
+    case "$action" in
+      1) run_install_flow ;;
+      2) add_users_flow ;;
+      3) remove_user_flow ;;
+      4) rotate_user_flow ;;
+      5) export_clients_flow ;;
+      6) diagnose_installation ;;
+      7)
+        load_settings
+        load_users
+        SERVER_BUILD_MODE='source_patched'
+        confirm 'Пересобрать и применить закреплённый Caddy?' 'no' || die 'Операция отменена.'
+        install_dependencies
+        run_preflight
+        local rebuilt
+        prepare_candidate_binary
+        rebuilt=$PREPARED_CANDIDATE
+        local -a rebuilt_artifacts=()
+        mapfile -t rebuilt_artifacts < <(prepare_plan_artifacts)
+        apply_installation "$rebuilt" "${rebuilt_artifacts[0]}" "${rebuilt_artifacts[1]}" "${rebuilt_artifacts[2]}"
+        ;;
+      8) rollback_previous_operation_flow ;;
+      9) uninstall_flow ;;
+      10) additional_settings_flow ;;
+    esac
+  else
+    die 'NaiveProxy ещё не установлен. Сначала запустите sudo naiveproxy-manager.'
+  fi
+}
+
+main() {
+  local command=${1:-}
+  case "$command" in
+    --version)
+      printf '%s %s\n' "$APP_NAME" "$APP_VERSION"
+      ;;
+    --help | -h)
+      print_help
+      ;;
+    --internal-render-config)
+      [[ $# == 3 || $# == 4 ]] || die 'Нужны SETTINGS_JSON, USERS_TSV и необязательный PANEL_BASEPATH.'
+      render_caddyfile "$2" "$3" "${4:-}"
+      ;;
+    --internal-render-clients)
+      [[ $# == 4 ]] || die 'Нужны SETTINGS_JSON, USERS_TSV и OUTPUT_DIR.'
+      stage_client_bundle "$2" "$3" "$4"
+      ;;
+    --internal-render-site)
+      [[ $# == 3 ]] || die 'Нужны OUTPUT_DIR и TITLE.'
+      render_static_site "$2" "$3"
+      ;;
+    --internal-validate-settings)
+      [[ $# == 3 ]] || die 'Нужны SETTINGS_JSON и USERS_TSV.'
+      load_settings "$2"
+      load_users "$3"
+      printf '%s\n' 'OK'
+      ;;
+    --status)
+      require_root
+      assert_runtime_paths
+      acquire_lock
+      ensure_runtime_dir
+      show_installation_status
+      ;;
+    --diagnose)
+      require_root
+      assert_runtime_paths
+      acquire_lock
+      ensure_runtime_dir
+      diagnose_installation
+      ;;
+    --apply-quick)
+      shift
+      apply_quick_noninteractive "$@"
+      ;;
+    --apply-manifest)
+      shift
+      apply_manifest_noninteractive "$@"
+      ;;
+    --manage)
+      shift
+      management_main "$@"
+      ;;
+    '')
+      if [[ "$(basename -- "$0")" == 'get-naiveproxy' ]]; then
+        management_main
+      else
+        interactive_main
+      fi
+      ;;
+    *)
+      die "Неизвестная команда: ${command}. Используйте --help."
+      ;;
+  esac
+}
+
+if [[ "$SOURCE_ONLY" != '1' ]]; then
+  trap 'handle_error $? $LINENO "$BASH_COMMAND"' ERR
+  trap 'handle_signal' INT TERM
+  trap 'cleanup_all' EXIT
+  main "$@"
+fi
+\\t' read -r panel_login panel_password panel_url < <("$(find_python)" - "$PANEL_CREDENTIALS_FILE" "$DOMAIN" "$PANEL_BASEPATH" <<'PY'
 import json, sys
 with open(sys.argv[1], encoding="utf-8") as fh:
     credentials = json.load(fh)
-print(credentials["username"], credentials["password"], "https://" + sys.argv[2] + "/" + sys.argv[3] + "/")
+print(credentials["username"] + "\\t" + credentials["password"] + "\\t" + "https://" + sys.argv[2] + "/" + sys.argv[3] + "/")
 PY
 )
     printf '\nДоступ к панели (сохраните эти данные сейчас):\nURL: %s\nЛогин: %s\nПароль: %s\n\n' "$panel_url" "$panel_login" "$panel_password" >&2
