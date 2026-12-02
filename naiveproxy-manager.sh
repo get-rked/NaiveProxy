@@ -1546,6 +1546,7 @@ prepare_source_built_caddy() {
   fi
 
   info "Собираю Caddy ${CADDY_CORE_VERSION} с закреплённым naïve forwardproxy."
+  # shellcheck disable=SC2030,SC2031
   (
     cd "$build_dir"
     export GOROOT="${build_dir}/toolchain/go"
