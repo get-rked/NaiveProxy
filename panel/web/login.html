@@ -3,26 +3,27 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark">
-  <title>Вход — NaiveProxy</title>
+  <meta name="color-scheme" content="light">
+  <title>Вход — NaiveProxy Manager</title>
   <link rel="stylesheet" href="style.css">
   <script src="login.js" defer></script>
 </head>
-<body>
-  <main class="shell">
-    <section class="panel-card login-card">
+<body class="login-page">
+  <main class="login-shell">
+    <a class="login-brand" href="./"><span class="brand-icon">N</span><span class="brand-copy"><strong>NaiveProxy</strong><small>MANAGER</small></span></a>
+    <section class="login-card">
+      <div class="login-mark">↗</div>
       <p class="eyebrow">ЗАЩИЩЁННЫЙ ДОСТУП</p>
-      <h1>Вход в панель</h1>
-      <p class="muted">Введите учётные данные администратора.</p>
-      <form id="login-form">
-        <label class="metric-label" for="username">Логин</label>
-        <input id="username" name="username" autocomplete="username" required>
-        <label class="metric-label" for="password">Пароль</label>
-        <input id="password" name="password" type="password" autocomplete="current-password" required>
-        <button class="refresh" type="submit">Войти</button>
-        <p id="error" class="error" role="alert" hidden></p>
+      <h1>С возвращением</h1>
+      <p class="login-subtitle">Войдите, чтобы управлять сервером NaiveProxy.</p>
+      <form id="login-form" class="login-form">
+        <div class="form-field"><label for="username">Логин администратора</label><input id="username" name="username" autocomplete="username" placeholder="Введите логин" required autofocus></div>
+        <div class="form-field"><label for="password">Пароль</label><input id="password" name="password" type="password" autocomplete="current-password" placeholder="Введите пароль" required></div>
+        <button class="button button-primary login-submit" type="submit">Войти в панель <span aria-hidden="true">→</span></button>
+        <p id="error" class="login-error" role="alert" hidden></p>
       </form>
     </section>
+    <p class="login-footnote"><span class="connection-dot"></span>Соединение защищено</p>
   </main>
 </body>
 </html>
