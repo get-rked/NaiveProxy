@@ -146,8 +146,11 @@ func (a *authManager) login(w http.ResponseWriter,r *http.Request) {
 	r.Body=http.MaxBytesReader(w,r.Body,4096)
 	var input struct{ Username string `json:"username"`; Password string `json:"password"` }
 	if json.NewDecoder(r.Body).Decode(&input)!=nil { http.Error(w,"invalid request",http.StatusBadRequest); return }
-	usernameOK:=subtle.ConstantTimeCompare([]byte(input.Username),[]byte(a.file.Username))==1
-	passwordOK:=a.passwordMatches(input.Password)
+	a.mu.Lock()
+	record := a.file
+	a.mu.Unlock()
+	usernameOK:=subtle.ConstantTimeCompare([]byte(input.Username),[]byte(record.Username))==1
+	passwordOK:=passwordMatchesRecord(record, input.Password)
 	if !usernameOK || !passwordOK { http.Error(w,"invalid credentials",http.StatusUnauthorized); return }
 	id,err:=randomToken(32); if err!=nil { http.Error(w,"session unavailable",http.StatusInternalServerError); return }
 	csrf,err:=randomToken(24); if err!=nil { http.Error(w,"session unavailable",http.StatusInternalServerError); return }
