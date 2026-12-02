@@ -29,7 +29,7 @@ type connectionDiagnostics struct {
 	SerialNumber string   `json:"serial_number,omitempty"`
 	NotBefore    string   `json:"not_before,omitempty"`
 	NotAfter     string   `json:"not_after,omitempty"`
-	DaysRemaining int     `json:"days_remaining,omitempty"`
+	DaysRemaining int     `json:"days_remaining"`
 	Error        string   `json:"error,omitempty"`
 	CheckedAt    string   `json:"checked_at"`
 }
