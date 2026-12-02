@@ -384,13 +384,13 @@ func (b bridge) readSnapshot() (statusSnapshot, error) {
 			Port: snapshot.Server.ListenPort, Protocols: protocols,
 		}}
 	}
-	if len(snapshot.Connections) > 32 {
-		return statusSnapshot{}, errors.New("too many connections in status metadata")
+	if len(snapshot.Connections) > 1 {
+		return statusSnapshot{}, errors.New("only one primary connection is supported")
 	}
 	seenIDs := make(map[string]bool, len(snapshot.Connections))
 	seenEndpoints := make(map[string]bool, len(snapshot.Connections))
 	for _, connection := range snapshot.Connections {
-		if !connectionIDPattern.MatchString(connection.ID) ||
+		if connection.ID != "primary" || !connectionIDPattern.MatchString(connection.ID) ||
 			len(connection.Name) == 0 || len(connection.Name) > 80 || strings.ContainsAny(connection.Name, "\r\n\t") ||
 			!validConnectionDomain(connection.Domain) || connection.Port < 1 || connection.Port > 65535 ||
 			seenIDs[connection.ID] {
