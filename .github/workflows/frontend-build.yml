@@ -38,6 +38,9 @@ jobs:
             git commit -m "build(frontend): update embedded Vite assets [skip ci]"
             git push
           fi
+      - name: Resolve panel Go dependencies
+        working-directory: panel
+        run: go mod tidy
       - name: Test panel API
         working-directory: panel
         run: go test ./...
