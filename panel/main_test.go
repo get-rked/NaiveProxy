@@ -85,6 +85,22 @@ func TestCSRFProtectsCredentialRotationAndOldSessionExpires(t *testing.T) {
 	if s.auth.file.Username!="new-admin" || !s.auth.passwordMatches("a-strong-new-password-that-is-long-enough") { t.Fatal("new credentials were not persisted") }
 }
 
+
+func TestInvalidCredentialChangeDoesNotLockAuthManager(t *testing.T) {
+	s,credentials:=testServer(t)
+	cookie:=loginRequest(t,s,credentials)
+	s.auth.mu.Lock()
+	var csrf string
+	for _,entry:=range s.auth.sessions { csrf=entry.CSRF }
+	s.auth.mu.Unlock()
+	body,_:=json.Marshal(map[string]string{"current_password":credentials.Password,"username":"x","new_password":"a-strong-new-password-that-is-long-enough"})
+	req:=httptest.NewRequest(http.MethodPost,"/api/account",bytes.NewReader(body));req.AddCookie(cookie);req.Header.Set("X-CSRF-Token",csrf)
+	rec:=httptest.NewRecorder();s.routes().ServeHTTP(rec,req)
+	if rec.Code!=http.StatusBadRequest { t.Fatalf("invalid username returned %d",rec.Code) }
+	check:=httptest.NewRequest(http.MethodGet,"/",nil);check.AddCookie(cookie)
+	if _,_,ok:=s.auth.session(check);!ok { t.Fatal("session was lost after a rejected request") }
+}
+
 func TestAuthFileRejectsWorldReadablePermissions(t *testing.T) {
 	dir:=t.TempDir();path:=filepath.Join(dir,"auth.json")
 	if _,err:=initializeAdmin(path);err!=nil { t.Fatal(err) }
