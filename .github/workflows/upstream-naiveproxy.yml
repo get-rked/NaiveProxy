@@ -100,7 +100,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y qrencode shellcheck
       - name: Panel JavaScript syntax
-        run: node --check panel/web/app.js && node --check panel/web/login.js
+        run: node --check panel/web/login.js && for asset in panel/web/dist/assets/*.js; do node --check "$asset"; done
       - name: Bash syntax
         run: bash -n naiveproxy-manager.sh
       - name: Unit tests
