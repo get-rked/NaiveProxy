@@ -87,7 +87,7 @@ HTTP/2 и HTTP/3 нельзя считать взаимозаменяемыми 
 Root-side bridge установлен отдельной systemd-службой. Сокет доступен только группе панели, а HTTP API требует административную сессию и CSRF для операций записи. Клиент отклоняет неизвестные поля и операции. Веб-процесс не получает прямые права на `settings.json`, `users.tsv`, Caddyfile или TLS-ключи.
 
 
-### Root-side read-only bridge: installer integration
+### Root-side bridge: installer integration
 
 Root bridge собирается из закреплённого исходного архива отдельным бинарником `naiveproxy-manager-bridge`. Установщик создаёт отдельную systemd-службу `naiveproxy-manager-bridge.service`:
 - процесс работает как `root:naiveproxy-panel`, с `NoNewPrivileges=true` и ограничением capabilities до `CAP_CHOWN`;
