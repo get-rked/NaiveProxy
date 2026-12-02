@@ -3503,8 +3503,7 @@ apply_panel_user_state() {
   validate_user_arrays || die 'Невалидный набор пользователей.'
   verify_manifest_drift >/dev/null 2>&1 ||
     die 'Обнаружено внешнее изменение управляемых файлов; операция панели остановлена.'
-  local candidate_binary
-  candidate_binary=$(stage_installed_binary) ||
+  [[ -x "$CADDY_BIN" && ! -L "$CADDY_BIN" ]] && caddy_has_forwardproxy "$CADDY_BIN" ||
     die 'Установленный Caddy не прошёл проверку.'
   PREPARED_PANEL_CANDIDATE=$PANEL_BIN
   prepare_panel_auth_candidate
