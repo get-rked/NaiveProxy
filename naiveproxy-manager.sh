@@ -2338,20 +2338,20 @@ verify_listeners() {
 
 verify_panel_http() {
   local login_code='' status_code
-  local panel_url="https://\${DOMAIN}/\${PANEL_BASEPATH}/login"
+  local panel_url="https://${DOMAIN}/${PANEL_BASEPATH}/login"
   info 'Проверяю доступность панели через публичный HTTPS-маршрут.'
   for _ in $(seq 1 30); do
     login_code=$(curl -k -sS -o /dev/null -w '%{http_code}' \
-      --resolve "\${DOMAIN}:443:127.0.0.1" \
+      --resolve "${DOMAIN}:443:127.0.0.1" \
       --connect-timeout 3 --max-time 8 "$panel_url" 2>/dev/null || true)
     [[ "$login_code" == '200' ]] && break
     sleep 2
   done
   [[ "$login_code" == '200' ]] || die 'Страница входа панели не отвечает через Caddy.'
   status_code=$(curl -k -sS -o /dev/null -w '%{http_code}' \
-    --resolve "\${DOMAIN}:443:127.0.0.1" \
+    --resolve "${DOMAIN}:443:127.0.0.1" \
     --connect-timeout 3 --max-time 8 \
-    "https://\${DOMAIN}/\${PANEL_BASEPATH}/api/status" 2>/dev/null || true)
+    "https://${DOMAIN}/${PANEL_BASEPATH}/api/status" 2>/dev/null || true)
   [[ "$status_code" == '401' ]] ||
     die 'Защищённый API панели не требует входа или недоступен.'
   success 'Панель доступна, а API корректно требует авторизацию.'
