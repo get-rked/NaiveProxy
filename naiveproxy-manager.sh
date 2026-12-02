@@ -38,7 +38,7 @@ readonly PANEL_SERVICE_NAME='naiveproxy-panel.service'
 readonly PANEL_USER='naiveproxy-panel'
 readonly PANEL_GROUP='naiveproxy-panel'
 readonly PANEL_PORT='8787'
-readonly PANEL_SOURCE_REF='195a33c3d4857871edbdc0ecdaf91aef8730e053'
+readonly PANEL_SOURCE_REF='a47f3b96953293deb79806e42ff3212ea482128f'
 
 INSTALL_ROOT="${NAIVEPROXY_MANAGER_INSTALL_ROOT:-/opt/NaiveProxy}"
 CONFIG_DIR="${NAIVEPROXY_MANAGER_CONFIG_DIR:-${INSTALL_ROOT}/config}"
@@ -2336,6 +2336,27 @@ verify_listeners() {
   fi
 }
 
+verify_panel_http() {
+  local login_code='' status_code
+  local panel_url="https://\${DOMAIN}/\${PANEL_BASEPATH}/login"
+  info 'Проверяю доступность панели через публичный HTTPS-маршрут.'
+  for _ in $(seq 1 30); do
+    login_code=$(curl -k -sS -o /dev/null -w '%{http_code}' \
+      --resolve "\${DOMAIN}:443:127.0.0.1" \
+      --connect-timeout 3 --max-time 8 "$panel_url" 2>/dev/null || true)
+    [[ "$login_code" == '200' ]] && break
+    sleep 2
+  done
+  [[ "$login_code" == '200' ]] || die 'Страница входа панели не отвечает через Caddy.'
+  status_code=$(curl -k -sS -o /dev/null -w '%{http_code}' \
+    --resolve "\${DOMAIN}:443:127.0.0.1" \
+    --connect-timeout 3 --max-time 8 \
+    "https://\${DOMAIN}/\${PANEL_BASEPATH}/api/status" 2>/dev/null || true)
+  [[ "$status_code" == '401' ]] ||
+    die 'Защищённый API панели не требует входа или недоступен.'
+  success 'Панель доступна, а API корректно требует авторизацию.'
+}
+
 run_local_health_checks() {
   info 'Ожидаю готовности TLS и проверяю локальное подключение.'
   wait_for_service
@@ -2344,6 +2365,7 @@ run_local_health_checks() {
   verify_h2_alpn
   verify_listeners
   verify_proxy_connect_if_supported
+  verify_panel_http
   if (( ${#USERNAMES[@]} == 0 )); then
     success 'TLS, H2, listener и сайт-заглушка работают; прокси отключён до добавления первого пользователя.'
   else
