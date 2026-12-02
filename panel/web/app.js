@@ -6,8 +6,8 @@ async function refreshStatus() {
   button.disabled = true;
   error.hidden = true;
   try {
-    const response = await fetch("/api/status", { cache: "no-store", credentials: "same-origin" });
-    if (response.status === 401) { location.replace("/login"); return; }
+    const response = await fetch("api/status", { cache: "no-store", credentials: "same-origin" });
+    if (response.status === 401) { location.replace("login"); return; }
     if (!response.ok) throw new Error("Сервер вернул ошибку " + response.status);
     const data = await response.json();
     show("service", data.service);
@@ -30,16 +30,16 @@ refreshStatus();
 
 const csrfToken=()=>sessionStorage.getItem("np-csrf-token")||"";
 byId("logout").addEventListener("click",async()=>{
-  await fetch("/api/logout",{method:"POST",headers:{"X-CSRF-Token":csrfToken()},credentials:"same-origin"});
-  sessionStorage.removeItem("np-csrf-token");location.replace("/login");
+  await fetch("api/logout",{method:"POST",headers:{"X-CSRF-Token":csrfToken()},credentials:"same-origin"});
+  sessionStorage.removeItem("np-csrf-token");location.replace("login");
 });
 byId("account-form").addEventListener("submit",async(event)=>{
   event.preventDefault();
   const form=event.currentTarget, message=byId("account-message");
   message.textContent="";
   try{
-    const response=await fetch("/api/account",{method:"POST",headers:{"Content-Type":"application/json","X-CSRF-Token":csrfToken()},credentials:"same-origin",body:JSON.stringify({username:form.username.value,current_password:form.current_password.value,new_password:form.new_password.value})});
+    const response=await fetch("api/account",{method:"POST",headers:{"Content-Type":"application/json","X-CSRF-Token":csrfToken()},credentials:"same-origin",body:JSON.stringify({username:form.username.value,current_password:form.current_password.value,new_password:form.new_password.value})});
     if(!response.ok) throw new Error(response.status===401?"Текущий пароль неверен":response.status===403?"Сессия истекла или CSRF-токен недействителен":"Не удалось обновить учётные данные");
-    sessionStorage.removeItem("np-csrf-token");location.replace("/login");
+    sessionStorage.removeItem("np-csrf-token");location.replace("login");
   }catch(error){message.textContent=error.message;}
 });
