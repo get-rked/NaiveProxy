@@ -116,6 +116,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         *arguments: str,
         check: bool = True,
         extra_env: dict[str, str] | None = None,
+        input_data: str | None = None,
     ) -> subprocess.CompletedProcess[str]:
         env = os.environ.copy()
         env["NAIVEPROXY_MANAGER_TEST_MODE"] = "1"
@@ -128,6 +129,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
             encoding="utf-8",
             errors="replace",
             capture_output=True,
+            input=input_data,
             check=check,
             env=env,
             timeout=60,
@@ -143,6 +145,42 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
             args.append(panel_basepath)
         result = self.run_manager(*args)
         return result.stdout
+
+    def test_panel_user_change_request_validation_is_strict(self) -> None:
+        valid_create = self.run_manager(
+            "--internal-validate-panel-user-change",
+            input_data=json.dumps({
+                "operation": "users.create",
+                "payload": {"username": "alice", "password": "Abcdefghijk1_234"},
+            }),
+        )
+        self.assertEqual(valid_create.stdout.strip(), "users.create\\talice")
+
+        valid_delete = self.run_manager(
+            "--internal-validate-panel-user-change",
+            input_data=json.dumps({
+                "operation": "users.delete",
+                "payload": {"username": "alice"},
+            }),
+        )
+        self.assertEqual(valid_delete.stdout.strip(), "users.delete\\talice")
+
+        invalid_requests = [
+            {"operation": "users.create", "payload": {"username": "bad user", "password": "Abcdefghijk1_234"}},
+            {"operation": "users.create", "payload": {"username": "alice", "password": "short"}},
+            {"operation": "users.delete", "payload": {"username": "alice", "password": "not-allowed"}},
+            {"operation": "shell.exec", "payload": {"username": "alice"}},
+            {"operation": "users.rotate", "payload": {"username": "alice", "password": "Abcdefghijk1_234", "extra": True}},
+        ]
+        for request in invalid_requests:
+            with self.subTest(request=request):
+                result = self.run_manager(
+                    "--internal-validate-panel-user-change",
+                    input_data=json.dumps(request),
+                    check=False,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("Abcdefghijk1_234", result.stdout + result.stderr)
 
     def test_project_identity_uses_manager_names(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
