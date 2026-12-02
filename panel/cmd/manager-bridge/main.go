@@ -30,7 +30,40 @@ const maxConcurrentBridgeConnections = 32
 const managerCommandTimeout = 300 * time.Second
 
 var usernamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
-var passwordPattern = regexp.MustCompile(`^[A-Za-z0-9._~!$()*+,=@%/-]{12,128}$`)
+var passwordPattern = regexp.MustCompile(`^[A-Za-z0-9._~!$()*+,=@%/-]{12,128}package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"os/signal"
+	"os/user"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"syscall"
+	"sync"
+	"time"
+)
+
+const maxMessageSize = 64 * 1024
+const maxConcurrentBridgeConnections = 32
+const managerCommandTimeout = 300 * time.Second
+
+var usernamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+)
+var connectionIDPattern = regexp.MustCompile("^[a-z0-9][a-z0-9_-]{0,63}$")
 
 type request struct {
 	Operation string          `json:"operation"`
@@ -371,9 +404,9 @@ func (b bridge) readSnapshot() (statusSnapshot, error) {
 	seenIDs := make(map[string]bool, len(snapshot.Connections))
 	seenEndpoints := make(map[string]bool, len(snapshot.Connections))
 	for _, connection := range snapshot.Connections {
-		if !regexp.MustCompile("^[a-z0-9][a-z0-9_-]{0,63}$").MatchString(connection.ID) ||
-			len(connection.Name) == 0 || len(connection.Name) > 80 ||
-			!validDNSName(connection.Domain) || connection.Port < 1 || connection.Port > 65535 ||
+		if  !connectionIDPattern.MatchString(connection.ID) ||
+			len(connection.Name) == 0 || len(connection.Name) > 80 || strings.ContainsAny(connection.Name, "\\r\\n\\t") ||
+			!validDNSName(strings.ToLower(connection.Domain)) || connection.Port < 1 || connection.Port > 65535 ||
 			seenIDs[connection.ID] {
 			return statusSnapshot{}, errors.New("invalid connection in status metadata")
 		}
