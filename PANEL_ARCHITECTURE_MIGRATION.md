@@ -20,15 +20,15 @@ The reference branch contributes architectural patterns, not drop-in runtime cod
 - API handlers that delegate to services;
 - frontend API client, typed models, reusable layout, and page-level components.
 
-## Target structure
+## Implemented structure
 
 ```text
 panel/
-  auth/                 # current session, CSRF and credential implementation (preserved)
-  api/                  # HTTP routing, DTO validation and response mapping
-  services/             # use cases backed by the existing manager bridge
-  manager/              # adapter around the existing Unix-socket bridge client
-  diagnostics/          # TLS diagnostics use case
+  auth.go               # current session, CSRF and credential implementation (preserved)
+  routes.go             # HTTP routing and middleware composition
+  services.go           # use cases backed by the existing manager bridge
+  manager_client.go     # adapter around the existing Unix-socket bridge client
+  connection_diagnostics.go # TLS diagnostics use case
   web/                  # embedded frontend distribution and login assets
 frontend/src/
   app/                  # application shell, navigation and route selection

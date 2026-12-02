@@ -1,7 +1,7 @@
 import React,{useEffect,useState} from "react";
 import {Button,ConfigProvider,Layout,Menu,Space,Tag,Typography} from "antd";
 import {AppstoreOutlined,TeamOutlined,CloudServerOutlined,SettingOutlined,ReloadOutlined,LogoutOutlined,ApiOutlined} from "@ant-design/icons";
-import type {Bundle,Conn,Status} from "../shared/models";
+import type {Bundle,Conn,Status,UserMutation,ConnectionUpdate,AccountUpdate,ConnectionDiagnostics} from "../shared/models";
 import OverviewPage from "../features/overview/OverviewPage";
 import ConnectionsPage from "../features/connections/ConnectionsPage";
 import SettingsPage from "../features/settings/SettingsPage";
@@ -9,10 +9,10 @@ import UsersPage from "../features/users/UsersPage";
 
 const {Header,Sider,Content}=Layout;
 type Props={
- status?:Status;users:string[];connections:Conn[];loading:boolean;diagnostic?:any;holder:React.ReactNode;
- onRefresh:()=>void;onMutateUser:(action:string,payload:unknown)=>Promise<void>;
+ status?:Status;users:string[];connections:Conn[];loading:boolean;diagnostic?:ConnectionDiagnostics;holder:React.ReactNode;
+ onRefresh:()=>void;onMutateUser:(mutation:UserMutation)=>Promise<void>;
  onLoadUserLinks:(username:string)=>Promise<Bundle>;onCheckTLS:()=>void;
- onUpdateConnection:(values:unknown)=>void;onSaveAccount:(values:unknown)=>void;onLogout:()=>void;
+ onUpdateConnection:(values:ConnectionUpdate)=>void;onSaveAccount:(values:AccountUpdate)=>void;onLogout:()=>void;
 };
 const navigation=[
  {key:"overview",icon:<AppstoreOutlined/>,label:"Обзор"},

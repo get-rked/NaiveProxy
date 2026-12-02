@@ -2,14 +2,14 @@ import {useCallback,useEffect,useState} from "react";
 import {message} from "antd";
 import {$,post} from "../shared/api";
 import {waitForOperation} from "../shared/operations";
-import type {Bundle,Conn,Status} from "../shared/models";
+import type {AccountUpdate,AcceptedOperation,Bundle,Conn,ConnectionDiagnostics,ConnectionUpdate,Status,UserMutation} from "../shared/models";
 
 export function usePanelController(){
  const [status,setStatus]=useState<Status>();
  const [users,setUsers]=useState<string[]>([]);
  const [connections,setConnections]=useState<Conn[]>([]);
  const [loading,setLoading]=useState(false);
- const [diagnostic,setDiagnostic]=useState<any>();
+ const [diagnostic,setDiagnostic]=useState<ConnectionDiagnostics>();
  const [toast,holder]=message.useMessage();
 
  const refresh=useCallback(async()=>{
@@ -51,7 +51,7 @@ export function usePanelController(){
 
  const updateConnection=useCallback(async(values:unknown)=>{
   try{
-   const accepted=await post("api/connection/update",values);
+   const accepted=await post<AcceptedOperation,ConnectionUpdate>("api/connection/update",values);
    await waitForOperation(accepted.operation_id);
    toast.success("Подключение обновлено");
    await refresh();
