@@ -1851,7 +1851,7 @@ RequiresMountsFor=${PANEL_STATUS_FILE}
 Type=simple
 User=root
 Group=${PANEL_GROUP}
-ExecStart=${BRIDGE_BIN} -socket ${BRIDGE_SOCKET_PATH} -status-file ${PANEL_STATUS_FILE} -group ${PANEL_GROUP}
+ExecStart=${BRIDGE_BIN} -socket ${BRIDGE_SOCKET_PATH} -status-file ${PANEL_STATUS_FILE} -group ${PANEL_GROUP} -manager-command ${SELF_INSTALL_PATH}
 Restart=on-failure
 RestartSec=2s
 TimeoutStopSec=5s
@@ -1863,6 +1863,8 @@ PrivateDevices=true
 ProtectSystem=strict
 ProtectHome=true
 ReadOnlyPaths=${PANEL_STATUS_FILE}
+ReadWritePaths=${CONFIG_DIR} ${STATE_DIR} ${BACKUP_ROOT} ${OUTPUT_DIR} ${RUNTIME_DIR} ${PANEL_STATE_DIR} /run/lock
+InaccessiblePaths=${MANAGED_CERT} ${MANAGED_KEY}
 NoNewPrivileges=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
@@ -2729,6 +2731,70 @@ install_manifest() {
   install_file_atomically "$temp" "$MANIFEST_FILE" 0640 root "$SERVICE_GROUP"
 }
 
+verify_panel_user_drift() {
+  [[ -f "$MANIFEST_FILE" && ! -L "$MANIFEST_FILE" ]] || return 0
+  "$(find_python)" - "$MANIFEST_FILE" "$CONFIG_DIR" "$SETTINGS_FILE" "$USERS_FILE" "$CADDY_CONFIG" "$PANEL_STATE_DIR" "$PANEL_STATUS_FILE" "$OUTPUT_DIR" <<'PY'
+import hashlib
+import json
+import pathlib
+import sys
+
+manifest_path = pathlib.Path(sys.argv[1])
+with manifest_path.open(encoding="utf-8") as fh:
+    resources = json.load(fh).get("resources", {})
+for raw in sys.argv[2:]:
+    path = pathlib.Path(raw)
+    expected = resources.get(str(path))
+    if expected is None or path.is_symlink() or not path.exists():
+        raise SystemExit(2)
+    stat = path.stat()
+    kind = "directory" if path.is_dir() else "file"
+    if kind != expected.get("kind") or oct(stat.st_mode & 0o777) != expected.get("mode"):
+        raise SystemExit(2)
+    if stat.st_uid != expected.get("uid") or stat.st_gid != expected.get("gid"):
+        raise SystemExit(2)
+    if kind == "file" and hashlib.sha256(path.read_bytes()).hexdigest() != expected.get("sha256"):
+        raise SystemExit(2)
+PY
+}
+
+install_panel_user_manifest() {
+  local temp
+  temp=$(mktemp "${RUNTIME_DIR}/panel-user-manifest.XXXXXX")
+  "$(find_python)" - "$MANIFEST_FILE" "$temp" "$SETTINGS_FILE" "$USERS_FILE" "$CADDY_CONFIG" "$PANEL_STATUS_FILE" "$CONFIG_DIR" "$PANEL_STATE_DIR" "$OUTPUT_DIR" <<'PY'
+import hashlib
+import json
+import os
+import pathlib
+import sys
+
+source, target, *paths = sys.argv[1:]
+with open(source, encoding="utf-8") as fh:
+    manifest = json.load(fh)
+resources = manifest.setdefault("resources", {})
+for raw in paths:
+    path = pathlib.Path(raw)
+    if path.is_symlink() or not path.exists():
+        raise SystemExit("managed resource is missing or unsafe")
+    stat = path.stat()
+    kind = "directory" if path.is_dir() else "file"
+    entry = {
+        "kind": kind,
+        "mode": oct(stat.st_mode & 0o777),
+        "uid": stat.st_uid,
+        "gid": stat.st_gid,
+    }
+    if kind == "file":
+        entry["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    resources[str(path)] = entry
+with open(target, "w", encoding="utf-8") as fh:
+    json.dump(manifest, fh, indent=2, sort_keys=True)
+    fh.write("\\n")
+os.chmod(target, 0o640)
+PY
+  install_file_atomically "$temp" "$MANIFEST_FILE" 0640 root "$SERVICE_GROUP"
+}
+
 verify_manifest_drift() {
   [[ -f "$MANIFEST_FILE" && ! -L "$MANIFEST_FILE" ]] || return 0
   local python_bin
@@ -3501,8 +3567,8 @@ except Exception:
 apply_panel_user_state() {
   validate_settings
   validate_user_arrays || die 'Невалидный набор пользователей.'
-  verify_manifest_drift >/dev/null 2>&1 ||
-    die 'Обнаружено внешнее изменение управляемых файлов; операция панели остановлена.'
+  verify_panel_user_drift >/dev/null 2>&1 ||
+    die 'Обнаружено внешнее изменение файлов пользователей; операция панели остановлена.'
   [[ -x "$CADDY_BIN" && ! -L "$CADDY_BIN" ]] && caddy_has_forwardproxy "$CADDY_BIN" ||
     die 'Установленный Caddy не прошёл проверку.'
   PREPARED_PANEL_CANDIDATE=$PANEL_BIN
@@ -3521,7 +3587,7 @@ apply_panel_user_state() {
   run_local_health_checks
   replace_client_bundle "${artifacts[0]}" "${artifacts[1]}"
   maybe_fail 'client_bundle_written'
-  install_manifest
+  install_panel_user_manifest
   rm -f -- "$TRANSACTION_FILE"
   printf '%s\n' 'committed' >"${CURRENT_BACKUP}/status"
   TRANSACTION_COMMITTED=1
