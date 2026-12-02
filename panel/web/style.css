@@ -67,7 +67,7 @@ h1,h2,p{margin-top:0}
 .form-field label{color:#536075;font-size:11px;font-weight:650}
 .form-field input,.form-field select{width:100%;height:39px;padding:0 12px;border:1px solid #dfe5ed;border-radius:7px;background:#fff;color:#263244;font-size:12px;outline:none;transition:border-color .15s,box-shadow .15s}
 .form-field input::placeholder{color:#b0b8c4}
-.form-field input:focus{border-color:#6ca2e8;box-shadow:0 0 0 3px #2878e516}
+.form-field input:focus,.form-field select:focus{border-color:#6ca2e8;box-shadow:0 0 0 3px #2878e516}
 .form-field small{color:#9aa3b0;font-size:10px}
 .form-actions{grid-column:1/-1;display:flex;align-items:center;gap:14px;margin-top:2px}
 .form-message{margin:0;font-size:11px}
