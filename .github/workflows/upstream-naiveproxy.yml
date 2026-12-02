@@ -39,6 +39,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y qrencode shellcheck
+      - name: Panel JavaScript syntax
+        run: node --check panel/web/app.js && node --check panel/web/login.js
       - name: Bash syntax
         run: bash -n naiveproxy-manager.sh
       - name: Unit tests
