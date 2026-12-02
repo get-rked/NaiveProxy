@@ -126,7 +126,22 @@ func (a *authManager) passwordMatches(password string) bool {
 }
 
 func clientIP(r *http.Request) string {
-	host,_,err:=net.SplitHostPort(r.RemoteAddr); if err==nil { return host }; return r.RemoteAddr
+	// Caddy overwrites X-Real-IP from the connection's remote host before proxying.
+	if forwarded := strings.TrimSpace(r.Header.Get("X-Real-IP")); forwarded != "" {
+		if ip := net.ParseIP(forwarded); ip != nil {
+			return ip.String()
+		}
+		if host, _, err := net.SplitHostPort(forwarded); err == nil {
+			if ip := net.ParseIP(host); ip != nil {
+				return ip.String()
+			}
+		}
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err == nil {
+		return host
+	}
+	return r.RemoteAddr
 }
 
 func (a *authManager) allowLogin(ip string) bool {
@@ -154,7 +169,15 @@ func (a *authManager) login(w http.ResponseWriter,r *http.Request) {
 	if !usernameOK || !passwordOK { http.Error(w,"invalid credentials",http.StatusUnauthorized); return }
 	id,err:=randomToken(32); if err!=nil { http.Error(w,"session unavailable",http.StatusInternalServerError); return }
 	csrf,err:=randomToken(24); if err!=nil { http.Error(w,"session unavailable",http.StatusInternalServerError); return }
-	a.mu.Lock(); a.sessions[id]=panelSession{CSRF:csrf,Expires:time.Now().Add(12*time.Hour)}; delete(a.attempts,ip); a.mu.Unlock()
+	a.mu.Lock()
+	if a.file != record {
+		a.mu.Unlock()
+		http.Error(w, "invalid credentials", http.StatusUnauthorized)
+		return
+	}
+	a.sessions[id]=panelSession{CSRF:csrf,Expires:time.Now().Add(12*time.Hour)}
+	delete(a.attempts,ip)
+	a.mu.Unlock()
 	http.SetCookie(w,&http.Cookie{Name:authCookieName,Value:id,Path:"/",HttpOnly:true,Secure:true,SameSite:http.SameSiteStrictMode,Expires:time.Now().Add(12*time.Hour),MaxAge:43200})
 	writeJSON(w,http.StatusOK,map[string]string{"csrf_token":csrf,"username":record.Username})
 }
