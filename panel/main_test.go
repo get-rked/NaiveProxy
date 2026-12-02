@@ -31,7 +31,7 @@ func loginRequest(t *testing.T,s *server,credentials initialCredentials) *http.C
 	s.routes().ServeHTTP(rec,req)
 	if rec.Code!=http.StatusOK { t.Fatalf("login returned %d: %s",rec.Code,rec.Body.String()) }
 	cookies:=rec.Result().Cookies()
-	if len(cookies)==0 || cookies[0].Name!=authCookieName || !cookies[0].HttpOnly || !cookies[0].Secure || cookies[0].SameSite!=http.SameSiteStrictMode { t.Fatal("login did not set a hardened session cookie") }
+	if len(cookies)==0 || cookies[0].Name!=authCookieName || !cookies[0].HttpOnly || !cookies[0].Secure || cookies[0].SameSite!=http.SameSiteStrictMode || cookies[0].Path!="/"+credentials.BasePath+"/" { t.Fatal("login did not set a hardened session cookie") }
 	return cookies[0]
 }
 
