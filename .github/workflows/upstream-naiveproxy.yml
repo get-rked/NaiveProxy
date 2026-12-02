@@ -1,12 +1,6 @@
 name: NaiveProxy Manager CI
 
 on:
-  push:
-    branches:
-      - experiment/upstream-naiveproxy-baseline
-      - feature/panel-user-management
-      - feature/panel-connections-users
-      - feature/embedded-forwardproxy
   pull_request:
     branches:
       - experiment/upstream-naiveproxy-baseline
@@ -40,7 +34,9 @@ jobs:
           ! go version -m "$RUNNER_TEMP/caddy-vendored" | grep -F 'github.com/klzgrad/forwardproxy'
       - name: Verify Caddy module uses repository-local forwardproxy
         run: |
-          grep -Fq 'github.com/caddyserver/forwardproxy=${SCRIPT_DIR}/vendor/forwardproxy' naiveproxy-manager.sh
+          grep -Fq "readonly FORWARDPROXY_DIR='vendor/forwardproxy'" naiveproxy-manager.sh
+          grep -Fq 'local module_dir="${SCRIPT_DIR}/${FORWARDPROXY_DIR}"' naiveproxy-manager.sh
+          grep -Fq -- '--with "github.com/caddyserver/forwardproxy=${module_dir}"' naiveproxy-manager.sh
           ! grep -Fq 'github.com/klzgrad/forwardproxy@' naiveproxy-manager.sh
           ! grep -Fq 'CADDY_ARCHIVE_URL' naiveproxy-manager.sh
           test -f vendor/forwardproxy/LICENSE
