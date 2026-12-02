@@ -459,7 +459,7 @@ username_exists() {
 }
 
 validate_user_arrays() {
-  (( ${#USERNAMES[@]} >= 1 && ${#USERNAMES[@]} <= 500 )) || return 1
+  (( ${#USERNAMES[@]} <= 500 )) || return 1
   (( ${#USERNAMES[@]} == ${#PASSWORDS[@]} )) || return 1
   local index other
   for index in "${!USERNAMES[@]}"; do
@@ -855,27 +855,26 @@ elif tls.get("acme_email"):
 lines.extend([
     "",
     "    route {",
-    "        forward_proxy {",
 ])
-for username, password in users:
-    lines.append(f"            basic_auth {q(username)} {q(password)}")
-if privacy["hide_ip"]:
-    lines.append("            hide_ip")
-if privacy["hide_via"]:
-    lines.append("            hide_via")
-lines.append(f"            probe_resistance {q(privacy['probe_secret'])}")
-if pac["enabled"]:
-    lines.append(f"            serve_pac {q(pac['path'])}")
+if users:
+    lines.append("        forward_proxy {")
+    for username, password in users:
+        lines.append(f"            basic_auth {q(username)} {q(password)}")
+    if privacy["hide_ip"]:
+        lines.append("            hide_ip")
+    if privacy["hide_via"]:
+        lines.append("            hide_via")
+    lines.append(f"            probe_resistance {q(privacy['probe_secret'])}")
+    if pac["enabled"]:
+        lines.append(f"            serve_pac {q(pac['path'])}")
 
-if egress.get("upstream"):
-    lines.append(f"            upstream {q(egress['upstream'])}")
-else:
-    if egress["target_ports_mode"] != "unrestricted":
-        ports = " ".join(str(item) for item in egress["target_ports"])
-        lines.append(f"            ports {ports}")
-
-    acl_mode = egress["acl_mode"]
-    if True:
+    if egress.get("upstream"):
+        lines.append(f"            upstream {q(egress['upstream'])}")
+    else:
+        if egress["target_ports_mode"] != "unrestricted":
+            ports = " ".join(str(item) for item in egress["target_ports"])
+            lines.append(f"            ports {ports}")
+        acl_mode = egress["acl_mode"]
         hardened_denies = [
             "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10",
             "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
@@ -897,14 +896,13 @@ else:
         else:
             lines.append("                allow all")
         lines.append("            }")
-
-lines.extend([
-    f"            dial_timeout {egress['dial_timeout']}",
-    f"            max_idle_conns {egress['max_idle_conns']}",
-    f"            max_idle_conns_per_host {egress['max_idle_conns_per_host']}",
-    "        }",
-    "",
-])
+    lines.extend([
+        f"            dial_timeout {egress['dial_timeout']}",
+        f"            max_idle_conns {egress['max_idle_conns']}",
+        f"            max_idle_conns_per_host {egress['max_idle_conns_per_host']}",
+        "        }",
+        "",
+    ])
 
 mode = decoy["mode"]
 if mode == "static":
@@ -937,10 +935,13 @@ stage_client_bundle() {
   [[ -d "$target_dir" && ! -L "$target_dir" ]] || die 'Небезопасный staging-каталог клиентов.'
 
   "$python_bin" - "$plan_file" "$users_file" "$target_dir" <<'PY'
+import base64
 import hashlib
 import json
 import os
 import pathlib
+import shutil
+import subprocess
 import sys
 import urllib.parse
 
@@ -975,6 +976,30 @@ def proxy_url(scheme, username, password):
     secret = urllib.parse.quote(password, safe="")
     return f"{scheme}://{user}:{secret}@{domain}{suffix}"
 
+def write_qr(path, value):
+    qrencode = shutil.which("qrencode")
+    if not qrencode:
+        raise SystemExit("qrencode is required to generate client QR codes")
+    subprocess.run(
+        [qrencode, "-t", "PNG", "-o", str(path), value],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+    )
+    os.chmod(path, 0o600)
+
+def shadowrocket_url(username, password):
+    payload = f"{username}:{password}@{domain}:{port}".encode("utf-8")
+    encoded = base64.b64encode(payload).decode("ascii")
+    label = urllib.parse.quote(username, safe="")
+    return f"http2://{encoded}?padding=1&uot=2&tfo=1#{label}"
+
+def native_share_url(username, password):
+    user = urllib.parse.quote(username, safe="")
+    secret = urllib.parse.quote(password, safe="")
+    label = urllib.parse.quote(username, safe="")
+    return f"naive+https://{user}:{secret}@{domain}:{port}#{label}"
+
 summary = [
     "NaiveProxy Server Manager",
     f"Server: {domain}:{port}",
@@ -985,7 +1010,13 @@ summary = [
 
 for index, (username, password) in enumerate(users, 1):
     h2_url = proxy_url("https", username, password)
+    shadowrocket = shadowrocket_url(username, password)
+    native_share = native_share_url(username, password)
     base_name = f"{index:03d}-{username}"
+    write_secret(target / f"naive-{base_name}.uri", native_share + "\\n")
+    write_secret(target / f"shadowrocket-{base_name}.uri", shadowrocket + "\\n")
+    write_qr(target / f"naive-{base_name}.png", native_share)
+    write_qr(target / f"shadowrocket-{base_name}.png", shadowrocket)
     native_h2 = {
         "listen": "socks://127.0.0.1:1080",
         "proxy": h2_url,
@@ -1015,6 +1046,10 @@ for index, (username, password) in enumerate(users, 1):
         f"[{index:03d}] {username}",
         f"Password: {password}",
         f"HTTPS/H2: {h2_url}",
+        f"Naive share: {native_share}",
+        f"Shadowrocket: {shadowrocket}",
+        f"Naive QR: naive-{base_name}.png",
+        f"Shadowrocket QR: shadowrocket-{base_name}.png",
     ])
     if http3:
         h3_url = proxy_url("quic", username, password)
@@ -1051,6 +1086,8 @@ if plan["pac"]["enabled"]:
     summary.append(f"PAC: https://{domain}{suffix}{plan['pac']['path']}")
     summary.append("")
 
+if not users:
+    summary.extend(["No client accounts are configured.", "The proxy handler is disabled until the first user is added."])
 write_secret(target / "clients.txt", "\n".join(summary))
 
 report = {
@@ -1173,7 +1210,7 @@ install_dependencies() {
   export DEBIAN_FRONTEND=noninteractive
   apt-get -o DPkg::Lock::Timeout=300 update
   apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends \
-    ca-certificates curl dnsutils iproute2 openssl python3 tar xz-utils util-linux
+    ca-certificates curl dnsutils iproute2 openssl python3 qrencode tar xz-utils util-linux
   maybe_fail 'dependencies'
 }
 
@@ -2072,6 +2109,10 @@ can_run_default_proxy_health_check() {
 }
 
 verify_proxy_connect_if_supported() {
+  if (( ${#USERNAMES[@]} == 0 )); then
+    info 'CONNECT smoke пропущен: пользователей нет, обработчик прокси отключён.'
+    return 0
+  fi
   if can_run_default_proxy_health_check; then
     verify_proxy_connect
     success 'Проверочное HTTPS-подключение через прокси успешно.'
@@ -2097,7 +2138,11 @@ run_local_health_checks() {
   verify_h2_alpn
   verify_listeners
   verify_proxy_connect_if_supported
-  success 'TLS, H2 и listener работают.'
+  if (( ${#USERNAMES[@]} == 0 )); then
+    success 'TLS, H2, listener и сайт-заглушка работают; прокси отключён до добавления первого пользователя.'
+  else
+    success 'TLS, H2, listener и авторизованный прокси работают.'
+  fi
   maybe_fail 'local_health'
 }
 
@@ -2613,9 +2658,11 @@ collect_quick_configuration() {
   ACME_EMAIL=''
   if [[ "$existing" == 'true' ]]; then
     validate_user_arrays || die 'Текущий набор пользователей повреждён.'
-    info "Быстрый режим сохраняет ${#USERNAMES[@]} текущих пользователей и их пароли."
+    info "Сохранено существующих пользователей: ${#USERNAMES[@]}."
   else
-    create_generated_users 1 user
+    USERNAMES=()
+    PASSWORDS=()
+    info 'Новая установка будет создана без учётных записей; прокси останется выключенным до добавления первого пользователя.'
   fi
   HTTP3_ENABLED='false'
   AUTO_HTTPS_REDIRECTS='true'
@@ -2644,7 +2691,12 @@ collect_guided_configuration() {
   prompt_domain "$DOMAIN"
   collect_tls
   collect_transport
-  collect_users "$allow_keep"
+  if [[ "$allow_keep" == 'true' ]]; then
+    validate_user_arrays || die 'Текущий набор пользователей повреждён.'
+  else
+    USERNAMES=()
+    PASSWORDS=()
+  fi
   collect_decoy
   collect_target_ports
   collect_acl
@@ -2665,7 +2717,12 @@ collect_expert_configuration() {
   prompt_domain "$DOMAIN"
   collect_tls
   collect_transport
-  collect_users "$allow_keep"
+  if [[ "$allow_keep" == 'true' ]]; then
+    validate_user_arrays || die 'Текущий набор пользователей повреждён.'
+  else
+    USERNAMES=()
+    PASSWORDS=()
+  fi
   collect_decoy
   collect_probe_and_pac
   collect_upstream
@@ -2849,7 +2906,7 @@ add_users_flow() {
 remove_user_flow() {
   load_settings
   load_users
-  (( ${#USERNAMES[@]} > 1 )) || die 'Нельзя удалить единственного пользователя.'
+  (( ${#USERNAMES[@]} > 0 )) || die 'Пользователей для удаления нет.'
   local value index=-1 current
   value=$(prompt_value 'Точный логин для удаления')
   for current in "${!USERNAMES[@]}"; do
