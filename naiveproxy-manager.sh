@@ -395,7 +395,7 @@ is_valid_password() {
 is_valid_url_token() {
   local value=$1
   (( ${#value} >= 8 && ${#value} <= 2048 )) || return 1
-  [[ "$value" != *[[:space:]]* && "$value" != *\"* && "$value" != *\\* ]]
+  [[ "$value" != *[[:space:]]* && "$value" != *\"* && "$value" != *\* ]]
 }
 
 is_valid_upstream_url() {
@@ -3568,7 +3568,7 @@ try:
     if type(domain) is not str or type(http3) is not bool:
         raise ValueError("invalid types")
     domain = domain.lower().rstrip(".")
-    if len(domain) > 253 or not re.fullmatch(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}", domain):
+    if len(domain) > 253 or not re.fullmatch(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", domain):
         raise ValueError("invalid domain")
     print(domain)
     print("true" if http3 else "false")
@@ -3595,7 +3595,7 @@ import re
 import sys
 with open(sys.argv[1], encoding="utf-8") as fh:
     text = fh.read()
-match = re.search(r'handle_path "([A-Za-z0-9_-]{32,64})/\\*" \\{', text)
+match = re.search(r'handle_path "([A-Za-z0-9_-]{32,64})/\*" \\{', text)
 if not match:
     raise SystemExit("panel base path could not be read from managed Caddyfile")
 print(match.group(1))
