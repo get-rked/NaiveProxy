@@ -982,7 +982,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
             "\n}", 1
         )[0]
         self.assertIn("CADDY_CORE_VERSION", stage_body)
-        self.assertIn("v2.11.2", stage_body)
+        self.assertNotIn("v2.11.2", stage_body)
 
     def test_caddy_module_check_avoids_pipefail_sigpipe(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
