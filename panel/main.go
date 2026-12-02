@@ -208,7 +208,7 @@ func (s *server) mutateUser(w http.ResponseWriter, r *http.Request, operation st
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	var input struct {
 		Username string
-		Password string
+		Password *string
 	}
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
@@ -220,11 +220,11 @@ func (s *server) mutateUser(w http.ResponseWriter, r *http.Request, operation st
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid username"})
 		return
 	}
-	if passwordRequired && !panelPasswordPattern.MatchString(input.Password) {
+	if passwordRequired && (input.Password == nil || !panelPasswordPattern.MatchString(*input.Password)) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid password"})
 		return
 	}
-	if !passwordRequired && input.Password != "" {
+	if !passwordRequired && input.Password != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "password is not accepted for this operation"})
 		return
 	}
@@ -234,7 +234,7 @@ func (s *server) mutateUser(w http.ResponseWriter, r *http.Request, operation st
 	}
 	payload := map[string]string{"username": input.Username}
 	if passwordRequired {
-		payload["password"] = input.Password
+		payload["password"] = *input.Password
 	}
 	var result struct {
 		Username string
