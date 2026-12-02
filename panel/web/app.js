@@ -21,6 +21,7 @@ function activateModule(name) {
   });
   show("breadcrumb-current", moduleNames[selected]);
   if (selected === "users") loadUsers();
+  if (selected === "connections") loadConnections();
 }
 
 document.querySelectorAll("[data-module-link]").forEach((link) => {
@@ -356,4 +357,72 @@ if (rotateUserForm) {
       submit.disabled = false;
     }
   });
+}
+
+async function loadConnections() {
+  const list = byId("connections-list");
+  const total = byId("connections-total");
+  const error = byId("connections-load-error");
+  if (!list || !total || !error) return;
+  error.hidden = true;
+  list.replaceChildren();
+  const loading = document.createElement("p");
+  loading.className = "diagnostic-empty";
+  loading.textContent = "Загружаем список подключений…";
+  list.append(loading);
+  try {
+    const response = await fetch("api/connections", { cache: "no-store", credentials: "same-origin" });
+    if (response.status === 401) { location.replace("login"); return; }
+    if (!response.ok) throw new Error("Сервер вернул ошибку " + response.status);
+    const data = await response.json();
+    const connections = Array.isArray(data.connections) ? data.connections : [];
+    total.textContent = "Всего: " + connections.length;
+    list.replaceChildren();
+    if (connections.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "diagnostic-empty";
+      empty.textContent = "Подключения ещё не настроены.";
+      list.append(empty);
+      setText("connection-domain", "—");
+      setText("connection-port", "—");
+      setText("connection-transport", "—");
+      return;
+    }
+    const primary = connections[0];
+    setText("connection-domain", primary.domain);
+    setText("connection-port", primary.port);
+    setText("connection-transport", (primary.protocols || []).join(" + ").toUpperCase());
+    connections.forEach((connection, index) => {
+      const item = document.createElement("div");
+      item.className = "connection-list-item";
+      item.setAttribute("role", "listitem");
+      const number = document.createElement("span");
+      number.className = "connection-list-index";
+      number.textContent = String(index + 1).padStart(2, "0");
+      const main = document.createElement("div");
+      main.className = "connection-list-main";
+      const name = document.createElement("strong");
+      name.className = "connection-list-name";
+      name.textContent = connection.name || connection.id;
+      const domain = document.createElement("span");
+      domain.className = "connection-list-domain";
+      domain.textContent = connection.domain + ":" + connection.port;
+      const meta = document.createElement("div");
+      meta.className = "connection-list-meta";
+      (connection.protocols || []).forEach((protocol) => {
+        const tag = document.createElement("span");
+        tag.className = "connection-protocol";
+        tag.textContent = protocol.toUpperCase();
+        meta.append(tag);
+      });
+      main.append(name, domain);
+      item.append(number, main, meta);
+      list.append(item);
+    });
+  } catch (err) {
+    list.replaceChildren();
+    total.textContent = "Недоступно";
+    error.textContent = "Не удалось загрузить подключения: " + err.message;
+    error.hidden = false;
+  }
 }
