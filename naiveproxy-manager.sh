@@ -3608,7 +3608,7 @@ import re
 import sys
 with open(sys.argv[1], encoding="utf-8") as fh:
     text = fh.read()
-match = re.search(r'handle_path "([A-Za-z0-9_-]{32,64})/\*" \\{', text)
+match = re.search(r'handle_path "([A-Za-z0-9_-]{32,64})/\*" \{', text)
 if not match:
     raise SystemExit("panel base path could not be read from managed Caddyfile")
 print(match.group(1))
@@ -3645,7 +3645,7 @@ panel_connection_change_command() {
   DOMAIN=${PANEL_CONNECTION_REQUEST_FIELDS[0]}
   HTTP3_ENABLED=${PANEL_CONNECTION_REQUEST_FIELDS[1]}
   apply_panel_connection_state >/dev/null
-  printf '{"ok":true}\\n'
+  printf '{"ok":true}\n'
 }
 
 parse_panel_user_change_request() {
