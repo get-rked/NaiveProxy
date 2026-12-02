@@ -15,9 +15,12 @@ import (
 func testServer(t *testing.T) (*server, initialCredentials) {
 	t.Helper()
 	dir:=t.TempDir()
-	credentials,err:=initializeAdmin(filepath.Join(dir,"panel-auth.json"))
+	authDir:=filepath.Join(dir,"auth")
+	if err:=os.Mkdir(authDir,0700);err!=nil { t.Fatal(err) }
+	authPath:=filepath.Join(authDir,"panel-auth.json")
+	credentials,err:=initializeAdmin(authPath)
 	if err!=nil { t.Fatal(err) }
-	auth,err:=newAuthManager(filepath.Join(dir,"panel-auth.json"))
+	auth,err:=newAuthManager(authPath)
 	if err!=nil { t.Fatal(err) }
 	return &server{statusFile:filepath.Join(dir,"panel-status.json"),serviceCheck:func(context.Context)string{return "active"},auth:auth},credentials
 }
@@ -142,7 +145,9 @@ func TestLoginBoundsConcurrentArgonWork(t *testing.T) {
 }
 
 func TestAuthFileRejectsWorldReadablePermissions(t *testing.T) {
-	dir:=t.TempDir();path:=filepath.Join(dir,"auth.json")
+	dir:=t.TempDir();authDir:=filepath.Join(dir,"auth")
+	if err:=os.Mkdir(authDir,0700);err!=nil { t.Fatal(err) }
+	path:=filepath.Join(authDir,"auth.json")
 	if _,err:=initializeAdmin(path);err!=nil { t.Fatal(err) }
 	if err:=os.Chmod(path,0644);err!=nil { t.Fatal(err) }
 	if _,err:=newAuthManager(path);err==nil { t.Fatal("world-readable auth file was accepted") }
