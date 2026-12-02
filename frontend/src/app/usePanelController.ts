@@ -1,0 +1,78 @@
+import {useCallback,useEffect,useState} from "react";
+import {message} from "antd";
+import {$,post} from "../shared/api";
+import {waitForOperation} from "../shared/operations";
+import type {Bundle,Conn,Status} from "../shared/models";
+
+export function usePanelController(){
+ const [status,setStatus]=useState<Status>();
+ const [users,setUsers]=useState<string[]>([]);
+ const [connections,setConnections]=useState<Conn[]>([]);
+ const [loading,setLoading]=useState(false);
+ const [diagnostic,setDiagnostic]=useState<any>();
+ const [toast,holder]=message.useMessage();
+
+ const refresh=useCallback(async()=>{
+  setLoading(true);
+  try{
+   const [nextStatus,userResult,connectionResult]=await Promise.all([
+    $("api/status"),$("api/users"),$("api/connections")
+   ]);
+   setStatus(nextStatus);
+   setUsers(userResult.users||[]);
+   setConnections(connectionResult.connections||[]);
+  }catch(error){
+   toast.error(error instanceof Error?error.message:"Не удалось обновить данные");
+  }finally{setLoading(false)}
+ },[toast]);
+
+ useEffect(()=>{void refresh()},[refresh]);
+
+ const mutateUser=useCallback(async(action:string,payload:unknown)=>{
+  try{
+   const accepted=await post("api/users/"+action,payload);
+   await waitForOperation(accepted.operation_id);
+   toast.success("Изменения применены");
+   await refresh();
+  }catch(error){
+   toast.error(error instanceof Error?error.message:"Операция не выполнена");
+   throw error;
+  }
+ },[refresh,toast]);
+
+ const loadUserLinks=useCallback(async(username:string):Promise<Bundle>=>{
+  return await $("api/users/"+encodeURIComponent(username)+"/clients");
+ },[]);
+
+ const checkTLS=useCallback(async()=>{
+  try{setDiagnostic(await $("api/connection/diagnostics"))}
+  catch(error){toast.error(error instanceof Error?error.message:"Проверка не выполнена")}
+ },[toast]);
+
+ const updateConnection=useCallback(async(values:unknown)=>{
+  try{
+   const accepted=await post("api/connection/update",values);
+   await waitForOperation(accepted.operation_id);
+   toast.success("Подключение обновлено");
+   await refresh();
+   await checkTLS();
+  }catch(error){toast.error(error instanceof Error?error.message:"Ошибка изменения подключения")}
+ },[refresh,checkTLS,toast]);
+
+ const saveAccount=useCallback(async(values:unknown)=>{
+  try{
+   await post("api/account",values);
+   sessionStorage.removeItem("np-csrf-token");
+   message.success("Данные обновлены. Войдите заново.");
+   location.replace("login");
+  }catch(error){message.error(error instanceof Error?error.message:"Не удалось обновить учётные данные")}
+ },[]);
+
+ const logout=useCallback(async()=>{
+  try{await post("api/logout",{})}catch{}
+  sessionStorage.removeItem("np-csrf-token");
+  location.replace("login");
+ },[]);
+
+ return {status,users,connections,loading,diagnostic,holder,refresh,mutateUser,loadUserLinks,checkTLS,updateConnection,saveAccount,logout};
+}

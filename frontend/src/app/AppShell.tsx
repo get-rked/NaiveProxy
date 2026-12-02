@@ -1,0 +1,53 @@
+import React,{useEffect,useState} from "react";
+import {Button,ConfigProvider,Layout,Menu,Space,Tag,Typography} from "antd";
+import {AppstoreOutlined,TeamOutlined,CloudServerOutlined,SettingOutlined,ReloadOutlined,LogoutOutlined,ApiOutlined} from "@ant-design/icons";
+import type {Bundle,Conn,Status} from "../shared/models";
+import OverviewPage from "../features/overview/OverviewPage";
+import ConnectionsPage from "../features/connections/ConnectionsPage";
+import SettingsPage from "../features/settings/SettingsPage";
+import UsersPage from "../features/users/UsersPage";
+
+const {Header,Sider,Content}=Layout;
+type Props={
+ status?:Status;users:string[];connections:Conn[];loading:boolean;diagnostic?:any;holder:React.ReactNode;
+ onRefresh:()=>void;onMutateUser:(action:string,payload:unknown)=>Promise<void>;
+ onLoadUserLinks:(username:string)=>Promise<Bundle>;onCheckTLS:()=>void;
+ onUpdateConnection:(values:unknown)=>void;onSaveAccount:(values:unknown)=>void;onLogout:()=>void;
+};
+const navigation=[
+ {key:"overview",icon:<AppstoreOutlined/>,label:"Обзор"},
+ {key:"users",icon:<TeamOutlined/>,label:"Пользователи"},
+ {key:"connections",icon:<CloudServerOutlined/>,label:"Домены и соединения"},
+ {key:"settings",icon:<SettingOutlined/>,label:"Настройки"}
+];
+export default function AppShell(props:Props){
+ const [active,setActive]=useState(location.hash.slice(1)||"overview");
+ useEffect(()=>{
+  const onHashChange=()=>setActive(location.hash.slice(1)||"overview");
+  window.addEventListener("hashchange",onHashChange);
+  return()=>window.removeEventListener("hashchange",onHashChange);
+ },[]);
+ const current=navigation.find(item=>item.key===active)?.label||"Обзор";
+ return <ConfigProvider theme={{token:{colorPrimary:"#1677ff",borderRadius:7,fontSize:13,colorBgLayout:"#f5f7fa"},components:{Layout:{bodyBg:"#f5f7fa",siderBg:"#fff",headerBg:"#fff"},Menu:{itemSelectedBg:"#e6f4ff",itemSelectedColor:"#1677ff",itemHeight:40}}}}>
+  {props.holder}
+  <Layout className="shell">
+   <Sider width={208} theme="light" breakpoint="lg" collapsedWidth="0">
+    <div className="brand"><span className="brand-icon"><ApiOutlined/></span><span>NaiveProxy<small style={{display:"block"}}>MANAGER</small></span></div>
+    <Menu mode="inline" selectedKeys={[active]} items={navigation} onClick={({key})=>{setActive(key);location.hash=key}}/>
+    <div className="sider-bottom"><Tag color="success">API подключено</Tag><span>Администрирование</span></div>
+   </Sider>
+   <Layout>
+    <Header className="topbar"><Typography.Text strong>{current}</Typography.Text><Space>
+     <Button icon={<ReloadOutlined/>} onClick={props.onRefresh} loading={props.loading}>Обновить</Button>
+     <Button icon={<LogoutOutlined/>} onClick={props.onLogout}>Выйти</Button>
+    </Space></Header>
+    <Content className="content">
+     {active==="overview"&&<OverviewPage status={props.status} users={props.users} diagnostic={props.diagnostic} onCheckTLS={props.onCheckTLS} onRefresh={props.onRefresh}/>}
+     {active==="users"&&<UsersPage users={props.users} loading={props.loading} onMutate={props.onMutateUser} onLoadLinks={props.onLoadUserLinks}/>}
+     {active==="connections"&&<ConnectionsPage status={props.status} connections={props.connections} diagnostic={props.diagnostic} onCheckTLS={props.onCheckTLS} onUpdateConnection={props.onUpdateConnection}/>}
+     {active==="settings"&&<SettingsPage onSave={props.onSaveAccount}/>}
+    </Content>
+   </Layout>
+  </Layout>
+ </ConfigProvider>;
+}
