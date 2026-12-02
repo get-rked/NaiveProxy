@@ -2151,7 +2151,19 @@ import sys
 with open(sys.argv[1], encoding="utf-8") as fh:
     plan = json.load(fh)
 with open(sys.argv[2], encoding="utf-8") as fh:
-    user_count = sum(1 for line in fh if line.strip())
+    usernames = []
+    for line_number, line in enumerate(fh, 1):
+        if not line.strip():
+            continue
+        fields = line.rstrip("\\r\\n").split("\\t")
+        if len(fields) != 2 or not fields[0] or not fields[1]:
+            raise SystemExit(f"invalid user record at line {line_number}")
+        username, password = fields
+        if len(username) > 64 or not username.isascii() or not all(ch.isalnum() or ch in "._-" for ch in username):
+            raise SystemExit(f"invalid username at line {line_number}")
+        usernames.append(username)
+if len(usernames) > 500 or len(set(usernames)) != len(usernames):
+    raise SystemExit("user list exceeds limits or contains duplicate names")
 server = plan["server"]
 status = {
     "server": {
@@ -2159,8 +2171,9 @@ status = {
         "http3": bool(server["http3"]),
         "listen_port": int(server["listen_port"]),
     },
-    "users_configured": user_count > 0,
-    "user_count": user_count,
+    "users_configured": bool(usernames),
+    "user_count": len(usernames),
+    "usernames": usernames,
 }
 target = pathlib.Path(sys.argv[3])
 target.write_text(json.dumps(status, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
