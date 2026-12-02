@@ -176,6 +176,35 @@ async function checkConnectionTLS() {
 }
 byId("tls-check").addEventListener("click", checkConnectionTLS);
 
+const connectionForm = byId("connection-form");
+if (connectionForm) {
+  connectionForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const submit = connectionForm.querySelector("button[type='submit']");
+    const domain = connectionForm.elements.namedItem("domain").value.trim();
+    const http3 = connectionForm.elements.namedItem("http3").value === "true";
+    submit.disabled = true;
+    setUserMessage("connection-update-message", "Проверяем DNS и применяем настройки. Это может занять несколько минут…");
+    try {
+      const response = await fetch("api/connection/update", { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken() }, credentials: "same-origin", body: JSON.stringify({ domain, http3 }) });
+      if (response.status === 401) { location.replace("login"); return; }
+      if (response.status === 403) throw new Error("Сессия истекла или CSRF-токен недействителен");
+      if (response.status === 400) throw new Error("Укажите корректный DNS-домен");
+      if (!response.ok) throw new Error("Не удалось запустить изменение подключения");
+      const accepted = await response.json();
+      if (!accepted.operation_id) throw new Error("Сервер не вернул идентификатор операции");
+      await waitForUserOperation(accepted.operation_id);
+      setUserMessage("connection-update-message", "Подключение обновлено. Проверяю TLS…", "success");
+      await refreshStatus();
+      await loadConnections();
+      await checkConnectionTLS();
+      setUserMessage("connection-update-message", "Настройки применены, TLS-проверка завершена.", "success");
+    } catch (error) {
+      setUserMessage("connection-update-message", error.message, "error");
+    } finally { submit.disabled = false; }
+  });
+}
+
 
 function setUserMessage(id, message, state) {
   const target = byId(id);
@@ -218,12 +247,12 @@ async function waitForUserOperation(operationId) {
     if (!response.ok) throw new Error("Не удалось получить состояние операции");
     const result = await response.json();
     if (result.status === "succeeded") return result;
-    if (result.status === "failed") throw new Error("Изменение не завершено. Проверьте состояние сервера через менеджер");
+    if (result.status === "failed") throw new Error("Операция не завершена. Проверьте состояние сервера через менеджер");
     if (result.status !== "accepted" && result.status !== "running") {
       throw new Error("Сервер вернул неизвестное состояние операции");
     }
   }
-  throw new Error("Операция выполняется дольше ожидаемого. Обновите список пользователей позже");
+  throw new Error("Операция выполняется дольше ожидаемого. Обновите данные позже");
 }
 
 async function loadUsers() {
@@ -386,12 +415,14 @@ async function loadConnections() {
       show("connection-domain", "—");
       show("connection-port", "—");
       show("connection-transport", "—");
+      if (connectionForm) { connectionForm.elements.namedItem("domain").value = ""; connectionForm.elements.namedItem("http3").value = "false"; }
       return;
     }
     const primary = connections[0];
     show("connection-domain", primary.domain);
     show("connection-port", primary.port);
     show("connection-transport", (primary.protocols || []).join(" + ").toUpperCase());
+    if (connectionForm) { connectionForm.elements.namedItem("domain").value = primary.domain; connectionForm.elements.namedItem("http3").value = (primary.protocols || []).includes("http3") ? "true" : "false"; }
     if (primary) {
       const item = document.createElement("div");
       item.className = "connection-list-item";
