@@ -48,6 +48,25 @@ func TestManagerClientUsesAllowlistedOperationAndDecodesResponse(t *testing.T) {
 	if len(result.Users) != 1 || result.Users[0] != "alice" { t.Fatalf("unexpected result: %#v", result) }
 }
 
+func TestManagerClientAllowsReadOnlyConnectionInventory(t *testing.T) {
+	path := startManagerTestSocket(t, func(request managerRequest) managerResponse {
+		if request.Operation != "connections.list" { t.Errorf("unexpected operation %q", request.Operation) }
+		return managerResponse{OK:true, Data:json.RawMessage(`{"connections":[{"id":"primary","name":"Main","domain":"proxy.example.com","port":443,"protocols":["http2"]}]}`)}
+	})
+	client := newManagerClient(path)
+	var result struct {
+		Connections []struct {
+			ID string `json:"id"`
+			Domain string `json:"domain"`
+			Port int `json:"port"`
+		} `json:"connections"`
+	}
+	if err := client.call(context.Background(), "connections.list", nil, &result); err != nil { t.Fatal(err) }
+	if len(result.Connections) != 1 || result.Connections[0].Domain != "proxy.example.com" || result.Connections[0].Port != 443 {
+		t.Fatalf("unexpected connection inventory: %+v", result.Connections)
+	}
+}
+
 func TestManagerClientRejectsUnknownOperationBeforeConnecting(t *testing.T) {
 	client := newManagerClient(filepath.Join(t.TempDir(), "missing.sock"))
 	if err := client.call(context.Background(), "shell.exec", nil, nil); err == nil {
