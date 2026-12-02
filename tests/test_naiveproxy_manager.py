@@ -1278,7 +1278,8 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         panel_builder = source.split("prepare_panel_binary() {", 1)[1].split("\n}", 1)[0]
         self.assertIn("PANEL_SOURCE_REF", panel_builder)
         self.assertIn('test ./...', panel_builder)
-        self.assertIn('go build -trimpath', panel_builder)
+        self.assertIn('"$go_bin" build -trimpath', panel_builder)
+        self.assertEqual(panel_builder.count('"$go_bin" build -trimpath'), 2)
 
         interactive_install = source.split("run_install_flow() {", 1)[1].split("\n}", 1)[0]
         self.assertIn("prepare_panel_binary", interactive_install)
