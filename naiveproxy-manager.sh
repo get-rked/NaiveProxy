@@ -3609,6 +3609,11 @@ PY
   TRANSACTION_SCOPE='full'
 }
 
+validate_panel_user_change_request() {
+  parse_panel_user_change_request
+  printf '%s\\t%s\\n' "${PANEL_USER_REQUEST_FIELDS[0]}" "${PANEL_USER_REQUEST_FIELDS[1]}"
+}
+
 panel_user_change_command() {
   noninteractive_guard
   [[ -f "$SETTINGS_FILE" && ! -L "$SETTINGS_FILE" && -f "$USERS_FILE" && ! -L "$USERS_FILE" ]] ||
@@ -4179,6 +4184,10 @@ main() {
       ;;
     --help | -h)
       print_help
+      ;;
+    --internal-validate-panel-user-change)
+      [[ $# == 1 ]] || die 'Команда принимает только JSON из stdin.'
+      validate_panel_user_change_request
       ;;
     --internal-panel-user-change)
       [[ $# == 1 ]] || die 'Команда принимает только JSON из stdin.'
