@@ -1654,8 +1654,8 @@ render_service_unit() {
 [Unit]
 Description=NaiveProxy Caddy forward proxy
 Documentation=https://github.com/klzgrad/naiveproxy
-After=network-online.target
-Wants=network-online.target
+After=network-online.target naiveproxy-panel.service
+Wants=network-online.target naiveproxy-panel.service
 
 [Service]
 Type=notify
@@ -2075,6 +2075,12 @@ install_candidate_panel() {
   install_file_atomically "$candidate" "$PANEL_BIN" 0755 root root
 }
 
+install_candidate_panel_auth() {
+  local candidate=$1
+  [[ -f "$candidate" && ! -L "$candidate" ]] || die 'Кандидат авторизации панели отсутствует.'
+  install_file_atomically "$candidate" "$PANEL_AUTH_FILE" 0600 "$PANEL_USER" "$PANEL_GROUP"
+}
+
 install_candidate_panel_service() {
   local unit_temp
   unit_temp=$(mktemp "${RUNTIME_DIR}/naiveproxy-panel-candidate.XXXXXX.service")
@@ -2374,6 +2380,30 @@ if bad:
 PY
 }
 
+prepare_panel_auth_candidate() {
+  ensure_runtime_dir
+  PANEL_AUTH_CANDIDATE=$(mktemp "${RUNTIME_DIR}/panel-auth.XXXXXX")
+  PANEL_CREDENTIALS_FILE=''
+  if [[ -f "$PANEL_AUTH_FILE" && ! -L "$PANEL_AUTH_FILE" ]]; then
+    install -m 0600 -o root -g root -- "$PANEL_AUTH_FILE" "$PANEL_AUTH_CANDIDATE"
+  else
+    [[ -x "$PREPARED_PANEL_CANDIDATE" ]] || die 'Сначала необходимо собрать бинарный файл панели.'
+    PANEL_CREDENTIALS_FILE=$(mktemp "${RUNTIME_DIR}/panel-first-login.XXXXXX")
+    chmod 0600 "$PANEL_CREDENTIALS_FILE"
+    "$PREPARED_PANEL_CANDIDATE" -init-admin -auth-file "$PANEL_AUTH_CANDIDATE" >"$PANEL_CREDENTIALS_FILE"
+  fi
+  PANEL_BASEPATH=$("$(find_python)" - "$PANEL_AUTH_CANDIDATE" <<'PY'
+import json, re, sys
+with open(sys.argv[1], encoding="utf-8") as fh:
+    value = json.load(fh).get("base_path", "")
+if not re.fullmatch(r"[A-Za-z0-9_-]{32,64}", value):
+    raise SystemExit("invalid panel base path in auth file")
+print(value)
+PY
+)
+  chmod 0600 "$PANEL_AUTH_CANDIDATE"
+}
+
 prepare_plan_artifacts() {
   ensure_runtime_dir
   local plan_file users_file caddy_file
@@ -2382,7 +2412,7 @@ prepare_plan_artifacts() {
   caddy_file=$(mktemp "${RUNTIME_DIR}/Caddyfile.XXXXXX")
   write_plan_json "$plan_file"
   write_users_file "$users_file"
-  render_caddyfile "$plan_file" "$users_file" >"$caddy_file"
+  render_caddyfile "$plan_file" "$users_file" "$PANEL_BASEPATH" >"$caddy_file"
   chmod 0600 "$plan_file" "$users_file" "$caddy_file"
   printf '%s\n%s\n%s\n' "$plan_file" "$users_file" "$caddy_file"
 }
@@ -2396,18 +2426,25 @@ apply_installation() {
   # The service account is intentionally outside the managed rollback boundary.
   # It must exist before begin_transaction creates group-owned transaction state.
   ensure_service_identity
+  ensure_panel_identity
   begin_transaction
   install_layout
   prepare_tls_assets
   replace_static_site
   install_file_atomically "$candidate_binary" "$CADDY_BIN" 0755 root root
+  install_candidate_panel "$PREPARED_PANEL_CANDIDATE"
+  install_candidate_panel_auth "$PANEL_AUTH_CANDIDATE"
   install_candidate_config "$plan_file" "$users_file" "$caddy_file"
   maybe_fail 'config_committed'
   install_candidate_service
+  install_candidate_panel_service
   validate_live_candidate
   apply_firewall
   install_self_copy
 
+  systemctl enable "$PANEL_SERVICE_NAME" >/dev/null
+  systemctl restart "$PANEL_SERVICE_NAME"
+  maybe_fail 'panel_started'
   systemctl enable "$SERVICE_NAME" >/dev/null
   systemctl restart "$SERVICE_NAME"
   maybe_fail 'service_started'
@@ -2417,6 +2454,17 @@ apply_installation() {
   maybe_fail 'client_bundle_written'
   install_manifest
   commit_transaction
+  if [[ -n "$PANEL_CREDENTIALS_FILE" && -f "$PANEL_CREDENTIALS_FILE" ]]; then
+    local panel_login panel_password panel_url
+    read -r panel_login panel_password panel_url < <("$(find_python)" - "$PANEL_CREDENTIALS_FILE" "$DOMAIN" "$PANEL_BASEPATH" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as fh:
+    credentials = json.load(fh)
+print(credentials["username"], credentials["password"], "https://" + sys.argv[2] + "/" + sys.argv[3] + "/")
+PY
+)
+    printf '\nДоступ к панели (сохраните эти данные сейчас):\nURL: %s\nЛогин: %s\nПароль: %s\n\n' "$panel_url" "$panel_login" "$panel_password" >&2
+  fi
   success "NaiveProxy установлен. Файлы подключения сохранены в: ${OUTPUT_DIR}"
 }
 
