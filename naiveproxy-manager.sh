@@ -52,16 +52,17 @@ SELF_INSTALL_PATH="${NAIVEPROXY_MANAGER_SELF_PATH:-${INSTALL_ROOT}/bin/naiveprox
 MANAGEMENT_COMMAND_PATH="${NAIVEPROXY_MANAGER_MANAGEMENT_PATH:-/usr/local/bin/get-naiveproxy}"
 SERVICE_FILE="${NAIVEPROXY_MANAGER_SERVICE_FILE:-/etc/systemd/system/${SERVICE_NAME}}"
 PANEL_STATE_DIR="${NAIVEPROXY_MANAGER_PANEL_STATE_DIR:-${INSTALL_ROOT}/panel-data}"
+PANEL_AUTH_DIR="${PANEL_STATE_DIR}/auth"
 PANEL_BIN="${NAIVEPROXY_MANAGER_PANEL_BIN:-${INSTALL_ROOT}/bin/naiveproxy-panel}"
 PANEL_SERVICE_FILE="${NAIVEPROXY_MANAGER_PANEL_SERVICE_FILE:-/etc/systemd/system/${PANEL_SERVICE_NAME}}"
-PANEL_AUTH_FILE="${PANEL_STATE_DIR}/panel-auth.json"
+PANEL_AUTH_FILE="${PANEL_AUTH_DIR}/panel-auth.json"
 LOCK_FILE="${NAIVEPROXY_MANAGER_LOCK_FILE:-/run/lock/naiveproxy-manager.lock}"
 RUNTIME_DIR="${NAIVEPROXY_MANAGER_RUNTIME_DIR:-/run/naiveproxy-manager}"
 BUILD_ROOT="${NAIVEPROXY_MANAGER_BUILD_ROOT:-${INSTALL_ROOT}/.build}"
 
 SETTINGS_FILE="${CONFIG_DIR}/settings.json"
 USERS_FILE="${CONFIG_DIR}/users.tsv"
-PANEL_STATUS_FILE="${CONFIG_DIR}/panel-status.json"
+PANEL_STATUS_FILE="${PANEL_STATE_DIR}/panel-status.json"
 CADDY_CONFIG="${CONFIG_DIR}/Caddyfile"
 MANIFEST_FILE="${CONFIG_DIR}/manifest.json"
 MANAGED_CERT="${CONFIG_DIR}/tls/fullchain.pem"
@@ -1722,9 +1723,12 @@ install_layout() {
   install -d -m 0700 -o root -g root -- "$BACKUP_ROOT"
   install -d -m 0755 -o root -g root -- "$WEB_ROOT"
   install -d -m 0700 -o root -g root -- "$OUTPUT_DIR"
-  install -d -m 0700 -o "$PANEL_USER" -g "$PANEL_GROUP" -- "$PANEL_STATE_DIR"
-  chown "$PANEL_USER:$PANEL_GROUP" "$PANEL_STATE_DIR"
-  chmod 0700 "$PANEL_STATE_DIR"
+  install -d -m 0750 -o root -g "$PANEL_GROUP" -- "$PANEL_STATE_DIR"
+  chown root:"$PANEL_GROUP" "$PANEL_STATE_DIR"
+  chmod 0750 "$PANEL_STATE_DIR"
+  install -d -m 0700 -o "$PANEL_USER" -g "$PANEL_GROUP" -- "$PANEL_AUTH_DIR"
+  chown "$PANEL_USER:$PANEL_GROUP" "$PANEL_AUTH_DIR"
+  chmod 0700 "$PANEL_AUTH_DIR"
 }
 
 render_service_unit() {
@@ -1791,8 +1795,8 @@ PrivateTmp=true
 PrivateDevices=true
 ProtectSystem=strict
 ProtectHome=true
-ReadOnlyPaths=${CONFIG_DIR}
-ReadWritePaths=${PANEL_STATE_DIR}
+ReadOnlyPaths=${PANEL_STATUS_FILE}
+ReadWritePaths=${PANEL_AUTH_DIR}
 NoNewPrivileges=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
@@ -2156,37 +2160,6 @@ target = pathlib.Path(sys.argv[3])
 target.write_text(json.dumps(status, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
 target.chmod(0o640)
 PY
-}
-
-write_panel_status() {
-  local plan_file=$1
-  local users_file=$2
-  local temp
-  temp=$(mktemp "${RUNTIME_DIR}/panel-status.XXXXXX")
-  "$(find_python)" - "$plan_file" "$users_file" "$temp" <<'PY'
-import json
-import pathlib
-import sys
-
-with open(sys.argv[1], encoding="utf-8") as fh:
-    plan = json.load(fh)
-with open(sys.argv[2], encoding="utf-8") as fh:
-    users = [line for line in fh if line.strip()]
-server = plan["server"]
-document = {
-    "server": {
-        "domain": server["domain"],
-        "http3": bool(server["http3"]),
-        "listen_port": int(server["listen_port"]),
-    },
-    "users_configured": bool(users),
-    "user_count": len(users),
-}
-pathlib.Path(sys.argv[3]).write_text(
-    json.dumps(document, sort_keys=True) + "\n", encoding="utf-8"
-)
-PY
-  install_file_atomically "$temp" "$PANEL_STATUS_FILE" 0640 root "$SERVICE_GROUP"
 }
 
 install_candidate_config() {
