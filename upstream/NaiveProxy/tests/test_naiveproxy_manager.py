@@ -529,12 +529,14 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         source = SCRIPT.read_text(encoding="utf-8")
         self.assertNotRegex(source, r"(?m)^\s*\(\([^)]*\+\+\)\)\s*$")
 
-    def test_quick_install_asks_only_for_two_domains_and_generates_one_user(self) -> None:
+    def test_quick_install_asks_only_for_two_domains_and_starts_without_users(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
         quick = source.split("collect_quick_configuration() {", 1)[1].split("\n}", 1)[0]
         self.assertIn("prompt_domain", quick)
         self.assertIn("prompt_probe_domain", quick)
-        self.assertIn("create_generated_users 1 user", quick)
+        self.assertIn("USERNAMES=()", quick)
+        self.assertIn("PASSWORDS=()", quick)
+        self.assertNotIn("create_generated_users", quick)
         self.assertIn("HTTP3_ENABLED='false'", quick)
         self.assertNotIn("prompt_count", quick)
         self.assertNotIn("prompt_acme_email", quick)
