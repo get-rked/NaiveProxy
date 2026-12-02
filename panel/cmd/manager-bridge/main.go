@@ -241,8 +241,30 @@ func validateManagerCommand(path string) error {
 	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0022 != 0 || info.Mode()&0111 == 0 {
 		return errors.New("manager command file is unsafe")
 	}
-	if stat, ok := info.Sys().(*syscall.Stat_t); !ok || (os.Geteuid() == 0 && stat.Uid != 0) {
+	requireRootOwnership := os.Geteuid() == 0
+	if stat, ok := info.Sys().(*syscall.Stat_t); !ok || (requireRootOwnership && stat.Uid != 0) {
 		return errors.New("manager command must be root-owned")
+	}
+
+	// A safe file inside an attacker-writable or symlinked parent is not a
+	// safe executable: validate every directory used to resolve the path.
+	for parent := filepath.Dir(path); ; parent = filepath.Dir(parent) {
+		parentInfo, err := os.Lstat(parent)
+		if err != nil {
+			return err
+		}
+		if !parentInfo.IsDir() || parentInfo.Mode()&os.ModeSymlink != 0 {
+			return errors.New("manager command parent directory is unsafe")
+		}
+		if requireRootOwnership {
+			parentStat, ok := parentInfo.Sys().(*syscall.Stat_t)
+			if !ok || parentStat.Uid != 0 || parentInfo.Mode().Perm()&0022 != 0 {
+				return errors.New("manager command parent directory must be root-owned and not writable by others")
+			}
+		}
+		if parent == string(filepath.Separator) {
+			break
+		}
 	}
 	return nil
 }
