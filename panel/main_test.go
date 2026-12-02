@@ -92,6 +92,26 @@ func TestAuthFileRejectsWorldReadablePermissions(t *testing.T) {
 	if _,err:=newAuthManager(path);err==nil { t.Fatal("world-readable auth file was accepted") }
 }
 
+func TestPanelAssetsStayWithinSecretBasePath(t *testing.T) {
+	checks := map[string][]string{
+		"web/index.html": {`href="/style.css"`, `src="/app.js"`},
+		"web/login.html": {`href="/style.css"`, `src="/login.js"`},
+		"web/app.js": {`fetch("/api/`, `location.replace("/login")`},
+		"web/login.js": {`fetch("/api/`, `location.replace("/")`},
+	}
+	for name, forbidden := range checks {
+		data, err := webAssets.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, value := range forbidden {
+			if bytes.Contains(data, []byte(value)) {
+				t.Errorf("%s contains an absolute URL that escapes the panel base path: %s", name, value)
+			}
+		}
+	}
+}
+
 func TestDashboardAssetsAreServedWithSecurityHeaders(t *testing.T) {
 	s,credentials:=testServer(t);cookie:=loginRequest(t,s,credentials)
 	for _,path:=range []string{"/","/app.js"} {
