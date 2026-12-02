@@ -1013,8 +1013,8 @@ for index, (username, password) in enumerate(users, 1):
     shadowrocket = shadowrocket_url(username, password)
     native_share = native_share_url(username, password)
     base_name = f"{index:03d}-{username}"
-    write_secret(target / f"naive-{base_name}.uri", native_share + "\\n")
-    write_secret(target / f"shadowrocket-{base_name}.uri", shadowrocket + "\\n")
+    write_secret(target / f"naive-{base_name}.uri", native_share + "\n")
+    write_secret(target / f"shadowrocket-{base_name}.uri", shadowrocket + "\n")
     write_qr(target / f"naive-{base_name}.png", native_share)
     write_qr(target / f"shadowrocket-{base_name}.png", shadowrocket)
     native_h2 = {
