@@ -16,7 +16,7 @@ import (
 const (
 	managerSocketDefault = "/run/naiveproxy-manager-panel/panel.sock"
 	managerMessageLimit  = 64 * 1024
-	managerCallTimeout   = 160 * time.Second
+	managerCallTimeout   = 5 * time.Second
 )
 
 var allowedManagerOperations = map[string]bool{
@@ -26,6 +26,7 @@ var allowedManagerOperations = map[string]bool{
 	"users.create": true,
 	"users.delete": true,
 	"users.rotate": true,
+	"operation.status": true,
 }
 
 type managerRequest struct {
