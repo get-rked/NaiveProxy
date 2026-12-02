@@ -41,6 +41,21 @@ func loginRequest(t *testing.T,s *server,credentials initialCredentials) *http.C
 	return cookies[0]
 }
 
+func loginRequestWithCSRF(t *testing.T, s *server, credentials initialCredentials) (*http.Cookie, string) {
+	t.Helper()
+	body, _ := json.Marshal(map[string]string{"username": credentials.Username, "password": credentials.Password})
+	req := httptest.NewRequest(http.MethodPost, "/api/login", bytes.NewReader(body))
+	req.RemoteAddr = "127.0.0.1:12345"
+	rec := httptest.NewRecorder()
+	s.routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK { t.Fatalf("login returned %d: %s", rec.Code, rec.Body.String()) }
+	var result struct { CSRFToken string }
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || result.CSRFToken == "" { t.Fatal("login did not return a CSRF token") }
+	cookies := rec.Result().Cookies()
+	if len(cookies) == 0 { t.Fatal("login did not set a session cookie") }
+	return cookies[0], result.CSRFToken
+}
+
 func TestClientIPUsesOnlyCaddyOverwrittenHeader(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.RemoteAddr = "127.0.0.1:8787"
@@ -318,6 +333,56 @@ func TestUsersEndpointRequiresAuthenticationAndReturnsOnlyUsernames(t *testing.T
 	}
 }
 
+
+func TestUserMutationAPIsRequireAuthenticationCSRFAndUseBridge(t *testing.T) {
+	s, credentials := testServer(t)
+	path := startManagerTestSocket(t, func(request managerRequest) managerResponse {
+		if request.Operation != "users.create" { t.Errorf("unexpected manager operation %q", request.Operation) }
+		var payload map[string]string
+		if err := json.Unmarshal(request.Payload, &payload); err != nil { t.Errorf("invalid manager payload: %v", err) }
+		if payload["username"] != "alice" || payload["password"] != "Abcdefghijk1_234" {
+			t.Errorf("unexpected manager payload: %+v", payload)
+		}
+		return managerResponse{OK:true, Data:json.RawMessage(`{"username":"alice"}`)}
+	})
+	s.manager = newManagerClient(path)
+	body := []byte(`{"username":"alice","password":"Abcdefghijk1_234"}`)
+	unauthorized := httptest.NewRecorder()
+	s.routes().ServeHTTP(unauthorized, httptest.NewRequest(http.MethodPost, "/api/users/create", bytes.NewReader(body)))
+	if unauthorized.Code != http.StatusUnauthorized { t.Fatalf("unauthenticated mutation returned %d", unauthorized.Code) }
+
+	cookie, csrf := loginRequestWithCSRF(t, s, credentials)
+	req := httptest.NewRequest(http.MethodPost, "/api/users/create", bytes.NewReader(body))
+	req.AddCookie(cookie)
+	req.Header.Set("X-CSRF-Token", csrf)
+	rec := httptest.NewRecorder()
+	s.routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "alice") {
+		t.Fatalf("authenticated user creation failed: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestUserMutationRejectsInvalidInputAndMissingCSRF(t *testing.T) {
+	s, credentials := testServer(t)
+	path := startManagerTestSocket(t, func(request managerRequest) managerResponse {
+		t.Fatal("invalid request reached the manager bridge")
+		return managerResponse{}
+	})
+	s.manager = newManagerClient(path)
+	cookie, csrf := loginRequestWithCSRF(t, s, credentials)
+	for _, test := range []struct{ body, token string; want int }{
+		{`{"username":"bad user","password":"Abcdefghijk1_234"}`, csrf, http.StatusBadRequest},
+		{`{"username":"alice","password":"short"}`, csrf, http.StatusBadRequest},
+		{`{"username":"alice","password":"Abcdefghijk1_234"}`, "", http.StatusForbidden},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/api/users/create", strings.NewReader(test.body))
+		req.AddCookie(cookie)
+		if test.token != "" { req.Header.Set("X-CSRF-Token", test.token) }
+		rec := httptest.NewRecorder()
+		s.routes().ServeHTTP(rec, req)
+		if rec.Code != test.want { t.Errorf("mutation returned %d, want %d: %s", rec.Code, test.want, rec.Body.String()) }
+	}
+}
 
 func TestManagerHealthRequiresAuthentication(t *testing.T) {
 	s, _ := testServer(t)
