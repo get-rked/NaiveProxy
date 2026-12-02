@@ -3561,7 +3561,7 @@ try:
         raise ValueError("invalid password")
     print(operation)
     print(username)
-    print(password)
+    print(password if password else "-")
 except Exception:
     raise SystemExit("invalid panel user request")
 ') || die 'Запрос управления пользователями имеет неверный формат.'
@@ -3610,17 +3610,14 @@ PY
 }
 
 panel_user_change_command() {
-  require_root
-  assert_runtime_paths
-  acquire_lock
-  ensure_runtime_dir
-  recover_incomplete_transaction
+  noninteractive_guard
   [[ -f "$SETTINGS_FILE" && ! -L "$SETTINGS_FILE" && -f "$USERS_FILE" && ! -L "$USERS_FILE" ]] ||
     die 'Управляемая конфигурация пользователей не найдена.'
   parse_panel_user_change_request
   local operation=${PANEL_USER_REQUEST_FIELDS[0]}
   local username=${PANEL_USER_REQUEST_FIELDS[1]}
   local password=${PANEL_USER_REQUEST_FIELDS[2]}
+  [[ "$password" == "-" ]] && password=""
   load_settings
   load_users
   local index=-1 current
