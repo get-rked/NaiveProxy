@@ -46,6 +46,14 @@ type statusResponse struct {
 	Service string `json:"service"`
 }
 
+type panelConnection struct {
+	ID string `json:"id"`
+	Name string `json:"name"`
+	Domain string `json:"domain"`
+	Port int `json:"port"`
+	Protocols []string `json:"protocols"`
+}
+
 type server struct {
 	statusFile string
 	serviceCheck func(context.Context) string
@@ -129,6 +137,7 @@ func (s *server) routes() http.Handler {
 	mux.Handle("GET /api/status", s.auth.require(http.HandlerFunc(s.status)))
 	mux.Handle("GET /api/manager/health", s.auth.require(http.HandlerFunc(s.managerHealth)))
 	mux.Handle("GET /api/users", s.auth.require(http.HandlerFunc(s.users)))
+	mux.Handle("GET /api/connections", s.auth.require(http.HandlerFunc(s.connections)))
 	mux.Handle("POST /api/users/create", s.auth.require(s.auth.csrf(http.HandlerFunc(s.createUser))))
 	mux.Handle("POST /api/users/delete", s.auth.require(s.auth.csrf(http.HandlerFunc(s.deleteUser))))
 	mux.Handle("POST /api/users/rotate", s.auth.require(s.auth.csrf(http.HandlerFunc(s.rotateUser))))
@@ -276,6 +285,24 @@ func (s *server) operationStatus(w http.ResponseWriter, r *http.Request) {
 	if err := s.manager.call(r.Context(), "operation.status", map[string]string{"id": id}, &result); err != nil || result.OperationID != id {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "operation status is unavailable"})
 		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (s *server) connections(w http.ResponseWriter, r *http.Request) {
+	if s.manager == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "connection inventory is unavailable"})
+		return
+	}
+	var result struct {
+		Connections []panelConnection `json:"connections"`
+	}
+	if err := s.manager.call(r.Context(), "connections.list", nil, &result); err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "connection inventory is unavailable"})
+		return
+	}
+	if result.Connections == nil {
+		result.Connections = []panelConnection{}
 	}
 	writeJSON(w, http.StatusOK, result)
 }
