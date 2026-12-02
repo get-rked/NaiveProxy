@@ -1,12 +1,12 @@
 import React from "react";
 import {Alert,Button,Card,Col,Descriptions,Row,Space,Statistic,Table,Tag,Typography} from "antd";
 import {CheckCircleOutlined} from "@ant-design/icons";
-import type {Status} from "../../shared/models";
+import type {Status,ConnectionDiagnostics} from "../../shared/models";
 
 type Props = {
  status?: Status;
  users: string[];
- diagnostic?: any;
+ diagnostic?: ConnectionDiagnostics;
  onCheckTLS: () => void;
  onRefresh: () => void;
 };
