@@ -881,11 +881,11 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         basepath = "aBcdEF0123456789_aBcdEF0123456789"
         self.write_users([("alice", "Abcdefghijk1_234")])
         config = self.render_config(basepath)
-        panel_route = config.index(f"handle_path /{basepath}/*")
+        panel_route = config.index(f'handle_path "/{basepath}/*"')
         proxy_route = config.index("forward_proxy {")
         self.assertLess(panel_route, proxy_route)
         self.assertIn("reverse_proxy 127.0.0.1:8787", config)
-        self.assertIn(f"redir /{basepath}/ 308", config)
+        self.assertIn(f'redir "/{basepath}/" 308', config)
 
     def test_panel_route_rejects_untrusted_basepath(self) -> None:
         self.write_users([])
