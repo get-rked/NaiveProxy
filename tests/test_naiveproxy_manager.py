@@ -1106,6 +1106,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("RuntimeDirectoryMode=0750", unit)
         self.assertIn("ReadWritePaths=${CONFIG_DIR}", unit)
         self.assertIn("InaccessiblePaths=${inaccessible_paths}", unit)
+        self.assertIn('local inaccessible_paths="$PANEL_AUTH_FILE $CADDY_DATA_DIR"', unit)
         self.assertIn("RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6", unit)
         self.assertIn("IPAddressDeny=any", unit)
         self.assertIn("IPAddressAllow=localhost", unit)
