@@ -68,7 +68,7 @@ func TestLoginReturnsSessionAndStatusOnlySafeMetadata(t *testing.T) {
 	s,credentials:=testServer(t)
 	panelStatus:=`{"server":{"domain":"proxy.example.com","http3":false,"listen_port":443},"users_configured":true,"user_count":2,"privacy":{"probe_secret":"do-not-disclose-this"}}`
 	if err:=os.WriteFile(s.statusFile,[]byte(panelStatus),0600);err!=nil { t.Fatal(err) }
-	if err:=os.WriteFile(filepath.Join(s.configDir,"users.tsv"),[]byte("alice\tsecret-one\nbob\tsecret-two\n"),0600);err!=nil { t.Fatal(err) }
+	if err:=os.WriteFile(filepath.Join(filepath.Dir(s.statusFile),"users.tsv"),[]byte("alice\tsecret-one\nbob\tsecret-two\n"),0600);err!=nil { t.Fatal(err) }
 	cookie:=loginRequest(t,s,credentials)
 	req:=httptest.NewRequest(http.MethodGet,"/api/status",nil);req.AddCookie(cookie)
 	rec:=httptest.NewRecorder();s.routes().ServeHTTP(rec,req)
