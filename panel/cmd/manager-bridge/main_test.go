@@ -309,6 +309,7 @@ func TestBridgeRejectsInvalidConnectionUpdateRequests(t *testing.T) {
 		`{"domain":"proxy.example.com","http3":"true"}`,
 		`{"domain":"proxy.example.com","http3":false,"extra":true}`,
 		`{"domain":"127.0.0.1","http3":false}`,
+		`{"domain":"proxy.example.com"}`,
 	} {
 		got := b.handle(request{Operation:"connection.update", Payload:json.RawMessage(payload)})
 		if got.OK { t.Errorf("unsafe connection update was accepted: %s", payload) }
