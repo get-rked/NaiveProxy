@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -288,3 +289,36 @@ func (a *authManager) changeCredentials(w http.ResponseWriter,r *http.Request) {
 	writeJSON(w,http.StatusOK,map[string]string{"status":"credentials_updated"})
 }
 
+
+
+// updateAdminCredentials replaces administrator credentials using Argon2id.
+func updateAdminCredentials(path, username, password string) error {
+	if len(username) < 3 || len(username) > 64 || strings.TrimSpace(username) != username {
+		return errors.New("administrator username must be 3–64 characters without surrounding whitespace")
+	}
+	if len(password) < 16 || len(password) > 256 {
+		return errors.New("administrator password must be 16–256 characters")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil { return err }
+	var record authFile
+	if err := json.Unmarshal(data, &record); err != nil { return err }
+	if !basePathPattern.MatchString(record.BasePath) { return errors.New("invalid administrator auth record") }
+	salt := make([]byte, 16)
+	if _, err := rand.Read(salt); err != nil { return err }
+	hash := argon2.IDKey([]byte(password), salt, authIterations, authMemoryKiB, authParallelism, authKeyLength)
+	record.Username = username
+	record.Salt = base64.RawStdEncoding.EncodeToString(salt)
+	record.Hash = base64.RawStdEncoding.EncodeToString(hash)
+	return writeAuthFile(path, record)
+}
+
+func updatePanelBasePath(path, basePath string) error {
+	if !basePathPattern.MatchString(basePath) { return errors.New("invalid panel base path") }
+	data, err := os.ReadFile(path)
+	if err != nil { return err }
+	var record authFile
+	if err := json.Unmarshal(data, &record); err != nil { return err }
+	record.BasePath = basePath
+	return writeAuthFile(path, record)
+}
