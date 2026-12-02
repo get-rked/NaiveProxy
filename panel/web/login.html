@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Вход — NaiveProxy</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/login.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <section class="panel-card" style="max-width:440px;margin:12vh auto">
+      <p class="eyebrow">ЗАЩИЩЁННЫЙ ДОСТУП</p>
+      <h1>Вход в панель</h1>
+      <p class="muted">Введите учётные данные администратора.</p>
+      <form id="login-form">
+        <label class="metric-label" for="username">Логин</label>
+        <input id="username" name="username" autocomplete="username" required>
+        <label class="metric-label" for="password">Пароль</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <button class="refresh" type="submit">Войти</button>
+        <p id="error" class="error" role="alert" hidden></p>
+      </form>
+    </section>
+  </main>
+</body>
+</html>
