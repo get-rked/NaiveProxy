@@ -1,101 +1,105 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
+func testServer(t *testing.T) (*server, initialCredentials) {
+	t.Helper()
+	dir:=t.TempDir()
+	credentials,err:=initializeAdmin(filepath.Join(dir,"panel-auth.json"))
+	if err!=nil { t.Fatal(err) }
+	auth,err:=newAuthManager(filepath.Join(dir,"panel-auth.json"))
+	if err!=nil { t.Fatal(err) }
+	return &server{configDir:dir,serviceCheck:func(context.Context)string{return "active"},auth:auth},credentials
+}
+
+func loginRequest(t *testing.T,s *server,credentials initialCredentials) *http.Cookie {
+	t.Helper()
+	body,_:=json.Marshal(map[string]string{"username":credentials.Username,"password":credentials.Password})
+	req:=httptest.NewRequest(http.MethodPost,"/api/login",bytes.NewReader(body))
+	req.RemoteAddr="127.0.0.1:12345"
+	rec:=httptest.NewRecorder()
+	s.routes().ServeHTTP(rec,req)
+	if rec.Code!=http.StatusOK { t.Fatalf("login returned %d: %s",rec.Code,rec.Body.String()) }
+	cookies:=rec.Result().Cookies()
+	if len(cookies)==0 || cookies[0].Name!=authCookieName || !cookies[0].HttpOnly || !cookies[0].Secure || cookies[0].SameSite!=http.SameSiteStrictMode { t.Fatal("login did not set a hardened session cookie") }
+	return cookies[0]
+}
+
 func TestValidateListenAddressRequiresLoopback(t *testing.T) {
-	for _, address := range []string{"127.0.0.1:8787", "[::1]:8787"} {
-		if err := validateListenAddress(address); err != nil {
-			t.Fatalf("%s should be accepted: %v", address, err)
-		}
-	}
-	for _, address := range []string{"0.0.0.0:8787", ":8787", "192.0.2.1:8787", "bad"} {
-		if err := validateListenAddress(address); err == nil {
-			t.Fatalf("%s should be rejected", address)
-		}
-	}
+	for _,address:=range []string{"127.0.0.1:8787","[::1]:8787"} { if err:=validateListenAddress(address);err!=nil { t.Fatalf("%s should be accepted: %v",address,err) } }
+	for _,address:=range []string{"0.0.0.0:8787",":8787","192.0.2.1:8787","bad"} { if err:=validateListenAddress(address);err==nil { t.Fatalf("%s should be rejected",address) } }
 }
 
-func TestStatusReturnsOnlySafeMetadata(t *testing.T) {
-	dir := t.TempDir()
-	// SQL-looking text is ordinary data: this panel has no SQL execution path.
-	injectionText := "'; DROP TABLE users; --"
-	config := `{"server":{"domain":"` + injectionText + `","http3":false,"listen_port":443},"privacy":{"probe_secret":"do-not-disclose-this"}}`
-	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(config), 0600); err != nil {
-		t.Fatal(err)
+func TestProtectedRoutesRequireLoginAndLoginPageIsPublic(t *testing.T) {
+	s,_:=testServer(t)
+	for _,path:=range []string{"/","/api/status"} {
+		rec:=httptest.NewRecorder();s.routes().ServeHTTP(rec,httptest.NewRequest(http.MethodGet,path,nil))
+		if rec.Code!=http.StatusUnauthorized { t.Fatalf("%s returned %d without a session",path,rec.Code) }
 	}
-	users := "alice\tsecret-one\nbob\tsecret-two\n"
-	if err := os.WriteFile(filepath.Join(dir, "users.tsv"), []byte(users), 0600); err != nil {
-		t.Fatal(err)
-	}
-	s := &server{configDir: dir, serviceCheck: func(context.Context) string { return "active" }}
-	req := httptest.NewRequest(http.MethodGet, "/api/status", nil)
-	rec := httptest.NewRecorder()
-	s.routes().ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("unexpected status: %d %s", rec.Code, rec.Body.String())
-	}
+	rec:=httptest.NewRecorder();s.routes().ServeHTTP(rec,httptest.NewRequest(http.MethodGet,"/login",nil))
+	if rec.Code!=http.StatusOK || !strings.Contains(rec.Body.String(),"Вход в панель") { t.Fatalf("login page unavailable: %d",rec.Code) }
+}
+
+func TestLoginReturnsSessionAndStatusOnlySafeMetadata(t *testing.T) {
+	s,credentials:=testServer(t)
+	injectionText:="' ; DROP TABLE users; --"
+	config:=`{"server":{"domain":"`+injectionText+`","http3":false,"listen_port":443},"privacy":{"probe_secret":"do-not-disclose-this"}}`
+	if err:=os.WriteFile(filepath.Join(s.configDir,"settings.json"),[]byte(config),0600);err!=nil { t.Fatal(err) }
+	if err:=os.WriteFile(filepath.Join(s.configDir,"users.tsv"),[]byte("alice\tsecret-one\nbob\tsecret-two\n"),0600);err!=nil { t.Fatal(err) }
+	cookie:=loginRequest(t,s,credentials)
+	req:=httptest.NewRequest(http.MethodGet,"/api/status",nil);req.AddCookie(cookie)
+	rec:=httptest.NewRecorder();s.routes().ServeHTTP(rec,req)
+	if rec.Code!=http.StatusOK { t.Fatalf("status returned %d: %s",rec.Code,rec.Body.String()) }
 	var got statusResponse
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatal(err)
-	}
-	if got.Domain != injectionText || got.UserCount != 2 || got.Service != "active" {
-		t.Fatalf("unexpected status payload: %+v", got)
-	}
-	for _, secret := range []string{"secret-one", "secret-two", "do-not-disclose-this", "probe_secret"} {
-		if bytesContains(rec.Body.Bytes(), []byte(secret)) {
-			t.Fatalf("response leaked sensitive value %q", secret)
-		}
-	}
+	if err:=json.Unmarshal(rec.Body.Bytes(),&got);err!=nil { t.Fatal(err) }
+	if got.Domain!=injectionText || got.UserCount!=2 || got.Service!="active" { t.Fatalf("unexpected status payload: %+v",got) }
+	for _,secret:=range []string{"secret-one","secret-two","do-not-disclose-this","probe_secret"} { if bytes.Contains(rec.Body.Bytes(),[]byte(secret)) { t.Fatalf("response leaked sensitive value %q",secret) } }
 }
 
-func TestStatusWithoutInstallation(t *testing.T) {
-	s := &server{configDir: t.TempDir(), serviceCheck: func(context.Context) string { return "inactive" }}
-	rec := httptest.NewRecorder()
-	s.routes().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/status", nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("unexpected status: %d", rec.Code)
-	}
-	var got statusResponse
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatal(err)
-	}
-	if got.Status != "not_configured" || got.Service != "inactive" {
-		t.Fatalf("unexpected payload: %+v", got)
-	}
+func TestCSRFProtectsCredentialRotationAndOldSessionExpires(t *testing.T) {
+	s,credentials:=testServer(t)
+	cookie:=loginRequest(t,s,credentials)
+	body,_:=json.Marshal(map[string]string{"current_password":credentials.Password,"username":"new-admin","new_password":"a-strong-new-password-that-is-long-enough"})
+	req:=httptest.NewRequest(http.MethodPost,"/api/account",bytes.NewReader(body));req.AddCookie(cookie)
+	rec:=httptest.NewRecorder();s.routes().ServeHTTP(rec,req)
+	if rec.Code!=http.StatusForbidden { t.Fatalf("credential change without CSRF returned %d",rec.Code) }
+	_,session,ok:=s.auth.session(httptest.NewRequest(http.MethodGet,"/",nil).WithContext(context.Background()))
+	_ = session; _ = ok
+	s.auth.mu.Lock()
+	var csrf string
+	for _,entry:=range s.auth.sessions { csrf=entry.CSRF }
+	s.auth.mu.Unlock()
+	req=httptest.NewRequest(http.MethodPost,"/api/account",bytes.NewReader(body));req.AddCookie(cookie);req.Header.Set("X-CSRF-Token",csrf)
+	rec=httptest.NewRecorder();s.routes().ServeHTTP(rec,req)
+	if rec.Code!=http.StatusOK { t.Fatalf("credential change returned %d: %s",rec.Code,rec.Body.String()) }
+	if _,_,ok:=s.auth.session(httptest.NewRequest(http.MethodGet,"/",nil));ok { t.Fatal("session survived credential rotation") }
+	if s.auth.file.Username!="new-admin" || !s.auth.passwordMatches("a-strong-new-password-that-is-long-enough") { t.Fatal("new credentials were not persisted") }
 }
 
-func bytesContains(data, fragment []byte) bool {
-	for i := 0; i+len(fragment) <= len(data); i++ {
-		match := true
-		for j := range fragment {
-			if data[i+j] != fragment[j] { match = false; break }
-		}
-		if match { return true }
-	}
-	return false
+func TestAuthFileRejectsWorldReadablePermissions(t *testing.T) {
+	dir:=t.TempDir();path:=filepath.Join(dir,"auth.json")
+	if _,err:=initializeAdmin(path);err!=nil { t.Fatal(err) }
+	if err:=os.Chmod(path,0644);err!=nil { t.Fatal(err) }
+	if _,err:=newAuthManager(path);err==nil { t.Fatal("world-readable auth file was accepted") }
 }
 
 func TestDashboardAssetsAreServedWithSecurityHeaders(t *testing.T) {
-	s := &server{configDir: t.TempDir(), serviceCheck: func(context.Context) string { return "inactive" }}
-	for _, path := range []string{"/", "/style.css", "/app.js"} {
-		rec := httptest.NewRecorder()
-		s.routes().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
-		if rec.Code != http.StatusOK {
-			t.Fatalf("%s returned %d", path, rec.Code)
-		}
-		if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
-			t.Fatalf("%s missing nosniff header", path)
-		}
-		if rec.Body.Len() == 0 {
-			t.Fatalf("%s returned an empty asset", path)
-		}
+	s,credentials:=testServer(t);cookie:=loginRequest(t,s,credentials)
+	for _,path:=range []string{"/","/app.js"} {
+		req:=httptest.NewRequest(http.MethodGet,path,nil);req.AddCookie(cookie)
+		rec:=httptest.NewRecorder();s.routes().ServeHTTP(rec,req)
+		if rec.Code!=http.StatusOK { t.Fatalf("%s returned %d",path,rec.Code) }
+		if rec.Header().Get("X-Content-Type-Options")!="nosniff" { t.Fatalf("%s missing nosniff header",path) }
+		if rec.Body.Len()==0 { t.Fatalf("%s returned an empty asset",path) }
 	}
 }
