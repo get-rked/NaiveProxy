@@ -3054,6 +3054,8 @@ run_install_flow() {
     prepare_candidate_binary
     candidate_binary=$PREPARED_CANDIDATE
   fi
+  prepare_panel_binary
+  prepare_panel_auth_candidate
 
   local -a artifacts=()
   mapfile -t artifacts < <(prepare_plan_artifacts)
@@ -3112,6 +3114,8 @@ apply_state_change() {
 
   local candidate_binary
   candidate_binary=$(stage_installed_binary) || die 'Установленный Caddy не прошёл проверку.'
+  if [[ -x "$PANEL_BIN" ]]; then stage_installed_panel_binary; else prepare_panel_binary; fi
+  prepare_panel_auth_candidate
   local -a artifacts=()
   mapfile -t artifacts < <(prepare_plan_artifacts)
   (( ${#artifacts[@]} == 3 )) || die 'Не удалось подготовить plan artifacts.'
@@ -3407,6 +3411,8 @@ apply_noninteractive_loaded_plan() {
     prepare_candidate_binary
     candidate_binary=$PREPARED_CANDIDATE
   fi
+  if [[ -x "$PANEL_BIN" ]]; then stage_installed_panel_binary; else prepare_panel_binary; fi
+  prepare_panel_auth_candidate
   local -a artifacts=()
   mapfile -t artifacts < <(prepare_plan_artifacts)
   (( ${#artifacts[@]} == 3 )) || die 'Не удалось подготовить plan artifacts.'
