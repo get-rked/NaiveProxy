@@ -373,6 +373,11 @@ func TestOperationStatusEndpointRequiresAuthAndReturnsOnlyJobMetadata(t *testing
 		return managerResponse{OK:true, Data:json.RawMessage(`{"operation_id":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","status":"succeeded","username":"alice"}`)}
 	})
 	s.manager = newManagerClient(path)
+	var direct map[string]string
+	if err := s.manager.call(context.Background(), "operation.status", map[string]string{"id": operationID}, &direct); err != nil {
+		t.Fatalf("direct operation status bridge call failed: %v", err)
+	}
+	if direct["operation_id"] != operationID { t.Fatalf("bridge operation id mismatch: %+v", direct) }
 	unauthorized := httptest.NewRecorder()
 	s.routes().ServeHTTP(unauthorized, httptest.NewRequest(http.MethodGet, "/api/operations/"+operationID, nil))
 	if unauthorized.Code != http.StatusUnauthorized { t.Fatalf("unauthenticated status returned %d", unauthorized.Code) }
