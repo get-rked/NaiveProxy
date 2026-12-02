@@ -66,6 +66,13 @@ jobs:
           go mod tidy
           go test ./...
           go test -race ./...
+      - name: Build Caddy with vendored forwardproxy
+        run: |
+          go install github.com/caddyserver/xcaddy/cmd/xcaddy@v0.4.5
+          xcaddy build v2.11.4 --output "$RUNNER_TEMP/caddy-vendored" \
+            --with "github.com/caddyserver/forwardproxy=$GITHUB_WORKSPACE/vendor/forwardproxy"
+          "$RUNNER_TEMP/caddy-vendored" list-modules --versions | grep -F 'http.handlers.forward_proxy'
+          ! go version -m "$RUNNER_TEMP/caddy-vendored" | grep -F 'github.com/klzgrad/forwardproxy'
       - name: Verify Caddy module uses repository-local forwardproxy
         run: |
           grep -Fq 'github.com/caddyserver/forwardproxy=${SCRIPT_DIR}/vendor/forwardproxy' naiveproxy-manager.sh
