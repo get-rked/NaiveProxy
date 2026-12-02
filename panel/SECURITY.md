@@ -3,10 +3,10 @@
 ## Authentication and secret handling
 
 - Administrator passwords are stored only as Argon2id hashes with independent random salts. The initial password is generated with a cryptographically secure random source and shown only by the explicit one-time initialization command.
-- The auth file must be a regular, non-symlink file and must not be world-readable. Production installation stores it in the dedicated panel-state directory, owned by the unprivileged panel service account with mode 0600.
+- The auth file must be a regular, non-symlink file and must not be world-readable. Production installation stores it in a dedicated auth subdirectory owned by the unprivileged panel service account (directory mode 0700, file mode 0600). The sanitized status snapshot is separate, root-owned, and readable only by the panel group.
 - The random base path is routing obscurity only; it is not an authentication factor. Every dashboard and API route still requires a valid session.
 - Session cookies are HttpOnly, Secure, and SameSite=Strict. Session IDs and CSRF tokens are generated from cryptographic randomness. Mutating requests require the CSRF header.
-- Login attempts are throttled per client IP. The panel trusts only `X-Real-IP`, which the managed Caddy route explicitly overwrites from the connection address; arbitrary `X-Forwarded-For` values are ignored.
+- Login attempts are throttled per client IP, and concurrent Argon2id operations are bounded to protect memory. The panel trusts only `X-Real-IP`, which the managed Caddy route explicitly overwrites from the connection address; arbitrary `X-Forwarded-For` values are ignored.
 - Password changes require the current password, rotate the Argon2id salt/hash, and invalidate all sessions.
 - Never log passwords, hashes, session identifiers, CSRF tokens, client links, private keys, or probe secrets.
 
