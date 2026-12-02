@@ -1649,6 +1649,7 @@ prepare_panel_binary() {
     die 'В закреплённом исходном архиве не найдены файлы панели.'
 
   info 'Собираю изолированный бинарный файл панели.'
+  # shellcheck disable=SC2030,SC2031
   (
     cd "$source_dir"
     export GOROOT="$go_root"
