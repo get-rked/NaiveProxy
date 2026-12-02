@@ -37,3 +37,7 @@ export type UserMutation =
   | { action: "delete"; payload: { username: string } };
 export type ConnectionUpdate = { domain: string; http3: boolean };
 export type AccountUpdate = { username: string; current_password: string; new_password: string };
+
+export type UsersResponse = { users: string[] };
+export type ConnectionsResponse = { connections: Conn[] };
+export type LoginResponse = { csrf_token: string; username: string };

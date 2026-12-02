@@ -2,7 +2,7 @@ import {useCallback,useEffect,useState} from "react";
 import {message} from "antd";
 import {$,post} from "../shared/api";
 import {waitForOperation} from "../shared/operations";
-import type {AccountUpdate,AcceptedOperation,Bundle,Conn,ConnectionDiagnostics,ConnectionUpdate,Status,UserMutation} from "../shared/models";
+import type {AccountUpdate,AcceptedOperation,Bundle,Conn,ConnectionDiagnostics,ConnectionUpdate,Status,UserMutation,UsersResponse,ConnectionsResponse} from "../shared/models";
 
 export function usePanelController(){
  const [status,setStatus]=useState<Status>();
@@ -16,7 +16,7 @@ export function usePanelController(){
   setLoading(true);
   try{
    const [nextStatus,userResult,connectionResult]=await Promise.all([
-    $("api/status"),$("api/users"),$("api/connections")
+    $<Status>("api/status"),$<UsersResponse>("api/users"),$<ConnectionsResponse>("api/connections")
    ]);
    setStatus(nextStatus);
    setUsers(userResult.users||[]);
