@@ -67,8 +67,8 @@ func TestProtectedRoutesRequireLoginAndLoginPageIsPublic(t *testing.T) {
 func TestLoginReturnsSessionAndStatusOnlySafeMetadata(t *testing.T) {
 	s,credentials:=testServer(t)
 	injectionText:="' ; DROP TABLE users; --"
-	config:=`{"server":{"domain":"`+injectionText+`","http3":false,"listen_port":443},"privacy":{"probe_secret":"do-not-disclose-this"}}`
-	if err:=os.WriteFile(filepath.Join(s.configDir,"settings.json"),[]byte(config),0600);err!=nil { t.Fatal(err) }
+	config:=`{"server":{"domain":"`+injectionText+`","http3":false,"listen_port":443},"users_configured":true,"user_count":2,"privacy":{"probe_secret":"do-not-disclose-this"}}`
+	if err:=os.WriteFile(filepath.Join(s.configDir,"panel-status.json"),[]byte(config),0600);err!=nil { t.Fatal(err) }
 	if err:=os.WriteFile(filepath.Join(s.configDir,"users.tsv"),[]byte("alice\tsecret-one\nbob\tsecret-two\n"),0600);err!=nil { t.Fatal(err) }
 	panelStatus:=`{"server":{"domain":"proxy.example.com","http3":false,"listen_port":443},"users_configured":true,"user_count":2}`
 	if err:=os.WriteFile(filepath.Join(s.configDir,"panel-status.json"),[]byte(panelStatus),0600);err!=nil { t.Fatal(err) }
