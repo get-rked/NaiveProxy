@@ -89,7 +89,7 @@ func(s *Service)ProxyURLForCarrier(id,hostname,carrier string)(string,error){
  password,err:=s.secrets.Decrypt(cipher);if err!=nil{return "",fmt.Errorf("расшифровать пароль пользователя: %w",err)}
  scheme:="naive+https"
  if carrier=="quic"{scheme="naive+quic"}
- link:=url.URL{Scheme:scheme,User:url.UserPassword(username,string(password)),Host:hostname+":443",RawQuery:"padding=true",Fragment:"MyServer"}
+ link:=url.URL{Scheme:scheme,User:url.UserPassword(username,string(password)),Host:hostname+":443",RawQuery:"padding=true",Fragment:username}
  return link.String(),nil
 }
 
