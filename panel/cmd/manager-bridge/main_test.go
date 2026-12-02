@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 )
 
 func writeStatus(t *testing.T, body string) string {
@@ -72,16 +73,39 @@ cat >/dev/null
 echo '{"ok":true,"username":"alice"}'
 `
 	if err := os.WriteFile(command, []byte(script), 0700); err != nil { t.Fatal(err) }
-	b := bridge{managerCommand: command}
+	b := bridge{managerCommand: command, operations: newOperationRegistry()}
 	got := b.handle(request{Operation:"users.create", Payload:json.RawMessage(`{"username":"alice","password":"Abcdefghijk1_234"}`)})
-	if !got.OK { t.Fatalf("valid user create failed: %+v", got) }
+	if !got.OK { t.Fatalf("valid user create failed to start: %+v", got) }
+	data, err := json.Marshal(got.Data)
+	if err != nil { t.Fatal(err) }
+	var accepted map[string]string
+	if err := json.Unmarshal(data, &accepted); err != nil { t.Fatal(err) }
+	if accepted["status"] != "accepted" || accepted["username"] != "alice" || len(accepted["operation_id"]) != 64 {
+		t.Fatalf("unexpected accepted operation: %+v", accepted)
+	}
+	var final response
+	for attempt := 0; attempt < 100; attempt++ {
+		final = b.handle(request{Operation:"operation.status", Payload:json.RawMessage(`{"id":"`+accepted["operation_id"]+`"}`)})
+		if final.OK {
+			statusData, _ := json.Marshal(final.Data)
+			var status map[string]string
+			_ = json.Unmarshal(statusData, &status)
+			if status["status"] == "succeeded" { break }
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !final.OK { t.Fatalf("operation status unavailable: %+v", final) }
+	statusData, _ := json.Marshal(final.Data)
+	var status map[string]string
+	if err := json.Unmarshal(statusData, &status); err != nil { t.Fatal(err) }
+	if status["status"] != "succeeded" { t.Fatalf("user operation did not succeed: %+v", status) }
 	if err := validateManagerCommand(command); err != nil { t.Fatalf("safe manager command rejected: %v", err) }
 }
 
 func TestBridgeRejectsUnsafeUserMutationPayloads(t *testing.T) {
 	command := filepath.Join(t.TempDir(), "should-not-run")
 	if err := os.WriteFile(command, []byte("#!/bin/sh\nexit 99\n"), 0700); err != nil { t.Fatal(err) }
-	b := bridge{managerCommand: command}
+	b := bridge{managerCommand: command, operations: newOperationRegistry()}
 	cases := []request{
 		{Operation:"users.create", Payload:json.RawMessage(`{"username":"alice","password":"short"}`)},
 		{Operation:"users.create", Payload:json.RawMessage(`{"username":"alice","password":"Abcdefghijk1_234","extra":true}`)},
