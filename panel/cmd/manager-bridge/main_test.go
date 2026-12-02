@@ -69,7 +69,7 @@ func TestBridgeRunsOnlyValidatedUserMutationThroughFixedCommand(t *testing.T) {
 	command := filepath.Join(t.TempDir(), "manager-command")
 	script := `#!/bin/sh
 cat >/dev/null
-printf '%s\\n' '{"ok":true,"username":"alice"}'
+echo '{"ok":true,"username":"alice"}'
 `
 	if err := os.WriteFile(command, []byte(script), 0700); err != nil { t.Fatal(err) }
 	b := bridge{managerCommand: command}
