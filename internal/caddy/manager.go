@@ -29,7 +29,6 @@ func(m *Manager)Render()(string,error){
  if len(profiles)==0 {
   content,err=RenderAdminOnlyWithPanel(m.AdminPort,m.PanelBasePath)
  } else {
-  if len(creds)==0{creds=[]users.Credential{{Username:"np-disabled",Password:"disabled-proxy-account-never-valid",TrafficLimitBytes:1,TrafficUsedBytes:1}}}
   configs:=make([]Config,0,len(profiles))
   for _,p:=range profiles{
    if p.Status!="ready"{continue}
