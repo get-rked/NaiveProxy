@@ -78,3 +78,23 @@ func TestManagerSocketPermissionsRejectWorldAccess(t *testing.T) {
 	if err := os.Chmod(path, 0666); err != nil { t.Fatal(err) }
 	if err := managerSocketPermissions(path); err == nil { t.Fatal("world-accessible socket was accepted") }
 }
+
+
+func TestManagerClientHonorsDeadline(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "slow.sock")
+	listener, err := net.Listen("unix", path)
+	if err != nil { t.Fatal(err) }
+	defer listener.Close()
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil { return }
+		defer conn.Close()
+		time.Sleep(150 * time.Millisecond)
+	}()
+	client := newManagerClient(path)
+	client.timeout = 25 * time.Millisecond
+	started := time.Now()
+	err = client.call(context.Background(), "health", nil, nil)
+	if err == nil { t.Fatal("manager call unexpectedly succeeded without a response") }
+	if time.Since(started) > 120*time.Millisecond { t.Fatal("manager call did not honor its deadline") }
+}
