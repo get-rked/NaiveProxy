@@ -253,6 +253,9 @@ func (s *server) mutateUser(w http.ResponseWriter, r *http.Request, operation st
 		"operation_id": result.OperationID,
 		"username": result.Username,
 	})
+	if flusher, ok := w.(http.Flusher); ok {
+		flusher.Flush()
+	}
 }
 
 func (s *server) operationStatus(w http.ResponseWriter, r *http.Request) {
