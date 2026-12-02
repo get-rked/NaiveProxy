@@ -38,7 +38,7 @@ readonly PANEL_SERVICE_NAME='naiveproxy-panel.service'
 readonly PANEL_USER='naiveproxy-panel'
 readonly PANEL_GROUP='naiveproxy-panel'
 readonly PANEL_PORT='8787'
-readonly PANEL_SOURCE_REF='63aa146d54755154411710236fff8de77c402f22'
+readonly PANEL_SOURCE_REF='6045f1aa2e582a1d4e4858a2bc51f833b8390a67'
 
 INSTALL_ROOT="${NAIVEPROXY_MANAGER_INSTALL_ROOT:-/opt/NaiveProxy}"
 CONFIG_DIR="${NAIVEPROXY_MANAGER_CONFIG_DIR:-${INSTALL_ROOT}/config}"
@@ -3670,41 +3670,32 @@ change_panel_basepath_flow() {
 change_panel_admin_flow() {
   [[ -x "$PANEL_BIN" && -f "$PANEL_AUTH_FILE" && ! -L "$PANEL_AUTH_FILE" ]] ||
     die 'Панель или файл авторизации не найдены.'
-  local username password candidate old_auth python_bin
-  while true; do
-    username=$(prompt_value 'Новый логин администратора')
-    [[ "$username" =~ ^[A-Za-z0-9._-]{3,64}$ ]] || {
-      warn 'Логин должен содержать 3–64 символа: латинские буквы, цифры, точка, дефис или подчёркивание.'
-      continue
-    }
-    break
-  done
-  while true; do
-    password=$(prompt_secret 'Новый пароль администратора')
-    (( ${#password} >= 16 && ${#password} <= 256 )) || {
-      warn 'Пароль должен содержать от 16 до 256 символов.'
-      continue
-    }
-    break
-  done
-  confirm 'Сохранить новые данные администратора? Текущие сессии панели будут завершены.' 'no' ||
-    die 'Изменение данных администратора отменено.'
+  local candidate old_auth credentials_file python_bin panel_login panel_password panel_url
+  confirm 'Сгенерировать новые логин и пароль администратора? Старые данные перестанут работать.' 'no' ||
+    die 'Генерация новых данных администратора отменена.'
   candidate=$(mktemp "${RUNTIME_DIR}/panel-auth-admin.XXXXXX")
   old_auth=$(mktemp "${RUNTIME_DIR}/panel-auth-admin-previous.XXXXXX")
+  credentials_file=$(mktemp "${RUNTIME_DIR}/panel-admin-credentials.XXXXXX")
   cp -- "$PANEL_AUTH_FILE" "$candidate"
   cp -- "$PANEL_AUTH_FILE" "$old_auth"
-  chmod 0600 "$candidate" "$old_auth"
+  chmod 0600 "$candidate" "$old_auth" "$credentials_file"
+  "$PANEL_BIN" -auth-file "$candidate" -generate-admin >"$credentials_file" ||
+    die 'Не удалось сгенерировать новые данные администратора. Текущие данные сохранены.'
   python_bin=$(find_python)
-  printf '%s\0%s' "$username" "$password" |
-    "$python_bin" -c 'import json,sys; u,p=sys.stdin.buffer.read().split(b"\0",1); sys.stdout.write(json.dumps({"username":u.decode(),"password":p.decode()}))' |
-    "$PANEL_BIN" -auth-file "$candidate" -update-admin
+  panel_login=$("$python_bin" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["username"])' "$credentials_file")
+  panel_password=$("$python_bin" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["password"])' "$credentials_file")
+  [[ -n "$panel_login" && -n "$panel_password" ]] ||
+    die 'Генератор вернул неполные данные. Текущие данные сохранены.'
   install_file_atomically "$candidate" "$PANEL_AUTH_FILE" 0600 "$PANEL_USER" "$PANEL_GROUP"
   if ! systemctl restart "$PANEL_SERVICE_NAME" || ! systemctl is-active --quiet "$PANEL_SERVICE_NAME"; then
     install_file_atomically "$old_auth" "$PANEL_AUTH_FILE" 0600 "$PANEL_USER" "$PANEL_GROUP"
     systemctl restart "$PANEL_SERVICE_NAME" >/dev/null 2>&1 || true
     die 'Не удалось перезапустить панель. Прежние данные администратора восстановлены.'
   fi
-  success 'Данные администратора обновлены. Войдите в панель с новым логином и паролем.'
+  install_manifest
+  panel_url="https://${DOMAIN}/${PANEL_BASEPATH}/login"
+  printf '\nНовые данные администратора панели (сохраните их сейчас):\nURL: %s\nЛогин: %s\nПароль: %s\n\n' "$panel_url" "$panel_login" "$panel_password" >&2
+  success 'Данные администратора успешно сгенерированы и применены.'
 }
 
 panel_settings_flow() {
