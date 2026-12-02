@@ -3571,6 +3571,15 @@ except Exception:
   (( ${#PANEL_USER_REQUEST_FIELDS[@]} == 3 )) || die 'Запрос управления пользователями неполон.'
 }
 
+run_panel_user_health_checks() {
+  info 'Проверяю Caddy, маршрут панели, HTTP/2 и доступность прокси.'
+  wait_for_service
+  wait_for_panel_public_route
+  verify_h2_alpn
+  verify_listeners
+  verify_proxy_connect_if_supported
+}
+
 apply_panel_user_state() {
   validate_settings
   validate_user_arrays || die 'Невалидный набор пользователей.'
@@ -3601,7 +3610,7 @@ PY
   systemctl restart "$SERVICE_NAME"
   service_is_active || die 'Служба прокси не запустилась после изменения пользователей.'
   maybe_fail 'service_started'
-  run_local_health_checks
+  run_panel_user_health_checks
   replace_client_bundle "${artifacts[0]}" "${artifacts[1]}"
   maybe_fail 'client_bundle_written'
   install_panel_user_manifest
