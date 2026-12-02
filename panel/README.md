@@ -1,22 +1,38 @@
-# Local read-only panel API
+# NaiveProxy management panel
 
-This panel milestone is deliberately separate from the NaiveProxy data plane.
+The panel is a separate Go process and must remain bound to loopback. Caddy will be the only public entry point after the installer adds the secret base path and HTTPS reverse-proxy route.
 
-## Build and run
+## Build and run locally
 
 ```sh
 cd panel
+go mod tidy
 go test ./...
-mkdir -p ../build
 go build -o ../build/naiveproxy-panel .
-sudo ../build/naiveproxy-panel -listen 127.0.0.1:8787 -config-dir /opt/NaiveProxy/config
 ```
 
-The listener rejects non-loopback addresses. The API currently exposes only:
+Create the first administrator once:
 
-- `GET /api/health`: process health.
-- `GET /api/status`: connection domain, transport flag, configured user count, and the Caddy service state.
+```sh
+sudo ./build/naiveproxy-panel -init-admin -auth-file /opt/NaiveProxy/config/panel-auth.json
+```
 
-No usernames, passwords, client links, private keys, probe secrets, or configuration file contents are returned. The endpoint does not modify files or restart services. Do not publish this API through a reverse proxy yet; authentication and CSRF protection are a later milestone.
+The command writes an Argon2id password hash and a random base path, then prints the initial login, password, and base path as JSON. Treat the output as a one-time secret. The password itself is not stored. Do not run initialization again over an existing auth file.
 
-See [SECURITY.md](SECURITY.md) for the database and injection-safety requirements.
+Run the service only on loopback:
+
+```sh
+sudo ./build/naiveproxy-panel -listen 127.0.0.1:8787 -config-dir /opt/NaiveProxy/config -auth-file /opt/NaiveProxy/config/panel-auth.json
+```
+
+The installer integration and Caddy route are a separate milestone; do not expose this listener directly to the Internet.
+
+## Security behaviour
+
+- Argon2id password hashing with a random salt.
+- Random, in-memory 12-hour sessions; session cookies are HttpOnly, Secure, and SameSite=Strict.
+- CSRF token required for logout and credential changes.
+- Login attempt throttling by client IP.
+- Authenticated dashboard and status API; only the login page and its static assets are public.
+- Admin login and password can be changed from the dashboard. Credential rotation invalidates all existing sessions.
+- API status returns operational metadata only, never proxy passwords, user records, client links, TLS private keys, or probe secrets.
