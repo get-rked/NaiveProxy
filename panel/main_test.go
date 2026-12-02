@@ -35,6 +35,20 @@ func loginRequest(t *testing.T,s *server,credentials initialCredentials) *http.C
 	return cookies[0]
 }
 
+func TestClientIPUsesOnlyCaddyOverwrittenHeader(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.RemoteAddr = "127.0.0.1:8787"
+	req.Header.Set("X-Forwarded-For", "192.0.2.55")
+	req.Header.Set("X-Real-IP", "198.51.100.27")
+	if got := clientIP(req); got != "198.51.100.27" {
+		t.Fatalf("clientIP returned %q, want the trusted Caddy address", got)
+	}
+	req.Header.Del("X-Real-IP")
+	if got := clientIP(req); got != "127.0.0.1" {
+		t.Fatalf("clientIP trusted X-Forwarded-For or ignored RemoteAddr: %q", got)
+	}
+}
+
 func TestValidateListenAddressRequiresLoopback(t *testing.T) {
 	for _,address:=range []string{"127.0.0.1:8787","[::1]:8787"} { if err:=validateListenAddress(address);err!=nil { t.Fatalf("%s should be accepted: %v",address,err) } }
 	for _,address:=range []string{"0.0.0.0:8787",":8787","192.0.2.1:8787","bad"} { if err:=validateListenAddress(address);err==nil { t.Fatalf("%s should be rejected",address) } }
