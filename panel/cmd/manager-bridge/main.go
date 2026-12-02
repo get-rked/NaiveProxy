@@ -256,6 +256,9 @@ func validateManagerCommand(path string) error {
 		if !parentInfo.IsDir() || parentInfo.Mode()&os.ModeSymlink != 0 {
 			return errors.New("manager command parent directory is unsafe")
 		}
+		if parentInfo.Mode().Perm()&0022 != 0 && parentInfo.Mode()&os.ModeSticky == 0 {
+			return errors.New("manager command parent directory is writable by others")
+		}
 		if requireRootOwnership {
 			parentStat, ok := parentInfo.Sys().(*syscall.Stat_t)
 			if !ok || parentStat.Uid != 0 || parentInfo.Mode().Perm()&0022 != 0 {
