@@ -3604,8 +3604,9 @@ apply_panel_connection_state() {
   validate_user_arrays || die 'Невалидный набор пользователей.'
   verify_manifest_drift >/dev/null 2>&1 ||
     die 'Обнаружено внешнее изменение управляемых файлов; изменение подключения остановлено.'
-  [[ -x "$CADDY_BIN" && ! -L "$CADDY_BIN" ]] && caddy_has_forwardproxy "$CADDY_BIN" ||
+  if [[ ! -x "$CADDY_BIN" || -L "$CADDY_BIN" ]] || ! caddy_has_forwardproxy "$CADDY_BIN"; then
     die 'Установленный Caddy не прошёл проверку.'
+  fi
   if [[ "$TLS_MODE" == 'existing' ]]; then
     validate_existing_certificate
   fi
