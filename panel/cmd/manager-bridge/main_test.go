@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -313,5 +316,51 @@ func TestBridgeRejectsInvalidConnectionUpdateRequests(t *testing.T) {
 	} {
 		got := b.handle(request{Operation:"connection.update", Payload:json.RawMessage(payload)})
 		if got.OK { t.Errorf("unsafe connection update was accepted: %s", payload) }
+	}
+}
+
+func TestBridgeReturnsOnlyPrivateClientArtifactsForRequestedUser(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil { t.Fatal(err) }
+	files := map[string][]byte{
+		"naive-001-alice.uri": []byte("naive+https://alice:secret@proxy.example.com:443#alice\\n"),
+		"shadowrocket-001-alice.uri": []byte("http2://c2VjcmV0#alice\\n"),
+		"naive-001-alice.png": append([]byte{137,80,78,71,13,10,26,10}, []byte("naive")...),
+		"shadowrocket-001-alice.png": append([]byte{137,80,78,71,13,10,26,10}, []byte("shadow")...),
+		"naive-002-bob.uri": []byte("naive+https://bob:secret@proxy.example.com:443#bob\\n"),
+	}
+	for name, data := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil { t.Fatal(err) }
+	}
+	got := (bridge{clientsDir: dir}).handle(request{Operation:"users.clients", Payload:json.RawMessage(`{"username":"alice"}`)})
+	if !got.OK { t.Fatalf("valid user client bundle rejected: %+v", got) }
+	encoded, err := json.Marshal(got.Data)
+	if err != nil { t.Fatal(err) }
+	var result userClientBundle
+	if err := json.Unmarshal(encoded, &result); err != nil { t.Fatal(err) }
+	if !strings.HasPrefix(result.NaiveLink, "naive+https://alice:") || !strings.HasPrefix(result.ShadowrocketLink, "http2://") {
+		t.Fatalf("unexpected client links: %+v", result)
+	}
+	naiveQR, err := base64.StdEncoding.DecodeString(result.NaiveQR)
+	if err != nil || !bytes.HasPrefix(naiveQR, []byte{137,80,78,71,13,10,26,10}) { t.Fatal("naive QR payload is invalid") }
+	if got := (bridge{clientsDir: dir}).handle(request{Operation:"users.clients", Payload:json.RawMessage(`{"username":"../alice"}`)}); got.OK {
+		t.Fatal("path traversal username was accepted")
+	}
+}
+
+func TestBridgeRejectsUnsafeClientArtifactPermissions(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil { t.Fatal(err) }
+	for name, data := range map[string][]byte{
+		"naive-001-alice.uri": []byte("naive+https://alice:secret@proxy.example.com:443#alice\\n"),
+		"shadowrocket-001-alice.uri": []byte("http2://c2VjcmV0#alice\\n"),
+		"naive-001-alice.png": append([]byte{137,80,78,71,13,10,26,10}, []byte("naive")...),
+		"shadowrocket-001-alice.png": append([]byte{137,80,78,71,13,10,26,10}, []byte("shadow")...),
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil { t.Fatal(err) }
+	}
+	if err := os.Chmod(filepath.Join(dir, "naive-001-alice.uri"), 0644); err != nil { t.Fatal(err) }
+	if got := (bridge{clientsDir: dir}).handle(request{Operation:"users.clients", Payload:json.RawMessage(`{"username":"alice"}`)}); got.OK {
+		t.Fatal("world-readable client artifact was accepted")
 	}
 }

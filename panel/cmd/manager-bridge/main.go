@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -77,6 +78,7 @@ type operationRegistry struct {
 
 type bridge struct {
 	statusFile string
+	clientsDir string
 	managerCommand string
 	operations *operationRegistry
 	startDelay time.Duration
@@ -103,6 +105,8 @@ func (b bridge) handle(req request) response {
 			return response{Error: "user metadata is unavailable"}
 		}
 		return response{OK: true, Data: map[string][]string{"users": snapshot.Usernames}}
+	case "users.clients":
+		return b.userClientBundle(req)
 	case "connections.list":
 		if len(req.Payload) != 0 && string(req.Payload) != "null" {
 			return response{Error: "operation does not accept a payload"}
@@ -431,6 +435,113 @@ func validateManagerCommand(path string) error {
 	return nil
 }
 
+
+type userClientBundle struct {
+	NaiveLink string `json:"naive_link"`
+	ShadowrocketLink string `json:"shadowrocket_link"`
+	NaiveQR string `json:"naive_qr"`
+	ShadowrocketQR string `json:"shadowrocket_qr"`
+}
+
+func (b bridge) userClientBundle(req request) response {
+	if b.clientsDir == "" {
+		return response{Error: "client exports are unavailable"}
+	}
+	var payload struct {
+		Username string `json:"username"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(req.Payload))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&payload); err != nil || decoder.Decode(new(any)) != io.EOF || !usernamePattern.MatchString(payload.Username) {
+		return response{Error: "invalid user export request"}
+	}
+	dirFD, err := syscall.Open(b.clientsDir, syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
+	if err != nil {
+		return response{Error: "client exports are unavailable"}
+	}
+	dir := os.NewFile(uintptr(dirFD), b.clientsDir)
+	if dir == nil {
+		_ = syscall.Close(dirFD)
+		return response{Error: "client export directory is unavailable"}
+	}
+	defer dir.Close()
+	var directoryStat syscall.Stat_t
+	if err := syscall.Fstat(dirFD, &directoryStat); err != nil ||
+		directoryStat.Mode&syscall.S_IFMT != syscall.S_IFDIR ||
+		directoryStat.Uid != uint32(os.Geteuid()) ||
+		directoryStat.Mode&0777 != 0700 {
+		return response{Error: "client export directory is unsafe"}
+	}
+	entries, err := dir.ReadDir(-1)
+	if err != nil {
+		return response{Error: "client exports are unavailable"}
+	}
+	nameFor := func(kind, extension string) (string, string, bool) {
+		pattern := regexp.MustCompile("^" + regexp.QuoteMeta(kind) + "-([0-9]{3})-" + regexp.QuoteMeta(payload.Username) + "\\." + regexp.QuoteMeta(extension) + "$")
+		found, foundIndex := "", ""
+		for _, entry := range entries {
+			match := pattern.FindStringSubmatch(entry.Name())
+			if match == nil {
+				continue
+			}
+			if found != "" {
+				return "", "", false
+			}
+			found, foundIndex = entry.Name(), match[1]
+		}
+		return found, foundIndex, found != ""
+	}
+	naiveURI, uriIndex, ok1 := nameFor("naive", "uri")
+	shadowURI, shadowIndex, ok2 := nameFor("shadowrocket", "uri")
+	naivePNG, naiveQRIndex, ok3 := nameFor("naive", "png")
+	shadowPNG, shadowQRIndex, ok4 := nameFor("shadowrocket", "png")
+	if !ok1 || !ok2 || !ok3 || !ok4 || uriIndex != shadowIndex || uriIndex != naiveQRIndex || uriIndex != shadowQRIndex {
+		return response{Error: "client exports were not found for this user"}
+	}
+	readArtifact := func(name string, maxSize int64) ([]byte, error) {
+		fd, err := syscall.Openat(dirFD, name, syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0)
+		if err != nil {
+			return nil, err
+		}
+		file := os.NewFile(uintptr(fd), name)
+		if file == nil {
+			_ = syscall.Close(fd)
+			return nil, errors.New("client artifact could not be opened")
+		}
+		defer file.Close()
+		var stat syscall.Stat_t
+		if err := syscall.Fstat(fd, &stat); err != nil ||
+			stat.Mode&syscall.S_IFMT != syscall.S_IFREG ||
+			stat.Uid != uint32(os.Geteuid()) ||
+			stat.Mode&0777 != 0600 ||
+			stat.Size < 1 || stat.Size > maxSize {
+			return nil, errors.New("client artifact is unsafe")
+		}
+		return io.ReadAll(io.LimitReader(file, maxSize+1))
+	}
+	naiveLink, err1 := readArtifact(naiveURI, 4096)
+	shadowLink, err2 := readArtifact(shadowURI, 4096)
+	naiveImage, err3 := readArtifact(naivePNG, 8192)
+	shadowImage, err4 := readArtifact(shadowPNG, 8192)
+	if err1 != nil || err2 != nil || err3 != nil || err4 != nil {
+		return response{Error: "client exports could not be read safely"}
+	}
+	naiveValue, shadowValue := strings.TrimSpace(string(naiveLink)), strings.TrimSpace(string(shadowLink))
+	pngSignature := []byte{137, 80, 78, 71, 13, 10, 26, 10}
+	if !strings.HasPrefix(naiveValue, "naive+https://") ||
+		!strings.HasPrefix(shadowValue, "http2://") ||
+		len(naiveValue) > 4096 || len(shadowValue) > 4096 ||
+		!bytes.HasPrefix(naiveImage, pngSignature) || !bytes.HasPrefix(shadowImage, pngSignature) {
+		return response{Error: "client exports have an invalid format"}
+	}
+	return response{OK: true, Data: userClientBundle{
+		NaiveLink: naiveValue,
+		ShadowrocketLink: shadowValue,
+		NaiveQR: base64.StdEncoding.EncodeToString(naiveImage),
+		ShadowrocketQR: base64.StdEncoding.EncodeToString(shadowImage),
+	}}
+}
+
 func (b bridge) readSnapshot() (statusSnapshot, error) {
 	var snapshot statusSnapshot
 	info, err := os.Lstat(b.statusFile)
@@ -596,6 +707,7 @@ func prepareSocket(path, group string) (net.Listener, error) {
 func main() {
 	socket := flag.String("socket", "/run/naiveproxy-manager-panel/panel.sock", "Unix socket path")
 	statusFile := flag.String("status-file", "/opt/NaiveProxy/panel-data/panel-status.json", "sanitized panel status snapshot")
+	clientsDir := flag.String("clients-dir", "/opt/NaiveProxy/clients", "private client export directory")
 	group := flag.String("group", "naiveproxy-panel", "panel access group")
 	managerCommand := flag.String("manager-command", "/opt/NaiveProxy/bin/naiveproxy-manager", "fixed root manager command for user changes")
 	flag.Parse()
@@ -614,7 +726,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "manager command is unavailable or unsafe")
 		os.Exit(1)
 	}
-	bridge := bridge{statusFile: *statusFile, managerCommand: *managerCommand, operations: newOperationRegistry(), startDelay: 2 * time.Second}
+	bridge := bridge{statusFile: *statusFile, clientsDir: *clientsDir, managerCommand: *managerCommand, operations: newOperationRegistry(), startDelay: 2 * time.Second}
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
 	go func() {

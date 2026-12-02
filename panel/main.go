@@ -137,6 +137,7 @@ func (s *server) routes() http.Handler {
 	mux.Handle("GET /api/status", s.auth.require(http.HandlerFunc(s.status)))
 	mux.Handle("GET /api/manager/health", s.auth.require(http.HandlerFunc(s.managerHealth)))
 	mux.Handle("GET /api/users", s.auth.require(http.HandlerFunc(s.users)))
+	mux.Handle("GET /api/users/{username}/clients", s.auth.require(http.HandlerFunc(s.userClientBundle)))
 	mux.Handle("GET /api/connections", s.auth.require(http.HandlerFunc(s.connections)))
 	mux.Handle("POST /api/connection/update", s.auth.require(s.auth.csrf(http.HandlerFunc(s.updateConnection))))
 	mux.Handle("POST /api/users/create", s.auth.require(s.auth.csrf(http.HandlerFunc(s.createUser))))
@@ -202,6 +203,35 @@ func (s *server) users(w http.ResponseWriter, r *http.Request) {
 		result.Users = []string{}
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+func (s *server) userClientBundle(w http.ResponseWriter, r *http.Request) {
+	username := r.PathValue("username")
+	if !panelUsernamePattern.MatchString(username) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid username"})
+		return
+	}
+	if s.manager == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "client exports are unavailable"})
+		return
+	}
+	var result userClientBundleResponse
+	if err := s.manager.call(r.Context(), "users.clients", map[string]string{"username": username}, &result); err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "client data is unavailable for this user"})
+		return
+	}
+	if result.NaiveLink == "" || result.ShadowrocketLink == "" || result.NaiveQR == "" || result.ShadowrocketQR == "" {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "client data is incomplete"})
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+type userClientBundleResponse struct {
+	NaiveLink string `json:"naive_link"`
+	ShadowrocketLink string `json:"shadowrocket_link"`
+	NaiveQR string `json:"naive_qr"`
+	ShadowrocketQR string `json:"shadowrocket_qr"`
 }
 
 func (s *server) createUser(w http.ResponseWriter, r *http.Request) {

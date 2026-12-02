@@ -1121,6 +1121,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("TimeoutStopSec=90s", caddy_unit)
         self.assertIn("KillMode=control-group", caddy_unit)
         self.assertIn("-manager-command ${SELF_INSTALL_PATH}", unit)
+        self.assertIn("-clients-dir ${OUTPUT_DIR}", unit)
         self.assertIn("NoNewPrivileges=true", unit)
         self.assertIn("RestrictSUIDSGID=true", unit)
         self.assertIn('snapshot_target \'bridge-binary\' "$BRIDGE_BIN"', source)

@@ -197,6 +197,7 @@ if (connectionForm) {
       setUserMessage("connection-update-message", "Подключение обновлено. Проверяю TLS…", "success");
       await refreshStatus();
       await loadConnections();
+      await loadUsers();
       await checkConnectionTLS();
       setUserMessage("connection-update-message", "Настройки применены. Результат TLS-проверки показан в блоке диагностики.", "success");
     } catch (error) {
@@ -330,7 +331,84 @@ async function loadUsers() {
         }
       });
       actions.append(remove);
-      item.append(number, name, state, actions);
+
+      const reveal = document.createElement("button");
+      reveal.type = "button";
+      reveal.className = "button button-secondary";
+      reveal.textContent = "Подключение";
+      const details = document.createElement("div");
+      details.className = "user-client-details";
+      details.hidden = true;
+      let detailsLoaded = false;
+      reveal.addEventListener("click", async () => {
+        if (!details.hidden) {
+          details.hidden = true;
+          reveal.textContent = "Подключение";
+          return;
+        }
+        details.hidden = false;
+        reveal.textContent = "Скрыть";
+        if (detailsLoaded) return;
+        details.replaceChildren();
+        const loading = document.createElement("p");
+        loading.className = "diagnostic-empty";
+        loading.textContent = "Загружаем ссылки и QR-коды…";
+        details.append(loading);
+        reveal.disabled = true;
+        try {
+          const response = await fetch("api/users/" + encodeURIComponent(username) + "/clients", { cache: "no-store", credentials: "same-origin" });
+          if (response.status === 401) { location.replace("login"); return; }
+          if (!response.ok) throw new Error(response.status === 404 ? "Данные подключения пока недоступны" : "Сервер вернул ошибку " + response.status);
+          const bundle = await response.json();
+          details.replaceChildren();
+          const makeClientCard = (title, link, qr, label) => {
+            const card = document.createElement("section");
+            card.className = "user-client-card";
+            const heading = document.createElement("strong");
+            heading.className = "user-client-heading";
+            heading.textContent = title;
+            const linkText = document.createElement("div");
+            linkText.className = "user-client-link";
+            linkText.textContent = link;
+            const image = document.createElement("img");
+            image.className = "user-client-qr";
+            image.alt = "QR-код " + title + " для " + username;
+            image.src = "data:image/png;base64," + qr;
+            const actions = document.createElement("div");
+            actions.className = "user-client-actions";
+            const copy = document.createElement("button");
+            copy.type = "button";
+            copy.className = "button button-secondary";
+            copy.textContent = "Копировать ссылку";
+            copy.addEventListener("click", async () => {
+              try {
+                await navigator.clipboard.writeText(link);
+                copy.textContent = "Скопировано";
+              } catch (_) {
+                copy.textContent = "Копирование недоступно";
+              }
+            });
+            actions.append(copy);
+            card.append(heading, linkText, image, actions);
+            return card;
+          };
+          details.append(
+            makeClientCard("Naive", bundle.naive_link, bundle.naive_qr, "Naive"),
+            makeClientCard("Shadowrocket", bundle.shadowrocket_link, bundle.shadowrocket_qr, "Shadowrocket")
+          );
+          detailsLoaded = true;
+        } catch (clientError) {
+          details.replaceChildren();
+          const message = document.createElement("p");
+          message.className = "diagnostic-error";
+          message.textContent = "Не удалось получить данные подключения: " + clientError.message;
+          details.append(message);
+        } finally {
+          reveal.disabled = false;
+        }
+      });
+      actions.append(reveal);
+      item.append(number, name, state, actions, details);
       list.append(item);
     });
   } catch (err) {
