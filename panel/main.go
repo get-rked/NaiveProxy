@@ -107,7 +107,8 @@ func (s *server) routes() http.Handler {
 
 func (s *server) homePage(w http.ResponseWriter, r *http.Request) {
 	if _, _, ok := s.auth.session(r); !ok {
-		http.Redirect(w, r, "login", http.StatusSeeOther)
+		w.Header().Set("Location", "login")
+		w.WriteHeader(http.StatusSeeOther)
 		return
 	}
 	data, err := webAssets.ReadFile("web/index.html")
