@@ -57,13 +57,18 @@ func TestValidateListenAddressRequiresLoopback(t *testing.T) {
 	for _,address:=range []string{"0.0.0.0:8787",":8787","192.0.2.1:8787","bad"} { if err:=validateListenAddress(address);err==nil { t.Fatalf("%s should be rejected",address) } }
 }
 
-func TestProtectedRoutesRequireLoginAndLoginPageIsPublic(t *testing.T) {
+func TestPanelRootRedirectsToLoginAndProtectedAPIRequiresSession(t *testing.T) {
 	s,_:=testServer(t)
-	for _,path:=range []string{"/","/api/status"} {
-		rec:=httptest.NewRecorder();s.routes().ServeHTTP(rec,httptest.NewRequest(http.MethodGet,path,nil))
-		if rec.Code!=http.StatusUnauthorized { t.Fatalf("%s returned %d without a session",path,rec.Code) }
+	rec:=httptest.NewRecorder()
+	s.routes().ServeHTTP(rec,httptest.NewRequest(http.MethodGet,"/",nil))
+	if rec.Code!=http.StatusSeeOther || rec.Header().Get("Location")!="login" {
+		t.Fatalf("unauthenticated panel root returned %d with location %q",rec.Code,rec.Header().Get("Location"))
 	}
-	rec:=httptest.NewRecorder();s.routes().ServeHTTP(rec,httptest.NewRequest(http.MethodGet,"/login",nil))
+	rec=httptest.NewRecorder()
+	s.routes().ServeHTTP(rec,httptest.NewRequest(http.MethodGet,"/api/status",nil))
+	if rec.Code!=http.StatusUnauthorized { t.Fatalf("protected API returned %d without a session",rec.Code) }
+	rec=httptest.NewRecorder()
+	s.routes().ServeHTTP(rec,httptest.NewRequest(http.MethodGet,"/login",nil))
 	if rec.Code!=http.StatusOK || !strings.Contains(rec.Body.String(),"Вход в панель") { t.Fatalf("login page unavailable: %d",rec.Code) }
 }
 
