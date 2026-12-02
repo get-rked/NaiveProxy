@@ -87,6 +87,17 @@ HTTP/2 и HTTP/3 нельзя считать взаимозаменяемыми 
 На текущем этапе реализованы клиентский транспорт, health endpoint и тестовый контракт. Root-side socket service ещё не установлен, поэтому endpoint возвращает состояние `unavailable`, пока привилегированный компонент не появится. Клиент строго отклоняет неизвестные поля в JSON-ответе и любые пока не разрешённые операции изменения. Изменяющие операции намеренно не активированы: панель не получает прямые права на `settings.json`, `users.tsv`, Caddyfile или TLS-ключи.
 
 
+### Root-side read-only bridge: installer integration
+
+Root bridge теперь собирается из того же закреплённого исходного архива, что и панель, отдельным бинарником `naiveproxy-manager-bridge`. Установщик создаёт отдельную systemd-службу `naiveproxy-manager-bridge.service`:
+- процесс работает как `root:naiveproxy-panel`, но с `NoNewPrivileges=true`;
+- systemd создаёт runtime-каталог `/run/naiveproxy-manager-panel` с режимом `0750`;
+- socket создаётся с владельцем `root:naiveproxy-panel` и режимом `0660`;
+- bridge ограничен семейством адресов AF_UNIX и имеет read-only доступ к sanitized status snapshot;
+- панель по-прежнему не получает права читать proxy settings, users.tsv, Caddyfile или TLS private keys.
+
+Бинарник и unit bridge включены в transaction snapshots. При rollback они восстанавливаются вместе с предыдущим состоянием службы; при uninstall отдельная служба останавливается и удаляется. Установщик перестраивает bridge при обновлении старой установки, в которой бинарник bridge ещё отсутствует.
+
 ### Root-side read-only bridge prototype
 
 Добавлен отдельный бинарный компонент `panel/cmd/manager-bridge`. Он рассчитан на запуск от root и принимает соединения через Unix socket с группой панели, режимом сокета `0660). Для чтения использует только sanitized `panel-status.json`, проверяет тип файла, отсутствие symlink, права на запись для group/other, валидирует логины и ограничивает каталог 500 записями.
