@@ -33,7 +33,9 @@ jobs:
         run: go test ./...
       - name: Build isolated panel API
         working-directory: panel
-        run: go build -o /tmp/naiveproxy-panel .
+        run: |
+          go build -o /tmp/naiveproxy-panel .
+          go build -o /tmp/naiveproxy-manager-bridge ./cmd/manager-bridge
       - name: Test installer-pinned panel source archive
         run: |
           panel_ref=$(sed -n "s/^readonly PANEL_SOURCE_REF='\\([^']*\\)'/\\1/p" naiveproxy-manager.sh)
@@ -49,6 +51,7 @@ jobs:
           go mod tidy
           go test ./...
           go build -o "$RUNNER_TEMP/naiveproxy-panel-pinned" .
+          go build -o "$RUNNER_TEMP/naiveproxy-manager-bridge-pinned" ./cmd/manager-bridge
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
