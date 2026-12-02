@@ -26,6 +26,8 @@ type settings struct {
 		HTTP3 bool `json:"http3"`
 		ListenPort int `json:"listen_port"`
 	} `json:"server"`
+	UsersConfigured bool `json:"users_configured"`
+	UserCount int `json:"user_count"`
 }
 
 type statusResponse struct {
@@ -112,20 +114,15 @@ func (s *server) loginPage(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) status(w http.ResponseWriter, r *http.Request) {
 	result := statusResponse{Status:"not_configured", Service:"unknown"}
-	settingsPath := filepath.Join(s.configDir, "settings.json")
+	settingsPath := filepath.Join(s.configDir, "panel-status.json")
 	data, err := os.ReadFile(settingsPath)
 	if err == nil {
 		var cfg settings
 		if json.Unmarshal(data, &cfg) != nil { http.Error(w, "configuration file is invalid", http.StatusInternalServerError); return }
 		result.Domain, result.HTTP3, result.ListenPort, result.Status = cfg.Server.Domain, cfg.Server.HTTP3, cfg.Server.ListenPort, "configured"
 	} else if !errors.Is(err, os.ErrNotExist) { http.Error(w, "cannot read configuration", http.StatusInternalServerError); return }
-	usersPath := filepath.Join(s.configDir, "users.tsv")
-	if info, statErr := os.Stat(usersPath); statErr == nil && info.Mode().IsRegular() {
-		data, err = os.ReadFile(usersPath)
-		if err != nil { http.Error(w, "cannot read user metadata", http.StatusInternalServerError); return }
-		result.UsersConfigured = true
-		for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") { if strings.TrimSpace(line) != "" { result.UserCount++ } }
-	} else if statErr != nil && !errors.Is(statErr, os.ErrNotExist) { http.Error(w, "cannot inspect user metadata", http.StatusInternalServerError); return }
+	result.UsersConfigured = cfg.UsersConfigured
+	result.UserCount = cfg.UserCount
 	if s.serviceCheck != nil { result.Service = s.serviceCheck(r.Context()) }
 	writeJSON(w, http.StatusOK, result)
 }
