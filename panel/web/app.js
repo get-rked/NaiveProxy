@@ -198,7 +198,7 @@ if (connectionForm) {
       await refreshStatus();
       await loadConnections();
       await checkConnectionTLS();
-      setUserMessage("connection-update-message", "Настройки применены, TLS-проверка завершена.", "success");
+      setUserMessage("connection-update-message", "Настройки применены. Результат TLS-проверки показан в блоке диагностики.", "success");
     } catch (error) {
       setUserMessage("connection-update-message", error.message, "error");
     } finally { submit.disabled = false; }
