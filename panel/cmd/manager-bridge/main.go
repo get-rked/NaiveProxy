@@ -13,7 +13,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"strconv"
 	"syscall"
+	"time"
 )
 
 const maxMessageSize = 64 * 1024
@@ -75,7 +77,6 @@ func (b bridge) readSnapshot() (statusSnapshot, error) {
 	}
 	defer file.Close()
 	decoder := json.NewDecoder(io.LimitReader(file, maxMessageSize))
-	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&snapshot); err != nil {
 		return snapshot, err
 	}
@@ -92,7 +93,7 @@ func (b bridge) readSnapshot() (statusSnapshot, error) {
 
 func serveConnection(conn net.Conn, b bridge) {
 	defer conn.Close()
-	_ = conn.SetDeadline(noDeadline())
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 	reader := bufio.NewReader(io.LimitReader(conn, maxMessageSize+1))
 	line, err := reader.ReadBytes('\n')
 	if err != nil || len(line) > maxMessageSize {
@@ -111,10 +112,6 @@ func serveConnection(conn net.Conn, b bridge) {
 		return
 	}
 	_ = json.NewEncoder(conn).Encode(b.handle(req))
-}
-
-func noDeadline() (deadline syscall.Timeval) {
-	return syscall.Timeval{Sec: 10, Usec: 0}
 }
 
 func prepareSocket(path, group string) (net.Listener, error) {
