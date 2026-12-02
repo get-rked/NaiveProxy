@@ -2334,6 +2334,20 @@ wait_for_panel() {
   die 'Панель не прошла локальную проверку готовности.'
 }
 
+wait_for_panel_public_route() {
+  local attempt response url
+  url="https://${DOMAIN}:${LISTEN_PORT}/${PANEL_BASEPATH}/api/health"
+  for ((attempt = 1; attempt <= 20; attempt++)); do
+    response=$(curl -kfsS --connect-timeout 2 --max-time 3 \
+      --resolve "${DOMAIN}:${LISTEN_PORT}:127.0.0.1" "$url" 2>/dev/null || true)
+    if [[ "$response" == *'"status":"ok"'* ]]; then
+      return 0
+    fi
+    sleep 1
+  done
+  die 'Маршрут панели через Caddy и TLS не прошёл проверку.'
+}
+
 wait_for_tls_and_decoy() {
   local _ code
   for _ in $(seq 1 90); do
@@ -2438,6 +2452,7 @@ run_local_health_checks() {
   info 'Ожидаю готовности TLS и проверяю локальное подключение.'
   wait_for_service
   wait_for_panel
+  wait_for_panel_public_route
   wait_for_tls_and_decoy
   verify_h2_alpn
   verify_listeners
