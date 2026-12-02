@@ -910,8 +910,8 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertTrue(query.startswith("padding=1&uot=2&tfo=1#alice"))
         naive = (output / "naive-001-alice.uri").read_text(encoding="utf-8").strip()
         self.assertTrue(naive.startswith("naive+https://alice:Abcdefghijk1_234@proxy.example.com:443#alice"))
-        self.assertEqual((output / "naive-001-alice.png").read_bytes()[:8], b"\\x89PNG\\r\\n\\x1a\\n")
-        self.assertEqual((output / "shadowrocket-001-alice.png").read_bytes()[:8], b"\\x89PNG\\r\\n\\x1a\\n")
+        self.assertEqual((output / "naive-001-alice.png").read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
+        self.assertEqual((output / "shadowrocket-001-alice.png").read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
 
     def test_empty_client_bundle_does_not_create_credentials_or_qr(self) -> None:
         self.write_users([])
