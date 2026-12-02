@@ -26,6 +26,7 @@ import (
 )
 
 const maxMessageSize = 64 * 1024
+const maxConcurrentBridgeConnections = 32
 const managerCommandTimeout = 300 * time.Second
 
 var usernamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
@@ -331,7 +332,7 @@ func (b bridge) readSnapshot() (statusSnapshot, error) {
 
 func serveConnection(conn net.Conn, b bridge) {
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(180 * time.Second))
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 	reader := bufio.NewReader(io.LimitReader(conn, maxMessageSize+1))
 	line, err := reader.ReadBytes('\n')
 	if err != nil || len(line) > maxMessageSize {
@@ -433,6 +434,7 @@ func main() {
 		listener.Close()
 	}()
 
+	connectionSlots := make(chan struct{}, maxConcurrentBridgeConnections)
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
@@ -442,6 +444,15 @@ func main() {
 			fmt.Fprintln(os.Stderr, "manager bridge accept failed")
 			continue
 		}
-		go serveConnection(conn, bridge)
+		select {
+		case connectionSlots <- struct{}{}:
+			go func() {
+				defer func() { <-connectionSlots }()
+				serveConnection(conn, bridge)
+			}()
+		default:
+			_ = json.NewEncoder(conn).Encode(response{Error: "manager bridge is busy"})
+			_ = conn.Close()
+		}
 	}
 }
