@@ -24,7 +24,7 @@ jobs:
           go-version: '1.23.x'
       - name: Download panel API dependencies
         working-directory: panel
-        run: go mod download
+        run: go mod tidy
       - name: Test isolated panel API
         working-directory: panel
         run: go test ./...
