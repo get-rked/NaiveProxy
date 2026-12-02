@@ -2977,7 +2977,7 @@ prompt_domain() {
   local default_value=${1:-}
   local value
   while true; do
-    value=$(prompt_value 'Домен с готовой A/AAAA-записью' "$default_value")
+    value=$(prompt_value '1-я DNS-запись для прокси и панели (A/AAAA)' "$default_value")
     value=${value,,}
     if is_valid_domain "$value"; then
       DOMAIN=$value
@@ -2991,7 +2991,7 @@ prompt_probe_domain() {
   local default_value=${1:-}
   local value
   while true; do
-    value=$(prompt_value 'Второй домен для probe resistance (отдельная DNS-запись)' "$default_value")
+    value=$(prompt_value '2-я DNS-запись для probe resistance (A/AAAA)' "$default_value")
     value=${value,,}
     if is_valid_domain "$value" && [[ "$value" != "${DOMAIN,,}" ]]; then
       PROBE_SECRET=$value
