@@ -16,6 +16,36 @@ on:
   workflow_dispatch:
 
 jobs:
+  forwardproxy:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.5'
+      - name: Test vendored forwardproxy module
+        working-directory: vendor/forwardproxy
+        run: |
+          go mod tidy
+          go test ./...
+          go test -race ./...
+      - name: Build Caddy with vendored forwardproxy
+        run: |
+          go install github.com/caddyserver/xcaddy/cmd/xcaddy@v0.4.5
+          xcaddy build v2.11.4 --output "$RUNNER_TEMP/caddy-vendored" \
+            --with "github.com/caddyserver/forwardproxy=$GITHUB_WORKSPACE/vendor/forwardproxy"
+          "$RUNNER_TEMP/caddy-vendored" list-modules --versions | grep -F 'http.handlers.forward_proxy'
+          ! go version -m "$RUNNER_TEMP/caddy-vendored" | grep -F 'github.com/klzgrad/forwardproxy'
+      - name: Verify Caddy module uses repository-local forwardproxy
+        run: |
+          grep -Fq 'github.com/caddyserver/forwardproxy=${SCRIPT_DIR}/vendor/forwardproxy' naiveproxy-manager.sh
+          ! grep -Fq 'github.com/klzgrad/forwardproxy@' naiveproxy-manager.sh
+          ! grep -Fq 'CADDY_ARCHIVE_URL' naiveproxy-manager.sh
+          test -f vendor/forwardproxy/LICENSE
+          grep -Fq 'Apache License' vendor/forwardproxy/LICENSE
+
   test:
     runs-on: ubuntu-24.04
     defaults:
@@ -60,26 +90,6 @@ jobs:
           sudo "$(command -v go)" test ./...
           go build -o "$RUNNER_TEMP/naiveproxy-panel-pinned" .
           go build -o "$RUNNER_TEMP/naiveproxy-manager-bridge-pinned" ./cmd/manager-bridge
-      - name: Test vendored forwardproxy module
-        working-directory: vendor/forwardproxy
-        run: |
-          go mod tidy
-          go test ./...
-          go test -race ./...
-      - name: Build Caddy with vendored forwardproxy
-        run: |
-          go install github.com/caddyserver/xcaddy/cmd/xcaddy@v0.4.5
-          xcaddy build v2.11.4 --output "$RUNNER_TEMP/caddy-vendored" \
-            --with "github.com/caddyserver/forwardproxy=$GITHUB_WORKSPACE/vendor/forwardproxy"
-          "$RUNNER_TEMP/caddy-vendored" list-modules --versions | grep -F 'http.handlers.forward_proxy'
-          ! go version -m "$RUNNER_TEMP/caddy-vendored" | grep -F 'github.com/klzgrad/forwardproxy'
-      - name: Verify Caddy module uses repository-local forwardproxy
-        run: |
-          grep -Fq 'github.com/caddyserver/forwardproxy=${SCRIPT_DIR}/vendor/forwardproxy' naiveproxy-manager.sh
-          ! grep -Fq 'github.com/klzgrad/forwardproxy@' naiveproxy-manager.sh
-          ! grep -Fq 'CADDY_ARCHIVE_URL' naiveproxy-manager.sh
-          test -f vendor/forwardproxy/LICENSE
-          grep -Fq 'Apache License' vendor/forwardproxy/LICENSE
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
