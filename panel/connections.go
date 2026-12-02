@@ -8,21 +8,12 @@ import (
 )
 
 func (s *server) connections(w http.ResponseWriter, r *http.Request) {
-	if s.manager == nil {
+	connections, err := (panelServices{manager: s.manager}).ListConnections(r.Context())
+	if err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "connection inventory is unavailable"})
 		return
 	}
-	var result struct {
-		Connections []panelConnection `json:"connections"`
-	}
-	if err := s.manager.call(r.Context(), "connections.list", nil, &result); err != nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "connection inventory is unavailable"})
-		return
-	}
-	if result.Connections == nil {
-		result.Connections = []panelConnection{}
-	}
-	writeJSON(w, http.StatusOK, result)
+	writeJSON(w, http.StatusOK, map[string]any{"connections": connections})
 }
 
 func (s *server) updateConnection(w http.ResponseWriter, r *http.Request) {
@@ -42,21 +33,10 @@ func (s *server) updateConnection(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid domain"})
 		return
 	}
-	if s.manager == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "connection management is unavailable"})
-		return
-	}
-	var result struct {
-		OperationID string `json:"operation_id"`
-		Status string `json:"status"`
-	}
-	if err := s.manager.call(r.Context(), "connection.update", input, &result); err != nil ||
-		!panelOperationIDPattern.MatchString(result.OperationID) || result.Status != "accepted" {
+	result, err := (panelServices{manager: s.manager}).UpdateConnection(r.Context(), input.Domain, *input.HTTP3)
+	if err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "connection change could not be started"})
 		return
 	}
-	writeJSON(w, http.StatusAccepted, map[string]string{
-		"status": result.Status,
-		"operation_id": result.OperationID,
-	})
+	writeJSON(w, http.StatusAccepted, map[string]string{"status": result.Status, "operation_id": result.OperationID})
 }
