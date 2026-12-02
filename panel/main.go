@@ -10,9 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"regexp"
-	"strings"
 	"time"
 )
 
@@ -142,19 +140,6 @@ func (s *server) loginPage(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
-func (s *server) status(w http.ResponseWriter, r *http.Request) {
-	result := statusResponse{Status:"not_configured", Service:"unknown"}
-	data, err := os.ReadFile(s.statusFile)
-	var cfg settings
-	if err == nil {
-		if json.Unmarshal(data, &cfg) != nil { http.Error(w, "configuration file is invalid", http.StatusInternalServerError); return }
-		result.Domain, result.HTTP3, result.ListenPort, result.Status = cfg.Server.Domain, cfg.Server.HTTP3, cfg.Server.ListenPort, "configured"
-	} else if !errors.Is(err, os.ErrNotExist) { http.Error(w, "cannot read configuration", http.StatusInternalServerError); return }
-	result.UsersConfigured = cfg.UsersConfigured
-	result.UserCount = cfg.UserCount
-	if s.serviceCheck != nil { result.Service = s.serviceCheck(r.Context()) }
-	writeJSON(w, http.StatusOK, result)
-}
 
 func (s *server) managerHealth(w http.ResponseWriter, r *http.Request) {
 	if s.manager == nil {
@@ -169,16 +154,6 @@ func (s *server) managerHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status":"available"})
 }
 
-func systemdServiceStatus(ctx context.Context) string {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "systemctl", "is-active", "naiveproxy-caddy.service").Output()
-	if err != nil {
-		if ctx.Err() != nil { return "unknown" }
-		value := strings.TrimSpace(string(out)); if value != "" { return value }; return "inactive"
-	}
-	value := strings.TrimSpace(string(out)); if value == "" { return "unknown" }; return value
-}
 
 func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
