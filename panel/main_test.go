@@ -208,3 +208,23 @@ func TestConsoleAdminAndBasePathUpdatesPreserveAuthRecord(t *testing.T) {
 	if err := updateAdminCredentials(path, "x", "short"); err == nil { t.Fatal("invalid administrator credentials were accepted") }
 	if err := updatePanelBasePath(path, "not-valid"); err == nil { t.Fatal("invalid panel base path was accepted") }
 }
+
+
+func TestGenerateAdminCredentialsReplacesCredentialsAndPreservesBasePath(t *testing.T) {
+	dir := t.TempDir()
+	authDir := filepath.Join(dir, "auth")
+	if err := os.Mkdir(authDir, 0700); err != nil { t.Fatal(err) }
+	path := filepath.Join(authDir, "panel-auth.json")
+	initial, err := initializeAdmin(path)
+	if err != nil { t.Fatal(err) }
+	generated, err := generateAdminCredentials(path)
+	if err != nil { t.Fatal(err) }
+	if generated.Username == "" || generated.Password == "" { t.Fatal("generated credentials must not be empty") }
+	if generated.Username == initial.Username || generated.Password == initial.Password { t.Fatal("generated credentials must replace the initial values") }
+	if generated.BasePath != initial.BasePath { t.Fatal("base path changed during credential regeneration") }
+	auth, err := newAuthManager(path)
+	if err != nil { t.Fatal(err) }
+	if auth.file.Username != generated.Username { t.Fatal("generated username was not persisted") }
+	if !auth.passwordMatches(generated.Password) { t.Fatal("generated password does not match stored Argon2id hash") }
+	if auth.passwordMatches(initial.Password) { t.Fatal("previous password remained valid") }
+}
