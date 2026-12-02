@@ -21,48 +21,8 @@ import (
 //go:embed web/*
 var webAssets embed.FS
 
-var panelUsernamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}package main
-
-import (
-	"context"
-	"encoding/json"
-	"embed"
-	"errors"
-	"flag"
-	"fmt"
-	"io/fs"
-	"net"
-	"net/http"
-	"regexp"
-	"os"
-	"os/exec"
-	"strings"
-	"time"
-)
-
-//go:embed web/*
-)
-var panelPasswordPattern = regexp.MustCompile(`^[A-Za-z0-9._~!$()*+,=@%/-]{12,128}package main
-
-import (
-	"context"
-	"encoding/json"
-	"embed"
-	"errors"
-	"flag"
-	"fmt"
-	"io/fs"
-	"net"
-	"net/http"
-	"regexp"
-	"os"
-	"os/exec"
-	"strings"
-	"time"
-)
-
-//go:embed web/*
-)
+var panelUsernamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+var panelPasswordPattern = regexp.MustCompile(`^[A-Za-z0-9._~!$()*+,=@%/-]{12,128}$`)
 
 type settings struct {
 	Server struct {
