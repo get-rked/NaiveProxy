@@ -3575,7 +3575,7 @@ import re
 import sys
 with open(sys.argv[1], encoding="utf-8") as fh:
     text = fh.read()
-match = re.search(r'handle_path "([A-Za-z0-9_-]{32,64})/\\*" \\{', text)
+match = re.search(r'handle_path "([A-Za-z0-9_-]{32,64})/\*" \{', text)
 if not match:
     raise SystemExit("panel base path could not be read from managed Caddyfile")
 print(match.group(1))
