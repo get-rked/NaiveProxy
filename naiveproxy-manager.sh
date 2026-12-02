@@ -3368,6 +3368,121 @@ apply_state_change() {
   apply_installation "$candidate_binary" "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
 }
 
+parse_panel_user_change_request() {
+  local parsed
+  parsed=$("$(find_python)" -c '
+import json
+import re
+import sys
+
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate key")
+        result[key] = value
+    return result
+
+try:
+    request = json.load(sys.stdin, object_pairs_hook=unique_object)
+    if type(request) is not dict or set(request) != {"operation", "payload"}:
+        raise ValueError("invalid request")
+    operation = request["operation"]
+    payload = request["payload"]
+    if operation not in {"users.create", "users.delete", "users.rotate"} or type(payload) is not dict:
+        raise ValueError("invalid operation")
+    expected = {"username", "password"} if operation in {"users.create", "users.rotate"} else {"username"}
+    if set(payload) != expected or any(type(value) is not str for value in payload.values()):
+        raise ValueError("invalid payload")
+    username = payload["username"]
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", username):
+        raise ValueError("invalid username")
+    password = payload.get("password", "")
+    if operation in {"users.create", "users.rotate"} and not re.fullmatch(r"[A-Za-z0-9._~!$()*+,=@%/-]{12,128}", password):
+        raise ValueError("invalid password")
+    print(operation)
+    print(username)
+    print(password)
+except Exception:
+    raise SystemExit("invalid panel user request")
+') || die 'Запрос управления пользователями имеет неверный формат.'
+  mapfile -t PANEL_USER_REQUEST_FIELDS <<<"$parsed"
+  (( ${#PANEL_USER_REQUEST_FIELDS[@]} == 3 )) || die 'Запрос управления пользователями неполон.'
+}
+
+apply_panel_user_state() {
+  validate_settings
+  validate_user_arrays || die 'Невалидный набор пользователей.'
+  verify_manifest_drift >/dev/null 2>&1 ||
+    die 'Обнаружено внешнее изменение управляемых файлов; операция панели остановлена.'
+  local candidate_binary
+  candidate_binary=$(stage_installed_binary) ||
+    die 'Установленный Caddy не прошёл проверку.'
+  PREPARED_PANEL_CANDIDATE=$PANEL_BIN
+  prepare_panel_auth_candidate
+  local -a artifacts=()
+  mapfile -t artifacts < <(prepare_plan_artifacts)
+  (( ${#artifacts[@]} == 3 )) || die 'Не удалось подготовить конфигурацию пользователей.'
+
+  begin_transaction
+  install_candidate_config "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
+  maybe_fail 'config_committed'
+  validate_live_candidate
+  systemctl restart "$SERVICE_NAME"
+  service_is_active || die 'Служба прокси не запустилась после изменения пользователей.'
+  maybe_fail 'service_started'
+  run_local_health_checks
+  replace_client_bundle "${artifacts[0]}" "${artifacts[1]}"
+  maybe_fail 'client_bundle_written'
+  install_manifest
+  commit_transaction
+}
+
+panel_user_change_command() {
+  require_root
+  assert_runtime_paths
+  acquire_lock
+  ensure_runtime_dir
+  recover_incomplete_transaction
+  [[ -f "$SETTINGS_FILE" && ! -L "$SETTINGS_FILE" && -f "$USERS_FILE" && ! -L "$USERS_FILE" ]] ||
+    die 'Управляемая конфигурация пользователей не найдена.'
+  parse_panel_user_change_request
+  local operation=${PANEL_USER_REQUEST_FIELDS[0]}
+  local username=${PANEL_USER_REQUEST_FIELDS[1]}
+  local password=${PANEL_USER_REQUEST_FIELDS[2]}
+  load_settings
+  load_users
+  local index=-1 current
+  for current in "${!USERNAMES[@]}"; do
+    [[ "${USERNAMES[$current]}" == "$username" ]] && index=$current
+  done
+
+  case "$operation" in
+    users.create)
+      (( index < 0 )) || die 'Пользователь с таким логином уже существует.'
+      (( ${#USERNAMES[@]} < 500 )) || die 'Достигнут лимит в 500 пользователей.'
+      USERNAMES+=("$username")
+      PASSWORDS+=("$password")
+      ;;
+    users.delete)
+      (( index >= 0 )) || die 'Пользователь не найден.'
+      unset 'USERNAMES[index]' 'PASSWORDS[index]'
+      USERNAMES=("${USERNAMES[@]}")
+      PASSWORDS=("${PASSWORDS[@]}")
+      ;;
+    users.rotate)
+      (( index >= 0 )) || die 'Пользователь не найден.'
+      PASSWORDS[index]=$password
+      ;;
+    *)
+      die 'Операция управления пользователями не поддерживается.'
+      ;;
+  esac
+
+  apply_panel_user_state
+  printf '{"ok":true,"username":"%s"}\n' "$username"
+}
+
 add_users_flow() {
   load_settings
   load_users
@@ -3895,6 +4010,10 @@ main() {
       ;;
     --help | -h)
       print_help
+      ;;
+    --internal-panel-user-change)
+      [[ $# == 1 ]] || die 'Команда принимает только JSON из stdin.'
+      panel_user_change_command
       ;;
     --internal-render-config)
       [[ $# == 3 || $# == 4 ]] || die 'Нужны SETTINGS_JSON, USERS_TSV и необязательный PANEL_BASEPATH.'
