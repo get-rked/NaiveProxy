@@ -29,10 +29,12 @@ export function usePanelController(){
  useEffect(()=>{void refresh()},[refresh]);
 
  const mutateUser=useCallback(async({action,payload}:UserMutation)=>{
-  const accepted=await post<AcceptedOperation,UserMutation["payload"]>("api/users/"+action,payload);
-  await waitForOperation(accepted.operation_id);
-  toast.success("Изменения применены");
-  await refresh();
+  try{
+   const accepted=await post<AcceptedOperation,UserMutation["payload"]>("api/users/"+action,payload);
+   await waitForOperation(accepted.operation_id);
+   toast.success("Изменения применены");
+   await refresh();
+  }catch(error){toast.error(error instanceof Error?error.message:"Операция не выполнена");throw error}
  },[refresh,toast]);
 
  const loadUserLinks=useCallback(async(username:string):Promise<Bundle>=>{

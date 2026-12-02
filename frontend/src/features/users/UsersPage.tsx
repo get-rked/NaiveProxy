@@ -8,8 +8,8 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks}:Props){
  const [createOpen,setCreateOpen]=useState(false),[passwordOpen,setPasswordOpen]=useState(false),[linkUser,setLinkUser]=useState("");
  const [bundle,setBundle]=useState<Bundle>();
  const [userForm]=Form.useForm(),[passwordForm]=Form.useForm();
- async function createUser(values:{username:string;password:string}){await onMutate({action:"create",payload:values});setCreateOpen(false);userForm.resetFields()}
- async function rotatePassword(values:{username:string;password:string}){await onMutate({action:"rotate",payload:values});setPasswordOpen(false);passwordForm.resetFields()}
+ async function createUser(values:{username:string;password:string}){try{await onMutate({action:"create",payload:values});setCreateOpen(false);userForm.resetFields()}catch{/* Keep the form open so the request can be corrected or retried. */}}
+ async function rotatePassword(values:{username:string;password:string}){try{await onMutate({action:"rotate",payload:values});setPasswordOpen(false);passwordForm.resetFields()}catch{/* Keep the form open so the request can be retried. */}}
  async function showLinks(username:string){setLinkUser(username);setBundle(undefined);try{setBundle(await onLoadLinks(username))}catch(error){message.error(error instanceof Error?error.message:"Ссылки недоступны")}}
  async function copyLink(link:string){try{await navigator.clipboard.writeText(link);message.success("Ссылка скопирована")}catch{message.error("Не удалось скопировать ссылку")}}
  return <>
