@@ -124,7 +124,10 @@ func TestBridgeSerializesUserChangesAndReportsFailedCommand(t *testing.T) {
 		var value map[string]string
 		if err := json.Unmarshal(statusJSON, &value); err != nil { t.Fatal(err) }
 		if value["status"] == "failed" {
-			if b.operations.active { t.Fatal("failed operation left mutation lock active") }
+			b.operations.mu.Lock()
+			active := b.operations.active
+			b.operations.mu.Unlock()
+			if active { t.Fatal("failed operation left mutation lock active") }
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
