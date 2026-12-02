@@ -643,6 +643,47 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         )
 
 
+    def test_panel_status_contains_only_sanitized_metadata(self) -> None:
+        self.write_plan(base_plan())
+        self.write_users([("alice", "proxy-password-should-not-leak")])
+        target = self.temp / "panel-status.json"
+        code = (
+            "export NAIVEPROXY_MANAGER_SOURCE_ONLY=1; "
+            f"source {to_msys(SCRIPT)!r}; "
+            f"render_panel_status {to_msys(self.plan_path)!r} "
+            f"{to_msys(self.users_path)!r} {to_msys(target)!r}"
+        )
+        subprocess.run(
+            [str(BASH), "-lc", code],
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            capture_output=True,
+            check=True,
+            timeout=30,
+        )
+        status = json.loads(target.read_text(encoding="utf-8"))
+        self.assertEqual(status["server"]["domain"], "proxy.example.com")
+        self.assertEqual(status["user_count"], 1)
+        self.assertTrue(status["users_configured"])
+        self.assertNotIn("proxy-password-should-not-leak", target.read_text(encoding="utf-8"))
+        self.assertNotIn("probe_secret", target.read_text(encoding="utf-8"))
+
+    def test_panel_service_cannot_read_proxy_credentials(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        identity = source.split("ensure_panel_identity() {", 1)[1].split("\n}", 1)[0]
+        unit = source.split("render_panel_service_unit() {", 1)[1].split("\n}", 1)[0]
+        install = source.split("install_candidate_config() {", 1)[1].split("\n}", 1)[0]
+        validation = source.split("validate_live_candidate() {", 1)[1].split("\n}", 1)[0]
+        self.assertNotIn("--groups \"$SERVICE_GROUP\"", identity)
+        self.assertNotIn("SupplementaryGroups=", unit)
+        self.assertIn('"$SETTINGS_FILE" 0600 root root', install)
+        self.assertIn('"$USERS_FILE" 0600 root root', install)
+        self.assertIn('"$PANEL_STATUS_FILE" 0640 root "$PANEL_GROUP"', install)
+        self.assertIn('test -r "$PANEL_STATUS_FILE"', validation)
+        self.assertIn('test -r "$USERS_FILE"', validation)
+        self.assertIn('chmod 0711 "$CONFIG_DIR"', source)
+
     def test_panel_service_unit_is_loopback_only_and_hardened(self) -> None:
         target = self.temp / "naiveproxy-panel.service"
         code = (
