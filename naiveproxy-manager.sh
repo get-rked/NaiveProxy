@@ -3568,8 +3568,14 @@ try:
     http3 = payload["http3"]
     if type(domain) is not str or type(http3) is not bool:
         raise ValueError("invalid types")
-    domain = domain.lower().rstrip(".")
-    if len(domain) > 253 or not re.fullmatch(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", domain):
+    domain = domain.lower()
+    if domain.endswith("."):
+        domain = domain[:-1]
+    labels = domain.split(".")
+    if len(domain) < 4 or len(domain) > 253 or len(labels) < 2 or any(
+        not label or len(label) > 63 or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?", label)
+        for label in labels
+    ):
         raise ValueError("invalid domain")
     print(domain)
     print("true" if http3 else "false")
