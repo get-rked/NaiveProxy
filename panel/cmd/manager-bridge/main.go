@@ -30,7 +30,8 @@ const maxConcurrentBridgeConnections = 32
 const managerCommandTimeout = 300 * time.Second
 
 var usernamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
-var passwordPattern = regexp.MustCompile(`^[A-Za-z0-9._~!$()*+,=@%/-]{12,128}package main
+var passwordPattern = regexp.MustCompile(`^[A-Za-z0-9._~!$()*+,=@%/-]{12,128}$`)
+var connectionIDPattern = regexp.MustCompile("^[a-z0-9][a-z0-9_-]{0,63}$")
 
 import (
 	"bufio"
