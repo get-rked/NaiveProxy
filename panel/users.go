@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 )
@@ -22,6 +23,10 @@ func (s *server) userClientBundle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result, err := (panelServices{manager: s.manager}).UserClients(r.Context(), username)
+	if errors.Is(err, errClientExportIncomplete) {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "client data is incomplete"})
+		return
+	}
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "client data is unavailable for this user"})
 		return
