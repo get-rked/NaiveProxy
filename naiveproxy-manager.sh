@@ -14,12 +14,9 @@ readonly APP_NAME='NaiveProxy Manager'
 readonly APP_ID='naiveproxy-manager'
 readonly APP_VERSION='0.0.0'
 
-# Reproducible upstream server build published by klzgrad/forwardproxy.
-readonly CADDY_RELEASE_TAG='v2.11.2-naive'
-readonly CADDY_ARCHIVE_NAME='caddy-forwardproxy-naive.tar.xz'
-readonly CADDY_ARCHIVE_SHA256='19eccb7321dd877a5fb4a3dba6ef1b745185188b616c96cc6201f1a1fc0380a8'
-readonly CADDY_ARCHIVE_URL="https://github.com/klzgrad/forwardproxy/releases/download/${CADDY_RELEASE_TAG}/${CADDY_ARCHIVE_NAME}"
-readonly FORWARDPROXY_COMMIT='d62c80d3dd2c706b6b87579844d2397bddd18317'
+# Forwardproxy source is maintained in this repository; the commit below identifies its upstream origin.
+readonly FORWARDPROXY_UPSTREAM_COMMIT='d62c80d3dd2c706b6b87579844d2397bddd18317'
+readonly FORWARDPROXY_DIR='vendor/forwardproxy'
 readonly NAIVE_CLIENT_RELEASE='v150.0.7871.63-1'
 
 # Default secure build: current patched Caddy with the pinned naïve plugin commit.
@@ -679,7 +676,7 @@ document = {
     "upstream_versions": {
         "caddy_core": "'"$CADDY_CORE_VERSION"'",
         "server_release": "'"$CADDY_RELEASE_TAG"'",
-        "forwardproxy_commit": "'"$FORWARDPROXY_COMMIT"'",
+        "vendored_forwardproxy_upstream_commit": "'"$FORWARDPROXY_UPSTREAM_COMMIT"'",
         "recommended_client_release": "'"$NAIVE_CLIENT_RELEASE"'",
     },
 }
@@ -1520,6 +1517,10 @@ prepare_source_built_caddy() {
     *) die "Source build не поддерживает архитектуру ${arch}." ;;
   esac
 
+  local module_dir="${SCRIPT_DIR}/${FORWARDPROXY_DIR}"
+  [[ -f "${module_dir}/go.mod" && -f "${module_dir}/forwardproxy.go" ]] ||
+    die "Локальный исходный модуль forwardproxy не найден: ${module_dir}"
+
   local go_archive="${build_dir}/go.tar.gz"
   local xcaddy_archive="${build_dir}/xcaddy.tar.gz"
   local go_url="https://go.dev/dl/go${GO_VERSION}.linux-${go_arch}.tar.gz"
@@ -1573,7 +1574,7 @@ prepare_source_built_caddy() {
     export GOFLAGS='-p=1'
     "$xcaddy_bin" build "$CADDY_CORE_VERSION" \
       --output "${build_dir}/caddy-candidate" \
-      --with "github.com/caddyserver/forwardproxy=github.com/klzgrad/forwardproxy@${FORWARDPROXY_COMMIT}" >&2
+      --with "github.com/caddyserver/forwardproxy=${module_dir}" >&2
   )
   if [[ -n "$BUILD_SWAP_FILE" ]]; then
     swapoff "$BUILD_SWAP_FILE"
