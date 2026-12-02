@@ -1,0 +1,30 @@
+package main
+
+type settings struct {
+	Server struct {
+		Domain string `json:"domain"`
+		HTTP3 bool `json:"http3"`
+		ListenPort int `json:"listen_port"`
+	} `json:"server"`
+	UsersConfigured bool `json:"users_configured"`
+	UserCount int `json:"user_count"`
+	Usernames []string `json:"usernames"`
+}
+
+type statusResponse struct {
+	Status string `json:"status"`
+	Domain string `json:"domain,omitempty"`
+	HTTP3 bool `json:"http3"`
+	ListenPort int `json:"listen_port,omitempty"`
+	UsersConfigured bool `json:"users_configured"`
+	UserCount int `json:"user_count"`
+	Service string `json:"service"`
+}
+
+type panelConnection struct {
+	ID string `json:"id"`
+	Name string `json:"name"`
+	Domain string `json:"domain"`
+	Port int `json:"port"`
+	Protocols []string `json:"protocols"`
+}
