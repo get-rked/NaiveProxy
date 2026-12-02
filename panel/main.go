@@ -239,9 +239,9 @@ func (s *server) mutateUser(w http.ResponseWriter, r *http.Request, operation st
 		payload["password"] = *input.Password
 	}
 	var result struct {
-		OperationID string
-		Status string
-		Username string
+		OperationID string `json:"operation_id"`
+		Status string `json:"status"`
+		Username string `json:"username"`
 	}
 	if err := s.manager.call(r.Context(), operation, payload, &result); err != nil ||
 		!panelOperationIDPattern.MatchString(result.OperationID) || result.Status != "accepted" || result.Username != input.Username {
