@@ -59,6 +59,12 @@ func main() {
 		_ = json.NewEncoder(os.Stdout).Encode(credentials)
 		return
 	}
+	if *generateAdmin {
+		credentials, err := generateAdminCredentials(*authFile)
+		if err != nil { fmt.Fprintln(os.Stderr, err); os.Exit(1) }
+		_ = json.NewEncoder(os.Stdout).Encode(credentials)
+		return
+	}
 	if *updateAdmin {
 		var input struct { Username string `json:"username"`; Password string `json:"password"` }
 		if err := json.NewDecoder(os.Stdin).Decode(&input); err != nil { fmt.Fprintln(os.Stderr, "invalid administrator update input"); os.Exit(2) }
