@@ -120,6 +120,16 @@ h1,h2,p{margin-top:0}
 .user-list-name{color:#344054;font-size:12px;font-weight:650;overflow-wrap:anywhere}
 .user-list-state{padding:4px 8px;border-radius:20px;background:#eef7f1;color:#367a52;font-size:10px;font-weight:600}
 .user-list-actions{display:flex;align-items:center;gap:7px}
+.connection-list{display:flex;flex-direction:column;gap:8px}
+.connection-list-item{display:grid;grid-template-columns:42px minmax(0,1fr) auto;align-items:center;gap:12px;padding:12px 14px;border:1px solid #e8edf3;border-radius:10px;background:#fff}
+.connection-list-index{color:#8a98a9;font-size:10px;font-weight:700}
+.connection-list-main{display:flex;flex-direction:column;gap:4px;min-width:0}
+.connection-list-name{font-size:12px;color:#243247}
+.connection-list-domain{font-size:11px;color:#6b7b8f;overflow-wrap:anywhere}
+.connection-list-meta{display:flex;gap:6px;flex-wrap:wrap}
+.connection-protocol{padding:3px 7px;border-radius:20px;background:#eef4fb;color:#466d9e;font-size:9px;font-weight:700}
+@media(max-width:760px){.connection-list-item{grid-template-columns:30px minmax(0,1fr)}.connection-list-meta{grid-column:2}}
+
 .user-list-actions .button{min-height:30px;padding:0 9px;font-size:10px}
 .user-mutation-message{min-height:18px}
 .form-message[data-state="error"]{color:#b54747}
