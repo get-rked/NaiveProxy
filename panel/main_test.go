@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -281,14 +282,19 @@ func TestConnectionDiagnosticsRejectsInvalidConfiguredDomain(t *testing.T) {
 
 func TestUsersEndpointRequiresAuthenticationAndReturnsOnlyUsernames(t *testing.T) {
 	s, credentials := testServer(t)
-	status := map[string]any{
-		"users_configured": true,
-		"user_count": 2,
-		"usernames": []string{"alice", "bob"},
-	}
-	data, err := json.Marshal(status)
+	socketPath := filepath.Join(t.TempDir(), "manager.sock")
+	listener, err := net.Listen("unix", socketPath)
 	if err != nil { t.Fatal(err) }
-	if err := os.WriteFile(s.statusFile, data, 0600); err != nil { t.Fatal(err) }
+	defer listener.Close()
+	if err := os.Chmod(socketPath, 0660); err != nil { t.Fatal(err) }
+	s.manager = newManagerClient(socketPath)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil { return }
+		defer conn.Close()
+		_, _ = bufio.NewReader(conn).ReadString('\\n')
+		_, _ = conn.Write([]byte("{\\"ok\\":true,\\"data\\":{\\"users\\":[\\"alice\\",\\"bob\\"]}}\\n"))
+	}()
 
 	unauthorized := httptest.NewRecorder()
 	s.routes().ServeHTTP(unauthorized, httptest.NewRequest(http.MethodGet, "/api/users", nil))
