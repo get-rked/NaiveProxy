@@ -2257,6 +2257,20 @@ wait_for_service() {
   die 'Сервис не запустился.'
 }
 
+wait_for_panel() {
+  local attempt response
+  for ((attempt = 1; attempt <= 20; attempt++)); do
+    response=$(curl -fsS --connect-timeout 2 --max-time 3 \
+      "http://127.0.0.1:${PANEL_PORT}/api/health" 2>/dev/null || true)
+    if [[ "$response" == *'"status":"ok"'* ]]; then
+      return 0
+    fi
+    sleep 1
+  done
+  journalctl -u "$PANEL_SERVICE_NAME" -n 80 --no-pager >&2 || true
+  die 'Панель не прошла локальную проверку готовности.'
+}
+
 wait_for_tls_and_decoy() {
   local _ code
   for _ in $(seq 1 90); do
