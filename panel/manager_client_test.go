@@ -1,0 +1,80 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func startManagerTestSocket(t *testing.T, handler func(managerRequest) managerResponse) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "manager.sock")
+	listener, err := net.Listen("unix", path)
+	if err != nil { t.Fatal(err) }
+	if err := os.Chmod(path, 0660); err != nil { t.Fatal(err) }
+	t.Cleanup(func(){ _ = listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil { return }
+			go func() {
+				defer conn.Close()
+				var request managerRequest
+				if err := json.NewDecoder(conn).Decode(&request); err != nil {
+					_ = json.NewEncoder(conn).Encode(managerResponse{OK:false, Error:"invalid request"})
+					return
+				}
+				_ = json.NewEncoder(conn).Encode(handler(request))
+			}()
+		}
+	}()
+	return path
+}
+
+func TestManagerClientUsesAllowlistedOperationAndDecodesResponse(t *testing.T) {
+	path := startManagerTestSocket(t, func(request managerRequest) managerResponse {
+		if request.Operation != "users.list" { t.Errorf("unexpected operation %q", request.Operation) }
+		return managerResponse{OK:true, Data:json.RawMessage(`{"users":["alice"]}`)}
+	})
+	client := newManagerClient(path)
+	var result struct { Users []string `json:"users"` }
+	if err := client.call(context.Background(), "users.list", nil, &result); err != nil { t.Fatal(err) }
+	if len(result.Users) != 1 || result.Users[0] != "alice" { t.Fatalf("unexpected result: %#v", result) }
+}
+
+func TestManagerClientRejectsUnknownOperationBeforeConnecting(t *testing.T) {
+	client := newManagerClient(filepath.Join(t.TempDir(), "missing.sock"))
+	if err := client.call(context.Background(), "shell.exec", nil, nil); err == nil {
+		t.Fatal("unknown manager operation was accepted")
+	}
+}
+
+func TestManagerClientReturnsBoundedFailureMessage(t *testing.T) {
+	path := startManagerTestSocket(t, func(managerRequest) managerResponse {
+		return managerResponse{OK:false, Error:strings.Repeat("x", 400)}
+	})
+	client := newManagerClient(path)
+	err := client.call(context.Background(), "health", nil, nil)
+	if err == nil || len(err.Error()) > 256 { t.Fatalf("failure message was not bounded: %v", err) }
+}
+
+func TestManagerClientRejectsOversizedRequest(t *testing.T) {
+	client := newManagerClient(filepath.Join(t.TempDir(), "missing.sock"))
+	client.timeout = time.Second
+	payload := map[string]string{"value": strings.Repeat("x", managerMessageLimit)}
+	if err := client.call(context.Background(), "users.create", payload, nil); err == nil {
+		t.Fatal("oversized request was accepted")
+	}
+}
+
+func TestManagerSocketPermissionsRejectWorldAccess(t *testing.T) {
+	path := startManagerTestSocket(t, func(managerRequest) managerResponse { return managerResponse{OK:true} })
+	if err := managerSocketPermissions(path); err != nil { t.Fatalf("secure socket rejected: %v", err) }
+	if err := os.Chmod(path, 0666); err != nil { t.Fatal(err) }
+	if err := managerSocketPermissions(path); err == nil { t.Fatal("world-accessible socket was accepted") }
+}
