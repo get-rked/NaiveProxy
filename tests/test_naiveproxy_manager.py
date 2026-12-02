@@ -736,6 +736,8 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         health = source.split("run_local_health_checks() {", 1)[1].split("\n}", 1)[0]
         route_check = source.split("wait_for_panel_public_route() {", 1)[1].split("\n}", 1)[0]
         self.assertIn("wait_for_panel_public_route", health)
+        self.assertLess(health.index("wait_for_tls_and_decoy"), health.index("wait_for_panel_public_route"))
+        self.assertIn("journalctl -u \"$SERVICE_NAME\"", route_check)
         self.assertIn('https://${DOMAIN}:${LISTEN_PORT}/${PANEL_BASEPATH}/api/health', route_check)
         self.assertIn('--resolve "${DOMAIN}:${LISTEN_PORT}:127.0.0.1"', route_check)
 

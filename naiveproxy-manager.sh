@@ -2566,6 +2566,11 @@ wait_for_panel_public_route() {
     fi
     sleep 1
   done
+  warn 'Маршрут панели не ответил вовремя. Последняя TLS/HTTP-проверка:'
+  curl -kvsS --connect-timeout 3 --max-time 8 \
+    --resolve "${DOMAIN}:${LISTEN_PORT}:127.0.0.1" "$url" -o /dev/null >&2 || true
+  journalctl -u "$SERVICE_NAME" -n 100 --no-pager >&2 || true
+  journalctl -u "$PANEL_SERVICE_NAME" -n 80 --no-pager >&2 || true
   die 'Маршрут панели через Caddy и TLS не прошёл проверку.'
 }
 
@@ -2673,8 +2678,11 @@ run_local_health_checks() {
   info 'Ожидаю готовности TLS и проверяю локальное подключение.'
   wait_for_service
   wait_for_panel
-  wait_for_panel_public_route
+  # The first HTTPS request may trigger ACME issuance. Wait for a usable
+  # certificate before probing the panel route, otherwise the short route
+  # timeout can fail while Caddy is still obtaining its certificate.
   wait_for_tls_and_decoy
+  wait_for_panel_public_route
   verify_h2_alpn
   verify_listeners
   verify_proxy_connect_if_supported
