@@ -1,25 +1,24 @@
 # Panel security requirements
 
+## Authentication and secret handling
+
+- Administrator passwords are stored only as Argon2id hashes with independent random salts. The initial password is generated with a cryptographically secure random source and shown only by the explicit one-time initialization command.
+- The auth file must be a regular, non-symlink file and must not be world-readable. Production installation should keep it under the root-managed configuration directory with restrictive ownership and permissions.
+- The random base path is routing obscurity only; it is not an authentication factor. Every dashboard and API route still requires a valid session.
+- Session cookies are HttpOnly, Secure, and SameSite=Strict. Session IDs and CSRF tokens are generated from cryptographic randomness. Mutating requests require the CSRF header.
+- Login attempts are throttled per client IP. Do not trust forwarded IP headers unless Caddy explicitly overwrites them.
+- Password changes require the current password, rotate the Argon2id salt/hash, and invalidate all sessions.
+- Never log passwords, hashes, session identifiers, CSRF tokens, client links, private keys, or probe secrets.
+
 ## Current storage and SQL-injection posture
 
-The panel currently uses Go's standard library and reads the existing JSON and TSV configuration files. It does not open a SQL database, execute SQL statements, or interpolate user-controlled values into queries. Consequently, there is no SQL execution surface in this milestone; adding a database solely for the panel is intentionally avoided.
+The panel uses Go's standard library for HTTP and JSON and reads existing JSON/TSV configuration. It does not open a SQL database or execute SQL statements. Adding a database solely for this panel is intentionally avoided.
 
-The API test suite includes SQL-injection-shaped input (for example, a quote, statement terminator, and `DROP TABLE`) and verifies that it remains inert data. It also verifies that credentials and the `privacy.probe_secret` field are not disclosed.
-
-## Mandatory rules if a database is introduced
-
-Any future SQL-backed feature MUST:
-
-1. Use parameterized statements / prepared statements for every value (`?`, `$1`, or the driver's equivalent); never concatenate or format untrusted values into SQL.
-2. Never accept table names, column names, sort expressions, or SQL fragments directly from a request. Map any selectable identifier through a strict server-side allowlist.
-3. Use least-privilege database credentials and transactions for multi-step writes.
-4. Add tests for quote, comment, boolean, UNION, stacked-statement, and encoding payloads against every query-backed endpoint.
-5. Keep schema migrations separate from request handling and review the selected driver's security and maintenance status.
-
-Escaping or filtering input is not a substitute for parameterization.
+Any future SQL-backed feature MUST use parameterized statements for every value, strict allowlists for identifiers, least-privilege credentials, transactions for multi-step writes, and injection tests for every query-backed endpoint.
 
 ## Other safeguards
 
-- Bind the HTTP listener only to loopback until authentication and CSRF protections are implemented.
-- Do not expose credentials, client links, private keys, or probe secrets in API responses or logs.
-- Keep output encoded as JSON and render API values with DOM `textContent`, not `innerHTML`.
+- Bind the HTTP listener only to loopback. Caddy is the only public entry point.
+- Use DOM `textContent`, not `innerHTML`, for API-provided values.
+- Keep response bodies and request bodies bounded, set security headers, and avoid returning full configuration files.
+- Keep panel API and UI changes separate from NaiveProxy transport logic.
