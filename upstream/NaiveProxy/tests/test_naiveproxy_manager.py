@@ -873,3 +873,57 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+    def test_empty_user_list_disables_proxy_and_probe(self) -> None:
+        self.write_users([])
+        config = self.render_config()
+        self.assertNotIn("forward_proxy {", config)
+        self.assertNotIn("basic_auth ", config)
+        self.assertNotIn("probe_resistance ", config)
+        self.assertIn("file_server", config)
+
+    def test_empty_user_list_is_valid(self) -> None:
+        self.write_users([])
+        result = self.run_manager(
+            "--internal-validate-settings",
+            to_msys(self.plan_path),
+            to_msys(self.users_path),
+        )
+        self.assertEqual(result.stdout.strip(), "OK")
+
+    def test_client_bundle_exports_shadowrocket_and_naive_qr_links(self) -> None:
+        self.write_users([("alice", "Abcdefghijk1_234")])
+        output = self.temp / "bundle"
+        output.mkdir()
+        self.run_manager(
+            "--internal-render-clients",
+            to_msys(self.plan_path),
+            to_msys(self.users_path),
+            to_msys(output),
+        )
+        import base64
+        shadow = (output / "shadowrocket-001-alice.uri").read_text(encoding="utf-8").strip()
+        scheme, remainder = shadow.split("://", 1)
+        self.assertEqual(scheme, "http2")
+        encoded, query = remainder.split("?", 1)
+        decoded = base64.b64decode(encoded).decode("utf-8")
+        self.assertEqual(decoded, "alice:Abcdefghijk1_234@proxy.example.com:443")
+        self.assertTrue(query.startswith("padding=1&uot=2&tfo=1#alice"))
+        naive = (output / "naive-001-alice.uri").read_text(encoding="utf-8").strip()
+        self.assertTrue(naive.startswith("naive+https://alice:Abcdefghijk1_234@proxy.example.com:443#alice"))
+        self.assertEqual((output / "naive-001-alice.png").read_bytes()[:8], b"\\x89PNG\\r\\n\\x1a\\n")
+        self.assertEqual((output / "shadowrocket-001-alice.png").read_bytes()[:8], b"\\x89PNG\\r\\n\\x1a\\n")
+
+    def test_empty_client_bundle_does_not_create_credentials_or_qr(self) -> None:
+        self.write_users([])
+        output = self.temp / "bundle"
+        output.mkdir()
+        self.run_manager(
+            "--internal-render-clients",
+            to_msys(self.plan_path),
+            to_msys(self.users_path),
+            to_msys(output),
+        )
+        report = (output / "clients.txt").read_text(encoding="utf-8")
+        self.assertIn("No client accounts are configured.", report)
+        self.assertFalse(any(path.suffix == ".png" for path in output.iterdir()))
