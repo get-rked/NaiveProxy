@@ -415,6 +415,32 @@ func TestUserMutationRejectsInvalidInputAndMissingCSRF(t *testing.T) {
 	}
 }
 
+func TestConnectionsEndpointRequiresAuthenticationAndReturnsSanitizedInventory(t *testing.T) {
+	s, credentials := testServer(t)
+	path := startManagerTestSocket(t, func(request managerRequest) managerResponse {
+		if request.Operation != "connections.list" { t.Errorf("unexpected manager operation %q", request.Operation) }
+		if len(request.Payload) != 0 && string(request.Payload) != "null" { t.Errorf("unexpected connection list payload: %s", request.Payload) }
+		return managerResponse{OK:true, Data:json.RawMessage(`{"connections":[{"id":"primary","name":"Main","domain":"proxy.example.com","port":443,"protocols":["http2"]}]}`)}
+	})
+	s.manager = newManagerClient(path)
+	unauthorized := httptest.NewRecorder()
+	s.routes().ServeHTTP(unauthorized, httptest.NewRequest(http.MethodGet, "/api/connections", nil))
+	if unauthorized.Code != http.StatusUnauthorized { t.Fatalf("unauthenticated connections request returned %d", unauthorized.Code) }
+
+	cookie := loginRequest(t, s, credentials)
+	req := httptest.NewRequest(http.MethodGet, "/api/connections", nil)
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	s.routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK { t.Fatalf("connections request returned %d: %s", rec.Code, rec.Body.String()) }
+	if !strings.Contains(rec.Body.String(), "proxy.example.com") || !strings.Contains(rec.Body.String(), "http2") {
+		t.Fatalf("connection inventory is incomplete: %s", rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "password") || strings.Contains(rec.Body.String(), "private_key") {
+		t.Fatalf("connection inventory leaked sensitive fields: %s", rec.Body.String())
+	}
+}
+
 func TestManagerHealthRequiresAuthentication(t *testing.T) {
 	s, _ := testServer(t)
 	rec := httptest.NewRecorder()
