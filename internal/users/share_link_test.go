@@ -32,6 +32,7 @@ func TestProxyURLForShadowrocketUsesHTTP2AndUoT(t *testing.T) {
  if got,want:=string(decoded),"alice:LongEnoughPassword123@proxy.example.com:443";got!=want { t.Fatalf("credentials = %q, want %q",got,want) }
  if parsed.Query().Get("peer")!="proxy.example.com" { t.Fatalf("peer = %q",parsed.Query().Get("peer")) }
  if parsed.Query().Get("uot")!="1" { t.Fatalf("uot = %q",parsed.Query().Get("uot")) }
+ if parsed.Query().Get("tfo")!="1" { t.Fatalf("tfo = %q",parsed.Query().Get("tfo")) }
  if parsed.Fragment!="alice" { t.Fatalf("fragment = %q",parsed.Fragment) }
 }
 
