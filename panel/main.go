@@ -27,6 +27,7 @@ type settings struct {
 	} `json:"server"`
 	UsersConfigured bool `json:"users_configured"`
 	UserCount int `json:"user_count"`
+	Usernames []string `json:"usernames"`
 }
 
 type statusResponse struct {
@@ -118,6 +119,7 @@ func (s *server) routes() http.Handler {
 	mux.Handle("GET /style.css", http.FileServer(http.FS(assets)))
 	mux.Handle("GET /login.js", http.FileServer(http.FS(assets)))
 	mux.Handle("GET /api/status", s.auth.require(http.HandlerFunc(s.status)))
+	mux.Handle("GET /api/users", s.auth.require(http.HandlerFunc(s.users)))
 	mux.Handle("GET /api/connection/diagnostics", s.auth.require(http.HandlerFunc(s.connectionDiagnostics)))
 	mux.Handle("POST /api/logout", s.auth.require(s.auth.csrf(http.HandlerFunc(s.auth.logout))))
 	mux.Handle("POST /api/account", s.auth.require(s.auth.csrf(http.HandlerFunc(s.auth.changeCredentials))))
@@ -159,6 +161,26 @@ func (s *server) status(w http.ResponseWriter, r *http.Request) {
 	result.UserCount = cfg.UserCount
 	if s.serviceCheck != nil { result.Service = s.serviceCheck(r.Context()) }
 	writeJSON(w, http.StatusOK, result)
+}
+
+func (s *server) users(w http.ResponseWriter, r *http.Request) {
+	data, err := os.ReadFile(s.statusFile)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			writeJSON(w, http.StatusOK, map[string]any{"users": []string{}})
+			return
+		}
+		http.Error(w, "cannot read user metadata", http.StatusInternalServerError)
+		return
+	}
+	var cfg settings
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		http.Error(w, "user metadata is invalid", http.StatusInternalServerError)
+		return
+	}
+	usernames := cfg.Usernames
+	if usernames == nil { usernames = []string{} }
+	writeJSON(w, http.StatusOK, map[string]any{"users": usernames})
 }
 
 func systemdServiceStatus(ctx context.Context) string {
