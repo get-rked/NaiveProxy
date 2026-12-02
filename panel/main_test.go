@@ -292,8 +292,8 @@ func TestUsersEndpointRequiresAuthenticationAndReturnsOnlyUsernames(t *testing.T
 		conn, err := listener.Accept()
 		if err != nil { return }
 		defer conn.Close()
-		_, _ = bufio.NewReader(conn).ReadString('\n')
-		_, _ = conn.Write([]byte("{\"ok\":true,\"data\":{\"users\":[\"alice\",\"bob\"]}}\n"))
+		_, _ = bufio.NewReader(conn).ReadString(byte(10))
+		_ = json.NewEncoder(conn).Encode(map[string]any{"ok": true, "data": map[string]any{"users": []string{"alice", "bob"}}})
 	}()
 
 	unauthorized := httptest.NewRecorder()
