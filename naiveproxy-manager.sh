@@ -1713,6 +1713,8 @@ install_layout() {
   install -d -m 0755 -o root -g root -- "$WEB_ROOT"
   install -d -m 0700 -o root -g root -- "$OUTPUT_DIR"
   install -d -m 0700 -o "$PANEL_USER" -g "$PANEL_GROUP" -- "$PANEL_STATE_DIR"
+  chown "$PANEL_USER:$PANEL_GROUP" "$PANEL_STATE_DIR"
+  chmod 0700 "$PANEL_STATE_DIR"
 }
 
 render_service_unit() {
@@ -2368,7 +2370,8 @@ from datetime import datetime, timezone
 target = pathlib.Path(sys.argv[1])
 manager_version = sys.argv[2]
 config_root = pathlib.Path(sys.argv[3])
-roots = [pathlib.Path(value) for value in sys.argv[4:]]
+roots = [pathlib.Path(value) for value in sys.argv[4:-1]]
+panel_state_dir = pathlib.Path(sys.argv[-1])
 resources = {}
 
 def add_resource(path):
@@ -2386,6 +2389,7 @@ def add_resource(path):
     resources[str(path)] = entry
 
 add_resource(config_root)
+add_resource(panel_state_dir)
 for root in roots:
     add_resource(root)
     if root.is_dir() and not root.is_symlink():
@@ -3248,7 +3252,7 @@ remove_all_managed_ufw_rules() {
 uninstall_flow() {
   load_settings
   load_users
-  warn 'Будут удалены сервис, binary, Caddy config, сертификаты и сайт, управляемые только этим менеджером.'
+  warn 'Будут удалены сервисы Caddy и панели, их конфигурация, сертификаты, binary и сайт, управляемые этим менеджером.'
   warn "Клиентские файлы ${OUTPUT_DIR} и backup ${BACKUP_ROOT} будут сохранены."
   local phrase
   phrase=$(prompt_value 'Для подтверждения введите УДАЛИТЬ NAIVEPROXY')
@@ -3310,6 +3314,7 @@ rollback_previous_operation_flow() {
 
   begin_transaction
   systemctl stop "$SERVICE_NAME" >/dev/null 2>&1 || true
+  systemctl stop "$PANEL_SERVICE_NAME" >/dev/null 2>&1 || true
   restore_target_from_backup "$backup" 'config' "$CONFIG_DIR"
   restore_target_from_backup "$backup" 'binary' "$CADDY_BIN"
   restore_target_from_backup "$backup" 'unit' "$SERVICE_FILE"
