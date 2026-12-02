@@ -178,10 +178,9 @@ func TestAuthFileRejectsWorldReadablePermissions(t *testing.T) {
 
 func TestPanelAssetsStayWithinSecretBasePath(t *testing.T) {
 	checks := map[string][]string{
-		"web/index.html": {`href="/style.css"`, `src="/app.js"`},
+		"web/dist/index.html": {`src="/assets/`, `href="/assets/`, `src="/`, `href="/`},
 		"web/login.html": {`href="/style.css"`, `src="/login.js"`},
-		"web/app.js": {`fetch("/api/`, `location.replace("/login")`},
-		"web/login.js": {`fetch("/api/`, `location.replace("/")`},
+		"web/login.js": {`fetch("/api/`, `location.replace("/"`},
 	}
 	for name, forbidden := range checks {
 		data, err := webAssets.ReadFile(name)
@@ -197,13 +196,41 @@ func TestPanelAssetsStayWithinSecretBasePath(t *testing.T) {
 }
 
 func TestDashboardAssetsAreServedWithSecurityHeaders(t *testing.T) {
-	s,credentials:=testServer(t);cookie:=loginRequest(t,s,credentials)
-	for _,path:=range []string{"/","/app.js"} {
-		req:=httptest.NewRequest(http.MethodGet,path,nil);req.AddCookie(cookie)
-		rec:=httptest.NewRecorder();s.routes().ServeHTTP(rec,req)
-		if rec.Code!=http.StatusOK { t.Fatalf("%s returned %d",path,rec.Code) }
-		if rec.Header().Get("X-Content-Type-Options")!="nosniff" { t.Fatalf("%s missing nosniff header",path) }
-		if rec.Body.Len()==0 { t.Fatalf("%s returned an empty asset",path) }
+	s, credentials := testServer(t)
+	cookie := loginRequest(t, s, credentials)
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	s.routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("dashboard returned %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatal("dashboard missing nosniff header")
+	}
+
+	const assetMarker = `src="./`
+	start := strings.Index(rec.Body.String(), assetMarker)
+	if start < 0 {
+		t.Fatal("dashboard does not reference a relative Vite asset")
+	}
+	assetPath := strings.SplitN(rec.Body.String()[start+len(assetMarker):], `"`, 2)[0]
+	if !strings.HasPrefix(assetPath, "assets/") || strings.Contains(assetPath, "..") {
+		t.Fatalf("unexpected dashboard asset path %q", assetPath)
+	}
+
+	for _, path := range []string{"/" + assetPath, "/login.js", "/style.css"} {
+		assetReq := httptest.NewRequest(http.MethodGet, path, nil)
+		assetReq.AddCookie(cookie)
+		assetRec := httptest.NewRecorder()
+		s.routes().ServeHTTP(assetRec, assetReq)
+		if assetRec.Code != http.StatusOK || assetRec.Body.Len() == 0 {
+			t.Fatalf("%s returned %d: %s", path, assetRec.Code, assetRec.Body.String())
+		}
+		if assetRec.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Fatalf("%s missing nosniff header", path)
+		}
 	}
 }
 
