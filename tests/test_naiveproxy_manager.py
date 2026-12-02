@@ -1111,6 +1111,8 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("IPAddressDeny=any", unit)
         self.assertIn("IPAddressAllow=localhost", unit)
         self.assertIn("CapabilityBoundingSet=CAP_CHOWN", unit)
+        self.assertIn("TimeoutStopSec=90s", unit)
+        self.assertIn("KillMode=control-group", unit)
         self.assertIn("-manager-command ${SELF_INSTALL_PATH}", unit)
         self.assertIn("NoNewPrivileges=true", unit)
         self.assertIn("RestrictSUIDSGID=true", unit)
