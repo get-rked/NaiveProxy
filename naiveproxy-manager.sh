@@ -2452,7 +2452,7 @@ write_manifest() {
   "$python_bin" - "$target" "$APP_VERSION" "$CONFIG_DIR" \
     "$CADDY_BIN" "$CADDY_CONFIG" "$SETTINGS_FILE" "$USERS_FILE" \
     "$SERVICE_FILE" "$SELF_INSTALL_PATH" "$MANAGED_CERT" "$MANAGED_KEY" \
-    "$WEB_ROOT" "$OUTPUT_DIR" "$PANEL_BIN" "$PANEL_SERVICE_FILE" "$PANEL_STATE_DIR" <<'PY'
+    "$WEB_ROOT" "$OUTPUT_DIR" "$PANEL_BIN" "$PANEL_SERVICE_FILE" "$PANEL_STATUS_FILE" "$PANEL_STATE_DIR" <<'PY'
 import hashlib
 import json
 import os
