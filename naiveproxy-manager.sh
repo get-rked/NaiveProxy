@@ -777,6 +777,10 @@ for field in fields:
   OPEN_HTTP_PORT=${values[27]}
   INSTALL_MODE=${values[28]}
   SERVER_BUILD_MODE=${values[29]}
+  # Migrate legacy manifests: builds now always use the repository-local module.
+  if [[ "$SERVER_BUILD_MODE" == 'upstream_prebuilt' ]]; then
+    SERVER_BUILD_MODE='source_patched'
+  fi
   if [[ "$TLS_MODE" == 'existing' ]]; then
     [[ -n "$SOURCE_CERT_PATH" && -n "$SOURCE_KEY_PATH" ]] ||
       die 'Для existing TLS settings.json должен содержать certificate и private_key.'
