@@ -569,7 +569,7 @@ validate_settings() {
   is_valid_positive_int "$MAX_IDLE_CONNS_PER_HOST" || die 'Некорректный max_idle_conns_per_host.'
   [[ "$MANAGE_UFW" == 'true' || "$MANAGE_UFW" == 'false' ]] || die 'Некорректный режим UFW.'
   [[ "$OPEN_HTTP_PORT" == 'true' || "$OPEN_HTTP_PORT" == 'false' ]] || die 'Некорректный режим TCP/80.'
-  [[ "$SERVER_BUILD_MODE" == 'source_patched' || "$SERVER_BUILD_MODE" == 'upstream_prebuilt' ]] ||
+  [[ "$SERVER_BUILD_MODE" == 'source_patched' ]] ||
     die 'Некорректный режим сборки Caddy.'
   [[ -z "$UPSTREAM_URL" || ( "$TARGET_PORTS_MODE" == 'unrestricted' && "$ACL_MODE" == 'plugin_default' ) ]] ||
     die 'Upstream несовместим с ports и ACL: выберите unrestricted + plugin default.'
@@ -1587,19 +1587,6 @@ prepare_source_built_caddy() {
   PREPARED_CANDIDATE="${build_dir}/caddy-candidate"
 }
 
-prepare_upstream_prebuilt_caddy() {
-  local build_dir=$1
-  [[ "$(uname -m)" == 'x86_64' ]] ||
-    die 'Upstream prebuilt asset существует только для Linux amd64.'
-  warn 'Выбран upstream Caddy 2.11.2: он отстаёт от security-fix релизов Caddy 2.11.3/2.11.4.'
-  local archive="${build_dir}/${CADDY_ARCHIVE_NAME}"
-  download_file "$CADDY_ARCHIVE_URL" "$archive"
-  verify_download "$archive" "$CADDY_ARCHIVE_SHA256"
-  tar -xJf "$archive" -C "$build_dir"
-  local candidate="${build_dir}/caddy-forwardproxy-naive/caddy"
-  [[ -x "$candidate" ]] || chmod 0700 "$candidate"
-  PREPARED_CANDIDATE=$candidate
-}
 
 prepare_candidate_binary() {
   ensure_runtime_dir
@@ -1608,11 +1595,7 @@ prepare_candidate_binary() {
   local build_dir
   build_dir=$(mktemp -d "${BUILD_ROOT}/build.XXXXXX")
   chmod 0700 "$build_dir"
-  if [[ "$SERVER_BUILD_MODE" == 'source_patched' ]]; then
-    prepare_source_built_caddy "$build_dir"
-  else
-    prepare_upstream_prebuilt_caddy "$build_dir"
-  fi
+  prepare_source_built_caddy "$build_dir"
   local candidate=$PREPARED_CANDIDATE
   [[ -x "$candidate" ]] || die 'Кандидат Caddy не создан.'
   "$candidate" version >/dev/null
@@ -3424,20 +3407,8 @@ collect_expert_configuration() {
   DIAL_TIMEOUT=$(prompt_duration 'Таймаут подключения к сайту назначения' "$DIAL_TIMEOUT")
   MAX_IDLE_CONNS=$(prompt_positive_int 'Максимум idle-соединений всего' "$MAX_IDLE_CONNS")
   MAX_IDLE_CONNS_PER_HOST=$(prompt_positive_int 'Максимум idle-соединений на host' "$MAX_IDLE_CONNS_PER_HOST")
-  local build_choice
-  if [[ "$(uname -m)" != 'x86_64' ]]; then
-    SERVER_BUILD_MODE='source_patched'
-    info 'Для arm64 доступна только актуальная source build; legacy upstream asset опубликован лишь для amd64.'
-  else
-    build_choice=$(menu 'Сборка Caddy' \
-      "Caddy ${CADDY_CORE_VERSION} + pinned plugin commit (рекомендуется)" \
-      "Официальный upstream asset ${CADDY_RELEASE_TAG} (устаревший Caddy, только amd64)")
-    if [[ "$build_choice" == '1' ]]; then
-      SERVER_BUILD_MODE='source_patched'
-    else
-      SERVER_BUILD_MODE='upstream_prebuilt'
-    fi
-  fi
+  SERVER_BUILD_MODE='source_patched'
+  info "Используется сборка Caddy ${CADDY_CORE_VERSION} с локальным модулем forwardproxy."
 }
 
 stage_installed_binary() {
@@ -3445,11 +3416,7 @@ stage_installed_binary() {
   caddy_has_forwardproxy "$CADDY_BIN" || return 1
   local installed_version
   installed_version=$("$CADDY_BIN" version 2>/dev/null) || return 1
-  if [[ "$SERVER_BUILD_MODE" == 'source_patched' ]]; then
-    grep -Fq "${CADDY_CORE_VERSION}" <<<"$installed_version" || return 1
-  else
-    grep -Fq 'v2.11.2' <<<"$installed_version" || return 1
-  fi
+  grep -Fq "${CADDY_CORE_VERSION}" <<<"$installed_version" || return 1
   ensure_runtime_dir
   local candidate
   candidate=$(mktemp "${RUNTIME_DIR}/caddy-existing.XXXXXX")
