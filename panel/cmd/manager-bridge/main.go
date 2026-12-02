@@ -405,7 +405,7 @@ func (b bridge) readSnapshot() (statusSnapshot, error) {
 	seenEndpoints := make(map[string]bool, len(snapshot.Connections))
 	for _, connection := range snapshot.Connections {
 		if !connectionIDPattern.MatchString(connection.ID) ||
-			len(connection.Name) == 0 || len(connection.Name) > 80 || strings.ContainsAny(connection.Name, "\\r\\n\\t") ||
+			len(connection.Name) == 0 || len(connection.Name) > 80 || strings.ContainsAny(connection.Name, "\r\n\t") ||
 			!validDNSName(strings.ToLower(connection.Domain)) || connection.Port < 1 || connection.Port > 65535 ||
 			seenIDs[connection.ID] {
 			return statusSnapshot{}, errors.New("invalid connection in status metadata")
