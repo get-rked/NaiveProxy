@@ -177,6 +177,34 @@ func TestBridgeRejectsManagerCommandInWritableParent(t *testing.T) {
 	}
 }
 
+func TestBridgeTimeoutSendsTerminationForManagerRollback(t *testing.T) {
+	command := filepath.Join(t.TempDir(), "manager-command")
+	rollbackMarker := filepath.Join(t.TempDir(), "rollback-ran")
+	script := fmt.Sprintf("#!/bin/sh\ntrap 'echo rollback > %s; exit 0' TERM\nwhile :; do sleep 1; done\n", rollbackMarker)
+	if err := os.WriteFile(command, []byte(script), 0700); err != nil { t.Fatal(err) }
+	b := bridge{managerCommand: command, operations: newOperationRegistry(), commandTimeout: 100 * time.Millisecond}
+	started := b.handle(request{Operation:"users.create", Payload:json.RawMessage(`{"username":"alice","password":"Abcdefghijk1_234"}`)})
+	if !started.OK { t.Fatalf("operation was not accepted: %+v", started) }
+	encoded, err := json.Marshal(started.Data)
+	if err != nil { t.Fatal(err) }
+	var accepted map[string]string
+	if err := json.Unmarshal(encoded, &accepted); err != nil { t.Fatal(err) }
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		status := b.handle(request{Operation:"operation.status", Payload:json.RawMessage(`{"id":"`+accepted["operation_id"]+`"}`)})
+		if !status.OK { t.Fatalf("operation status failed: %+v", status) }
+		statusJSON, _ := json.Marshal(status.Data)
+		var value map[string]string
+		if err := json.Unmarshal(statusJSON, &value); err != nil { t.Fatal(err) }
+		if value["status"] == "failed" {
+			if _, err := os.Stat(rollbackMarker); err != nil { t.Fatalf("manager command did not receive termination signal: %v", err) }
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("timed-out operation did not reach a terminal state")
+}
+
 func TestBridgeRejectsWritableManagerCommand(t *testing.T) {
 	command := filepath.Join(t.TempDir(), "manager-command")
 	if err := os.WriteFile(command, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil { t.Fatal(err) }
