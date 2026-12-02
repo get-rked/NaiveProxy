@@ -167,23 +167,21 @@ func (s *server) status(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) users(w http.ResponseWriter, r *http.Request) {
-	data, err := os.ReadFile(s.statusFile)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			writeJSON(w, http.StatusOK, map[string]any{"users": []string{}})
-			return
-		}
-		http.Error(w, "cannot read user metadata", http.StatusInternalServerError)
+	if s.manager == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "manager bridge unavailable"})
 		return
 	}
-	var cfg settings
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		http.Error(w, "user metadata is invalid", http.StatusInternalServerError)
+	var result struct {
+		Users []string `json:"users"`
+	}
+	if err := s.manager.call(r.Context(), "users.list", nil, &result); err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "user directory is temporarily unavailable"})
 		return
 	}
-	usernames := cfg.Usernames
-	if usernames == nil { usernames = []string{} }
-	writeJSON(w, http.StatusOK, map[string]any{"users": usernames})
+	if result.Users == nil {
+		result.Users = []string{}
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 func (s *server) managerHealth(w http.ResponseWriter, r *http.Request) {
