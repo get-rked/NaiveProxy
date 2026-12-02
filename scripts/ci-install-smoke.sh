@@ -111,7 +111,7 @@ authenticate() {
 authenticate
 initial_users="$(curl -fsS "${auth[@]}" http://127.0.0.1:8787/api/v1/users)"
 [[ "$initial_users" == "[]" ]]
-if grep -Eq 'forward_proxy[[:space:]]*\{|probe_resistance' /opt/NaiveProxy/data/Caddyfile; then
+if grep -Fq 'forward_proxy {' /opt/NaiveProxy/data/Caddyfile || grep -Fq 'probe_resistance' /opt/NaiveProxy/data/Caddyfile; then
   echo "fresh installation must not enable an unauthenticated or synthetic proxy handler" >&2
   exit 1
 fi
