@@ -10,6 +10,9 @@ else
 fi
 export PATH
 
+SCRIPT_PATH=$(readlink -f -- "${BASH_SOURCE[0]}")
+SCRIPT_DIR=$(dirname -- "$SCRIPT_PATH")
+
 readonly APP_NAME='NaiveProxy Manager'
 readonly APP_ID='naiveproxy-manager'
 readonly APP_VERSION='0.0.0'
