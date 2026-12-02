@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - feature/panel-connections-users
+      - feature/embedded-forwardproxy
     paths:
       - 'frontend/**'
       - 'panel/main.go'
