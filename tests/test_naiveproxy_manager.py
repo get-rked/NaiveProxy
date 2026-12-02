@@ -1131,6 +1131,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertNotIn("$CADDY_DATA_DIR", drift)
         apply = source.split("apply_panel_user_state() {", 1)[1].split("\n}\n\nvalidate_panel_user_change_request", 1)[0]
         self.assertIn("validate_panel_user_candidate", apply)
+        self.assertIn("run_panel_user_health_checks", apply)
         self.assertNotIn("validate_live_candidate", apply)
         self.assertIn("install_panel_user_manifest", apply)
 
