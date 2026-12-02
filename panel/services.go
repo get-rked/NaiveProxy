@@ -6,6 +6,7 @@ import (
 )
 
 var errManagerUnavailable = errors.New("manager bridge unavailable")
+var errClientExportIncomplete = errors.New("client export is incomplete")
 
 type panelServices struct {
 	manager *managerClient
@@ -41,7 +42,7 @@ func (s panelServices) UserClients(ctx context.Context, username string) (userCl
 	var result userClientBundleResponse
 	if err := s.call(ctx, "users.clients", map[string]string{"username": username}, &result); err != nil { return userClientBundleResponse{}, err }
 	if result.NaiveLink == "" || result.ShadowrocketLink == "" || result.NaiveQR == "" || result.ShadowrocketQR == "" {
-		return userClientBundleResponse{}, errors.New("client export is incomplete")
+		return userClientBundleResponse{}, errClientExportIncomplete
 	}
 	return result, nil
 }
