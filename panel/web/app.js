@@ -7,7 +7,8 @@ async function refreshStatus() {
   error.hidden = true;
   try {
     const response = await fetch("/api/status", { cache: "no-store", credentials: "same-origin" });
-    if (response.status === 401) { location.replace("/login"); return; }\n    if (!response.ok) throw new Error("Сервер вернул ошибку " + response.status);
+    if (response.status === 401) { location.replace("/login"); return; }
+    if (!response.ok) throw new Error("Сервер вернул ошибку " + response.status);
     const data = await response.json();
     show("service", data.service);
     show("service-hint", data.service === "active" ? "Сервис запущен" : "Состояние службы");
