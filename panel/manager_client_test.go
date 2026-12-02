@@ -120,7 +120,7 @@ func TestManagerClientRejectsUnknownResponseFields(t *testing.T) {
 		if err != nil { return }
 		defer conn.Close()
 		_, _ = bufio.NewReader(conn).ReadString('\n')
-		_, _ = conn.Write([]byte("{\\"ok\\":true,\\"unexpected\\":\\"must-not-be-ignored\\"}\n"))
+		_, _ = conn.Write([]byte("{\"ok\":true,\"unexpected\":\"must-not-be-ignored\"}\n"))
 	}()
 	client := newManagerClient(path)
 	if err := client.call(context.Background(), "health", nil, nil); err == nil {
