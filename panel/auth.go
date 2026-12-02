@@ -6,8 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"os"
@@ -97,7 +95,7 @@ func writeAuthFile(path string, record authFile) error {
 
 func newAuthManager(path string) (*authManager, error) {
 	info, err := os.Lstat(path); if err != nil { return nil, err }
-	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0077 != 0 { return nil, errors.New("auth file must be a regular file with permissions 0600 or stricter") }
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0007 != 0 { return nil, errors.New("auth file must be a regular file with permissions 0600 or stricter") }
 	data, err := os.ReadFile(path); if err != nil { return nil, err }
 	var record authFile
 	if err := json.Unmarshal(data, &record); err != nil { return nil, err }
@@ -140,7 +138,7 @@ func (a *authManager) login(w http.ResponseWriter,r *http.Request) {
 	if !usernameOK || !passwordOK { http.Error(w,"invalid credentials",http.StatusUnauthorized); return }
 	id,err:=randomToken(32); if err!=nil { http.Error(w,"session unavailable",http.StatusInternalServerError); return }
 	csrf,err:=randomToken(24); if err!=nil { http.Error(w,"session unavailable",http.StatusInternalServerError); return }
-	a.mu.Lock(); a.sessions[id]=panelSession{CSRF:csrf,Expires:time.Now().Add(12*time.Hour)}; a.mu.Unlock()
+	a.mu.Lock(); a.sessions[id]=panelSession{CSRF:csrf,Expires:time.Now().Add(12*time.Hour)}; delete(a.attempts,ip); a.mu.Unlock()
 	http.SetCookie(w,&http.Cookie{Name:authCookieName,Value:id,Path:"/",HttpOnly:true,Secure:true,SameSite:http.SameSiteStrictMode,Expires:time.Now().Add(12*time.Hour),MaxAge:43200})
 	writeJSON(w,http.StatusOK,map[string]string{"csrf_token":csrf,"username":a.file.Username})
 }
@@ -193,5 +191,3 @@ func (a *authManager) changeCredentials(w http.ResponseWriter,r *http.Request) {
 	writeJSON(w,http.StatusOK,map[string]string{"status":"credentials_updated"})
 }
 
-func readAllLimited(r io.Reader, limit int64) ([]byte,error) { return io.ReadAll(io.LimitReader(r,limit+1)) }
-var _ = fmt.Sprintf
