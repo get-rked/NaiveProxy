@@ -1601,10 +1601,8 @@ prepare_candidate_binary() {
   "$candidate" version >/dev/null
   caddy_has_forwardproxy "$candidate" ||
     die 'Собранный Caddy не содержит http.handlers.forward_proxy.'
-  if [[ "$SERVER_BUILD_MODE" == 'source_patched' ]]; then
-    grep -Fq "${CADDY_CORE_VERSION#v}" <<<"$("$candidate" version)" ||
-      die 'Версия собранного Caddy не совпадает с закреплённой.'
-  fi
+  grep -Fq "${CADDY_CORE_VERSION#v}" <<<"$("$candidate" version)" ||
+    die 'Версия собранного Caddy не совпадает с закреплённой.'
   maybe_fail 'binary_staged'
 }
 
