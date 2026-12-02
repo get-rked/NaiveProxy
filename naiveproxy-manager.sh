@@ -3611,7 +3611,7 @@ PY
 
 validate_panel_user_change_request() {
   parse_panel_user_change_request
-  printf '%s\\t%s\\n' "${PANEL_USER_REQUEST_FIELDS[0]}" "${PANEL_USER_REQUEST_FIELDS[1]}"
+  printf '%s\t%s\n' "${PANEL_USER_REQUEST_FIELDS[0]}" "${PANEL_USER_REQUEST_FIELDS[1]}"
 }
 
 panel_user_change_command() {
