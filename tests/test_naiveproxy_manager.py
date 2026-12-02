@@ -1268,5 +1268,35 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn('case "connection.update":', bridge)
         self.assertIn('b.runConnectionChange(id, encoded)', bridge)
 
+
+    def test_installer_uses_migrated_panel_release_for_install_and_update(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn(
+            "readonly PANEL_SOURCE_REF='7bfcc68697232710d03d783c77e27fe8308fb0df'",
+            source,
+        )
+        panel_builder = source.split("prepare_panel_binary() {", 1)[1].split("\\n}", 1)[0]
+        self.assertIn("PANEL_SOURCE_REF", panel_builder)
+        self.assertIn('go test ./...', panel_builder)
+        self.assertIn('go build -trimpath', panel_builder)
+
+        interactive_install = source.split("run_install_flow() {", 1)[1].split("\\n}", 1)[0]
+        self.assertIn("prepare_panel_binary", interactive_install)
+
+        noninteractive_update = source.split("apply_noninteractive_loaded_plan() {", 1)[1].split("\\n}", 1)[0]
+        self.assertIn("prepare_panel_binary", noninteractive_update)
+        self.assertNotIn("stage_installed_panel_binary", noninteractive_update)
+        self.assertIn("prepare_panel_auth_candidate", noninteractive_update)
+
+    def test_panel_update_preserves_existing_admin_auth_state(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        auth = source.split("prepare_panel_auth_candidate() {", 1)[1].split("\\n}", 1)[0]
+        self.assertIn('if [[ -f "$PANEL_AUTH_FILE" && ! -L "$PANEL_AUTH_FILE" ]]', auth)
+        self.assertIn('install -m 0600 -o root -g root -- "$PANEL_AUTH_FILE" "$PANEL_AUTH_CANDIDATE"', auth)
+        transaction = source.split("begin_transaction() {", 1)[1].split("\\n}", 1)[0]
+        rollback = source.split("rollback_transaction() {", 1)[1].split("\\n}", 1)[0]
+        self.assertIn("snapshot_target 'panel-state'", transaction)
+        self.assertIn("restore_target 'panel-state'", rollback)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

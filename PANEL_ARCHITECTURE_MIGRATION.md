@@ -68,3 +68,11 @@ The target is incremental: no second database or parallel proxy configuration is
 - Do not introduce multi-domain profiles, public upstreams, custom certificate assignment, traffic quotas, or SQLite migrations unless the product requirements are deliberately changed.
 - Do not bypass the manager bridge or move privileged file/systemd/Caddy operations into the unprivileged panel process.
 - Do not change administrator credentials, base path, existing users, or proxy transport as part of the architecture migration.
+
+## Installer and update integration
+
+The installer pins the panel release to immutable source commit `7bfcc68697232710d03d783c77e27fe8308fb0df`. Both interactive installation/update and non-interactive manifest application build the panel and manager bridge from that exact snapshot, run the Go tests, and replace the binaries inside the existing installation transaction.
+
+The panel authentication state is deliberately not regenerated during an update. The existing auth file (administrator login/password hash, sessions' signing state and secret base path) is copied into the candidate unchanged; the transaction snapshots the panel state and restores it on failure. Proxy settings, users, Caddy configuration, certificate storage, and client exports remain under the existing installer transaction and are not migrated to a second store.
+
+Configuration-only changes made through the manager continue to stage the already installed panel binaries; they do not trigger a needless panel rebuild. The dedicated install/update paths are the paths that advance the pinned panel release.

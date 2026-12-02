@@ -42,7 +42,7 @@ readonly PANEL_USER='naiveproxy-panel'
 readonly PANEL_GROUP='naiveproxy-panel'
 readonly PANEL_PORT='8787'
 # Immutable panel source snapshot; advance this ref when publishing panel changes.
-readonly PANEL_SOURCE_REF='1fb16d8c9e5992a860fa778cc2ad50a358f70f53'
+readonly PANEL_SOURCE_REF='7bfcc68697232710d03d783c77e27fe8308fb0df'
 
 INSTALL_ROOT="${NAIVEPROXY_MANAGER_INSTALL_ROOT:-/opt/NaiveProxy}"
 CONFIG_DIR="${NAIVEPROXY_MANAGER_CONFIG_DIR:-${INSTALL_ROOT}/config}"
@@ -4153,7 +4153,10 @@ apply_noninteractive_loaded_plan() {
     prepare_candidate_binary
     candidate_binary=$PREPARED_CANDIDATE
   fi
-  if [[ -x "$PANEL_BIN" ]]; then stage_installed_panel_binary; else prepare_panel_binary; fi
+  # Applying a manifest is also an installer/update path: always build the
+  # pinned panel release so an existing server receives the current frontend,
+  # backend and manager bridge. The auth candidate below preserves admin state.
+  prepare_panel_binary
   prepare_panel_auth_candidate
   local -a artifacts=()
   mapfile -t artifacts < <(prepare_plan_artifacts)
