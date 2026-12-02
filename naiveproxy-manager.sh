@@ -2129,13 +2129,46 @@ replace_static_site() {
   fi
 }
 
+render_panel_status() {
+  local plan_file=$1
+  local users_file=$2
+  local target=$3
+  "$(find_python)" - "$plan_file" "$users_file" "$target" <<'PY'
+import json
+import pathlib
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as fh:
+    plan = json.load(fh)
+with open(sys.argv[2], encoding="utf-8") as fh:
+    user_count = sum(1 for line in fh if line.strip())
+server = plan["server"]
+status = {
+    "server": {
+        "domain": server["domain"],
+        "http3": bool(server["http3"]),
+        "listen_port": int(server["listen_port"]),
+    },
+    "users_configured": user_count > 0,
+    "user_count": user_count,
+}
+target = pathlib.Path(sys.argv[3])
+target.write_text(json.dumps(status, ensure_ascii=False, sort_keys=True) + "\\n", encoding="utf-8")
+target.chmod(0o640)
+PY
+}
+
 install_candidate_config() {
   local plan_file=$1
   local users_file=$2
   local caddy_file=$3
-  install_file_atomically "$plan_file" "$SETTINGS_FILE" 0640 root "$SERVICE_GROUP"
-  install_file_atomically "$users_file" "$USERS_FILE" 0640 root "$SERVICE_GROUP"
+  local panel_status
+  panel_status=$(mktemp "${RUNTIME_DIR}/panel-status.XXXXXX")
+  install_file_atomically "$plan_file" "$SETTINGS_FILE" 0600 root root
+  install_file_atomically "$users_file" "$USERS_FILE" 0600 root root
   install_file_atomically "$caddy_file" "$CADDY_CONFIG" 0640 root "$SERVICE_GROUP"
+  render_panel_status "$plan_file" "$users_file" "$panel_status"
+  install_file_atomically "$panel_status" "$PANEL_STATUS_FILE" 0640 root "$PANEL_GROUP"
 }
 
 install_candidate_service() {
