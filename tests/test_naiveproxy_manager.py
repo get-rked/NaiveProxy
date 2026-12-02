@@ -1144,5 +1144,45 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertNotIn("validate_live_candidate", apply)
         self.assertIn("install_panel_user_manifest", apply)
 
+
+    def test_panel_connection_updates_are_dns_validated_and_transactional(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        parser = source.split("parse_panel_connection_change_request() {", 1)[1].split(
+            "\\n}", 1
+        )[0]
+        apply = source.split("apply_panel_connection_state() {", 1)[1].split(
+            "\\n}", 1
+        )[0]
+        command = source.split("panel_connection_change_command() {", 1)[1].split(
+            "\\n}", 1
+        )[0]
+        self.assertIn("object_pairs_hook=unique_object", parser)
+        self.assertIn("type(http3) is not bool", parser)
+        self.assertIn("validate_connection_dns", apply)
+        self.assertNotIn("validate_dns", apply)
+        for required in (
+            "verify_manifest_drift",
+            "begin_transaction",
+            "install_candidate_config",
+            "validate_panel_user_candidate",
+            "apply_firewall",
+            "wait_for_tls_and_decoy",
+            "run_panel_user_health_checks",
+            "replace_client_bundle",
+            "install_manifest",
+            "commit_transaction",
+        ):
+            self.assertIn(required, apply)
+        self.assertLess(command.index("PREVIOUS_DOMAIN=$DOMAIN"), command.index("DOMAIN="))
+
+    def test_panel_connection_updates_are_exposed_only_through_manager_bridge(self) -> None:
+        panel = (ROOT / "panel" / "main.go").read_text(encoding="utf-8")
+        client = (ROOT / "panel" / "manager_client.go").read_text(encoding="utf-8")
+        bridge = (ROOT / "panel" / "cmd" / "manager-bridge" / "main.go").read_text(encoding="utf-8")
+        self.assertIn('POST /api/connection/update', panel)
+        self.assertIn('"connection.update": true', client)
+        self.assertIn('case "connection.update":', bridge)
+        self.assertIn('b.runConnectionChange(id, encoded)', bridge)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
