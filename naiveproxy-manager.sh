@@ -791,13 +791,17 @@ load_users() {
 render_caddyfile() {
   local plan_file=$1
   local users_file=$2
+  local panel_basepath=${3:-}
   local python_bin
   python_bin=$(find_python) || die 'Для рендеринга Caddyfile нужен Python 3.'
-  "$python_bin" - "$plan_file" "$users_file" <<'PY'
+  "$python_bin" - "$plan_file" "$users_file" "$panel_basepath" <<'PY'
 import json
+import re
 import sys
 
-plan_path, users_path = sys.argv[1:3]
+plan_path, users_path, panel_basepath = sys.argv[1:4]
+if panel_basepath and not re.fullmatch(r"[A-Za-z0-9_-]{32,64}", panel_basepath):
+    raise SystemExit("invalid panel base path")
 with open(plan_path, "r", encoding="utf-8") as fh:
     plan = json.load(fh)
 
@@ -853,6 +857,17 @@ lines.extend([
     "",
     "    route {",
 ])
+if panel_basepath:
+    prefix = "/" + panel_basepath
+    lines.extend([
+        f"        handle {q(prefix)} {{",
+        f"            redir {q(prefix + '/')} 308",
+        "        }",
+        f"        handle_path {q(prefix + '/*')} {{",
+        "            reverse_proxy 127.0.0.1:8787",
+        "        }",
+        "",
+    ])
 if users:
     lines.append("        forward_proxy {")
     for username, password in users:
@@ -3319,8 +3334,8 @@ main() {
       print_help
       ;;
     --internal-render-config)
-      [[ $# == 3 ]] || die 'Нужны SETTINGS_JSON и USERS_TSV.'
-      render_caddyfile "$2" "$3"
+      [[ $# == 3 || $# == 4 ]] || die 'Нужны SETTINGS_JSON, USERS_TSV и необязательный PANEL_BASEPATH.'
+      render_caddyfile "$2" "$3" "${4:-}"
       ;;
     --internal-render-clients)
       [[ $# == 4 ]] || die 'Нужны SETTINGS_JSON, USERS_TSV и OUTPUT_DIR.'
