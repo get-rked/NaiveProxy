@@ -67,7 +67,10 @@ func TestBridgeRejectsMutationsAndUnknownOperations(t *testing.T) {
 func TestBridgeRunsOnlyValidatedUserMutationThroughFixedCommand(t *testing.T) {
 	if runtime.GOOS == "windows" { t.Skip("Unix process permissions required") }
 	command := filepath.Join(t.TempDir(), "manager-command")
-	script := "#!/bin/sh\ncat >/dev/null\nprintf '{\\"ok\\":true,\\"username\\":\\"alice\\"}\\n'\n"
+	script := `#!/bin/sh
+cat >/dev/null
+printf '%s\\n' '{"ok":true,"username":"alice"}'
+`
 	if err := os.WriteFile(command, []byte(script), 0700); err != nil { t.Fatal(err) }
 	b := bridge{managerCommand: command}
 	got := b.handle(request{Operation:"users.create", Payload:json.RawMessage(`{"username":"alice","password":"Abcdefghijk1_234"}`)})
