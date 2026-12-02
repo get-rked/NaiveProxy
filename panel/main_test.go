@@ -128,6 +128,19 @@ func TestAuthManagerRejectsWritableAuthDirectory(t *testing.T) {
 	}
 }
 
+
+func TestLoginBoundsConcurrentArgonWork(t *testing.T) {
+	s,credentials:=testServer(t)
+	s.auth.hashSlots<-struct{}{}
+	s.auth.hashSlots<-struct{}{}
+	body,_:=json.Marshal(map[string]string{"username":credentials.Username,"password":credentials.Password})
+	req:=httptest.NewRequest(http.MethodPost,"/api/login",bytes.NewReader(body));req.RemoteAddr="127.0.0.1:12345"
+	rec:=httptest.NewRecorder();s.routes().ServeHTTP(rec,req)
+	if rec.Code!=http.StatusTooManyRequests { t.Fatalf("login while hash slots are full returned %d",rec.Code) }
+	<-s.auth.hashSlots
+	<-s.auth.hashSlots
+}
+
 func TestAuthFileRejectsWorldReadablePermissions(t *testing.T) {
 	dir:=t.TempDir();path:=filepath.Join(dir,"auth.json")
 	if _,err:=initializeAdmin(path);err!=nil { t.Fatal(err) }
