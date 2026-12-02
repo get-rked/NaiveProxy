@@ -123,6 +123,7 @@ declare -a FIREWALL_RULES_REMOVED=()
 
 TRANSACTION_ARMED=0
 TRANSACTION_COMMITTED=0
+TRANSACTION_SCOPE='full'
 ROLLBACK_IN_PROGRESS=0
 CURRENT_BACKUP=''
 SERVICE_WAS_ACTIVE=0
@@ -1919,7 +1920,82 @@ snapshot_target() {
   fi
 }
 
+begin_panel_user_transaction() {
+  install -d -m 0700 -o root -g root -- "$BACKUP_ROOT"
+  CURRENT_BACKUP=$(mktemp -d "${BACKUP_ROOT}/panel-users-transaction-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")
+  chmod 0700 "$CURRENT_BACKUP"
+  install -d -m 0700 -- "${CURRENT_BACKUP}/payload"
+  : >"${CURRENT_BACKUP}/present.list"
+  service_is_active && SERVICE_WAS_ACTIVE=1 || SERVICE_WAS_ACTIVE=0
+  printf 'service_active=%s\n' "$SERVICE_WAS_ACTIVE" >"${CURRENT_BACKUP}/service.state"
+  snapshot_target 'panel-settings' "$SETTINGS_FILE"
+  snapshot_target 'panel-users' "$USERS_FILE"
+  snapshot_target 'panel-caddyfile' "$CADDY_CONFIG"
+  snapshot_target 'panel-status' "$PANEL_STATUS_FILE"
+  snapshot_target 'panel-clients' "$OUTPUT_DIR"
+  snapshot_target 'panel-manifest' "$MANIFEST_FILE"
+  local marker_tmp
+  marker_tmp=$(mktemp "${STATE_DIR}/.transaction.XXXXXX")
+  printf '{"schema_version":1,"status":"in_progress","scope":"panel_users","backup":%s}\n' \
+    "$(printf '%s' "$CURRENT_BACKUP" | "$(find_python)" -c 'import json,sys; print(json.dumps(sys.stdin.read()))')" >"$marker_tmp"
+  chown root:"$SERVICE_GROUP" "$marker_tmp"
+  chmod 0640 "$marker_tmp"
+  mv -fT "$marker_tmp" "$TRANSACTION_FILE"
+  TRANSACTION_SCOPE='panel_users'
+  TRANSACTION_ARMED=1
+  TRANSACTION_COMMITTED=0
+  maybe_fail 'backup_created'
+}
+
+restore_panel_user_target() {
+  local label=$1 target=$2
+  case "$label:$target" in
+    "panel-settings:$SETTINGS_FILE"|"panel-users:$USERS_FILE"|"panel-caddyfile:$CADDY_CONFIG"|"panel-status:$PANEL_STATUS_FILE"|"panel-clients:$OUTPUT_DIR"|"panel-manifest:$MANIFEST_FILE") ;;
+    *) return 1 ;;
+  esac
+  rm -rf -- "$target"
+  if grep -Fxq "$label" "${CURRENT_BACKUP}/present.list"; then
+    cp -a -- "${CURRENT_BACKUP}/payload/${label}" "$target"
+  fi
+}
+
+rollback_panel_user_transaction() {
+  (( TRANSACTION_ARMED == 1 && TRANSACTION_COMMITTED == 0 )) || return 0
+  (( ROLLBACK_IN_PROGRESS == 0 )) || return 0
+  ROLLBACK_IN_PROGRESS=1
+  warn 'Откатываю изменение пользователей из сохранённого snapshot.'
+  set +e
+  local failed=0
+  systemctl stop "$SERVICE_NAME" >/dev/null 2>&1 || true
+  service_is_active && failed=1
+  restore_panel_user_target 'panel-settings' "$SETTINGS_FILE" || failed=1
+  restore_panel_user_target 'panel-users' "$USERS_FILE" || failed=1
+  restore_panel_user_target 'panel-caddyfile' "$CADDY_CONFIG" || failed=1
+  restore_panel_user_target 'panel-status' "$PANEL_STATUS_FILE" || failed=1
+  restore_panel_user_target 'panel-clients' "$OUTPUT_DIR" || failed=1
+  restore_panel_user_target 'panel-manifest' "$MANIFEST_FILE" || failed=1
+  if (( SERVICE_WAS_ACTIVE == 1 )); then
+    systemctl restart "$SERVICE_NAME" >/dev/null 2>&1 || failed=1
+    service_is_active || failed=1
+  else
+    service_is_active && failed=1
+  fi
+  if (( failed == 0 )); then
+    rm -f -- "$TRANSACTION_FILE" || failed=1
+  fi
+  set -e
+  ROLLBACK_IN_PROGRESS=0
+  if (( failed != 0 )); then
+    error "Откат изменения пользователей не завершён; marker сохранён: ${TRANSACTION_FILE}."
+    return 1
+  fi
+  TRANSACTION_ARMED=0
+  TRANSACTION_SCOPE='full'
+  warn 'Изменение пользователей полностью отменено.'
+}
+
 begin_transaction() {
+  TRANSACTION_SCOPE='full'
   FIREWALL_RULES_ADDED=()
   FIREWALL_RULES_REMOVED=()
   install -d -m 0700 -o root -g root -- "$BACKUP_ROOT"
@@ -2011,6 +2087,10 @@ rollback_firewall_rules() {
 }
 
 rollback_transaction() {
+  if [[ "${TRANSACTION_SCOPE:-full}" == 'panel_users' ]]; then
+    rollback_panel_user_transaction
+    return $?
+  fi
   (( TRANSACTION_ARMED == 1 && TRANSACTION_COMMITTED == 0 )) || return 0
   (( ROLLBACK_IN_PROGRESS == 0 )) || return 0
   ROLLBACK_IN_PROGRESS=1
@@ -2320,6 +2400,14 @@ install_candidate_bridge_service() {
   validate_bridge_service_unit "$unit_temp"
   install_file_atomically "$unit_temp" "$BRIDGE_SERVICE_FILE" 0644 root root
   systemctl daemon-reload
+}
+
+validate_panel_user_candidate() {
+  [[ -x "$CADDY_BIN" && -f "$CADDY_CONFIG" && ! -L "$CADDY_CONFIG" ]] ||
+    die 'Файлы кандидата конфигурации отсутствуют.'
+  # Adapt parses the generated Caddyfile without opening TLS private keys.
+  "$CADDY_BIN" adapt --config "$CADDY_CONFIG" --adapter caddyfile >/dev/null 2>&1 ||
+    die 'Caddyfile не прошёл синтаксическую проверку.'
 }
 
 validate_live_candidate() {
@@ -3424,10 +3512,10 @@ apply_panel_user_state() {
   mapfile -t artifacts < <(prepare_plan_artifacts)
   (( ${#artifacts[@]} == 3 )) || die 'Не удалось подготовить конфигурацию пользователей.'
 
-  begin_transaction
+  begin_panel_user_transaction
   install_candidate_config "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
   maybe_fail 'config_committed'
-  validate_live_candidate
+  validate_panel_user_candidate
   systemctl restart "$SERVICE_NAME"
   service_is_active || die 'Служба прокси не запустилась после изменения пользователей.'
   maybe_fail 'service_started'
@@ -3435,7 +3523,11 @@ apply_panel_user_state() {
   replace_client_bundle "${artifacts[0]}" "${artifacts[1]}"
   maybe_fail 'client_bundle_written'
   install_manifest
-  commit_transaction
+  rm -f -- "$TRANSACTION_FILE"
+  printf '%s\n' 'committed' >"${CURRENT_BACKUP}/status"
+  TRANSACTION_COMMITTED=1
+  TRANSACTION_ARMED=0
+  TRANSACTION_SCOPE='full'
 }
 
 panel_user_change_command() {
@@ -3737,6 +3829,7 @@ with open(sys.argv[1], "r", encoding="utf-8") as fh:
   confirm 'Автоматически восстановить состояние из её snapshot?' 'yes' ||
     die 'Сначала завершите восстановление незавершённой transaction.'
   CURRENT_BACKUP=$backup
+  TRANSACTION_SCOPE=$("$python_bin" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("scope", "full"))' "$TRANSACTION_FILE")
   SERVICE_WAS_ACTIVE=$(awk -F= '$1=="service_active"{print $2}' "${backup}/service.state")
   SERVICE_WAS_ENABLED=$(awk -F= '$1=="service_enabled"{print $2}' "${backup}/service.state")
   PANEL_SERVICE_WAS_ACTIVE=$(awk -F= '$1=="panel_active"{print $2}' "${backup}/service.state")
