@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 )
 
@@ -36,5 +37,38 @@ func TestPanelServicesValidateMutationContract(t *testing.T) {
 	}
 	if _, err := service.MutateUser(context.Background(), "users.rotate", "alice", nil); err == nil {
 		t.Fatal("password rotation without a password was accepted")
+	}
+}
+
+func TestPanelServicesListUsersAndValidateClientBundle(t *testing.T) {
+	path := startManagerTestSocket(t, func(request managerRequest) managerResponse {
+		switch request.Operation {
+		case "users.list":
+			return managerResponse{OK: true, Data: json.RawMessage(`{"users":["alice"]}`)}
+		case "users.clients":
+			return managerResponse{OK: true, Data: json.RawMessage(`{"naive_link":"naive://client","shadowrocket_link":"shadowrocket://client","naive_qr":"data:image/png;base64,AA==","shadowrocket_qr":"data:image/png;base64,AA=="}`)}
+		default:
+			t.Errorf("unexpected manager operation %q", request.Operation)
+			return managerResponse{}
+		}
+	})
+	service := panelServices{manager: newManagerClient(path)}
+	users, err := service.ListUsers(context.Background())
+	if err != nil || len(users) != 1 || users[0] != "alice" {
+		t.Fatalf("unexpected users result: %#v, %v", users, err)
+	}
+	bundle, err := service.UserClients(context.Background(), "alice")
+	if err != nil || bundle.NaiveLink == "" || bundle.ShadowrocketQR == "" {
+		t.Fatalf("unexpected client bundle: %#v, %v", bundle, err)
+	}
+}
+
+func TestPanelServicesRejectIncompleteClientBundle(t *testing.T) {
+	path := startManagerTestSocket(t, func(managerRequest) managerResponse {
+		return managerResponse{OK: true, Data: json.RawMessage(`{"naive_link":"naive://client"}`)}
+	})
+	service := panelServices{manager: newManagerClient(path)}
+	if _, err := service.UserClients(context.Background(), "alice"); err != errClientExportIncomplete {
+		t.Fatalf("incomplete bundle error = %v, want %v", err, errClientExportIncomplete)
 	}
 }
