@@ -684,6 +684,15 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn('test -r "$USERS_FILE"', validation)
         self.assertIn('chmod 0711 "$CONFIG_DIR"', source)
 
+
+    def test_install_health_checks_panel_through_caddy_tls(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        health = source.split("run_local_health_checks() {", 1)[1].split("\\n}", 1)[0]
+        route_check = source.split("wait_for_panel_public_route() {", 1)[1].split("\\n}", 1)[0]
+        self.assertIn("wait_for_panel_public_route", health)
+        self.assertIn('https://${DOMAIN}:${LISTEN_PORT}/${PANEL_BASEPATH}/api/health', route_check)
+        self.assertIn('--resolve "${DOMAIN}:${LISTEN_PORT}:127.0.0.1"', route_check)
+
     def test_panel_service_unit_is_loopback_only_and_hardened(self) -> None:
         target = self.temp / "naiveproxy-panel.service"
         code = (
