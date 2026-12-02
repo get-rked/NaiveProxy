@@ -154,7 +154,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
                 "payload": {"username": "alice", "password": "Abcdefghijk1_234"},
             }),
         )
-        self.assertEqual(valid_create.stdout.strip(), "users.create\\talice")
+        self.assertEqual(valid_create.stdout.strip(), "users.create\talice")
 
         valid_delete = self.run_manager(
             "--internal-validate-panel-user-change",
@@ -163,7 +163,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
                 "payload": {"username": "alice"},
             }),
         )
-        self.assertEqual(valid_delete.stdout.strip(), "users.delete\\talice")
+        self.assertEqual(valid_delete.stdout.strip(), "users.delete\talice")
 
         invalid_requests = [
             {"operation": "users.create", "payload": {"username": "bad user", "password": "Abcdefghijk1_234"}},
