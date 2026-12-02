@@ -80,6 +80,9 @@ func (b bridge) readSnapshot() (statusSnapshot, error) {
 	if err := decoder.Decode(&snapshot); err != nil {
 		return snapshot, err
 	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return snapshot, errors.New("status snapshot contains trailing data")
+	}
 	for _, username := range snapshot.Usernames {
 		if !usernamePattern.MatchString(username) {
 			return statusSnapshot{}, errors.New("invalid username in status metadata")
@@ -123,8 +126,12 @@ func prepareSocket(path, group string) (net.Listener, error) {
 	}
 	parent := filepath.Dir(path)
 	parentInfo, err := os.Lstat(parent)
-	if err != nil || !parentInfo.IsDir() || parentInfo.Mode()&os.ModeSymlink != 0 {
+	if err != nil || !parentInfo.IsDir() || parentInfo.Mode()&os.ModeSymlink != 0 || parentInfo.Mode().Perm()&0022 != 0 {
 		return nil, errors.New("socket parent directory is unsafe")
+	}
+	parentStat, ok := parentInfo.Sys().(*syscall.Stat_t)
+	if !ok || parentStat.Uid != 0 {
+		return nil, errors.New("socket parent directory must be root-owned")
 	}
 	g, err := os.LookupGroup(group)
 	if err != nil {
@@ -135,8 +142,9 @@ func prepareSocket(path, group string) (net.Listener, error) {
 		return nil, errors.New("invalid panel group id")
 	}
 	if existing, err := os.Lstat(path); err == nil {
-		if existing.Mode()&os.ModeSocket == 0 {
-			return nil, errors.New("refusing to replace non-socket path")
+		existingStat, ok := existing.Sys().(*syscall.Stat_t)
+		if !ok || existingStat.Uid != 0 || existing.Mode()&os.ModeSocket == 0 {
+			return nil, errors.New("refusing to replace untrusted socket path")
 		}
 		if err := os.Remove(path); err != nil {
 			return nil, err
