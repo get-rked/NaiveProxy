@@ -28,16 +28,11 @@ export function usePanelController(){
 
  useEffect(()=>{void refresh()},[refresh]);
 
- const mutateUser=useCallback(async(action:string,payload:unknown)=>{
-  try{
-   const accepted=await post("api/users/"+action,payload);
-   await waitForOperation(accepted.operation_id);
-   toast.success("Изменения применены");
-   await refresh();
-  }catch(error){
-   toast.error(error instanceof Error?error.message:"Операция не выполнена");
-   throw error;
-  }
+ const mutateUser=useCallback(async({action,payload}:UserMutation)=>{
+  const accepted=await post<AcceptedOperation,UserMutation["payload"]>("api/users/"+action,payload);
+  await waitForOperation(accepted.operation_id);
+  toast.success("Изменения применены");
+  await refresh();
  },[refresh,toast]);
 
  const loadUserLinks=useCallback(async(username:string):Promise<Bundle>=>{
@@ -49,7 +44,7 @@ export function usePanelController(){
   catch(error){toast.error(error instanceof Error?error.message:"Проверка не выполнена")}
  },[toast]);
 
- const updateConnection=useCallback(async(values:unknown)=>{
+ const updateConnection=useCallback(async(values:ConnectionUpdate)=>{
   try{
    const accepted=await post<AcceptedOperation,ConnectionUpdate>("api/connection/update",values);
    await waitForOperation(accepted.operation_id);
@@ -59,7 +54,7 @@ export function usePanelController(){
   }catch(error){toast.error(error instanceof Error?error.message:"Ошибка изменения подключения")}
  },[refresh,checkTLS,toast]);
 
- const saveAccount=useCallback(async(values:unknown)=>{
+ const saveAccount=useCallback(async(values:AccountUpdate)=>{
   try{
    await post("api/account",values);
    sessionStorage.removeItem("np-csrf-token");
