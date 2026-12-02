@@ -43,8 +43,22 @@ type response struct {
 	Error string `json:"error,omitempty"`
 }
 
+type connectionSnapshot struct {
+	ID string `json:"id"`
+	Name string `json:"name"`
+	Domain string `json:"domain"`
+	Port int `json:"port"`
+	Protocols []string `json:"protocols"`
+}
+
 type statusSnapshot struct {
 	Usernames []string `json:"usernames"`
+	Connections []connectionSnapshot `json:"connections"`
+	Server struct {
+		Domain string `json:"domain"`
+		ListenPort int `json:"listen_port"`
+		HTTP3 bool `json:"http3"`
+	} `json:"server"`
 }
 
 type operationRecord struct {
@@ -88,6 +102,15 @@ func (b bridge) handle(req request) response {
 			return response{Error: "user metadata is unavailable"}
 		}
 		return response{OK: true, Data: map[string][]string{"users": snapshot.Usernames}}
+	case "connections.list":
+		if len(req.Payload) != 0 && string(req.Payload) != "null" {
+			return response{Error: "operation does not accept a payload"}
+		}
+		snapshot, err := b.readSnapshot()
+		if err != nil {
+			return response{Error: "connection metadata is unavailable"}
+		}
+		return response{OK: true, Data: map[string][]connectionSnapshot{"connections": snapshot.Connections}}
 	case "users.create", "users.delete", "users.rotate":
 		return b.startUserChange(req)
 	case "operation.status":
@@ -331,6 +354,48 @@ func (b bridge) readSnapshot() (statusSnapshot, error) {
 	}
 	if len(snapshot.Usernames) > 500 {
 		return statusSnapshot{}, errors.New("too many users in status metadata")
+	}
+	if len(snapshot.Connections) == 0 && snapshot.Server.Domain != "" && snapshot.Server.ListenPort > 0 {
+		protocols := []string{"http2"}
+		if snapshot.Server.HTTP3 {
+			protocols = append(protocols, "http3")
+		}
+		snapshot.Connections = []connectionSnapshot{{
+			ID: "primary", Name: "Основное подключение", Domain: snapshot.Server.Domain,
+			Port: snapshot.Server.ListenPort, Protocols: protocols,
+		}}
+	}
+	if len(snapshot.Connections) > 32 {
+		return statusSnapshot{}, errors.New("too many connections in status metadata")
+	}
+	seenIDs := make(map[string]bool, len(snapshot.Connections))
+	seenEndpoints := make(map[string]bool, len(snapshot.Connections))
+	for _, connection := range snapshot.Connections {
+		if !regexp.MustCompile("^[a-z0-9][a-z0-9_-]{0,63}$").MatchString(connection.ID) ||
+			len(connection.Name) == 0 || len(connection.Name) > 80 ||
+			!validDNSName(connection.Domain) || connection.Port < 1 || connection.Port > 65535 ||
+			seenIDs[connection.ID] {
+			return statusSnapshot{}, errors.New("invalid connection in status metadata")
+		}
+		seenIDs[connection.ID] = true
+		endpoint := connection.Domain + ":" + strconv.Itoa(connection.Port)
+		if seenEndpoints[endpoint] {
+			return statusSnapshot{}, errors.New("duplicate connection endpoint in status metadata")
+		}
+		seenEndpoints[endpoint] = true
+		if len(connection.Protocols) == 0 || len(connection.Protocols) > 2 {
+			return statusSnapshot{}, errors.New("invalid connection protocols in status metadata")
+		}
+		protocols := make(map[string]bool)
+		for _, protocol := range connection.Protocols {
+			if protocol != "http2" && protocol != "http3" || protocols[protocol] {
+				return statusSnapshot{}, errors.New("invalid connection protocol in status metadata")
+			}
+			protocols[protocol] = true
+		}
+		if !protocols["http2"] {
+			return statusSnapshot{}, errors.New("HTTP/2 must be enabled for a connection")
+		}
 	}
 	return snapshot, nil
 }
