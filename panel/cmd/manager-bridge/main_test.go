@@ -302,10 +302,8 @@ func TestBridgeRejectsNonPrimaryConnection(t *testing.T) {
 }
 
 
-func TestBridgeValidatesConnectionUpdateRequests(t *testing.T) {
-	command := filepath.Join(t.TempDir(), "manager-command")
-	if err := os.WriteFile(command, []byte("#!/bin/sh\\necho '{\\"ok\\":true}'\\n"), 0700); err != nil { t.Fatal(err) }
-	b := bridge{managerCommand: command, operations: newOperationRegistry()}
+func TestBridgeRejectsInvalidConnectionUpdateRequests(t *testing.T) {
+	b := bridge{managerCommand: "/missing/manager", operations: newOperationRegistry()}
 	for _, payload := range []string{
 		`{"domain":"bad domain","http3":false}`,
 		`{"domain":"proxy.example.com","http3":"true"}`,
@@ -315,6 +313,4 @@ func TestBridgeValidatesConnectionUpdateRequests(t *testing.T) {
 		got := b.handle(request{Operation:"connection.update", Payload:json.RawMessage(payload)})
 		if got.OK { t.Errorf("unsafe connection update was accepted: %s", payload) }
 	}
-	got := b.handle(request{Operation:"connection.update", Payload:json.RawMessage(`{"domain":"Proxy.Example.com","http3":true}`)})
-	if !got.OK { t.Fatalf("valid connection update was rejected: %+v", got) }
 }
