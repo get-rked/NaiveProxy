@@ -151,9 +151,10 @@ func (c *caddyTestServer) server() *caddyhttp.Server {
 	c.contents[""] = index
 	c.contents["/"] = index
 	c.contents["/index.html"] = index
-	// Use a small deterministic in-memory payload; binary files are not
-	// required for the proxy integration assertions.
-	c.contents["/pic.png"] = []byte("forwardproxy-test-image-payload")
+	c.contents["/pic.png"], err = os.ReadFile(c.root + "/pic.png")
+	if err != nil {
+		panic(err)
+	}
 
 	return srv
 }

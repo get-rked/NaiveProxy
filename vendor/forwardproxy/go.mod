@@ -5,6 +5,7 @@ go 1.21.0
 toolchain go1.22.2
 
 require (
+	// Local adaptation: align the module with the Caddy core version used by NaiveProxy.
 	github.com/caddyserver/caddy/v2 v2.11.4
 	go.uber.org/zap v1.27.0
 	golang.org/x/net v0.25.0
