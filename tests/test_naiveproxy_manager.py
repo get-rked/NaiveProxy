@@ -671,10 +671,10 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
 
     def test_panel_artifacts_are_in_transaction_and_uninstall_allowlist(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
-        safe_remove = source.split("safe_remove_managed_target() {", 1)[1].split("\\n}", 1)[0]
-        transaction = source.split("begin_transaction() {", 1)[1].split("\\n}", 1)[0]
-        rollback = source.split("rollback_transaction() {", 1)[1].split("\\n}", 1)[0]
-        uninstall = source.split("uninstall_flow() {", 1)[1].split("\\n}", 1)[0]
+        safe_remove = source.split("safe_remove_managed_target() {", 1)[1].split("\n}", 1)[0]
+        transaction = source.split("begin_transaction() {", 1)[1].split("\n}", 1)[0]
+        rollback = source.split("rollback_transaction() {", 1)[1].split("\n}", 1)[0]
+        uninstall = source.split("uninstall_flow() {", 1)[1].split("\n}", 1)[0]
         self.assertIn('"$PANEL_STATE_DIR"', safe_remove)
         self.assertIn('"$PANEL_BIN"', safe_remove)
         self.assertIn('"$PANEL_SERVICE_FILE"', safe_remove)
