@@ -1,0 +1,94 @@
+package main
+
+import (
+	"context"
+	"errors"
+)
+
+var errManagerUnavailable = errors.New("manager bridge unavailable")
+
+type panelServices struct {
+	manager *managerClient
+}
+
+type acceptedOperation struct {
+	OperationID string `json:"operation_id"`
+	Status      string `json:"status"`
+	Username    string `json:"username,omitempty"`
+}
+
+type operationSnapshot struct {
+	OperationID string `json:"operation_id"`
+	Status      string `json:"status"`
+	Username    string `json:"username,omitempty"`
+}
+
+func (s panelServices) call(ctx context.Context, operation string, payload any, output any) error {
+	if s.manager == nil {
+		return errManagerUnavailable
+	}
+	return s.manager.call(ctx, operation, payload, output)
+}
+
+func (s panelServices) ListUsers(ctx context.Context) ([]string, error) {
+	var result struct { Users []string `json:"users"` }
+	if err := s.call(ctx, "users.list", nil, &result); err != nil { return nil, err }
+	if result.Users == nil { result.Users = []string{} }
+	return result.Users, nil
+}
+
+func (s panelServices) UserClients(ctx context.Context, username string) (userClientBundleResponse, error) {
+	var result userClientBundleResponse
+	if err := s.call(ctx, "users.clients", map[string]string{"username": username}, &result); err != nil { return userClientBundleResponse{}, err }
+	if result.NaiveLink == "" || result.ShadowrocketLink == "" || result.NaiveQR == "" || result.ShadowrocketQR == "" {
+		return userClientBundleResponse{}, errors.New("client export is incomplete")
+	}
+	return result, nil
+}
+
+func (s panelServices) MutateUser(ctx context.Context, operation, username string, password *string) (acceptedOperation, error) {
+	switch operation {
+	case "users.create", "users.rotate":
+		if password == nil { return acceptedOperation{}, errors.New("password is required") }
+	case "users.delete":
+		if password != nil { return acceptedOperation{}, errors.New("password is not accepted") }
+	default:
+		return acceptedOperation{}, errors.New("unsupported user operation")
+	}
+	payload := map[string]string{"username": username}
+	if password != nil { payload["password"] = *password }
+	var result acceptedOperation
+	if err := s.call(ctx, operation, payload, &result); err != nil { return acceptedOperation{}, err }
+	if !panelOperationIDPattern.MatchString(result.OperationID) || result.Status != "accepted" || result.Username != username {
+		return acceptedOperation{}, errors.New("manager returned an invalid user operation")
+	}
+	return result, nil
+}
+
+func (s panelServices) OperationStatus(ctx context.Context, id string) (operationSnapshot, error) {
+	var result operationSnapshot
+	if err := s.call(ctx, "operation.status", map[string]string{"id": id}, &result); err != nil { return operationSnapshot{}, err }
+	if result.OperationID != id { return operationSnapshot{}, errors.New("manager returned a mismatched operation") }
+	return result, nil
+}
+
+func (s panelServices) ListConnections(ctx context.Context) ([]panelConnection, error) {
+	var result struct { Connections []panelConnection `json:"connections"` }
+	if err := s.call(ctx, "connections.list", nil, &result); err != nil { return nil, err }
+	if result.Connections == nil { result.Connections = []panelConnection{} }
+	return result.Connections, nil
+}
+
+func (s panelServices) UpdateConnection(ctx context.Context, domain string, http3 bool) (acceptedOperation, error) {
+	var result acceptedOperation
+	if err := s.call(ctx, "connection.update", map[string]any{"domain": domain, "http3": http3}, &result); err != nil { return acceptedOperation{}, err }
+	if !panelOperationIDPattern.MatchString(result.OperationID) || result.Status != "accepted" {
+		return acceptedOperation{}, errors.New("manager returned an invalid connection operation")
+	}
+	return result, nil
+}
+
+func (s panelServices) Health(ctx context.Context) error {
+	var result map[string]string
+	return s.call(ctx, "health", nil, &result)
+}
