@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -19,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"sync"
 	"time"
 )
 
@@ -43,9 +46,28 @@ type statusSnapshot struct {
 	Usernames []string `json:"usernames"`
 }
 
+type operationRecord struct {
+	ID string
+	Status string
+	Username string
+	Created time.Time
+}
+
+type operationRegistry struct {
+	mu sync.Mutex
+	jobs map[string]operationRecord
+	active bool
+}
+
 type bridge struct {
 	statusFile string
 	managerCommand string
+	operations *operationRegistry
+	startDelay time.Duration
+}
+
+func newOperationRegistry() *operationRegistry {
+	return &operationRegistry{jobs: make(map[string]operationRecord)}
 }
 
 func (b bridge) handle(req request) response {
@@ -65,7 +87,9 @@ func (b bridge) handle(req request) response {
 		}
 		return response{OK: true, Data: map[string][]string{"users": snapshot.Usernames}}
 	case "users.create", "users.delete", "users.rotate":
-		return b.changeUser(req)
+		return b.startUserChange(req)
+	case "operation.status":
+		return b.operationStatus(req)
 	default:
 		return response{Error: "operation is not enabled"}
 	}
@@ -76,8 +100,8 @@ type userChangePayload struct {
 	Password *string
 }
 
-func (b bridge) changeUser(req request) response {
-	if b.managerCommand == "" {
+func (b bridge) startUserChange(req request) response {
+	if b.managerCommand == "" || b.operations == nil {
 		return response{Error: "user management is unavailable"}
 	}
 	var payload userChangePayload
@@ -106,24 +130,104 @@ func (b bridge) changeUser(req request) response {
 	if err != nil || len(encoded) > maxMessageSize {
 		return response{Error: "invalid user change request"}
 	}
+	var token [32]byte
+	if _, err := rand.Read(token[:]); err != nil {
+		return response{Error: "user management is unavailable"}
+	}
+	id := hex.EncodeToString(token[:])
+	now := time.Now()
+
+	b.operations.mu.Lock()
+	if b.operations.active {
+		b.operations.mu.Unlock()
+		return response{Error: "another user change is already running"}
+	}
+	for key, job := range b.operations.jobs {
+		if now.Sub(job.Created) > 10*time.Minute && job.Status != "accepted" && job.Status != "running" {
+			delete(b.operations.jobs, key)
+		}
+	}
+	if len(b.operations.jobs) >= 128 {
+		b.operations.mu.Unlock()
+		return response{Error: "operation history is full; retry later"}
+	}
+	b.operations.active = true
+	b.operations.jobs[id] = operationRecord{ID: id, Status: "accepted", Username: payload.Username, Created: now}
+	b.operations.mu.Unlock()
+
+	go b.runUserChange(id, payload.Username, encoded)
+	return response{OK: true, Data: map[string]string{
+		"operation_id": id,
+		"status": "accepted",
+		"username": payload.Username,
+	}}
+}
+
+func (b bridge) runUserChange(id, username string, encoded []byte) {
+	if b.startDelay > 0 {
+		time.Sleep(b.startDelay)
+	}
+	b.updateOperation(id, "running")
 	ctx, cancel := context.WithTimeout(context.Background(), managerCommandTimeout)
 	defer cancel()
 	command := exec.CommandContext(ctx, b.managerCommand, "--internal-panel-user-change")
 	command.Stdin = bytes.NewReader(encoded)
 	output, err := command.Output()
-	if err != nil || ctx.Err() != nil {
-		return response{Error: "user change could not be applied"}
+	succeeded := err == nil && ctx.Err() == nil
+	if succeeded {
+		var result struct {
+			OK bool
+			Username string
+		}
+		resultDecoder := json.NewDecoder(bytes.NewReader(output))
+		resultDecoder.DisallowUnknownFields()
+		succeeded = resultDecoder.Decode(&result) == nil &&
+			resultDecoder.Decode(new(any)) == io.EOF && result.OK && result.Username == username
 	}
-	var result struct {
-		OK bool
-		Username string
+	if succeeded {
+		b.updateOperation(id, "succeeded")
+	} else {
+		b.updateOperation(id, "failed")
 	}
-	resultDecoder := json.NewDecoder(bytes.NewReader(output))
-	resultDecoder.DisallowUnknownFields()
-	if err := resultDecoder.Decode(&result); err != nil || resultDecoder.Decode(new(any)) != io.EOF || !result.OK || result.Username != payload.Username {
-		return response{Error: "user change could not be verified"}
+}
+
+func (b bridge) updateOperation(id, status string) {
+	b.operations.mu.Lock()
+	defer b.operations.mu.Unlock()
+	job, ok := b.operations.jobs[id]
+	if !ok {
+		return
 	}
-	return response{OK: true, Data: map[string]string{"username": result.Username}}
+	job.Status = status
+	b.operations.jobs[id] = job
+	if status == "succeeded" || status == "failed" {
+		b.operations.active = false
+	}
+}
+
+func (b bridge) operationStatus(req request) response {
+	if b.operations == nil {
+		return response{Error: "operation status is unavailable"}
+	}
+	var payload struct {
+		ID string
+	}
+	decoder := json.NewDecoder(bytes.NewReader(req.Payload))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&payload); err != nil || decoder.Decode(new(any)) != io.EOF || !regexp.MustCompile("^[a-f0-9]{64}$").MatchString(payload.ID) {
+		return response{Error: "invalid operation identifier"}
+	}
+	b.operations.mu.Lock()
+	job, ok := b.operations.jobs[payload.ID]
+	b.operations.mu.Unlock()
+	if !ok {
+		return response{Error: "operation was not found"}
+	}
+	return response{OK: true, Data: map[string]string{
+		"operation_id": job.ID,
+		"status": job.Status,
+		"username": job.Username,
+	}}
 }
 
 func validateManagerCommand(path string) error {
@@ -284,7 +388,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "manager command is unavailable or unsafe")
 		os.Exit(1)
 	}
-	bridge := bridge{statusFile: *statusFile, managerCommand: *managerCommand}
+	bridge := bridge{statusFile: *statusFile, managerCommand: *managerCommand, operations: newOperationRegistry(), startDelay: time.Second}
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
