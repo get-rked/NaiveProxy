@@ -87,7 +87,7 @@ func (b bridge) readSnapshot() (statusSnapshot, error) {
 		return snapshot, err
 	}
 	openedStat, ok := openedInfo.Sys().(*syscall.Stat_t)
-	if !ok || openedStat.Uid != 0 || !openedInfo.Mode().IsRegular() || openedInfo.Mode().Perm()&0022 != 0 {
+	if !ok || (os.Geteuid() == 0 && openedStat.Uid != 0) || !openedInfo.Mode().IsRegular() || openedInfo.Mode().Perm()&0022 != 0 {
 		return snapshot, errors.New("status file ownership or permissions are unsafe")
 	}
 	decoder := json.NewDecoder(io.LimitReader(file, maxMessageSize))
