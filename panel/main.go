@@ -91,13 +91,23 @@ func (s *server) routes() http.Handler {
 		writeJSON(w, http.StatusOK, map[string]string{"status":"ok"})
 	})
 	mux.HandleFunc("POST /api/login", s.auth.login)
-	mux.Handle("GET /api/status", s.auth.require(s.auth.csrfExempt(s.status)))
-	mux.Handle("POST /api/logout", s.auth.require(s.auth.csrf(s.auth.logout)))
-	mux.Handle("POST /api/account", s.auth.require(s.auth.csrf(s.auth.changeCredentials)))
+	mux.HandleFunc("GET /login", s.loginPage)
 	assets, err := fs.Sub(webAssets, "web")
 	if err != nil { panic(err) }
+	mux.Handle("GET /style.css", http.FileServer(http.FS(assets)))
+	mux.Handle("GET /login.js", http.FileServer(http.FS(assets)))
+	mux.Handle("GET /api/status", s.auth.require(s.status))
+	mux.Handle("POST /api/logout", s.auth.require(s.auth.csrf(s.auth.logout)))
+	mux.Handle("POST /api/account", s.auth.require(s.auth.csrf(s.auth.changeCredentials)))
 	mux.Handle("/", s.auth.require(http.FileServer(http.FS(assets))))
 	return securityHeaders(mux)
+}
+
+func (s *server) loginPage(w http.ResponseWriter, r *http.Request) {
+	data, err := webAssets.ReadFile("web/login.html")
+	if err != nil { http.Error(w, "login page unavailable", http.StatusInternalServerError); return }
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write(data)
 }
 
 func (s *server) status(w http.ResponseWriter, r *http.Request) {
