@@ -105,11 +105,24 @@ func newAuthManager(path string) (*authManager, error) {
 	return &authManager{path:path,file:record,sessions:map[string]panelSession{},attempts:map[string]loginAttempt{}},nil
 }
 
+func passwordMatchesRecord(record authFile, password string) bool {
+	salt, err := base64.RawStdEncoding.DecodeString(record.Salt)
+	if err != nil {
+		return false
+	}
+	expected, err := base64.RawStdEncoding.DecodeString(record.Hash)
+	if err != nil {
+		return false
+	}
+	actual := argon2.IDKey([]byte(password), salt, authIterations, authMemoryKiB, authParallelism, authKeyLength)
+	return subtle.ConstantTimeCompare(actual, expected) == 1
+}
+
 func (a *authManager) passwordMatches(password string) bool {
-	salt, _ := base64.RawStdEncoding.DecodeString(a.file.Salt)
-	expected, _ := base64.RawStdEncoding.DecodeString(a.file.Hash)
-	actual := argon2.IDKey([]byte(password),salt,authIterations,authMemoryKiB,authParallelism,authKeyLength)
-	return subtle.ConstantTimeCompare(actual,expected)==1
+	a.mu.Lock()
+	record := a.file
+	a.mu.Unlock()
+	return passwordMatchesRecord(record, password)
 }
 
 func clientIP(r *http.Request) string {
@@ -179,14 +192,24 @@ func (a *authManager) changeCredentials(w http.ResponseWriter,r *http.Request) {
 	r.Body=http.MaxBytesReader(w,r.Body,4096)
 	var input struct{ CurrentPassword string `json:"current_password"`; Username string `json:"username"`; NewPassword string `json:"new_password"` }
 	if json.NewDecoder(r.Body).Decode(&input)!=nil { http.Error(w,"invalid request",http.StatusBadRequest); return }
-	if !a.passwordMatches(input.CurrentPassword) { http.Error(w,"current password is incorrect",http.StatusUnauthorized); return }
+	a.mu.Lock()
+	record := a.file
+	if !passwordMatchesRecord(record, input.CurrentPassword) {
+		a.mu.Unlock()
+		http.Error(w,"current password is incorrect",http.StatusUnauthorized)
+		return
+	}
 	if len(input.Username)<3 || len(input.Username)>64 || strings.TrimSpace(input.Username)!=input.Username { http.Error(w,"username must be 3–64 characters",http.StatusBadRequest); return }
 	if len(input.NewPassword)<16 || len(input.NewPassword)>256 { http.Error(w,"new password must be 16–256 characters",http.StatusBadRequest); return }
 	salt:=make([]byte,16); if _,err:=rand.Read(salt); err!=nil { http.Error(w,"cannot update credentials",http.StatusInternalServerError); return }
 	hash:=argon2.IDKey([]byte(input.NewPassword),salt,authIterations,authMemoryKiB,authParallelism,authKeyLength)
-	record:=a.file; record.Username=input.Username; record.Salt=base64.RawStdEncoding.EncodeToString(salt); record.Hash=base64.RawStdEncoding.EncodeToString(hash)
-	if err:=writeAuthFile(a.path,record); err!=nil { http.Error(w,"cannot save credentials",http.StatusInternalServerError); return }
-	a.mu.Lock(); a.file=record; a.sessions=map[string]panelSession{}; a.mu.Unlock()
+	record.Username=input.Username; record.Salt=base64.RawStdEncoding.EncodeToString(salt); record.Hash=base64.RawStdEncoding.EncodeToString(hash)
+	if err:=writeAuthFile(a.path,record); err!=nil {
+		a.mu.Unlock()
+		http.Error(w,"cannot save credentials",http.StatusInternalServerError)
+		return
+	}
+	a.file=record; a.sessions=map[string]panelSession{}; a.mu.Unlock()
 	http.SetCookie(w,&http.Cookie{Name:authCookieName,Value:"",Path:"/",HttpOnly:true,Secure:true,SameSite:http.SameSiteStrictMode,MaxAge:-1})
 	writeJSON(w,http.StatusOK,map[string]string{"status":"credentials_updated"})
 }
