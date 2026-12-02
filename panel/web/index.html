@@ -58,10 +58,15 @@
 
         <section class="module-page" data-module="users" hidden>
           <section class="page-heading"><div><p class="eyebrow">УЧЁТНЫЕ ЗАПИСИ ПРОКСИ</p><h1>Пользователи</h1><p class="page-subtitle">Создание, изменение и управление доступом пользователей</p></div></section>
+          <section class="panel-card">
+            <div class="section-heading"><div><p class="eyebrow">УЧЁТНЫЕ ЗАПИСИ ПРОКСИ</p><h2>Список пользователей</h2><p class="section-description">Отображаются только логины. Пароли и другие секреты не передаются в браузер.</p></div><span id="users-total" class="state-pill">Загрузка</span></div>
+            <div id="users-list" class="users-list" role="list" aria-live="polite"><p class="diagnostic-empty">Загружаем список пользователей…</p></div>
+            <p id="users-load-error" class="diagnostic-error" hidden></p>
+          </section>
           <section class="panel-card module-placeholder">
-            <div class="placeholder-icon">♙</div><h2>Управление пользователями</h2>
-            <p>Здесь появится список учётных записей, создание и удаление пользователей, смена паролей и экспорт индивидуальных ссылок и QR-кодов.</p>
-            <span class="state-pill">Подключение backend в разработке</span>
+            <h2>Изменение доступа</h2>
+            <p>Создание учётных записей, удаление и смена паролей будут подключены через ограниченный системный интерфейс с транзакционным применением конфигурации.</p>
+            <span class="state-pill">Изменение данных пока отключено</span>
           </section>
         </section>
 
