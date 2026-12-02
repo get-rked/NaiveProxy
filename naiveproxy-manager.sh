@@ -2153,7 +2153,7 @@ status = {
     "user_count": user_count,
 }
 target = pathlib.Path(sys.argv[3])
-target.write_text(json.dumps(status, ensure_ascii=False, sort_keys=True) + "\\n", encoding="utf-8")
+target.write_text(json.dumps(status, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
 target.chmod(0o640)
 PY
 }
