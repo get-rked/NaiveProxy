@@ -871,9 +871,6 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertNotIn("diagnose_installation", status_branch)
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
-
     def test_empty_user_list_disables_proxy_and_probe(self) -> None:
         self.write_users([])
         config = self.render_config()
@@ -927,3 +924,6 @@ if __name__ == "__main__":
         report = (output / "clients.txt").read_text(encoding="utf-8")
         self.assertIn("No client accounts are configured.", report)
         self.assertFalse(any(path.suffix == ".png" for path in output.iterdir()))
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
