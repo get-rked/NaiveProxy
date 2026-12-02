@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -133,7 +134,7 @@ func prepareSocket(path, group string) (net.Listener, error) {
 	if !ok || parentStat.Uid != 0 {
 		return nil, errors.New("socket parent directory must be root-owned")
 	}
-	g, err := os.LookupGroup(group)
+	g, err := user.LookupGroup(group)
 	if err != nil {
 		return nil, fmt.Errorf("panel group not found: %w", err)
 	}
