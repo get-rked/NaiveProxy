@@ -138,6 +138,7 @@ func (s *server) routes() http.Handler {
 	mux.Handle("GET /api/manager/health", s.auth.require(http.HandlerFunc(s.managerHealth)))
 	mux.Handle("GET /api/users", s.auth.require(http.HandlerFunc(s.users)))
 	mux.Handle("GET /api/connections", s.auth.require(http.HandlerFunc(s.connections)))
+	mux.Handle("POST /api/connection/update", s.auth.require(s.auth.csrf(http.HandlerFunc(s.updateConnection))))
 	mux.Handle("POST /api/users/create", s.auth.require(s.auth.csrf(http.HandlerFunc(s.createUser))))
 	mux.Handle("POST /api/users/delete", s.auth.require(s.auth.csrf(http.HandlerFunc(s.deleteUser))))
 	mux.Handle("POST /api/users/rotate", s.auth.require(s.auth.csrf(http.HandlerFunc(s.rotateUser))))
@@ -305,6 +306,42 @@ func (s *server) connections(w http.ResponseWriter, r *http.Request) {
 		result.Connections = []panelConnection{}
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+func (s *server) updateConnection(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	var input struct {
+		Domain string `json:"domain"`
+		HTTP3 bool `json:"http3"`
+	}
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&input); err != nil || decoder.Decode(new(any)) != io.EOF {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
+		return
+	}
+	input.Domain = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(input.Domain)), ".")
+	if !validConnectionDomain(input.Domain) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid domain"})
+		return
+	}
+	if s.manager == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "connection management is unavailable"})
+		return
+	}
+	var result struct {
+		OperationID string `json:"operation_id"`
+		Status string `json:"status"`
+	}
+	if err := s.manager.call(r.Context(), "connection.update", input, &result); err != nil ||
+		!panelOperationIDPattern.MatchString(result.OperationID) || result.Status != "accepted" {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "connection change could not be started"})
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]string{
+		"status": result.Status,
+		"operation_id": result.OperationID,
+	})
 }
 
 func (s *server) managerHealth(w http.ResponseWriter, r *http.Request) {
