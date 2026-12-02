@@ -2165,6 +2165,8 @@ validate_live_candidate() {
     die 'Установленный Caddy потерял forwardproxy module.'
   chown root:"$SERVICE_GROUP" "$CADDY_CONFIG" "$SETTINGS_FILE" "$USERS_FILE"
   chmod 0640 "$CADDY_CONFIG" "$SETTINGS_FILE" "$USERS_FILE"
+  runuser -u "$PANEL_USER" -- test -r "$PANEL_AUTH_FILE" ||
+    die 'Служба панели не может прочитать файл авторизации.'
 
   local validation_log
   validation_log=$(mktemp "${RUNTIME_DIR}/caddy-validation.XXXXXX")
@@ -2335,6 +2337,7 @@ verify_listeners() {
 run_local_health_checks() {
   info 'Ожидаю готовности TLS и проверяю локальное подключение.'
   wait_for_service
+  wait_for_panel
   wait_for_tls_and_decoy
   verify_h2_alpn
   verify_listeners
@@ -2354,7 +2357,7 @@ write_manifest() {
   "$python_bin" - "$target" "$APP_VERSION" "$CONFIG_DIR" \
     "$CADDY_BIN" "$CADDY_CONFIG" "$SETTINGS_FILE" "$USERS_FILE" \
     "$SERVICE_FILE" "$SELF_INSTALL_PATH" "$MANAGED_CERT" "$MANAGED_KEY" \
-    "$WEB_ROOT" "$OUTPUT_DIR" <<'PY'
+    "$WEB_ROOT" "$OUTPUT_DIR" "$PANEL_BIN" "$PANEL_SERVICE_FILE" "$PANEL_STATE_DIR" <<'PY'
 import hashlib
 import json
 import os
@@ -3254,6 +3257,11 @@ uninstall_flow() {
   begin_transaction
   systemctl stop "$SERVICE_NAME" >/dev/null 2>&1 || true
   systemctl disable "$SERVICE_NAME" >/dev/null 2>&1 || true
+  systemctl stop "$PANEL_SERVICE_NAME" >/dev/null 2>&1 || true
+  systemctl disable "$PANEL_SERVICE_NAME" >/dev/null 2>&1 || true
+  safe_remove_managed_target "$PANEL_STATE_DIR"
+  safe_remove_managed_target "$PANEL_BIN"
+  safe_remove_managed_target "$PANEL_SERVICE_FILE"
   safe_remove_managed_target "$CONFIG_DIR"
   safe_remove_managed_target "$CADDY_BIN"
   safe_remove_managed_target "$SERVICE_FILE"
@@ -3311,11 +3319,27 @@ rollback_previous_operation_flow() {
   restore_target_from_backup "$backup" 'management-command' "$MANAGEMENT_COMMAND_PATH"
   restore_target_from_backup "$backup" 'caddy-data' "$CADDY_DATA_DIR"
   restore_target_from_backup "$backup" 'logs' "$LOG_DIR"
+  restore_target_from_backup "$backup" 'panel-state' "$PANEL_STATE_DIR"
+  restore_target_from_backup "$backup" 'panel-binary' "$PANEL_BIN"
+  restore_target_from_backup "$backup" 'panel-unit' "$PANEL_SERVICE_FILE"
   systemctl daemon-reload
 
   local old_active old_enabled
   old_active=$(awk -F= '$1=="service_active"{print $2}' "${backup}/service.state")
   old_enabled=$(awk -F= '$1=="service_enabled"{print $2}' "${backup}/service.state")
+  local old_panel_active old_panel_enabled
+  old_panel_active=$(awk -F= '$1=="panel_active"{print $2}' "${backup}/service.state")
+  old_panel_enabled=$(awk -F= '$1=="panel_enabled"{print $2}' "${backup}/service.state")
+  if [[ "$old_panel_enabled" == '1' && -f "$PANEL_SERVICE_FILE" ]]; then
+    systemctl enable "$PANEL_SERVICE_NAME" >/dev/null
+  else
+    systemctl disable "$PANEL_SERVICE_NAME" >/dev/null 2>&1 || true
+  fi
+  if [[ "$old_panel_active" == '1' && -f "$PANEL_SERVICE_FILE" ]]; then
+    systemctl start "$PANEL_SERVICE_NAME"
+  else
+    systemctl stop "$PANEL_SERVICE_NAME" >/dev/null 2>&1 || true
+  fi
   if [[ "$old_enabled" == '1' && -f "$SERVICE_FILE" ]]; then
     systemctl enable "$SERVICE_NAME" >/dev/null
   else
@@ -3354,6 +3378,10 @@ with open(sys.argv[1], "r", encoding="utf-8") as fh:
   CURRENT_BACKUP=$backup
   SERVICE_WAS_ACTIVE=$(awk -F= '$1=="service_active"{print $2}' "${backup}/service.state")
   SERVICE_WAS_ENABLED=$(awk -F= '$1=="service_enabled"{print $2}' "${backup}/service.state")
+  PANEL_SERVICE_WAS_ACTIVE=$(awk -F= '$1=="panel_active"{print $2}' "${backup}/service.state")
+  PANEL_SERVICE_WAS_ENABLED=$(awk -F= '$1=="panel_enabled"{print $2}' "${backup}/service.state")
+  PANEL_SERVICE_WAS_ACTIVE=${PANEL_SERVICE_WAS_ACTIVE:-0}
+  PANEL_SERVICE_WAS_ENABLED=${PANEL_SERVICE_WAS_ENABLED:-0}
   TRANSACTION_ARMED=1
   TRANSACTION_COMMITTED=0
   rollback_transaction
@@ -3544,6 +3572,8 @@ management_main() {
         local rebuilt
         prepare_candidate_binary
         rebuilt=$PREPARED_CANDIDATE
+        prepare_panel_binary
+        prepare_panel_auth_candidate
         local -a rebuilt_artifacts=()
         mapfile -t rebuilt_artifacts < <(prepare_plan_artifacts)
         apply_installation "$rebuilt" "${rebuilt_artifacts[0]}" "${rebuilt_artifacts[1]}" "${rebuilt_artifacts[2]}"
