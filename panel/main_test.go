@@ -19,7 +19,7 @@ func testServer(t *testing.T) (*server, initialCredentials) {
 	if err!=nil { t.Fatal(err) }
 	auth,err:=newAuthManager(filepath.Join(dir,"panel-auth.json"))
 	if err!=nil { t.Fatal(err) }
-	return &server{configDir:dir,serviceCheck:func(context.Context)string{return "active"},auth:auth},credentials
+	return &server{statusFile:filepath.Join(dir,"panel-status.json"),serviceCheck:func(context.Context)string{return "active"},auth:auth},credentials
 }
 
 func loginRequest(t *testing.T,s *server,credentials initialCredentials) *http.Cookie {
