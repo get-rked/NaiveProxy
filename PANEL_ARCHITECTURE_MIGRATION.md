@@ -58,9 +58,9 @@ The target is incremental: no second database or parallel proxy configuration is
 
 1. Establish typed frontend API contracts against the current endpoints and split the frontend into app shell, API client, feature pages, and shared components.
 2. Extract current HTTP handlers into API routing/DTO files without changing paths, auth middleware, or bridge operation names.
-3. Add service/use-case adapters that call the existing manager bridge. Keep privileged operations behind the bridge.
-4. Port only reference-branch capabilities that have a direct equivalent in the current single-connection product.
-5. Add compatibility and regression tests, then run one consolidated CI validation.
+3. Add typed service/use-case adapters that validate operation contracts and call the existing manager bridge. Keep privileged operations behind the bridge.
+4. Split TLS diagnostics, embedded page handlers, shared response models, route registration, and security middleware into focused files while preserving endpoint behavior.\n5. Port only reference-branch capabilities that have a direct equivalent in the current single-connection product.
+6. Add compatibility and regression tests, then run one consolidated CI validation.
 
 ## Explicit non-goals
 
