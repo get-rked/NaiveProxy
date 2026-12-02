@@ -114,6 +114,20 @@ func TestInvalidCredentialChangeDoesNotLockAuthManager(t *testing.T) {
 	if _,_,ok:=s.auth.session(check);!ok { t.Fatal("session was lost after a rejected request") }
 }
 
+func TestAuthManagerRejectsWritableAuthDirectory(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "auth.json")
+	if _, err := initializeAdmin(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newAuthManager(path); err == nil {
+		t.Fatal("auth manager accepted a group/world-accessible auth directory")
+	}
+}
+
 func TestAuthFileRejectsWorldReadablePermissions(t *testing.T) {
 	dir:=t.TempDir();path:=filepath.Join(dir,"auth.json")
 	if _,err:=initializeAdmin(path);err!=nil { t.Fatal(err) }
