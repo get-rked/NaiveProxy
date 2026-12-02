@@ -277,3 +277,37 @@ func TestConnectionDiagnosticsRejectsInvalidConfiguredDomain(t *testing.T) {
 		t.Fatalf("invalid configured domain returned %d: %s", rec.Code, rec.Body.String())
 	}
 }
+
+
+func TestUsersEndpointRequiresAuthenticationAndReturnsOnlyUsernames(t *testing.T) {
+	s, credentials := testServer(t)
+	status := map[string]any{
+		"users_configured": true,
+		"user_count": 2,
+		"usernames": []string{"alice", "bob"},
+	}
+	data, err := json.Marshal(status)
+	if err != nil { t.Fatal(err) }
+	if err := os.WriteFile(s.statusFile, data, 0600); err != nil { t.Fatal(err) }
+
+	unauthorized := httptest.NewRecorder()
+	s.routes().ServeHTTP(unauthorized, httptest.NewRequest(http.MethodGet, "/api/users", nil))
+	if unauthorized.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated users request returned %d", unauthorized.Code)
+	}
+
+	cookie := loginRequest(t, s, credentials)
+	req := httptest.NewRequest(http.MethodGet, "/api/users", nil)
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	s.routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK { t.Fatalf("users request returned %d: %s", rec.Code, rec.Body.String()) }
+	var response struct { Users []string `json:"users"` }
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil { t.Fatal(err) }
+	if len(response.Users) != 2 || response.Users[0] != "alice" || response.Users[1] != "bob" {
+		t.Fatalf("unexpected user directory: %+v", response.Users)
+	}
+	if strings.Contains(rec.Body.String(), "password") || strings.Contains(rec.Body.String(), "secret") {
+		t.Fatalf("user endpoint leaked sensitive data: %s", rec.Body.String())
+	}
+}
