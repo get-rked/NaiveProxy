@@ -3360,7 +3360,7 @@ apply_state_change() {
 
   local candidate_binary
   candidate_binary=$(stage_installed_binary) || die 'Установленный Caddy не прошёл проверку.'
-  if [[ -x "$PANEL_BIN" ]]; then stage_installed_panel_binary; else prepare_panel_binary; fi
+  if [[ -x "$PANEL_BIN" && -x "$BRIDGE_BIN" ]]; then stage_installed_panel_binary; else prepare_panel_binary; fi
   prepare_panel_auth_candidate
   local -a artifacts=()
   mapfile -t artifacts < <(prepare_plan_artifacts)
