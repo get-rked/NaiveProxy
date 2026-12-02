@@ -1,6 +1,6 @@
 # NaiveProxy management panel
 
-The panel is a separate Go process and must remain bound to loopback. Caddy will be the only public entry point after the installer adds the secret base path and HTTPS reverse-proxy route.
+The panel is a separate Go process and must remain bound to loopback. It reads only a sanitized status snapshot; it does not read proxy settings, user credentials, or the Caddyfile. Caddy is the only public entry point and forwards requests through the secret base path over HTTPS.
 
 ## Build and run locally
 
