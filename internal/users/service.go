@@ -70,8 +70,8 @@ func(s *Service)ProxyURLForShadowrocket(id,hostname string)(string,error){
  if limit>0&&used>=limit{return "",fmt.Errorf("лимит трафика исчерпан")}
  password,err:=s.secrets.Decrypt(cipher);if err!=nil{return "",fmt.Errorf("расшифровать пароль пользователя: %w",err)}
  credentials:=username+":"+string(password)+"@"+hostname+":443"
- encoded:=base64.RawURLEncoding.EncodeToString([]byte(credentials))
- return "https://"+encoded+"?padding=1&uot=2&method=auto&tfo=1#"+url.PathEscape(username),nil
+ encoded:=base64.StdEncoding.EncodeToString([]byte(credentials))
+ return "http2://"+encoded+"?peer="+url.QueryEscape(hostname)+"&uot=1#"+url.PathEscape(username),nil
 }
 func(s *Service)ProxyURLForCarrier(id,hostname,carrier string)(string,error){
  if carrier!="https"&&carrier!="quic"{return "",fmt.Errorf("неподдерживаемый carrier mode %q",carrier)}
