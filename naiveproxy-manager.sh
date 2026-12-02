@@ -2577,7 +2577,8 @@ wait_for_panel_public_route() {
 report_acme_rate_limit() {
   local recent retry_after
   recent=$(journalctl -u "$SERVICE_NAME" --since '5 minutes ago' -o cat --no-pager 2>/dev/null || true)
-  [[ "$recent" == *'too many certificates'* ]] || return 1
+  # No ACME rate-limit message is the normal case; return success so set -e does not abort TLS polling.
+  [[ "$recent" == *'too many certificates'* ]] || return 0
   retry_after=$(printf '%s\\n' "$recent" |
     grep -Eo 'retry after [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} UTC' |
     tail -n 1 | sed 's/^retry after //')

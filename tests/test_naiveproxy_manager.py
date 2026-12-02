@@ -746,6 +746,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         rate_limit = source.split("report_acme_rate_limit() {", 1)[1].split("\\n}", 1)[0]
         tls_check = source.split("wait_for_tls_and_decoy() {", 1)[1].split("\\n}", 1)[0]
         self.assertIn("too many certificates", rate_limit)
+        self.assertIn("|| return 0", rate_limit)
         self.assertIn("retry after", rate_limit)
         self.assertIn("HTTP 429", rate_limit)
         self.assertIn("report_acme_rate_limit", tls_check)
