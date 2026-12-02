@@ -1,0 +1,197 @@
+package main
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/crypto/argon2"
+)
+
+const (
+	authCookieName = "np_panel_session"
+	authMemoryKiB uint32 = 64 * 1024
+	authIterations uint32 = 3
+	authParallelism uint8 = 2
+	authKeyLength uint32 = 32
+)
+
+type authFile struct {
+	Username string `json:"username"`
+	Salt string `json:"salt"`
+	Hash string `json:"hash"`
+	BasePath string `json:"base_path"`
+}
+
+type initialCredentials struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+	BasePath string `json:"base_path"`
+}
+
+type panelSession struct {
+	CSRF string
+	Expires time.Time
+}
+
+type loginAttempt struct {
+	Count int
+	Window time.Time
+	BlockedUntil time.Time
+}
+
+type authManager struct {
+	path string
+	mu sync.Mutex
+	file authFile
+	sessions map[string]panelSession
+	attempts map[string]loginAttempt
+}
+
+var basePathPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{32,64}$`)
+
+func randomToken(bytes int) (string, error) {
+	value := make([]byte, bytes)
+	if _, err := rand.Read(value); err != nil { return "", err }
+	return base64.RawURLEncoding.EncodeToString(value), nil
+}
+
+func initializeAdmin(path string) (initialCredentials, error) {
+	var result initialCredentials
+	if _, err := os.Lstat(path); err == nil { return result, errors.New("administrator auth file already exists") } else if !os.IsNotExist(err) { return result, err }
+	username, err := randomToken(9); if err != nil { return result, err }
+	password, err := randomToken(32); if err != nil { return result, err }
+	basePath, err := randomToken(24); if err != nil { return result, err }
+	salt := make([]byte, 16); if _, err := rand.Read(salt); err != nil { return result, err }
+	hash := argon2.IDKey([]byte(password), salt, authIterations, authMemoryKiB, authParallelism, authKeyLength)
+	record := authFile{Username:username, Salt:base64.RawStdEncoding.EncodeToString(salt), Hash:base64.RawStdEncoding.EncodeToString(hash), BasePath:basePath}
+	if err := writeAuthFile(path, record); err != nil { return result, err }
+	return initialCredentials{Username:username, Password:password, BasePath:basePath}, nil
+}
+
+func writeAuthFile(path string, record authFile) error {
+	if !basePathPattern.MatchString(record.BasePath) || strings.TrimSpace(record.Username)=="" { return errors.New("invalid administrator auth record") }
+	data, err := json.Marshal(record); if err != nil { return err }
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil { return err }
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".panel-auth-*"); if err != nil { return err }
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if err := tmp.Chmod(0600); err != nil { tmp.Close(); return err }
+	if _, err := tmp.Write(append(data, '\n')); err != nil { tmp.Close(); return err }
+	if err := tmp.Sync(); err != nil { tmp.Close(); return err }
+	if err := tmp.Close(); err != nil { return err }
+	return os.Rename(tmpName, path)
+}
+
+func newAuthManager(path string) (*authManager, error) {
+	info, err := os.Lstat(path); if err != nil { return nil, err }
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0077 != 0 { return nil, errors.New("auth file must be a regular file with permissions 0600 or stricter") }
+	data, err := os.ReadFile(path); if err != nil { return nil, err }
+	var record authFile
+	if err := json.Unmarshal(data, &record); err != nil { return nil, err }
+	salt, e1 := base64.RawStdEncoding.DecodeString(record.Salt)
+	hash, e2 := base64.RawStdEncoding.DecodeString(record.Hash)
+	if e1 != nil || e2 != nil || len(salt)<16 || len(hash)!=int(authKeyLength) || !basePathPattern.MatchString(record.BasePath) || record.Username=="" { return nil, errors.New("invalid auth file") }
+	return &authManager{path:path,file:record,sessions:map[string]panelSession{},attempts:map[string]loginAttempt{}},nil
+}
+
+func (a *authManager) passwordMatches(password string) bool {
+	salt, _ := base64.RawStdEncoding.DecodeString(a.file.Salt)
+	expected, _ := base64.RawStdEncoding.DecodeString(a.file.Hash)
+	actual := argon2.IDKey([]byte(password),salt,authIterations,authMemoryKiB,authParallelism,authKeyLength)
+	return subtle.ConstantTimeCompare(actual,expected)==1
+}
+
+func clientIP(r *http.Request) string {
+	host,_,err:=net.SplitHostPort(r.RemoteAddr); if err==nil { return host }; return r.RemoteAddr
+}
+
+func (a *authManager) allowLogin(ip string) bool {
+	a.mu.Lock(); defer a.mu.Unlock()
+	now:=time.Now(); entry:=a.attempts[ip]
+	if now.Before(entry.BlockedUntil) { return false }
+	if now.Sub(entry.Window)>time.Minute { entry=loginAttempt{Window:now} }
+	entry.Count++
+	if entry.Count>8 { entry.BlockedUntil=now.Add(5*time.Minute); a.attempts[ip]=entry; return false }
+	a.attempts[ip]=entry
+	return true
+}
+
+func (a *authManager) login(w http.ResponseWriter,r *http.Request) {
+	if r.Method!=http.MethodPost { http.Error(w,"method not allowed",http.StatusMethodNotAllowed); return }
+	ip:=clientIP(r); if !a.allowLogin(ip) { http.Error(w,"too many attempts",http.StatusTooManyRequests); return }
+	r.Body=http.MaxBytesReader(w,r.Body,4096)
+	var input struct{ Username string `json:"username"`; Password string `json:"password"` }
+	if json.NewDecoder(r.Body).Decode(&input)!=nil { http.Error(w,"invalid request",http.StatusBadRequest); return }
+	usernameOK:=subtle.ConstantTimeCompare([]byte(input.Username),[]byte(a.file.Username))==1
+	passwordOK:=a.passwordMatches(input.Password)
+	if !usernameOK || !passwordOK { http.Error(w,"invalid credentials",http.StatusUnauthorized); return }
+	id,err:=randomToken(32); if err!=nil { http.Error(w,"session unavailable",http.StatusInternalServerError); return }
+	csrf,err:=randomToken(24); if err!=nil { http.Error(w,"session unavailable",http.StatusInternalServerError); return }
+	a.mu.Lock(); a.sessions[id]=panelSession{CSRF:csrf,Expires:time.Now().Add(12*time.Hour)}; a.mu.Unlock()
+	http.SetCookie(w,&http.Cookie{Name:authCookieName,Value:id,Path:"/",HttpOnly:true,Secure:true,SameSite:http.SameSiteStrictMode,Expires:time.Now().Add(12*time.Hour),MaxAge:43200})
+	writeJSON(w,http.StatusOK,map[string]string{"csrf_token":csrf,"username":a.file.Username})
+}
+
+func (a *authManager) session(r *http.Request) (string,panelSession,bool) {
+	cookie,err:=r.Cookie(authCookieName); if err!=nil { return "",panelSession{},false }
+	a.mu.Lock(); defer a.mu.Unlock()
+	session,ok:=a.sessions[cookie.Value]
+	if !ok || time.Now().After(session.Expires) { delete(a.sessions,cookie.Value); return "",panelSession{},false }
+	return cookie.Value,session,true
+}
+
+func (a *authManager) require(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request) {
+		_,_,ok:=a.session(r); if !ok { http.Error(w,"authentication required",http.StatusUnauthorized); return }
+		next.ServeHTTP(w,r)
+	})
+}
+
+func (a *authManager) csrfExempt(next http.Handler) http.Handler { return next }
+
+func (a *authManager) csrf(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request) {
+		_,session,ok:=a.session(r)
+		provided:=r.Header.Get("X-CSRF-Token")
+		if !ok || provided=="" || subtle.ConstantTimeCompare([]byte(provided),[]byte(session.CSRF))!=1 { http.Error(w,"invalid CSRF token",http.StatusForbidden); return }
+		next.ServeHTTP(w,r)
+	})
+}
+
+func (a *authManager) logout(w http.ResponseWriter,r *http.Request) {
+	id,_,ok:=a.session(r); if ok { a.mu.Lock(); delete(a.sessions,id); a.mu.Unlock() }
+	http.SetCookie(w,&http.Cookie{Name:authCookieName,Value:"",Path:"/",HttpOnly:true,Secure:true,SameSite:http.SameSiteStrictMode,MaxAge:-1})
+	writeJSON(w,http.StatusOK,map[string]string{"status":"logged_out"})
+}
+
+func (a *authManager) changeCredentials(w http.ResponseWriter,r *http.Request) {
+	r.Body=http.MaxBytesReader(w,r.Body,4096)
+	var input struct{ CurrentPassword string `json:"current_password"`; Username string `json:"username"`; NewPassword string `json:"new_password"` }
+	if json.NewDecoder(r.Body).Decode(&input)!=nil { http.Error(w,"invalid request",http.StatusBadRequest); return }
+	if !a.passwordMatches(input.CurrentPassword) { http.Error(w,"current password is incorrect",http.StatusUnauthorized); return }
+	if len(input.Username)<3 || len(input.Username)>64 || strings.TrimSpace(input.Username)!=input.Username { http.Error(w,"username must be 3–64 characters",http.StatusBadRequest); return }
+	if len(input.NewPassword)<16 || len(input.NewPassword)>256 { http.Error(w,"new password must be 16–256 characters",http.StatusBadRequest); return }
+	salt:=make([]byte,16); if _,err:=rand.Read(salt); err!=nil { http.Error(w,"cannot update credentials",http.StatusInternalServerError); return }
+	hash:=argon2.IDKey([]byte(input.NewPassword),salt,authIterations,authMemoryKiB,authParallelism,authKeyLength)
+	record:=a.file; record.Username=input.Username; record.Salt=base64.RawStdEncoding.EncodeToString(salt); record.Hash=base64.RawStdEncoding.EncodeToString(hash)
+	if err:=writeAuthFile(a.path,record); err!=nil { http.Error(w,"cannot save credentials",http.StatusInternalServerError); return }
+	a.mu.Lock(); a.file=record; a.sessions=map[string]panelSession{}; a.mu.Unlock()
+	http.SetCookie(w,&http.Cookie{Name:authCookieName,Value:"",Path:"/",HttpOnly:true,Secure:true,SameSite:http.SameSiteStrictMode,MaxAge:-1})
+	writeJSON(w,http.StatusOK,map[string]string{"status":"credentials_updated"})
+}
+
+func readAllLimited(r io.Reader, limit int64) ([]byte,error) { return io.ReadAll(io.LimitReader(r,limit+1)) }
+var _ = fmt.Sprintf
