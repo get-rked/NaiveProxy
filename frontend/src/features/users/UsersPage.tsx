@@ -6,7 +6,8 @@ import UserList from "./UserList";
 type Props={users:string[];loading:boolean;onMutate:(mutation:UserMutation)=>Promise<void>;onLoadLinks:(username:string)=>Promise<Bundle>};
 export default function UsersPage({users,loading,onMutate,onLoadLinks}:Props){
  const [createOpen,setCreateOpen]=useState(false),[passwordOpen,setPasswordOpen]=useState(false),[linkUser,setLinkUser]=useState("");
- const [bundle,setBundle]=useState<Bundle>();\n const [mutating,setMutating]=useState(false);
+ const [bundle,setBundle]=useState<Bundle>();
+ const [mutating,setMutating]=useState(false);
  const linkRequest=useRef(0);
  const [userForm]=Form.useForm(),[passwordForm]=Form.useForm();
  async function createUser(values:{username:string;password:string}){setMutating(true);try{await onMutate({action:"create",payload:values});setCreateOpen(false);userForm.resetFields()}catch{/* Keep the form open so the request can be corrected or retried. */}finally{setMutating(false)}}
