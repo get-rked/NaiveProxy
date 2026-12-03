@@ -12,7 +12,7 @@ function App(){
   status={panel.status} users={panel.users} connections={panel.connections}
   loading={panel.loading} diagnostic={panel.diagnostic} holder={panel.holder}
   onRefresh={panel.refresh} onMutateUser={panel.mutateUser}
-  onLoadUserLinks={panel.loadUserLinks} onCheckTLS={()=>void panel.checkTLS()}
+  onLoadUserLinks={panel.loadUserLinks} onCheckTLS={panel.checkTLS}
   onUpdateConnection={panel.updateConnection} onSaveAccount={panel.saveAccount}
   onLogout={()=>void panel.logout()}
  />;
