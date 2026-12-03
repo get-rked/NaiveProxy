@@ -12,7 +12,7 @@ type Props={
  status?:Status;users:string[];connections:Conn[];loading:boolean;diagnostic?:ConnectionDiagnostics;holder:React.ReactNode;
  onRefresh:()=>void;onMutateUser:(mutation:UserMutation)=>Promise<void>;
  onLoadUserLinks:(username:string)=>Promise<Bundle>;onCheckTLS:()=>Promise<void>;
- onUpdateConnection:(values:ConnectionUpdate)=>void;onSaveAccount:(values:AccountUpdate)=>void;onLogout:()=>void;
+ onUpdateConnection:(values:ConnectionUpdate)=>Promise<void>;onSaveAccount:(values:AccountUpdate)=>void;onLogout:()=>void;
 };
 const navigation=[
  {key:"overview",icon:<AppstoreOutlined/>,label:"Обзор"},
