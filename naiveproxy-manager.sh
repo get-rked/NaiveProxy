@@ -2903,6 +2903,21 @@ prepare_plan_artifacts() {
   printf '%s\n%s\n%s\n' "$plan_file" "$users_file" "$caddy_file"
 }
 
+cleanup_legacy_panel_runtime() {
+  systemctl stop naiveproxy-manager-bridge.service >/dev/null 2>&1 || true
+  systemctl disable naiveproxy-manager-bridge.service >/dev/null 2>&1 || true
+  rm -f -- /etc/systemd/system/naiveproxy-manager-bridge.service
+  rm -f -- "${INSTALL_ROOT}/bin/naiveproxy-manager-bridge" "${INSTALL_ROOT}/bin/naiveproxy-panel"
+  rm -rf --one-file-system -- /run/naiveproxy-manager-panel
+  if id naiveproxy-panel >/dev/null 2>&1; then
+    userdel naiveproxy-panel >/dev/null 2>&1 || warn 'Не удалось удалить неиспользуемую учётную запись старой панели.'
+  fi
+  if getent group naiveproxy-panel >/dev/null 2>&1; then
+    groupdel naiveproxy-panel >/dev/null 2>&1 || warn 'Не удалось удалить неиспользуемую группу старой панели.'
+  fi
+  systemctl daemon-reload >/dev/null 2>&1 || warn 'Не удалось обновить systemd после очистки старой панели.'
+}
+
 apply_installation() {
   local candidate_binary=$1
   local plan_file=$2
@@ -2954,8 +2969,10 @@ apply_installation() {
     replace_client_bundle "$plan_file" "$users_file"
     maybe_fail 'client_bundle_written'
   fi
+  rm -f -- "${PANEL_AUTH_DIR}/panel-auth.json" "$PANEL_STATUS_FILE"
   install_manifest
   commit_transaction
+  cleanup_legacy_panel_runtime
   if [[ -n "$PANEL_CREDENTIALS_FILE" && -f "$PANEL_CREDENTIALS_FILE" ]]; then
     local panel_token panel_url
     panel_token=$(<"$PANEL_CREDENTIALS_FILE")
