@@ -63,11 +63,11 @@ func(m *Manager)ConfigPreview()(string,error){
  return content,nil
 }
 func(m *Manager)writeTemp(content string)(string,error){
- dir:=filepath.Dir(m.ConfigPath);if err:=os.MkdirAll(dir,0700);err!=nil{return "",err}
- if err:=os.Chmod(dir,0700);err!=nil{return "",err}
- info,err:=os.Lstat(dir);if err!=nil{return "",err};if !info.IsDir()||info.Mode()&os.ModeSymlink!=0||info.Mode().Perm()&0077!=0{return "",fmt.Errorf("каталог Caddyfile должен быть обычным каталогом с правами 0700")}
+ dir:=filepath.Dir(m.ConfigPath);if err:=os.MkdirAll(dir,0750);err!=nil{return "",err}
+ if err:=os.Chmod(dir,0750);err!=nil{return "",err}
+ info,err:=os.Lstat(dir);if err!=nil{return "",err};if !info.IsDir()||info.Mode()&os.ModeSymlink!=0||info.Mode().Perm()&0007!=0||info.Mode().Perm()&0050!=0050{return "",fmt.Errorf("каталог Caddyfile должен быть обычным каталогом с правами 0750")}
  f,err:=os.CreateTemp(dir,".Caddyfile-*");if err!=nil{return "",err};path:=f.Name()
- if err=f.Chmod(0600);err!=nil{f.Close();os.Remove(path);return "",err}
+ if err=f.Chmod(0640);err!=nil{f.Close();os.Remove(path);return "",err}
  if _,err=f.WriteString(content);err!=nil{f.Close();os.Remove(path);return "",err}
  if err=f.Sync();err!=nil{f.Close();os.Remove(path);return "",err}
  if err=f.Close();err!=nil{os.Remove(path);return "",err}
@@ -89,7 +89,7 @@ func(m *Manager)Prepare(ctx context.Context)(string,error){
  if err=m.Runtime.Validate(ctx,tmp);err!=nil{return "",fmt.Errorf("Caddyfile не прошёл проверку: %w",err)}
  if info,e:=os.Lstat(m.ConfigPath);e==nil&&(info.Mode()&os.ModeSymlink!=0||!info.Mode().IsRegular()){return "",fmt.Errorf("Caddyfile должен быть обычным файлом")}else if e!=nil&&!os.IsNotExist(e){return "",e}
  if err=os.Rename(tmp,m.ConfigPath);err!=nil{return "",err}
- if err=os.Chmod(m.ConfigPath,0600);err!=nil{return "",err}
+ if err=os.Chmod(m.ConfigPath,0640);err!=nil{return "",err}
  return m.ConfigPath,nil
 }
 func(m *Manager)Apply(ctx context.Context)error{
