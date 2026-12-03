@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+MANAGE_FIREWALL="${NAIVEPROXY_MANAGE_FIREWALL:-1}"
+OPEN_HTTP_PORT="${NAIVEPROXY_OPEN_HTTP_PORT:-1}"
 log(){ printf '[NaiveProxy firewall] %s\n' "$*"; }
 warn(){ printf '[NaiveProxy firewall] ВНИМАНИЕ: %s\n' "$*" >&2; }
 
@@ -22,11 +24,11 @@ configure_ufw(){
     return 2
   fi
 
-  ufw allow 80/tcp comment 'NaiveProxy ACME HTTP'
+  if [[ "$OPEN_HTTP_PORT" == "1" ]]; then ufw allow 80/tcp comment 'NaiveProxy ACME HTTP'; fi
   ufw allow 443/tcp comment 'NaiveProxy HTTPS HTTP2'
   ufw allow 443/udp comment 'NaiveProxy QUIC HTTP3'
 
-  ufw status | grep -Eq '80/tcp[[:space:]]+ALLOW' || return 1
+  if [[ "$OPEN_HTTP_PORT" == "1" ]]; then ufw status | grep -Eq '80/tcp[[:space:]]+ALLOW' || return 1; fi
   ufw status | grep -Eq '443/tcp[[:space:]]+ALLOW' || return 1
   ufw status | grep -Eq '443/udp[[:space:]]+ALLOW' || return 1
   log "правила UFW добавлены и проверены (TCP 80/443, UDP 443)"
@@ -39,12 +41,12 @@ configure_firewalld(){
     return 1
   }
 
-  firewall-cmd --permanent --add-port=80/tcp
+  if [[ "$OPEN_HTTP_PORT" == "1" ]]; then firewall-cmd --permanent --add-port=80/tcp; fi
   firewall-cmd --permanent --add-port=443/tcp
   firewall-cmd --permanent --add-port=443/udp
   firewall-cmd --reload
 
-  firewall-cmd --query-port=80/tcp >/dev/null
+  if [[ "$OPEN_HTTP_PORT" == "1" ]]; then firewall-cmd --query-port=80/tcp >/dev/null; fi
   firewall-cmd --query-port=443/tcp >/dev/null
   firewall-cmd --query-port=443/udp >/dev/null
   log "правила firewalld добавлены и проверены (TCP 80/443, UDP 443)"
@@ -52,6 +54,8 @@ configure_firewalld(){
 
 main(){
   need_root || return 0
+  [[ "$MANAGE_FIREWALL" == "1" ]] || { log "настройка firewall отключена настройками установки"; return 0; }
+  [[ "$OPEN_HTTP_PORT" == "0" || "$OPEN_HTTP_PORT" == "1" ]] || { warn "некорректный NAIVEPROXY_OPEN_HTTP_PORT"; return 1; }
   local configured=0 result=0
   if command -v ufw >/dev/null 2>&1; then
     configure_ufw || result=$?

@@ -2,8 +2,8 @@
 set -Eeuo pipefail
 SOURCE_DIR="${1:?usage: build-caddy.sh SOURCE_DIR OUTPUT_PATH}"
 OUTPUT_PATH="${2:?usage: build-caddy.sh SOURCE_DIR OUTPUT_PATH}"
-CADDY_VERSION="${NAIVEPROXY_CADDY_VERSION   :-v2.11.4}"
-XCADDY_VERSION="${NAIVEPROXY_XCADDY_VERSION   :-v0.4.5}"
+CADDY_VERSION="${NAIVEPROXY_CADDY_VERSION:-v2.11.4}"
+XCADDY_VERSION="${NAIVEPROXY_XCADDY_VERSION:-v0.4.5}"
 CACHE_ROOT="${NAIVEPROXY_CADDY_CACHE_DIR:-/var/cache/naiveproxy/caddy}"
 GO_BIN="${NAIVEPROXY_GO_BIN:-go}"
 [[ -d "$SOURCE_DIR/third_party/forwardproxy" ]] || { echo "[ОШИБКА] Не найден локальный forwardproxy" >&2; exit 2; }
