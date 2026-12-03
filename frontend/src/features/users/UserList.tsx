@@ -15,10 +15,10 @@ export default function UserList({users,loading,onShowLinks,onChangePassword,onD
  const columns:ColumnsType<string>=[
   {title:"Логин",dataIndex:"username",key:"username",render:(_,username)=><Typography.Text strong>{username}</Typography.Text>},
   {title:"Действия",key:"actions",align:"right",render:(_,username)=><Space wrap>
-   <Button size="small" icon={<LinkOutlined/>} onClick={()=>onShowLinks(username)}>Ссылки и QR</Button>
-   <Button size="small" icon={<LockOutlined/>} onClick={()=>onChangePassword(username)}>Сменить пароль</Button>
-   <Popconfirm title={`Удалить пользователя «${username}»?`} description="Все его данные подключения будут удалены." okText="Удалить" cancelText="Отмена" okButtonProps={{danger:true}} onConfirm={()=>onDelete(username)}>
-    <Button danger size="small" icon={<DeleteOutlined/>}>Удалить</Button>
+   <Button size="small" disabled={loading} icon={<LinkOutlined/>} onClick={()=>onShowLinks(username)}>Ссылки и QR</Button>
+   <Button size="small" disabled={loading} icon={<LockOutlined/>} onClick={()=>onChangePassword(username)}>Сменить пароль</Button>
+   <Popconfirm title={`Удалить пользователя «${username}»?`} description="Все его данные подключения будут удалены." okText="Удалить" cancelText="Отмена" okButtonProps={{danger:true,loading}} onConfirm={()=>onDelete(username)}>
+    <Button danger size="small" disabled={loading} icon={<DeleteOutlined/>}>Удалить</Button>
    </Popconfirm>
   </Space>}
  ];
