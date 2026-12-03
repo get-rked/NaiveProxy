@@ -87,6 +87,7 @@ PANEL_BASEPATH=''
 PANEL_CREDENTIALS_FILE=''
 PANEL_BASEPATH_CANDIDATE=''
 PREPARED_PANEL_WEB_CANDIDATE=''
+PANEL_DB_PREEXISTING=0
 
 SOURCE_ONLY="${NAIVEPROXY_MANAGER_SOURCE_ONLY:-0}"
 TEST_MODE="${NAIVEPROXY_MANAGER_TEST_MODE:-0}"
@@ -2622,6 +2623,10 @@ can_run_default_proxy_health_check() {
 }
 
 verify_proxy_connect_if_supported() {
+  if (( PANEL_DB_PREEXISTING == 1 )); then
+    info 'CONNECT smoke пропущен: действующие учётные данные управляются SQLite и не читаются из legacy users.tsv.'
+    return 0
+  fi
   if (( ${#USERNAMES[@]} == 0 )); then
     info 'CONNECT smoke пропущен: пользователей нет, обработчик прокси отключён.'
     return 0
@@ -2630,7 +2635,7 @@ verify_proxy_connect_if_supported() {
     verify_proxy_connect
     success 'Проверочное HTTPS-подключение через прокси успешно.'
   else
-    warn 'Полный CONNECT smoke пропущен: выбранные ACL/порты не гарантируют доступ к стандартной контрольной цели. TLS, конфигурация, H2 и listeners всё равно проверены.'
+    warn 'Полный CONNECT smoke пропущен из-за выбранных ACL/портов; TLS, конфигурация, H2 и listeners проверены.'
   fi
 }
 
@@ -2661,22 +2666,21 @@ verify_panel_http() {
 }
 
 run_local_health_checks() {
-  info 'Ожидаю готовности TLS и проверяю локальное подключение.'
+  info 'Ожидаю готовности TLS и проверяю локальный маршрут панели.'
   wait_for_service
   wait_for_panel
-  # The first HTTPS request may trigger ACME issuance. Wait for a usable
-  # certificate before probing the panel route, otherwise the short route
-  # timeout can fail while Caddy is still obtaining its certificate.
   wait_for_tls_and_decoy
   wait_for_panel_public_route
   verify_h2_alpn
   verify_listeners
   verify_proxy_connect_if_supported
   verify_panel_http
-  if (( ${#USERNAMES[@]} == 0 )); then
-    success 'TLS, H2, listener и сайт-заглушка работают; прокси отключён до добавления первого пользователя.'
+  if (( PANEL_DB_PREEXISTING == 1 )); then
+    success 'TLS, H2, listeners и панель работают; состояние прокси сохранено в SQLite.'
+  elif (( ${#USERNAMES[@]} == 0 )); then
+    success 'TLS, H2, listener и панель работают; прокси отключён до добавления первого пользователя.'
   else
-    success 'TLS, H2, listener и авторизованный прокси работают.'
+    success 'TLS, H2, listener, авторизованный прокси и панель работают.'
   fi
   maybe_fail 'local_health'
 }
@@ -2899,6 +2903,7 @@ apply_installation() {
   local caddy_file=$4
   local db_preexisting=0
   [[ -s "$DB_FILE" ]] && db_preexisting=1
+  PANEL_DB_PREEXISTING=$db_preexisting
 
   ensure_service_identity
   ensure_panel_identity
@@ -3904,12 +3909,14 @@ show_installation_status() {
 }
 
 diagnose_installation() {
+  [[ -s "$DB_FILE" ]] && PANEL_DB_PREEXISTING=1
   show_installation_status
   if service_is_active; then
     wait_for_tls_and_decoy
     verify_h2_alpn
     verify_listeners
     verify_proxy_connect_if_supported
+    verify_panel_http
     success 'Проверка сервера завершена успешно.'
   else
     die 'Сервис не активен.'
@@ -4195,6 +4202,7 @@ apply_manifest_noninteractive() {
 
 
 change_panel_basepath_flow() {
+  load_settings
   [[ -x "$PANEL_BIN" && -f "$PANEL_AUTH_FILE" && -f "$PANEL_BASEPATH_FILE" ]] ||
     die 'SQLite manager или файл доступа панели не найден.'
   confirm 'Изменить секретный адрес панели? Старый адрес после применения перестанет работать.' 'no' ||
