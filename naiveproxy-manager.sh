@@ -4420,8 +4420,8 @@ main() {
       panel_user_change_command
       ;;
     --internal-render-config)
-      [[ $# == 3 || $# == 4 ]] || die 'Нужны SETTINGS_JSON, USERS_TSV и необязательный PANEL_BASEPATH.'
-      render_caddyfile "$2" "$3" "${4:-}" "${CADDY_DATA_DIR}/caddy"
+      [[ $# == 3 || $# == 4 || $# == 5 ]] || die 'Нужны SETTINGS_JSON, USERS_TSV, необязательный PANEL_BASEPATH и путь хранилища.'
+      render_caddyfile "$2" "$3" "${4:-}" "${5:-${CADDY_DATA_DIR}/caddy}"
       ;;
     --internal-render-clients)
       [[ $# == 4 ]] || die 'Нужны SETTINGS_JSON, USERS_TSV и OUTPUT_DIR.'
