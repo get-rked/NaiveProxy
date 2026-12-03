@@ -1,6 +1,6 @@
 import {useCallback,useEffect,useState} from "react";
 import {message} from "antd";
-import {$,post} from "../shared/api";
+import {$,del,post,put} from "../shared/api";
 import {waitForOperation} from "../shared/operations";
 import type {AccountUpdate,AcceptedOperation,Bundle,Conn,ConnectionDiagnostics,ConnectionUpdate,Status,UserMutation,UsersResponse,ConnectionsResponse} from "../shared/models";
 
@@ -16,7 +16,7 @@ export function usePanelController(){
   setLoading(true);
   try{
    const [nextStatus,userResult,connectionResult]=await Promise.all([
-    $<Status>("api/status"),$<UsersResponse>("api/users"),$<ConnectionsResponse>("api/connections")
+    $<Status>("api/v1/status"),$<UsersResponse>("api/v1/users"),$<ConnectionsResponse>("api/v1/connections")
    ]);
    setStatus(nextStatus);
    setUsers(userResult.users||[]);
@@ -30,7 +30,14 @@ export function usePanelController(){
 
  const mutateUser=useCallback(async({action,payload}:UserMutation)=>{
   try{
-   const accepted=await post<AcceptedOperation,UserMutation["payload"]>("api/users/"+action,payload);
+   let accepted:AcceptedOperation;
+   if(action==="create"){
+    accepted=await post<AcceptedOperation,UserMutation["payload"]>("api/v1/users",payload);
+   }else if(action==="rotate"){
+    accepted=await put<AcceptedOperation,{password:string}>("api/v1/users/"+encodeURIComponent(payload.username)+"/password",{password:payload.password});
+   }else{
+    accepted=await del<AcceptedOperation>("api/v1/users/"+encodeURIComponent(payload.username));
+   }
    await waitForOperation(accepted.operation_id);
    toast.success("Изменения применены");
    await refresh();
@@ -38,17 +45,17 @@ export function usePanelController(){
  },[refresh,toast]);
 
  const loadUserLinks=useCallback(async(username:string):Promise<Bundle>=>{
-  return await $("api/users/"+encodeURIComponent(username)+"/clients");
+  return await $("api/v1/users/"+encodeURIComponent(username)+"/clients");
  },[]);
 
  const checkTLS=useCallback(async()=>{
-  try{setDiagnostic(await $("api/connection/diagnostics"))}
+  try{setDiagnostic(await $("api/v1/connections/primary/tls"))}
   catch(error){toast.error(error instanceof Error?error.message:"Проверка не выполнена")}
  },[toast]);
 
  const updateConnection=useCallback(async(values:ConnectionUpdate)=>{
   try{
-   const accepted=await post<AcceptedOperation,ConnectionUpdate>("api/connection/update",values);
+   const accepted=await put<AcceptedOperation,ConnectionUpdate>("api/v1/connections/primary",values);
    await waitForOperation(accepted.operation_id);
    toast.success("Подключение обновлено");
    await refresh();
@@ -58,7 +65,7 @@ export function usePanelController(){
 
  const saveAccount=useCallback(async(values:AccountUpdate)=>{
   try{
-   await post("api/account",values);
+   await post("api/v1/account",values);
    sessionStorage.removeItem("np-csrf-token");
    message.success("Данные обновлены. Войдите заново.");
    location.replace("login");
@@ -66,7 +73,7 @@ export function usePanelController(){
  },[]);
 
  const logout=useCallback(async()=>{
-  try{await post("api/logout",{})}catch{}
+  try{await post("api/v1/session/logout",{})}catch{}
   sessionStorage.removeItem("np-csrf-token");
   location.replace("login");
  },[]);

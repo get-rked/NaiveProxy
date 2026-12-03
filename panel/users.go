@@ -56,14 +56,24 @@ func (s *server) rotateUser(w http.ResponseWriter, r *http.Request) {
 func (s *server) mutateUser(w http.ResponseWriter, r *http.Request, operation string, passwordRequired bool) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	var input struct {
-		Username string
-		Password *string
+		Username string `json:"username"`
+		Password *string `json:"password"`
 	}
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&input); err != nil || decoder.Decode(new(any)) != io.EOF {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
-		return
+	if r.Method != http.MethodDelete {
+		decoder := json.NewDecoder(r.Body)
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&input); err != nil || decoder.Decode(new(any)) != io.EOF {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
+			return
+		}
+	}
+	pathUsername := r.PathValue("username")
+	if pathUsername != "" {
+		if input.Username != "" && input.Username != pathUsername {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "username does not match resource"})
+			return
+		}
+		input.Username = pathUsername
 	}
 	if !panelUsernamePattern.MatchString(input.Username) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid username"})

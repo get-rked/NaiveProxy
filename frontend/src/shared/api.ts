@@ -18,5 +18,9 @@ export const $ = async <T = unknown>(url: string, init: RequestInit = {}): Promi
   return await response.json() as T;
 };
 const csrfToken = (): string => sessionStorage.getItem("np-csrf-token") || "";
-export const post = <TResponse = unknown, TPayload = unknown>(url: string, data: TPayload): Promise<TResponse> =>
-  $<TResponse>(url, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken() }, body: JSON.stringify(data) });
+const write = <TResponse = unknown, TPayload = unknown>(url: string, method: string, data: TPayload): Promise<TResponse> =>
+  $<TResponse>(url, { method, headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken() }, body: JSON.stringify(data) });
+export const post = <TResponse = unknown, TPayload = unknown>(url: string, data: TPayload): Promise<TResponse> => write(url, "POST", data);
+export const put = <TResponse = unknown, TPayload = unknown>(url: string, data: TPayload): Promise<TResponse> => write(url, "PUT", data);
+export const del = <TResponse = unknown>(url: string): Promise<TResponse> =>
+  $<TResponse>(url, { method: "DELETE", headers: { "X-CSRF-Token": csrfToken() } });
