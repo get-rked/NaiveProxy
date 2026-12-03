@@ -2931,8 +2931,10 @@ apply_installation() {
   ensure_panel_identity
   begin_transaction
   install_layout
-  prepare_tls_assets
-  replace_static_site
+  if (( db_preexisting == 0 )); then
+    prepare_tls_assets
+    replace_static_site
+  fi
   install_file_atomically "$candidate_binary" "$CADDY_BIN" 0755 root root
   install_candidate_panel "$PREPARED_PANEL_CANDIDATE"
   install_candidate_panel_auth
@@ -2962,6 +2964,7 @@ apply_installation() {
   systemctl restart "$PANEL_SERVICE_NAME"
   maybe_fail 'panel_started'
   wait_for_panel
+  load_runtime_settings_from_db
   wait_for_panel_public_route
   run_local_health_checks
 
@@ -3482,8 +3485,56 @@ run_preflight() {
   success 'Preflight завершён без блокирующих ошибок.'
 }
 
+load_runtime_settings_from_db() {
+  [[ -s "$DB_FILE" && -x "$PANEL_BIN" ]] || die 'SQLite manager или база данных не найдены.'
+  local payload parsed
+  payload=$(env NAIVEPROXY_DB_PATH="$DB_FILE" NAIVEPROXY_CADDY_BIN="$CADDY_BIN" \
+    NAIVEPROXY_CADDY_CONFIG="$CADDY_CONFIG" NAIVEPROXY_PANEL_BASE_PATH_FILE="$PANEL_BASEPATH_FILE" \
+    NAIVEPROXY_TRAFFIC_LOG_PATH="${STATE_DIR}/traffic/events.jsonl" \
+    "$PANEL_BIN" -db "$DB_FILE" panel-info) || die 'Не удалось прочитать активные параметры подключения из SQLite.'
+  parsed=$(printf '%s' "$payload" | "$(find_python)" -c '
+import json,sys
+value=json.load(sys.stdin)
+domain=value.get("domain","")
+port=value.get("port",0)
+http3=value.get("http3",False)
+if not isinstance(domain,str) or not domain or not isinstance(port,int) or not 1<=port<=65535 or type(http3) is not bool:
+    raise SystemExit("invalid runtime settings")
+print(domain)
+print(port)
+print("true" if http3 else "false")
+') || die 'Параметры подключения в SQLite имеют неверный формат.'
+  local -a fields=()
+  mapfile -t fields <<<"$parsed"
+  (( ${#fields[@]} == 3 )) || die 'Не удалось разобрать параметры подключения из SQLite.'
+  DOMAIN=${fields[0]}
+  LISTEN_PORT=${fields[1]}
+  HTTP3_ENABLED=${fields[2]}
+}
 run_install_flow() {
   local existing='false'
+  if [[ -s "$DB_FILE" ]]; then
+    info 'Обновляю единый SQLite manager без перезаписи базы и настроек из legacy-файлов.'
+    load_settings
+    load_users
+    load_runtime_settings_from_db
+    confirm_drift_if_needed
+    install_dependencies
+    local candidate_binary
+    candidate_binary=$(stage_installed_binary || true)
+    if [[ -z "${candidate_binary:-}" ]]; then
+      prepare_candidate_binary
+      candidate_binary=$PREPARED_CANDIDATE
+    fi
+    prepare_panel_binary
+    prepare_panel_auth_candidate
+    local -a artifacts=()
+    mapfile -t artifacts < <(prepare_plan_artifacts)
+    (( ${#artifacts[@]} == 3 )) || die 'Не удалось подготовить артефакты обновления.'
+    apply_installation "$candidate_binary" "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
+    return 0
+  fi
+
   if [[ -f "$SETTINGS_FILE" && -f "$USERS_FILE" ]]; then
     existing='true'
     load_settings
@@ -3493,7 +3544,6 @@ run_install_flow() {
   fi
 
   collect_quick_configuration "$existing"
-
   validate_settings
   validate_user_arrays || die 'Невалидный набор пользователей.'
   install_dependencies
