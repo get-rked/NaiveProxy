@@ -72,7 +72,8 @@ func open(path string,exclusive bool)(result *App,retErr error){
  domainSvc:=domains.New(db,nil)
  upstreamSvc:=upstreams.New(db,nil)
  legacySettings,err:=legacyconfig.Load(db);if err!=nil{_ = db.Close();return nil,err}
- caddySvc:=&caddy.Manager{Users:userSvc,Domains:domainSvc,TLS:tlsSvc,Runtime:caddy.Runtime{Binary:"caddy"},ConfigPath:filepath.Join(dir,"Caddyfile"),Port:443,AdminPort:2019,TrafficLogPath:trafficPath,PanelBasePath:os.Getenv("NAIVEPROXY_PANEL_BASE_PATH"),Upstreams:upstreamSvc,LegacySettings:legacySettings}
+ caddyPort:=443; if legacySettings!=nil && legacySettings.Server.ListenPort>0 { caddyPort=legacySettings.Server.ListenPort }
+ caddySvc:=&caddy.Manager{Users:userSvc,Domains:domainSvc,TLS:tlsSvc,Runtime:caddy.Runtime{Binary:"caddy"},ConfigPath:filepath.Join(dir,"Caddyfile"),Port:caddyPort,AdminPort:2019,TrafficLogPath:trafficPath,PanelBasePath:os.Getenv("NAIVEPROXY_PANEL_BASE_PATH"),Upstreams:upstreamSvc,LegacySettings:legacySettings}
  backupSvc,err:=backup.New(db,path,dir);if err!=nil{_ = db.Close();return nil,err}
  backupKey,err:=backup.LoadEncryptionKey(os.Getenv("NAIVEPROXY_BACKUP_KEY_FILE"));if err!=nil{_ = db.Close();return nil,fmt.Errorf("load backup encryption key: %w",err)}
  if len(backupKey)==32{if err=backupSvc.SetEncryptionKey(backupKey);err!=nil{_ = db.Close();return nil,err}}
@@ -104,6 +105,6 @@ func (a *App) ImportLegacy(settings legacyconfig.Settings, legacyUsers []legacyc
  if err=a.Users.ImportLegacyTx(tx,legacyUsers);err!=nil{return err}
  if err=tx.Commit();err!=nil{return err}
  a.LegacySettings=&settings
- if a.Caddy!=nil { a.Caddy.LegacySettings=&settings }
+ if a.Caddy!=nil { a.Caddy.LegacySettings=&settings; a.Caddy.Port=settings.Server.ListenPort }
  return nil
 }
