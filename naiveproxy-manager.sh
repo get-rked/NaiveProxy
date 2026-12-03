@@ -3971,6 +3971,7 @@ uninstall_flow() {
   begin_transaction
   systemctl stop "$PANEL_SERVICE_NAME" >/dev/null 2>&1 || true
   systemctl disable "$PANEL_SERVICE_NAME" >/dev/null 2>&1 || true
+  cleanup_legacy_panel_runtime
   systemctl stop "$SERVICE_NAME" >/dev/null 2>&1 || true
   systemctl disable "$SERVICE_NAME" >/dev/null 2>&1 || true
   safe_remove_managed_target "$PANEL_STATE_DIR"
