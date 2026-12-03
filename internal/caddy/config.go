@@ -16,7 +16,7 @@ var (
  panelBasePathPattern=regexp.MustCompile(`^/p-[a-f0-9]{48}$`)
 )
 type Credential struct { ID string; Username string; Password string; TrafficLimitBytes int64; TrafficUsedBytes int64 }
-type Config struct { Domain string; ProbeDomain string; PanelBasePath string; Port int; AdminPort int; Users []Credential; TLSCertPath string; TLSKeyPath string; TLSACMEEmail string; TrafficLogPath string; ProxySiteDir string; ProbeSiteDir string; LegacySettings *legacyconfig.Settings }
+type Config struct { Domain string; ProbeDomain string; CarrierMode string; PanelBasePath string; Port int; AdminPort int; Users []Credential; TLSCertPath string; TLSKeyPath string; TLSACMEEmail string; TrafficLogPath string; ProxySiteDir string; ProbeSiteDir string; LegacySettings *legacyconfig.Settings }
 
 // Render builds one Caddy site. Values are validated and quoted before entering Caddyfile.
 func Render(cfg Config)(string,error){return RenderMany([]Config{cfg})}
@@ -50,8 +50,15 @@ func RenderMany(configs []Config)(string,error){
  }
  var out strings.Builder
  legacy := configs[0].LegacySettings
- protocols := "h1 h2 h3"
- if legacy != nil && !legacy.Server.HTTP3 { protocols = "h1 h2" }
+ protocols := "h1 h2"
+ enableHTTP3 := false
+ for _, cfg := range configs {
+  mode := strings.ToLower(strings.TrimSpace(cfg.CarrierMode))
+  if mode != "" && mode != "https" && mode != "quic" && mode != "both" { return "", fmt.Errorf("некорректный carrier mode %q", mode) }
+  if mode == "quic" || mode == "both" { enableHTTP3 = true }
+ }
+ if len(configs) > 0 && configs[0].CarrierMode == "" && legacy != nil && legacy.Server.HTTP3 { enableHTTP3 = true }
+ if enableHTTP3 { protocols = "h1 h2 h3" }
  fmt.Fprintf(&out,"{\n\torder forward_proxy first\n\tadmin 127.0.0.1:%d\n\tservers :%d {\n\t\tprotocols %s\n\t}\n",adminPort,port,protocols)
  if legacy != nil && !legacy.Server.AutoHTTPSRedirects { out.WriteString("\tauto_https disable_redirects\n") }
  if configs[0].TrafficLogPath != "" {

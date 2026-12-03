@@ -3,6 +3,7 @@ package main
 import(
  "bufio"
  "context"
+ "encoding/json"
  "flag"
  "fmt"
  "net/http"
@@ -127,6 +128,14 @@ func run(args []string)error{
   go trafficWorker(ctx,a)
   fmt.Println("API и web UI слушают",*addr);err=srv.ListenAndServe();if err==http.ErrServerClosed{return nil};return err
  case "apply":return apply()
+ case "panel-info":
+  domains,err:=a.Domains.List();if err!=nil{return err}
+  if len(domains)==0{return fmt.Errorf("домен подключения не настроен")}
+  port:=443
+  if a.LegacySettings!=nil&&a.LegacySettings.Server.ListenPort>0{port=a.LegacySettings.Server.ListenPort}
+  http3:=false
+  for _,domain:=range domains{if domain.CarrierMode=="quic"||domain.CarrierMode=="both"{http3=true}}
+  return json.NewEncoder(os.Stdout).Encode(map[string]any{"domain":domains[0].Hostname,"port":port,"http3":http3})
  case "status":
   ctx,cancel:=context.WithTimeout(context.Background(),5*time.Second);defer cancel()
   if err:=a.Caddy.HealthCheck(ctx);err!=nil{return fmt.Errorf("Caddy health-check: %w",err)}
