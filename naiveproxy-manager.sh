@@ -3473,6 +3473,7 @@ collect_expert_configuration() {
   local allow_keep=${1:-false}
   INSTALL_MODE='expert'
   prompt_domain "$DOMAIN"
+  collect_listen_port
   collect_tls
   collect_transport
   if [[ "$allow_keep" == 'true' ]]; then
