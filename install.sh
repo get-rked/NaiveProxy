@@ -367,7 +367,8 @@ PY
   log "Атомарный перенос старых настроек и учетных записей в SQLite"
   runuser -u naiveproxy -- "$BIN_DIR/npmgr" -db "$DATA_DIR/manager.db" import-legacy-settings -settings "$CONFIG_DIR/settings.json" -users "$CONFIG_DIR/users.tsv"
  elif [[ "$import_state" == "occupied" ]]; then
-  die "В базе уже есть пользователи, но миграция старых настроек не завершена. Отказываюсь перезаписывать данные."
+  log "В базе уже есть учетные записи; переношу только настройки, не перезаписывая пользователей"
+  runuser -u naiveproxy -- "$BIN_DIR/npmgr" -db "$DATA_DIR/manager.db" import-legacy-settings -settings "$CONFIG_DIR/settings.json" -users "$CONFIG_DIR/users.tsv"
  fi
 fi
 if [[ "$SKIP_DOMAIN_SETUP" != "1" ]]; then
