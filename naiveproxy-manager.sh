@@ -1709,14 +1709,12 @@ prepare_panel_binary() {
   [[ "$("$node_bin" --version)" == "v${NODE_VERSION}" ]] || die 'Версия Node.js не совпадает с закреплённой.'
 
   info "Устанавливаю frontend-зависимости и собираю Vite на Node.js ${NODE_VERSION}."
-  (
-    cd "$frontend_dir"
-    export PATH="${node_root}/bin:${ORIGINAL_PATH}"
-    export npm_config_cache="${build_dir}/npm-cache"
-    export CI=true
-    "$npm_bin" install --no-audit --no-fund --no-progress --package-lock=false
-    "$npm_bin" run build
-  )
+  env "PATH=${node_root}/bin:${ORIGINAL_PATH}" \
+    "npm_config_cache=${build_dir}/npm-cache" CI=true \
+    "$npm_bin" --prefix "$frontend_dir" install --no-audit --no-fund --no-progress --package-lock=false
+  env "PATH=${node_root}/bin:${ORIGINAL_PATH}" \
+    "npm_config_cache=${build_dir}/npm-cache" CI=true \
+    "$npm_bin" --prefix "$frontend_dir" run build
   [[ -s "${source_dir}/web/dist/index.html" ]] ||
     die 'Vite не создал panel/web/dist/index.html.'
   grep -Eq 'assets/[^"]+\.js' "${source_dir}/web/dist/index.html" ||
