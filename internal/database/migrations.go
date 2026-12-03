@@ -182,6 +182,14 @@ func migrations() []migration {
 			`)
 			return err
 		}},
+		{version: 12, apply: func(tx *sql.Tx) error {
+			_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS legacy_runtime_settings (
+				id INTEGER PRIMARY KEY CHECK(id=1),
+				settings_json TEXT NOT NULL,
+				updated_at TEXT NOT NULL
+			)`)
+			return err
+		}},
 	}
 }
 
