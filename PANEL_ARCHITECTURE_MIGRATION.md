@@ -1,50 +1,45 @@
-# Panel architecture migration
+# Миграция архитектуры панели
 
-## Source and architectural direction
+## Целевая схема
 
-The frontend and broad layered Go architecture were transplanted from `develop/core-user-manager` at source snapshot `d5d5cf16bc8aa97d8be7aeae885ba94e02188dc4`.
+- Frontend: React/Vite из `frontend/`.
+- Backend/API: единый Go manager `cmd/npmgr` и `internal/api`.
+- Состояние: SQLite в `/opt/NaiveProxy/data/manager.db`.
+- Proxy runtime: уже установленный Caddy с forwardproxy; отдельный Caddy и второй runtime не создаются.
+- Публичный маршрут панели: существующий Caddy listener и случайный BasePath формата `p-<48 hex>`.
+- Авторизация: Bearer-токен; на диске хранится только SHA-256 verifier, сам токен показывается один раз.
 
-The reference product is not copied as a second runtime. Its standalone bearer-token authentication, SQLite proxy state, independent Caddy runtime, domain-profile CRUD, upstream publication and certificate assignment are intentionally not authoritative for this NaiveProxy installation.
+## Перенос существующей установки
 
-## Active NaiveProxy architecture
+При первой миграции установщик переносит `config/settings.json` и `config/users.tsv` в SQLite атомарно:
 
-The panel now follows an explicit delivery / application / domain separation:
+1. Проверяет структуру и значения legacy settings.
+2. Проверяет DNS домена прокси и probe-домена относительно адресов сервера.
+3. Создаёт доменный профиль и индексы доменных имён.
+4. Импортирует пользователей, создавая Argon2id-хеши паролей и зашифрованные секреты для выдачи клиентских ссылок.
+5. Сохраняет исходные legacy-файлы как резервную точку миграции.
 
-- **Delivery:** `panel/routes.go`, HTTP handlers, session and CSRF middleware, and embedded React UI.
-- **Application:** `panel/internal/application` owns user, client-export, connection and operation use cases. It validates manager operation contracts and returns typed results.
-- **Domain contracts:** `panel/internal/domain` defines typed connection, client bundle and operation DTOs without HTTP or persistence dependencies.
-- **Runtime adapter:** `panel/manager_client.go` implements the application manager port through the restricted Unix socket protocol. The protocol allowlist remains enforced in the adapter.
-- **Privileged adapter:** `panel/cmd/manager-bridge` exposes only health, users, client exports, primary connection changes and operation status. Mutations call the fixed root-owned manager entrypoint using JSON on stdin.
-- **System of record:** `naiveproxy-manager.sh` and its existing managed files remain authoritative for proxy settings, user credentials, Caddy configuration, client exports and transactions.
+После успешного импорта SQLite становится источником истины. Обновление не перезаписывает базу, пользователей или Caddyfile из устаревших TSV/JSON. Изменения панели применяются через тот же установленный Caddy и его loopback admin endpoint.
 
-No SQLite database or second Caddy runtime is introduced into the active panel path.
+## Установщик и безопасность
 
-## Product invariants
+- Используется существующий `naiveproxy-manager.sh`; чужие каталоги `install.sh`, `scripts/`, `systemd/`, `fail2ban/` и `sites/` не импортируются.
+- Старые standalone panel и manager bridge удалены из репозитория и перестают использоваться при успешной миграции.
+- Панель работает локально на `127.0.0.1:8787`; наружу она доступна только через Caddy и секретный BasePath.
+- BasePath хранится в root-only файле, а не в world-readable systemd unit.
+- Bearer-токен не сохраняется в открытом виде; в root-only файле хранится SHA-256 verifier.
+- SQLite хранит Argon2id password hashes и зашифрованные клиентские секреты.
+- Обновление использует существующий transaction snapshot и rollback установщика.
+- Caddy config доступен на чтение только сервисной группе; SQLite и ключи остаются недоступны процессу Caddy.
 
-- Existing generated administrator base path and Argon2id credential record.
-- HttpOnly, Secure, SameSite session cookie and CSRF protection.
-- Panel process bound to loopback; public access only through the managed Caddy route.
-- User changes only through the restricted manager bridge.
-- Exactly one primary connection and one DNS name.
-- HTTPS/HTTP2 and QUIC/HTTP3 changes only through the manager's validated transaction and rollback flow.
-- DNS equality, Caddy validation, TLS checks, service health checks and client-bundle regeneration are performed by the root manager before a connection change succeeds.
-- Client exports retain NaiveProxy and Shadowrocket formats and QR codes.
+## Проверка перед серверным применением
 
-## Build and installation
+Ветка подготовлена для сборки и проверки, но успешность live-миграции нельзя считать доказанной до проверки на отдельном тестовом сервере. Обязательны:
 
-The installer downloads one immutable `PANEL_SOURCE_REF`, builds the Vite UI into `panel/web/dist`, runs panel Go tests, and builds both the panel and manager-bridge binaries from that same source snapshot. It stages both binaries in the existing install/update transaction. The generated secret base path uses relative frontend asset and API URLs.
+1. `bash -n naiveproxy-manager.sh`.
+2. `go test ./...` и сборка `./cmd/npmgr` с CGO.
+3. Type-check и production build frontend.
+4. Проверка миграции существующих `settings.json`/ `users.tsv`, повторного обновления без перезаписи SQLite и rollback при ошибке.
+5. Проверка TLS, HTTP/2, HTTP/3, CONNECT, panel BasePath и выдачи клиентских ссылок на Ubuntu.
 
-The embedded frontend is also committed to `panel/web/dist` for repository builds. CI verifies the Vite typecheck/build, isolated panel API tests, race tests, installer-pinned source archive build, shell syntax and manager regression suite.
-
-## Completed in this migration branch
-
-1. Transplanted the reference UI and layered source packages.
-2. Adapted the UI to the NaiveProxy session API and the single-primary-connection product surface.
-3. Added explicit typed domain DTOs and application use cases under `panel/internal`, with the Unix-socket manager client as the runtime port adapter.
-4. Preserved the privileged root manager transaction for user and connection changes; no parallel database or runtime.
-5. Wired installer compilation of frontend, panel and bridge from the same immutable source pin.
-6. Added resilient operation polling across the Caddy restart window and corrected relative API routing under the secret base path.
-
-## Remaining release validation
-
-Before server rollout, the complete CI suite must pass on the final installer pin, followed by installation/update/rollback verification on a disposable Ubuntu server. Do not treat source compilation alone as proof of successful live server migration.
+CI build verification оставлен ручным, чтобы не расходовать GitHub Actions на каждый промежуточный commit.
