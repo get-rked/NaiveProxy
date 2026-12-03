@@ -110,7 +110,14 @@ func run(args []string)error{
   webDefault:=strings.TrimSpace(os.Getenv("NAIVEPROXY_PANEL_WEB_DIR"));if webDefault==""{webDefault="/opt/NaiveProxy/panel-web"}
   addr:=cmd.String("listen",listenDefault,"адрес API");webDir:=cmd.String("web-dir",webDefault,"каталог web UI")
   if err:=cmd.Parse(fs.Args()[1:]);err!=nil{return err}
-  h,err:=api.New(a.Users,os.Getenv("NAIVEPROXY_ADMIN_TOKEN"));if err!=nil{return err}
+  var h *api.Server
+  if hashPath:=strings.TrimSpace(os.Getenv("NAIVEPROXY_ADMIN_TOKEN_HASH_FILE"));hashPath!="" {
+   raw,readErr:=os.ReadFile(hashPath);if readErr!=nil{return fmt.Errorf("прочитать хеш административного токена: %w",readErr)}
+   h,err=api.NewWithTokenHash(a.Users,string(raw))
+  } else {
+   h,err=api.New(a.Users,os.Getenv("NAIVEPROXY_ADMIN_TOKEN"))
+  }
+  if err!=nil{return err}
   h.WithDomains(a.Domains).WithTLS(a.TLS).WithRuntime(a.Caddy).WithBackups(a.Backups).WithUpstreams(a.Upstreams).WithWebDir(*webDir).WithMutationLock(&a.MutationMu)
   srv:=&http.Server{Addr:*addr,Handler:h.Handler(),ReadHeaderTimeout:5*time.Second,ReadTimeout:15*time.Second,WriteTimeout:10*time.Minute,IdleTimeout:60*time.Second,MaxHeaderBytes:16*1024}
   ctx,cancel:=context.WithCancel(context.Background());defer cancel()

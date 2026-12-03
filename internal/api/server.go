@@ -4,6 +4,7 @@ import (
  "crypto/sha256"
  "crypto/subtle"
  "encoding/json"
+ "encoding/hex"
  "errors"
  "fmt"
  "io"
@@ -25,6 +26,14 @@ import (
 type RuntimeManager interface{Apply(context.Context)error;Validate(context.Context)error;ConfigPreview()(string,error);HealthCheck(context.Context)error}
 type Server struct{users *users.Service;domains *domains.Service;tls *tlsmanager.Service;tokenHash [32]byte;runtime RuntimeManager;backups *backup.Service;upstreams *upstreams.Service;webDir string;mutationMu *sync.Mutex}
 func New(s *users.Service,token string)(*Server,error){if s==nil{return nil,fmt.Errorf("users service не настроен")};if len(token)<32{return nil,fmt.Errorf("токен должен содержать не менее 32 символов")};return &Server{users:s,tokenHash:sha256.Sum256([]byte(token))},nil}
+func NewWithTokenHash(s *users.Service, encoded string) (*Server, error) {
+ if s == nil { return nil, fmt.Errorf("users service не настроен") }
+ raw, err := hex.DecodeString(strings.TrimSpace(encoded))
+ if err != nil || len(raw) != sha256.Size { return nil, fmt.Errorf("файл хеша административного токена некорректен") }
+ server := &Server{users:s}
+ copy(server.tokenHash[:], raw)
+ return server, nil
+}
 func(s *Server)WithDomains(d *domains.Service)*Server{s.domains=d;return s}
 func(s *Server)WithTLS(t *tlsmanager.Service)*Server{s.tls=t;return s}
 func(s *Server)WithRuntime(r RuntimeManager)*Server{s.runtime=r;return s}
