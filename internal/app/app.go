@@ -10,6 +10,7 @@ import (
 
  _ "github.com/mattn/go-sqlite3"
  "github.com/get-rked/NaiveProxy/internal/backup"
+ "github.com/get-rked/NaiveProxy/internal/legacyconfig"
  "github.com/get-rked/NaiveProxy/internal/caddy"
  "github.com/get-rked/NaiveProxy/internal/database"
  "github.com/get-rked/NaiveProxy/internal/domains"
@@ -31,6 +32,7 @@ type App struct {
  Caddy *caddy.Manager
  Backups *backup.Service
  Upstreams *upstreams.Service
+ LegacySettings *legacyconfig.Settings
 }
 
 func Open(path string)(*App,error){return open(path,false)}
@@ -69,7 +71,8 @@ func open(path string,exclusive bool)(result *App,retErr error){
  userSvc:=users.New(db,secrets)
  domainSvc:=domains.New(db,nil)
  upstreamSvc:=upstreams.New(db,nil)
- caddySvc:=&caddy.Manager{Users:userSvc,Domains:domainSvc,TLS:tlsSvc,Runtime:caddy.Runtime{Binary:"caddy"},ConfigPath:filepath.Join(dir,"Caddyfile"),Port:443,AdminPort:2019,TrafficLogPath:trafficPath,PanelBasePath:os.Getenv("NAIVEPROXY_PANEL_BASE_PATH"),Upstreams:upstreamSvc}
+ legacySettings,err:=legacyconfig.Load(db);if err!=nil{_ = db.Close();return nil,err}
+ caddySvc:=&caddy.Manager{Users:userSvc,Domains:domainSvc,TLS:tlsSvc,Runtime:caddy.Runtime{Binary:"caddy"},ConfigPath:filepath.Join(dir,"Caddyfile"),Port:443,AdminPort:2019,TrafficLogPath:trafficPath,PanelBasePath:os.Getenv("NAIVEPROXY_PANEL_BASE_PATH"),Upstreams:upstreamSvc,LegacySettings:legacySettings}
  backupSvc,err:=backup.New(db,path,dir);if err!=nil{_ = db.Close();return nil,err}
  backupKey,err:=backup.LoadEncryptionKey(os.Getenv("NAIVEPROXY_BACKUP_KEY_FILE"));if err!=nil{_ = db.Close();return nil,fmt.Errorf("load backup encryption key: %w",err)}
  if len(backupKey)==32{if err=backupSvc.SetEncryptionKey(backupKey);err!=nil{_ = db.Close();return nil,err}}
@@ -83,4 +86,15 @@ func(a *App)Close()error{
  if a.db!=nil{result=a.db.Close();a.db=nil}
  if a.lock!=nil{_ = syscall.Flock(int(a.lock.Fd()),syscall.LOCK_UN);if err:=a.lock.Close();result==nil{result=err};a.lock=nil}
  return result
+}
+
+
+// SaveLegacySettings validates and persists imported installer settings. The
+// active Caddy renderer is deliberately not switched until all directives
+// have a matching implementation and a successful runtime validation.
+func (a *App) SaveLegacySettings(settings legacyconfig.Settings) error {
+	if a == nil || a.db == nil { return fmt.Errorf("application database is unavailable") }
+	if err := legacyconfig.Save(a.db, settings); err != nil { return err }
+	a.LegacySettings = &settings
+	return nil
 }
