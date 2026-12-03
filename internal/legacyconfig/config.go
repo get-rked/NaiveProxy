@@ -129,8 +129,8 @@ func (s Settings) Validate() error {
 	default: return fmt.Errorf("unsupported legacy decoy mode %q", s.Decoy.Mode)
 	}
 	if s.TLS.Mode=="existing" && (!filepath.IsAbs(s.TLS.Certificate)||!filepath.IsAbs(s.TLS.PrivateKey)) { return fmt.Errorf("legacy TLS certificate and key paths must be absolute") }
-	if s.TLS.ACMEEmail!="" && (strings.ContainsAny(s.TLS.ACMEEmail,"\\r\\n\\t ") || !strings.Contains(s.TLS.ACMEEmail,"@")) { return fmt.Errorf("legacy ACME email is invalid") }
-	if len(s.Decoy.Title)<1 || len(s.Decoy.Title)>80 || strings.ContainsAny(s.Decoy.Title,"\\r\\n") { return fmt.Errorf("legacy decoy title is invalid") }
+	if s.TLS.ACMEEmail!="" && (strings.ContainsAny(s.TLS.ACMEEmail,"\r\n\t ") || !strings.Contains(s.TLS.ACMEEmail,"@")) { return fmt.Errorf("legacy ACME email is invalid") }
+	if len(s.Decoy.Title)<1 || len(s.Decoy.Title)>80 || strings.ContainsAny(s.Decoy.Title,"\r\n") { return fmt.Errorf("legacy decoy title is invalid") }
 	if s.Privacy.ProbeSecret=="" || len(s.Privacy.ProbeSecret)>253 || net.ParseIP(s.Privacy.ProbeSecret)!=nil { return fmt.Errorf("legacy probe secret must be a DNS name") }
 	if s.Egress.Upstream!="" { return fmt.Errorf("legacy upstream hop is unsupported by this build; refusing to silently change proxy egress") }
 	if s.Privacy.ProbeMode != "secret_domain" { return fmt.Errorf("unsupported legacy probe mode %q", s.Privacy.ProbeMode) }

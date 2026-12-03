@@ -43,7 +43,7 @@ func RenderMany(configs []Config)(string,error){
 
   if len(cfg.Users)==0{return "",fmt.Errorf("нельзя создавать прокси без пользователей")}
   if (cfg.TLSCertPath=="")!=(cfg.TLSKeyPath==""){return "",fmt.Errorf("нужно указать оба пути TLS certificate и key")}
-  if cfg.TLSCertPath!=""&&(!filepath.IsAbs(cfg.TLSCertPath)||!filepath.IsAbs(cfg.TLSKeyPath)){return "",fmt.Errorf("пути TLS должны быть абсолютными")}; if cfg.TLSACMEEmail!="" && (strings.ContainsAny(cfg.TLSACMEEmail,"\\r\\n\\t ") || !strings.Contains(cfg.TLSACMEEmail,"@")) { return "",fmt.Errorf("некорректный ACME email") }
+  if cfg.TLSCertPath!=""&&(!filepath.IsAbs(cfg.TLSCertPath)||!filepath.IsAbs(cfg.TLSKeyPath)){return "",fmt.Errorf("пути TLS должны быть абсолютными")}; if cfg.TLSACMEEmail!="" && (strings.ContainsAny(cfg.TLSACMEEmail,"\r\n\t ") || !strings.Contains(cfg.TLSACMEEmail,"@")) { return "",fmt.Errorf("некорректный ACME email") }
   if cfg.TrafficLogPath!=""&&!filepath.IsAbs(cfg.TrafficLogPath){return "",fmt.Errorf("путь traffic log должен быть абсолютным")}
   if (cfg.ProxySiteDir=="")!=(cfg.ProbeSiteDir==""){return "",fmt.Errorf("нужно указать оба каталога сайтов-заглушек")}
   if cfg.ProxySiteDir!=""&&(!filepath.IsAbs(cfg.ProxySiteDir)||!filepath.IsAbs(cfg.ProbeSiteDir)){return "",fmt.Errorf("пути сайтов-заглушек должны быть абсолютными")}
