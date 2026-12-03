@@ -72,6 +72,32 @@ if [[ -z "$PANEL_BASE_PATH" && -f "$CONFIG_DIR/manager.env" ]]; then
  PANEL_BASE_PATH="$(sed -n 's/^NAIVEPROXY_PANEL_BASE_PATH=//p' "$CONFIG_DIR/manager.env" | head -n1)"
 fi
 EXPECTED_SERVER_IPS="${NAIVEPROXY_SERVER_IPS:-}"
+if [[ -z "$PANEL_BASE_PATH" && -f "$INSTALL_ROOT/panel-data/auth/panel-auth.json" ]] && command -v python3 >/dev/null 2>&1; then
+ PANEL_BASE_PATH="$(python3 - "$INSTALL_ROOT/panel-data/auth/panel-auth.json" <<'PY'
+import json,re,sys
+try:
+ value=json.load(open(sys.argv[1],encoding="utf-8")).get("base_path","")
+ if re.fullmatch(r"p-[a-f0-9]{48}",value): print("/"+value)
+except (OSError,ValueError,TypeError): pass
+PY
+)"
+fi
+if [[ -f "$CONFIG_DIR/settings.json" ]] && command -v python3 >/dev/null 2>&1; then
+ legacy_domains="$(python3 - "$CONFIG_DIR/settings.json" <<'PY'
+import json,sys
+try:
+ data=json.load(open(sys.argv[1],encoding="utf-8"))
+ print(data.get("server",{}).get("domain",""))
+ print(data.get("privacy",{}).get("probe_secret",""))
+except (OSError,ValueError,TypeError): pass
+PY
+)" || legacy_domains=""
+ if [[ -n "$legacy_domains" ]]; then
+  mapfile -t legacy_domain_values <<< "$legacy_domains"
+  [[ -n "$DOMAIN_HOSTNAME" || -z "${legacy_domain_values[0]:-}" ]] || DOMAIN_HOSTNAME="${legacy_domain_values[0]}"
+  [[ -n "$PROBE_DOMAIN" || -z "${legacy_domain_values[1]:-}" ]] || PROBE_DOMAIN="${legacy_domain_values[1]}"
+ fi
+fi
 if [[ "$SKIP_DOMAIN_SETUP" != "1" ]]; then
   # Read the currently configured profile before asking for upgrade values.
   # Python's sqlite3 module is part of the standard Ubuntu/Debian Python runtime.
@@ -245,6 +271,10 @@ install -d -o root -g naiveproxy -m 0750 "$CONFIG_DIR"
 install -o root -g root -m 0755 "$BUILD_DIR/output/npmgr" "$BIN_DIR/npmgr"
 install -o root -g root -m 0755 "$BUILD_DIR/output/caddy" "$BIN_DIR/caddy"
 install -o root -g root -m 0755 "$BUILD_DIR/source/scripts/diagnose-protocols.sh" "$BIN_DIR/diagnose-protocols"
+install -d -o root -g root -m 0755 "$INSTALL_ROOT/scripts"
+cp -a "$BUILD_DIR/source/scripts/." "$INSTALL_ROOT/scripts/"
+install -o root -g root -m 0755 "$BUILD_DIR/source/install.sh" "$INSTALL_ROOT/install.sh"
+ln -sfn "$INSTALL_ROOT/scripts/manage.sh" /usr/local/bin/get-naiveproxy
 ln -sfn "$BIN_DIR/caddy" /usr/local/bin/caddy
 find "$WEB_DIR" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
 cp -a "$BUILD_DIR/source/panel/web/dist/." "$WEB_DIR/"
@@ -323,6 +353,23 @@ if ss -H -lun "sport = :443" | grep -q .; then die "UDP порт 443 уже за
 
 log "Инициализация базы и первичного Caddyfile"
 runuser -u naiveproxy -- "$BIN_DIR/npmgr" -db "$DATA_DIR/manager.db" init-db
+if [[ -e "$CONFIG_DIR/settings.json" || -e "$CONFIG_DIR/users.tsv" ]]; then
+ [[ -f "$CONFIG_DIR/settings.json" && -f "$CONFIG_DIR/users.tsv" ]] || die "Для миграции нужны оба файла settings.json и users.tsv."
+ import_state="$(python3 - "$DATA_DIR/manager.db" <<'PY'
+import sqlite3,sys
+with sqlite3.connect(sys.argv[1]) as db:
+ users=db.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+ settings=db.execute("SELECT COUNT(*) FROM legacy_runtime_settings").fetchone()[0]
+print("complete" if settings and users else "empty" if not users else "occupied")
+PY
+)"
+ if [[ "$import_state" == "empty" ]]; then
+  log "Атомарный перенос старых настроек и учетных записей в SQLite"
+  runuser -u naiveproxy -- "$BIN_DIR/npmgr" -db "$DATA_DIR/manager.db" import-legacy-settings -settings "$CONFIG_DIR/settings.json" -users "$CONFIG_DIR/users.tsv"
+ elif [[ "$import_state" == "occupied" ]]; then
+  die "В базе уже есть пользователи, но миграция старых настроек не завершена. Отказываюсь перезаписывать данные."
+ fi
+fi
 if [[ "$SKIP_DOMAIN_SETUP" != "1" ]]; then
  runuser -u naiveproxy -- "$BIN_DIR/npmgr" -db "$DATA_DIR/manager.db" domain-add -hostname "$DOMAIN_HOSTNAME" -probe-domain "$PROBE_DOMAIN" -expected-ips "$EXPECTED_SERVER_IPS"
 fi
@@ -331,7 +378,19 @@ runuser -u naiveproxy -- env PATH="$PATH" NAIVEPROXY_PANEL_BASE_PATH="$PANEL_BAS
 systemctl daemon-reload
 
 log "Настройка firewall для NaiveProxy"
-bash "$SCRIPT_DIR/scripts/configure-firewall.sh"
+MANAGE_FIREWALL=1
+OPEN_HTTP=1
+if [[ -f "$CONFIG_DIR/settings.json" ]]; then
+ read -r MANAGE_FIREWALL OPEN_HTTP < <(python3 - "$CONFIG_DIR/settings.json" <<'PY'
+import json,sys
+try:
+ f=json.load(open(sys.argv[1],encoding="utf-8")).get("firewall",{})
+ print("1" if f.get("manage_ufw",True) else "0", "1" if f.get("open_http_port",True) else "0")
+except (OSError,ValueError,TypeError): print("1 1")
+PY
+ )
+fi
+NAIVEPROXY_MANAGE_FIREWALL="$MANAGE_FIREWALL" NAIVEPROXY_OPEN_HTTP_PORT="$OPEN_HTTP" bash "$SCRIPT_DIR/scripts/configure-firewall.sh"
 
 if [[ "$SKIP_FAIL2BAN" != "1" ]]; then
  log "Запуск Fail2ban"
@@ -367,6 +426,10 @@ for _ in $(seq 1 30); do
 done
 systemctl is-active --quiet naiveproxy-caddy.service || die "Caddy не перешёл в active"
 systemctl is-active --quiet naiveproxy-manager.service || die "Manager не перешёл в active"
+systemctl disable --now naiveproxy-panel.service naiveproxy-manager-bridge.service >/dev/null 2>&1 || true
+rm -f /etc/systemd/system/naiveproxy-panel.service /etc/systemd/system/naiveproxy-manager-bridge.service
+rm -f "$BIN_DIR/naiveproxy-panel" "$BIN_DIR/naiveproxy-manager-bridge"
+systemctl daemon-reload
 curl -fsS http://127.0.0.1:8787/api/health >/dev/null || die "Manager health-check не пройден"
 
 bash "$SCRIPT_DIR/scripts/install-transaction.sh" commit "$TRANSACTION_DIR"
