@@ -521,3 +521,45 @@ func TestAuthenticatedRootServesViteDashboardAndAssets(t *testing.T) {
 		t.Fatalf("Vite asset %q returned %d", assetPath, assetRec.Code)
 	}
 }
+
+
+func TestVersionedAPIUsesSessionAndCSRFProtection(t *testing.T) {
+	s, credentials := testServer(t)
+	body, _ := json.Marshal(map[string]string{"username": credentials.Username, "password": credentials.Password})
+	login := httptest.NewRequest(http.MethodPost, "/api/v1/session", bytes.NewReader(body))
+	login.RemoteAddr = "127.0.0.1:12345"
+	loginRec := httptest.NewRecorder()
+	s.routes().ServeHTTP(loginRec, login)
+	if loginRec.Code != http.StatusOK {
+		t.Fatalf("versioned login returned %d: %s", loginRec.Code, loginRec.Body.String())
+	}
+	var session struct { CSRFToken string `json:"csrf_token"` }
+	if err := json.Unmarshal(loginRec.Body.Bytes(), &session); err != nil || session.CSRFToken == "" {
+		t.Fatal("versioned login did not return a CSRF token")
+	}
+	cookies := loginRec.Result().Cookies()
+	if len(cookies) == 0 || !cookies[0].HttpOnly || !cookies[0].Secure {
+		t.Fatal("versioned login did not issue a hardened session cookie")
+	}
+
+	status := httptest.NewRequest(http.MethodGet, "/api/v1/status", nil)
+	status.AddCookie(cookies[0])
+	statusRec := httptest.NewRecorder()
+	s.routes().ServeHTTP(statusRec, status)
+	if statusRec.Code != http.StatusOK {
+		t.Fatalf("versioned status returned %d: %s", statusRec.Code, statusRec.Body.String())
+	}
+
+	for _, request := range []*http.Request{
+		httptest.NewRequest(http.MethodPut, "/api/v1/connections/primary", strings.NewReader(`{"domain":"proxy.example.com","http3":false}`)),
+		httptest.NewRequest(http.MethodDelete, "/api/v1/users/alice", nil),
+		httptest.NewRequest(http.MethodPost, "/api/v1/session/logout", strings.NewReader(`{}`)),
+	} {
+		request.AddCookie(cookies[0])
+		rec := httptest.NewRecorder()
+		s.routes().ServeHTTP(rec, request)
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("%s %s without CSRF returned %d, want %d", request.Method, request.URL.Path, rec.Code, http.StatusForbidden)
+		}
+	}
+}
