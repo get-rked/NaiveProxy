@@ -3510,6 +3510,9 @@ print("true" if http3 else "false")
   DOMAIN=${fields[0]}
   LISTEN_PORT=${fields[1]}
   HTTP3_ENABLED=${fields[2]}
+  [[ -f "$PANEL_BASEPATH_FILE" && ! -L "$PANEL_BASEPATH_FILE" ]] || die "Файл BasePath панели отсутствует."
+  PANEL_BASEPATH=$(<"$PANEL_BASEPATH_FILE")
+  [[ "$PANEL_BASEPATH" =~ ^p-[a-f0-9]{48}$ ]] || die "Файл BasePath панели повреждён."
 }
 run_install_flow() {
   local existing='false'
@@ -3608,6 +3611,8 @@ append_manual_users() {
 }
 
 apply_state_change() {
+  [[ ! -s "$DB_FILE" ]] ||
+    die 'После перехода на SQLite настройки подключения и пользователей меняются в web-панели. Legacy wizard не перезаписывает базу.'
   local action_label=$1
   validate_settings
   validate_user_arrays || die 'Невалидный набор пользователей.'
@@ -3984,6 +3989,7 @@ show_installation_status() {
 
 diagnose_installation() {
   [[ -s "$DB_FILE" ]] && PANEL_DB_PREEXISTING=1
+  if [[ -s "$DB_FILE" ]]; then load_runtime_settings_from_db; fi
   show_installation_status
   if service_is_active; then
     wait_for_tls_and_decoy
@@ -4012,6 +4018,7 @@ remove_all_managed_ufw_rules() {
 uninstall_flow() {
   load_settings
   load_users
+  if [[ -s "$DB_FILE" ]]; then load_runtime_settings_from_db; fi
   warn 'Будут удалены сервисы Caddy и SQLite manager, их конфигурация, сертификаты, binary и web-интерфейс.'
   warn "Клиентские файлы ${OUTPUT_DIR} и backup ${BACKUP_ROOT} будут сохранены."
   local phrase
@@ -4372,6 +4379,7 @@ management_main() {
   recover_incomplete_transaction
   print_banner
   [[ -s "$DB_FILE" && -x "$PANEL_BIN" ]] || die 'SQLite manager ещё не установлен. Сначала выполните установку или обновление.'
+  load_runtime_settings_from_db
   local action
   action=$(menu 'Управление NaiveProxy' \
     'Показать состояние' \
