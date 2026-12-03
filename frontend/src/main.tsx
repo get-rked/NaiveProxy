@@ -24,7 +24,7 @@ type Upstream = {id:string;hostname:string;port:number;target_url:string;status:
 type UpstreamCandidate = {port:number;url:string;http_status:number;healthy:boolean;error?:string};
 const {Header,Sider,Content}=Layout;
 const BASE_PATH = import.meta.env.BASE_URL.replace(/\/$/, "");
-const withBasePath = (path:string) => `${BASE_PATH}/${path.replace(/^\\/+/, "")}`;
+const withBasePath = (path:string) => `${BASE_PATH}/${path.replace(/^\/+/, "")}`;
 
 function App(){
  const [token,setToken]=useState("");
