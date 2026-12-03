@@ -75,7 +75,7 @@ func RenderMany(configs []Config)(string,error){
     switch cfg.LegacySettings.Decoy.Mode {
     case "reverse_proxy": fmt.Fprintf(&out,"\t\t\treverse_proxy %s\n",strconv.Quote(cfg.LegacySettings.Decoy.Upstream))
     case "redirect": fmt.Fprintf(&out,"\t\t\tredir %s 302\n",strconv.Quote(cfg.LegacySettings.Decoy.Redirect))
-    case "respond": fmt.Fprintf(&out,"\t\t\trespond %s 404\n",strconv.Quote(cfg.LegacySettings.Decoy.Title))
+    case "respond": out.WriteString("\t\t\trespond \"Not Found\" 404\n")
     default: return "",fmt.Errorf("unsupported legacy decoy mode %q",cfg.LegacySettings.Decoy.Mode)
     }
     out.WriteString("\t\t}\n")
