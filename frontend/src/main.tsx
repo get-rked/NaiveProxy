@@ -8,7 +8,7 @@ type Status={status:string;domain?:string;http3:boolean;listen_port?:number;user
 type User={username:string};type Connection={id:string;name:string;domain:string;port:number;protocols:string[]};
 type Operation={operation_id:string;status:string};type Diagnostics={status:string;domain:string;port:number;resolved_ips:string[];tls_valid:boolean;tls_version?:string;subject?:string;issuer?:string;not_after?:string;days_remaining:number;error?:string};
 type Bundle={naive_link:string;shadowrocket_link:string;naive_qr:string;shadowrocket_qr:string};
-const {Header,Sider,Content}=Layout;const BASE=import.meta.env.BASE_URL.replace(/\/$/,"");const url=(p:string)=>BASE==="."?p.replace(/^\\//,""):BASE+p;
+const {Header,Sider,Content}=Layout;const BASE=import.meta.env.BASE_URL.replace(/\/$/,"");const url=(p:string)=>BASE==="."?p.slice(1):BASE+p;
 function App(){
  const [csrf,setCsrf]=useState(""),[username,setUsername]=useState(""),[loginName,setLoginName]=useState(""),[loginPassword,setLoginPassword]=useState(""),[authorized,setAuthorized]=useState(false),[active,setActive]=useState("overview"),[loading,setLoading]=useState(false);
  const [status,setStatus]=useState<Status|null>(null),[users,setUsers]=useState<User[]>([]),[connections,setConnections]=useState<Connection[]>([]),[diagnostics,setDiagnostics]=useState<Diagnostics|null>(null),[managerHealth,setManagerHealth]=useState("unknown");
