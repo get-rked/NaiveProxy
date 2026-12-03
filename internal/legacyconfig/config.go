@@ -85,10 +85,10 @@ type UpstreamVersions struct {
 	RecommendedClientRelease string `json:"recommended_client_release"`
 }
 
-var usernamePattern = regexp.MustCompile(\`^[A-Za-z0-9._-]{1,64}$\`)
-var domainPattern = regexp.MustCompile(\`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$\`)
-var emailPattern = regexp.MustCompile(\`^[^[:space:]@]+@[^[:space:]@]+\\.[^[:space:]@]+$\`)
-var durationPattern = regexp.MustCompile(\`^[1-9][0-9]*(ms|s|m|h)$\`)
+var usernamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+var domainPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
+var emailPattern = regexp.MustCompile(`^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$`)
+var durationPattern = regexp.MustCompile(`^[1-9][0-9]*(ms|s|m|h)$`)
 var passwordPattern = regexp.MustCompile(`^[A-Za-z0-9._~!$()*+,=@%/-]{12,128}$`)
 
 type User struct {
