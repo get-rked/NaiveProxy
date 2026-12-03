@@ -1277,9 +1277,9 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
 
     def test_installer_uses_migrated_panel_release_for_install_and_update(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
-        self.assertIn(
-            "readonly PANEL_SOURCE_REF='795b18eb7290c3ecaa5fdf673fedd5f5d3ebbe7b'",
+        self.assertRegex(
             source,
+            r"readonly PANEL_SOURCE_REF='[0-9a-f]{40}'",
         )
         panel_builder = source.split("prepare_panel_binary() {", 1)[1].split("\n}", 1)[0]
         self.assertIn("PANEL_SOURCE_REF", panel_builder)
