@@ -294,7 +294,7 @@ useEffect(()=>{let current=true;if(!proxyLink){setQrCodeDataURL("");return ()=>{
    <Typography.Title level={3}>NaiveProxy Manager</Typography.Title>
    <Typography.Paragraph type="secondary">Введите административный токен для подключения к панели управления.</Typography.Paragraph>
    <Form layout="vertical" onFinish={()=>void login()}>
-    <Form.Item label="Административный токен" required><Input.Password size="large" value={loginToken} onChange={e=>setLoginToken(e.target.value)} placeholder="Токен из manager.env" autoComplete="off"/></Form.Item>
+    <Form.Item label="Административный токен" required><Input.Password size="large" value={loginToken} onChange={e=>setLoginToken(e.target.value)} placeholder="Токен, показанный после установки" autoComplete="off"/></Form.Item>
     <Button type="primary" htmlType="submit" size="large" block icon={<LockOutlined/>}>Войти</Button>
    </Form>
    <Typography.Text type="secondary" className="login-hint">Панель не сохраняет токен в браузере. После обновления страницы потребуется повторный вход.</Typography.Text>
