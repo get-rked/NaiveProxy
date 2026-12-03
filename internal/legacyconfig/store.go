@@ -10,11 +10,12 @@ import (
 // Save persists the validated legacy runtime configuration as one atomic
 // singleton record. The JSON contains no user passwords.
 func Save(db *sql.DB, settings Settings) error {
-	if db == nil { return fmt.Errorf("database is required") }
-	if err := settings.Validate(); err != nil { return err }
-	raw, err := settings.MarshalCanonical()
-	if err != nil { return fmt.Errorf("encode legacy settings: %w", err) }
-	return SaveTx(db, settings)
+ if db == nil { return fmt.Errorf("database is required") }
+ tx,err:=db.Begin()
+ if err!=nil{return err}
+ defer tx.Rollback()
+ if err=SaveTx(tx,settings);err!=nil{return err}
+ return tx.Commit()
 }
 
 // SaveTx stores settings in the caller transaction for atomic legacy migration.
