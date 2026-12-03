@@ -1,78 +1,37 @@
 # Panel architecture migration
 
-## Goal
+## Direction
 
-Adapt the layered architecture from `develop/core-user-manager` to the current NaiveProxy runtime without importing the other branch's proxy lifecycle or replacing the current installer, Caddy build, forwardproxy module, configuration format, or privileged manager bridge.
+The panel from `develop/core-user-manager` is the new UI and architecture baseline. Its frontend and layered Go application packages have been transplanted into this branch as a whole. NaiveProxy-specific runtime, installation, security and connection behavior are then adapted to that baseline; the old panel implementation is not the design source.
 
-## Compatibility boundaries
+## Transplanted source
 
-The current branch remains authoritative for:
-- Caddy and embedded forwardproxy build and runtime configuration;
-- the single primary proxy connection and its HTTPS/HTTP2 or HTTP3 transport setting;
-- the existing installer state, generated administrator base path, and encrypted-at-rest administrator credentials;
-- the Unix-socket manager bridge and its allow-listed operations;
-- client link and QR generation.
+Reference snapshot: `d5d5cf16bc8aa97d8be7aeae885ba94e02188dc4`.
 
-The reference branch contributes architectural patterns, not drop-in runtime code:
-- explicit application/service boundaries;
-- typed domain models and request/response DTOs;
-- isolated persistence and configuration adapters;
-- API handlers that delegate to services;
-- frontend API client, typed models, reusable layout, and page-level components.
+Transferred in the initial migration commit:
+- original React/Ant Design application and styling;
+- Go API and application composition;
+- typed user, domain, TLS, traffic, backup and upstream service packages;
+- persistence, secret-store and Caddy application layers;
+- the reference build and module metadata.
 
-## Implemented structure
+## NaiveProxy integration boundaries
 
-```text
-panel/
-  auth.go               # current session, CSRF and credential implementation (preserved)
-  routes.go             # HTTP routing and middleware composition
-  services.go           # use cases backed by the existing manager bridge
-  manager_client.go     # adapter around the existing Unix-socket bridge client
-  connection_diagnostics.go # TLS diagnostics use case
-  web/                  # embedded frontend distribution and login assets
-frontend/src/
-  app/                  # application shell, navigation and route selection
-  api/                  # same-origin API client, CSRF and operation polling
-  features/
-    overview/
-    users/
-    connections/
-    settings/
-  shared/                # typed models and reusable UI components
-```
+The active product remains NaiveProxy. The integrated panel must use:
+- the existing administrator base path and generated administrator credentials;
+- HttpOnly session cookie authentication and CSRF protection;
+- the privileged Unix-socket manager bridge for user and connection mutations;
+- the existing Caddy/forwardproxy runtime and installer-owned configuration;
+- one primary connection, with selectable HTTPS/HTTP2 or QUIC/HTTP3 transport;
+- one DNS name for the primary connection and live TLS diagnostics;
+- the existing NaiveProxy and Shadowrocket link/QR export behavior.
 
-The target is incremental: no second database or parallel proxy configuration is introduced merely to imitate the reference branch. Persistence remains with the existing installer/configuration and manager bridge until a separately reviewed migration can preserve existing installations.
+The reference branch's bearer-token authentication and SQLite-backed proxy state are not retained as runtime authorities. Its service boundaries and UI organization are the starting point; runtime adapters must preserve the NaiveProxy manager bridge and installed state.
 
-## API mapping
+## Current integration status
 
-| Reference architecture | Current NaiveProxy adapter |
-| --- | --- |
-| `/api/v1/users` service operations | authenticated `/api/users` and manager bridge `users.*` |
-| domain profile CRUD | one primary connection via `/api/connections` and `connection.update` |
-| Caddy runtime manager | existing installed Caddy service and manager bridge |
-| TLS certificate inventory/assignment | current connection TLS diagnostics; no second certificate store |
-| bearer-token API authentication | existing HttpOnly session cookie + CSRF protection |
-| SQLite-backed state | current installer-owned state and bridge-managed files |
+1. Reference frontend and Go architecture copied into the migration branch.
+2. Reference UI adapted to the NaiveProxy session API and the single-connection product surface.
+3. Remaining: wire the installer to build and embed the transplanted frontend; complete backend service-boundary adaptation; verify install/update transaction behavior and run consolidated regression checks.
 
-## Migration sequence
-
-1. Establish typed frontend API contracts against the current endpoints and split the frontend into app shell, API client, feature pages, and shared components.
-2. Extract current HTTP handlers into API routing/DTO files without changing paths, auth middleware, or bridge operation names.
-3. Add typed service/use-case adapters that validate operation contracts and call the existing manager bridge. Keep privileged operations behind the bridge.
-4. Split TLS diagnostics, embedded page handlers, shared response models, route registration, and security middleware into focused files while preserving endpoint behavior.\n5. Port only reference-branch capabilities that have a direct equivalent in the current single-connection product.
-6. Add compatibility and regression tests, then run one consolidated CI validation.
-
-## Explicit non-goals
-
-- Do not merge `develop/core-user-manager` wholesale.
-- Do not introduce multi-domain profiles, public upstreams, custom certificate assignment, traffic quotas, or SQLite migrations unless the product requirements are deliberately changed.
-- Do not bypass the manager bridge or move privileged file/systemd/Caddy operations into the unprivileged panel process.
-- Do not change administrator credentials, base path, existing users, or proxy transport as part of the architecture migration.
-
-## Installer and update integration
-
-The installer pins the panel release to immutable source commit `7bfcc68697232710d03d783c77e27fe8308fb0df`. Both interactive installation/update and non-interactive manifest application build the panel and manager bridge from that exact snapshot, run the Go tests, and replace the binaries inside the existing installation transaction.
-
-The panel authentication state is deliberately not regenerated during an update. The existing auth file (administrator login/password hash, sessions' signing state and secret base path) is copied into the candidate unchanged; the transaction snapshots the panel state and restores it on failure. Proxy settings, users, Caddy configuration, certificate storage, and client exports remain under the existing installer transaction and are not migrated to a second store.
-
-Configuration-only changes made through the manager continue to stage the already installed panel binaries; they do not trigger a needless panel rebuild. The dedicated install/update paths are the paths that advance the pinned panel release.
+Do not switch the installer source pin until the adapted frontend and embedded panel build have passed CI.
