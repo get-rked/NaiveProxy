@@ -1284,7 +1284,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn('verify_download "$node_archive" "$node_sha"', panel_builder)
         self.assertIn('"$npm_bin" install --no-audit', panel_builder)
         self.assertIn('"$npm_bin" run build', panel_builder)
-        self.assertIn('frontend/package.json', panel_builder)
+        self.assertIn('frontend_dir}/package.json', panel_builder)
         self.assertIn('vite.config.ts', panel_builder)
 
         interactive_install = source.split("run_install_flow() {", 1)[1].split("\n}", 1)[0]
