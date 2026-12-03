@@ -143,8 +143,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
             to_msys(self.plan_path),
             to_msys(self.users_path),
         ]
-        if panel_basepath:
-            args.append(panel_basepath)
+        args.append(panel_basepath)
         args.append("/opt/NaiveProxy/data/caddy/caddy")
         result = self.run_manager(*args)
         return result.stdout
