@@ -3686,19 +3686,12 @@ import json,sys
 with open(sys.argv[1], "r", encoding="utf-8") as fh:
     print(json.load(fh)["backup"])
 ' "$TRANSACTION_FILE")
-  scope=$("$python_bin" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("scope", "full"))' "$TRANSACTION_FILE")
-  if [[ "$scope" == 'panel_users' ]]; then
-    [[ "$backup" == "${BACKUP_ROOT}/panel-users-transaction-"* && -d "$backup" ]] ||
-      die 'Найдена повреждённая transaction пользователей.'
-  else
-    [[ "$scope" == 'full' && "$backup" == "${BACKUP_ROOT}/transaction-"* && -d "$backup" ]] ||
-      die 'Найдена повреждённая незавершённая transaction.'
-  fi
+  [[ "$backup" == "${BACKUP_ROOT}/transaction-"* && -d "$backup" ]] ||
+    die 'Найдена повреждённая незавершённая transaction.'
   warn "Найдена незавершённая операция: $(basename "$backup")."
   confirm 'Автоматически восстановить состояние из её snapshot?' 'yes' ||
     die 'Сначала завершите восстановление незавершённой transaction.'
   CURRENT_BACKUP=$backup
-  TRANSACTION_SCOPE=$scope
   SERVICE_WAS_ACTIVE=$(awk -F= '$1=="service_active"{print $2}' "${backup}/service.state")
   SERVICE_WAS_ENABLED=$(awk -F= '$1=="service_enabled"{print $2}' "${backup}/service.state")
   PANEL_SERVICE_WAS_ACTIVE=$(awk -F= '$1=="panel_active"{print $2}' "${backup}/service.state")
