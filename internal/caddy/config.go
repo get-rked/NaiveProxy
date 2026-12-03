@@ -33,7 +33,7 @@ func RenderMany(configs []Config)(string,error){
  panelBasePath:=strings.TrimSpace(configs[0].PanelBasePath)
  if panelBasePath!=""&&!panelBasePathPattern.MatchString(panelBasePath){return "",fmt.Errorf("некорректный скрытый BasePath веб-панели") }
  for _,cfg:=range configs{
-  if candidate:=strings.TrimSpace(cfg.PanelBasePath);candidate!=""&&candidate!=panelBasePath{return "",fmt.Errorf("все профили должны использовать один BasePath веб-панели") }
+  if candidate:=strings.TrimSpace(cfg.PanelBasePath);candidate!=""&&candidate!=panelBasePath{return "",fmt.Errorf("все профили должны использовать один BasePath веб-панели") }; if cfg.LegacySettings!=configs[0].LegacySettings{return "",fmt.Errorf("все профили должны использовать одинаковые legacy settings") }
   if cfg.AdminPort!=adminPort||cfg.Port!=port{return "",fmt.Errorf("все SNI-профили должны использовать одинаковые порты")}
   domain:=strings.ToLower(strings.TrimSpace(cfg.Domain));probe:=strings.ToLower(strings.TrimSpace(cfg.ProbeDomain))
   if err:=validateDomain(domain);err!=nil{return "",fmt.Errorf("домен подключения: %w",err)}
