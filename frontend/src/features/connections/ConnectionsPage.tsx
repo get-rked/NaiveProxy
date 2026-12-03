@@ -5,7 +5,10 @@ import type {Status,Conn,ConnectionDiagnostics,ConnectionUpdate} from "../../sha
 
 type Props={status?:Status;connections:Conn[];diagnostic?:ConnectionDiagnostics;onCheckTLS:()=>Promise<void>;onUpdateConnection:(values:ConnectionUpdate)=>Promise<void>};
 
-export default function ConnectionsPage({status,connections,diagnostic,onCheckTLS,onUpdateConnection}:Props) {\n const [checking,setChecking]=React.useState(false),[saving,setSaving]=React.useState(false);\n async function checkTLS(){setChecking(true);try{await onCheckTLS()}finally{setChecking(false)}}\n async function saveConnection(values:ConnectionUpdate){setSaving(true);try{await onUpdateConnection(values)}finally{setSaving(false)}}
+export default function ConnectionsPage({status,connections,diagnostic,onCheckTLS,onUpdateConnection}:Props) {
+ const [checking,setChecking]=React.useState(false),[saving,setSaving]=React.useState(false);
+ async function checkTLS(){setChecking(true);try{await onCheckTLS()}finally{setChecking(false)}}
+ async function saveConnection(values:ConnectionUpdate){setSaving(true);try{await onUpdateConnection(values)}finally{setSaving(false)}}
  const domain=connections[0]?.domain||status?.domain||"—";
  return <>
   <div className="page-heading"><div><Typography.Title level={3}>Домены и Self-SNI</Typography.Title><Typography.Text type="secondary">Домен подключения, транспорт и проверка TLS</Typography.Text></div><Button icon={<ReloadOutlined/>} loading={checking} onClick={()=>void checkTLS()}>Проверить TLS</Button></div>
