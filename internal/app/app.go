@@ -98,5 +98,6 @@ func (a *App) ImportLegacy(settings legacyconfig.Settings, legacyUsers []legacyc
  if err=a.Users.ImportLegacyTx(tx,legacyUsers);err!=nil{return err}
  if err=tx.Commit();err!=nil{return err}
  a.LegacySettings=&settings
+ if a.Caddy!=nil { a.Caddy.LegacySettings=&settings }
  return nil
 }

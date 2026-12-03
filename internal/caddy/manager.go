@@ -10,6 +10,7 @@ import(
  "time"
  "sync"
  "github.com/get-rked/NaiveProxy/internal/domains"
+ "github.com/get-rked/NaiveProxy/internal/legacyconfig"
  "github.com/get-rked/NaiveProxy/internal/tlsmanager"
  "github.com/get-rked/NaiveProxy/internal/users"
  "github.com/get-rked/NaiveProxy/internal/upstreams"
@@ -18,7 +19,7 @@ import(
 type RuntimeController interface{Validate(context.Context,string)error;Reload(context.Context,string)error}
 type RuntimeHealthChecker interface{HealthCheck(context.Context)error}
 type RuntimeStopper interface{Stop(context.Context)error}
-type Manager struct{Users *users.Service;Domains *domains.Service;TLS *tlsmanager.Service;Runtime RuntimeController;ConfigPath string;Port int;AdminPort int;TrafficLogPath string;PanelBasePath string;Upstreams *upstreams.Service;applyMu sync.Mutex}
+type Manager struct{Users *users.Service;Domains *domains.Service;TLS *tlsmanager.Service;Runtime RuntimeController;ConfigPath string;Port int;AdminPort int;TrafficLogPath string;PanelBasePath string;Upstreams *upstreams.Service;LegacySettings *legacyconfig.Settings;applyMu sync.Mutex}
 
 func(m *Manager)Render()(string,error){
  if m.Users==nil||m.Domains==nil{return "",fmt.Errorf("Caddy manager: users и domains обязательны")}
