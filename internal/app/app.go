@@ -85,7 +85,13 @@ func open(path string,exclusive bool)(result *App,retErr error){
  caddyBin:=envOr("NAIVEPROXY_CADDY_BIN","caddy")
  caddyConfig:=envOr("NAIVEPROXY_CADDY_CONFIG",filepath.Join(dir,"Caddyfile"))
  caddyAdmin:=envOr("NAIVEPROXY_CADDY_ADMIN_ENDPOINT","http://127.0.0.1:2019/config/")
- caddySvc:=&caddy.Manager{Users:userSvc,Domains:domainSvc,TLS:tlsSvc,Runtime:caddy.Runtime{Binary:caddyBin,AdminEndpoint:caddyAdmin},ConfigPath:caddyConfig,Port:caddyPort,AdminPort:2019,TrafficLogPath:trafficPath,PanelBasePath:os.Getenv("NAIVEPROXY_PANEL_BASE_PATH"),Upstreams:upstreamSvc,LegacySettings:legacySettings}
+ panelBasePath:=strings.TrimSpace(os.Getenv("NAIVEPROXY_PANEL_BASE_PATH"))
+ if path:=strings.TrimSpace(os.Getenv("NAIVEPROXY_PANEL_BASE_PATH_FILE"));path!="" {
+  raw,readErr:=os.ReadFile(path);if readErr!=nil{_ = db.Close();return nil,fmt.Errorf("read panel BasePath file: %w",readErr)}
+  panelBasePath=strings.TrimSpace(string(raw))
+  if panelBasePath!=""&&!strings.HasPrefix(panelBasePath,"/"){panelBasePath="/"+panelBasePath}
+ }
+ caddySvc:=&caddy.Manager{Users:userSvc,Domains:domainSvc,TLS:tlsSvc,Runtime:caddy.Runtime{Binary:caddyBin,AdminEndpoint:caddyAdmin},ConfigPath:caddyConfig,Port:caddyPort,AdminPort:2019,TrafficLogPath:trafficPath,PanelBasePath:panelBasePath,Upstreams:upstreamSvc,LegacySettings:legacySettings}
  backupSvc,err:=backup.New(db,path,dir);if err!=nil{_ = db.Close();return nil,err}
  backupKey,err:=backup.LoadEncryptionKey(os.Getenv("NAIVEPROXY_BACKUP_KEY_FILE"));if err!=nil{_ = db.Close();return nil,fmt.Errorf("load backup encryption key: %w",err)}
  if len(backupKey)==32{if err=backupSvc.SetEncryptionKey(backupKey);err!=nil{_ = db.Close();return nil,err}}
