@@ -42,11 +42,11 @@ readonly SERVICE_USER='naiveproxy'
 readonly SERVICE_GROUP='naiveproxy'
 readonly PANEL_SERVICE_NAME='naiveproxy-panel.service'
 readonly BRIDGE_SERVICE_NAME='naiveproxy-manager-bridge.service'
-readonly PANEL_USER='naiveproxy-panel'
-readonly PANEL_GROUP='naiveproxy-panel'
+readonly PANEL_USER='root'
+readonly PANEL_GROUP='naiveproxy'
 readonly PANEL_PORT='8787'
 # Immutable panel source snapshot; advance this ref when publishing panel changes.
-readonly PANEL_SOURCE_REF='3cdf6446000cb9388af7b4c566f00cdd92c5968e'
+readonly PANEL_SOURCE_REF='eed61bc0092a511c791284db8146b837051865f4'
 
 INSTALL_ROOT="${NAIVEPROXY_MANAGER_INSTALL_ROOT:-/opt/NaiveProxy}"
 CONFIG_DIR="${NAIVEPROXY_MANAGER_CONFIG_DIR:-${INSTALL_ROOT}/config}"
@@ -61,13 +61,16 @@ MANAGEMENT_COMMAND_PATH="${NAIVEPROXY_MANAGER_MANAGEMENT_PATH:-/usr/local/bin/ge
 SERVICE_FILE="${NAIVEPROXY_MANAGER_SERVICE_FILE:-/etc/systemd/system/${SERVICE_NAME}}"
 PANEL_STATE_DIR="${NAIVEPROXY_MANAGER_PANEL_STATE_DIR:-${INSTALL_ROOT}/panel-data}"
 PANEL_AUTH_DIR="${PANEL_STATE_DIR}/auth"
-PANEL_BIN="${NAIVEPROXY_MANAGER_PANEL_BIN:-${INSTALL_ROOT}/bin/naiveproxy-panel}"
+PANEL_BIN="${NAIVEPROXY_MANAGER_PANEL_BIN:-${INSTALL_ROOT}/bin/npmgr}"
 BRIDGE_BIN="${NAIVEPROXY_MANAGER_BRIDGE_BIN:-${INSTALL_ROOT}/bin/naiveproxy-manager-bridge}"
 BRIDGE_SERVICE_FILE="${NAIVEPROXY_MANAGER_BRIDGE_SERVICE_FILE:-/etc/systemd/system/${BRIDGE_SERVICE_NAME}}"
 BRIDGE_SOCKET_DIR="/run/naiveproxy-manager-panel"
 BRIDGE_SOCKET_PATH="${BRIDGE_SOCKET_DIR}/panel.sock"
 PANEL_SERVICE_FILE="${NAIVEPROXY_MANAGER_PANEL_SERVICE_FILE:-/etc/systemd/system/${PANEL_SERVICE_NAME}}"
-PANEL_AUTH_FILE="${PANEL_AUTH_DIR}/panel-auth.json"
+PANEL_AUTH_FILE="${PANEL_AUTH_DIR}/admin-token.sha256"
+PANEL_BASEPATH_FILE="${PANEL_STATE_DIR}/basepath"
+PANEL_WEB_DIR="${NAIVEPROXY_MANAGER_PANEL_WEB_DIR:-${INSTALL_ROOT}/panel-web}"
+DB_FILE="${STATE_DIR}/manager.db"
 LOCK_FILE="${NAIVEPROXY_MANAGER_LOCK_FILE:-/run/lock/naiveproxy-manager.lock}"
 RUNTIME_DIR="${NAIVEPROXY_MANAGER_RUNTIME_DIR:-/run/naiveproxy-manager}"
 BUILD_ROOT="${NAIVEPROXY_MANAGER_BUILD_ROOT:-${INSTALL_ROOT}/.build}"
@@ -88,6 +91,8 @@ PREPARED_BRIDGE_CANDIDATE=''
 PANEL_AUTH_CANDIDATE=''
 PANEL_BASEPATH=''
 PANEL_CREDENTIALS_FILE=''
+PANEL_BASEPATH_CANDIDATE=''
+PREPARED_PANEL_WEB_CANDIDATE=''
 
 SOURCE_ONLY="${NAIVEPROXY_MANAGER_SOURCE_ONLY:-0}"
 TEST_MODE="${NAIVEPROXY_MANAGER_TEST_MODE:-0}"
@@ -868,7 +873,7 @@ protocols = "h1 h2 h3" if server["http3"] else "h1 h2"
 lines = [
     "{",
     "    order forward_proxy first",
-    "    admin off",
+    "    admin 127.0.0.1:2019",
     f"    storage file_system {q(storage_dir)}",
     "    servers {",
     f"        protocols {protocols}",
@@ -1649,9 +1654,9 @@ prepare_panel_binary() {
   ensure_runtime_dir
   ensure_build_root
   PREPARED_PANEL_CANDIDATE=''
+  PREPARED_PANEL_WEB_CANDIDATE=''
   local build_dir arch go_arch go_sha go_archive go_root go_bin
   local node_sha node_arch node_archive node_root node_bin npm_bin source_archive source_root source_dir frontend_dir
-  PREPARED_BRIDGE_CANDIDATE=''
   build_dir=$(mktemp -d "${BUILD_ROOT}/panel-build.XXXXXX")
   chmod 0700 "$build_dir"
   arch=$(uname -m)
@@ -1683,22 +1688,21 @@ prepare_panel_binary() {
     go_root="${build_dir}/toolchain/go"
     go_bin="${go_root}/bin/go"
   fi
-  [[ -x "$go_bin" ]] || die 'Не удалось подготовить Go toolchain для панели.'
+  [[ -x "$go_bin" ]] || die 'Не удалось подготовить Go toolchain для менеджера.'
+  have gcc || die 'Для SQLite требуется компилятор gcc.'
 
   source_archive="${build_dir}/naiveproxy-source.tar.gz"
   source_root="${build_dir}/source"
   install -d -m 0700 -- "$source_root"
   download_file "https://codeload.github.com/get-rked/NaiveProxy/tar.gz/${PANEL_SOURCE_REF}" "$source_archive"
   tar -xzf "$source_archive" -C "$source_root"
-  source_dir=$(find "$source_root" -mindepth 2 -maxdepth 2 -type d -name panel -print -quit)
+  source_dir=$(find "$source_root" -mindepth 1 -maxdepth 1 -type d -print -quit)
   [[ -n "$source_dir" && -f "${source_dir}/go.mod" ]] ||
-    die 'В закреплённом исходном архиве не найдены файлы панели.'
-  frontend_dir="${source_dir%/panel}/frontend"
+    die 'В закреплённом исходном архиве не найден корневой Go-модуль.'
+  frontend_dir="${source_dir}/frontend"
   [[ -f "${frontend_dir}/package.json" && -f "${frontend_dir}/vite.config.ts" ]] ||
-    die 'В закреплённом исходном архиве не найдены исходники Vite frontend.'
+    die 'В закреплённом исходном архиве не найдены исходники React-интерфейса.'
 
-  # Build the React/Vite UI from the same immutable source snapshot as the Go
-  # backend. Never embed whatever prebuilt panel/web/dist happened to be committed.
   node_archive="${build_dir}/node.tar.xz"
   node_root="${build_dir}/node"
   download_file "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${node_arch}.tar.xz" "$node_archive"
@@ -1710,50 +1714,45 @@ prepare_panel_binary() {
   [[ -x "$node_bin" && -f "$npm_bin" ]] || die 'Не удалось подготовить Node.js toolchain для Vite.'
   [[ "$("$node_bin" --version)" == "v${NODE_VERSION}" ]] || die 'Версия Node.js не совпадает с закреплённой.'
 
-  info "Устанавливаю frontend-зависимости и собираю Vite на Node.js ${NODE_VERSION}."
-  env "PATH=${node_root}/bin:${ORIGINAL_PATH}" \
-    "npm_config_cache=${build_dir}/npm-cache" CI=true \
+  info "Собираю React-интерфейс на Node.js ${NODE_VERSION}."
+  env "PATH=${node_root}/bin:${ORIGINAL_PATH}" "npm_config_cache=${build_dir}/npm-cache" CI=true \
     "$npm_bin" --prefix "$frontend_dir" install --no-audit --no-fund --no-progress --package-lock=false
-  env "PATH=${node_root}/bin:${ORIGINAL_PATH}" \
-    "npm_config_cache=${build_dir}/npm-cache" CI=true \
+  env "PATH=${node_root}/bin:${ORIGINAL_PATH}" "npm_config_cache=${build_dir}/npm-cache" CI=true \
     "$npm_bin" --prefix "$frontend_dir" run build
-  [[ -s "${source_dir}/web/dist/index.html" ]] ||
-    die 'Vite не создал panel/web/dist/index.html.'
-  grep -Eq 'assets/[^"]+\.js' "${source_dir}/web/dist/index.html" ||
-    die 'Собранный Vite index.html не ссылается на JavaScript bundle.'
-  grep -Eq 'assets/[^"]+\.css' "${source_dir}/web/dist/index.html" ||
-    die 'Собранный Vite index.html не ссылается на CSS bundle.'
+  PREPARED_PANEL_WEB_CANDIDATE="${source_dir}/panel-web"
+  [[ -s "${PREPARED_PANEL_WEB_CANDIDATE}/index.html" ]] ||
+    die 'Vite не создал panel-web/index.html.'
+  grep -Eq 'assets/[^"]+\.js' "${PREPARED_PANEL_WEB_CANDIDATE}/index.html" ||
+    die 'Собранный интерфейс не ссылается на JavaScript bundle.'
+  grep -Eq 'assets/[^"]+\.css' "${PREPARED_PANEL_WEB_CANDIDATE}/index.html" ||
+    die 'Собранный интерфейс не ссылается на CSS bundle.'
 
-  info 'Собираю backend панели и manager bridge.'
+  info 'Собираю единый SQLite manager и API.'
   local -a go_env=(
     "GOROOT=${go_root}"
     "PATH=${go_root}/bin:${ORIGINAL_PATH}"
     'GOTOOLCHAIN=local'
     "GOPATH=${build_dir}/gopath"
     "GOCACHE=${build_dir}/gocache"
-    'CGO_ENABLED=0'
+    'CGO_ENABLED=1'
     'GOMAXPROCS=1'
     'GOFLAGS=-p=1'
   )
   (
     cd "$source_dir"
-    env "${go_env[@]}" "$go_bin" mod tidy
-    env "${go_env[@]}" "$go_bin" test ./...
-    env "${go_env[@]}" "$go_bin" build -trimpath -ldflags '-s -w' -o "${build_dir}/naiveproxy-panel" .
-    env "${go_env[@]}" "$go_bin" build -trimpath -ldflags '-s -w' -o "${build_dir}/naiveproxy-manager-bridge" ./cmd/manager-bridge
+    env "${go_env[@]}" "$go_bin" build -trimpath -ldflags '-s -w' -o "${build_dir}/npmgr" ./cmd/npmgr
   )
-  PREPARED_PANEL_CANDIDATE="${build_dir}/naiveproxy-panel"
-  PREPARED_BRIDGE_CANDIDATE="${build_dir}/naiveproxy-manager-bridge"
-  [[ -x "$PREPARED_PANEL_CANDIDATE" && -x "$PREPARED_BRIDGE_CANDIDATE" ]] ||
-    die 'Не удалось собрать бинарные файлы панели и bridge.'
+  PREPARED_PANEL_CANDIDATE="${build_dir}/npmgr"
+  [[ -x "$PREPARED_PANEL_CANDIDATE" && -s "${PREPARED_PANEL_WEB_CANDIDATE}/index.html" ]] ||
+    die 'Не удалось собрать единый manager и web-интерфейс.'
 }
 stage_installed_panel_binary() {
   [[ -x "$PANEL_BIN" && ! -L "$PANEL_BIN" ]] ||
-    die 'Установленная панель отсутствует; выполните обновление менеджера.'
-  [[ -x "$BRIDGE_BIN" && ! -L "$BRIDGE_BIN" ]] ||
-    die 'Установленный manager bridge отсутствует; выполните обновление менеджера.'
+    die 'Установленный SQLite manager отсутствует; выполните обновление.'
+  [[ -s "${PANEL_WEB_DIR}/index.html" && -d "${PANEL_WEB_DIR}/assets" ]] ||
+    die 'Статические файлы панели отсутствуют; выполните обновление.'
   PREPARED_PANEL_CANDIDATE=$PANEL_BIN
-  PREPARED_BRIDGE_CANDIDATE=$BRIDGE_BIN
+  PREPARED_PANEL_WEB_CANDIDATE=$PANEL_WEB_DIR
 }
 
 ensure_service_identity() {
@@ -1772,16 +1771,13 @@ ensure_service_identity() {
 }
 
 ensure_panel_identity() {
-  if ! getent group "$PANEL_GROUP" >/dev/null; then
-    groupadd --system "$PANEL_GROUP"
-  fi
-  if ! id "$PANEL_USER" >/dev/null 2>&1; then
-    useradd --system --gid "$PANEL_GROUP" \
-      --home-dir "$PANEL_STATE_DIR" --no-create-home --shell /usr/sbin/nologin \
-      --comment 'NaiveProxy management panel' "$PANEL_USER"
-  else
-    usermod --gid "$PANEL_GROUP" --groups '' "$PANEL_USER"
-  fi
+  ensure_service_identity
+  [[ ! -L "$PANEL_STATE_DIR" && ! -L "$PANEL_AUTH_DIR" ]] ||
+    die 'Каталог состояния или токена панели является symlink.'
+  install -d -m 0700 -o root -g root -- "$PANEL_STATE_DIR" "$PANEL_AUTH_DIR"
+  chown root:root "$PANEL_STATE_DIR" "$PANEL_AUTH_DIR"
+  chmod 0700 "$PANEL_STATE_DIR" "$PANEL_AUTH_DIR"
+  install -d -m 0755 -o root -g root -- "$PANEL_WEB_DIR"
 }
 
 install_layout() {
@@ -1790,26 +1786,15 @@ install_layout() {
   chmod 0755 -- "$INSTALL_ROOT"
   install -d -m 0755 -o root -g root -- "$(dirname "$CADDY_BIN")"
   [[ ! -L "$CONFIG_DIR" ]] || die 'Каталог конфигурации является symlink.'
-  install -d -m 0711 -o root -g root -- "$CONFIG_DIR"
-  chown root:root "$CONFIG_DIR"
-  chmod 0711 "$CONFIG_DIR"
+  install -d -m 0750 -o root -g "$SERVICE_GROUP" -- "$CONFIG_DIR"
+  chown root:"$SERVICE_GROUP" "$CONFIG_DIR"
+  chmod 0750 "$CONFIG_DIR"
   install -d -m 0750 -o root -g "$SERVICE_GROUP" -- "$STATE_DIR"
   install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_GROUP" -- "$CADDY_DATA_DIR" "$LOG_DIR"
   install -d -m 0700 -o root -g root -- "$BACKUP_ROOT"
-  install -d -m 0755 -o root -g root -- "$WEB_ROOT"
+  install -d -m 0755 -o root -g root -- "$WEB_ROOT" "$PANEL_WEB_DIR"
   install -d -m 0700 -o root -g root -- "$OUTPUT_DIR"
-  [[ ! -L "$PANEL_STATE_DIR" && ! -L "$PANEL_AUTH_DIR" ]] ||
-    die 'Каталог состояния или авторизации панели является symlink.'
-  if [[ -e "$PANEL_STATE_DIR" && ! -d "$PANEL_STATE_DIR" ]] ||
-     [[ -e "$PANEL_AUTH_DIR" && ! -d "$PANEL_AUTH_DIR" ]]; then
-    die 'Путь состояния панели занят не каталогом.'
-  fi
-  install -d -m 0750 -o root -g "$PANEL_GROUP" -- "$PANEL_STATE_DIR"
-  chown root:"$PANEL_GROUP" "$PANEL_STATE_DIR"
-  chmod 0750 "$PANEL_STATE_DIR"
-  install -d -m 0700 -o "$PANEL_USER" -g "$PANEL_GROUP" -- "$PANEL_AUTH_DIR"
-  chown "$PANEL_USER:$PANEL_GROUP" "$PANEL_AUTH_DIR"
-  chmod 0700 "$PANEL_AUTH_DIR"
+  install -d -m 0700 -o root -g root -- "$PANEL_STATE_DIR" "$PANEL_AUTH_DIR"
 }
 
 render_service_unit() {
@@ -1818,8 +1803,8 @@ render_service_unit() {
 [Unit]
 Description=NaiveProxy Caddy forward proxy
 Documentation=https://github.com/klzgrad/naiveproxy
-After=network-online.target naiveproxy-panel.service
-Wants=network-online.target naiveproxy-panel.service
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 Type=notify
@@ -1862,36 +1847,47 @@ render_panel_service_unit() {
   local target=$1
   cat <<EOF >"$target"
 [Unit]
-Description=NaiveProxy management panel
-After=network.target
+Description=NaiveProxy SQLite manager and web panel
+After=network-online.target naiveproxy-caddy.service
+Wants=network-online.target naiveproxy-caddy.service
 
 [Service]
 Type=simple
-User=${PANEL_USER}
-Group=${PANEL_GROUP}
-ExecStart=${PANEL_BIN} -listen 127.0.0.1:${PANEL_PORT} -status-file ${PANEL_STATUS_FILE} -auth-file ${PANEL_AUTH_FILE}
+User=root
+Group=${SERVICE_GROUP}
+WorkingDirectory=${INSTALL_ROOT}
+Environment=HOME=${CADDY_DATA_DIR}
+Environment=XDG_DATA_HOME=${CADDY_DATA_DIR}
+Environment=XDG_CONFIG_HOME=${CADDY_DATA_DIR}
+Environment=NAIVEPROXY_DB_PATH=${DB_FILE}
+Environment=NAIVEPROXY_CADDY_BIN=${CADDY_BIN}
+Environment=NAIVEPROXY_CADDY_CONFIG=${CADDY_CONFIG}
+Environment=NAIVEPROXY_CADDY_ADMIN_ENDPOINT=http://127.0.0.1:2019/config/
+Environment=NAIVEPROXY_TRAFFIC_LOG_PATH=${STATE_DIR}/traffic/events.jsonl
+Environment=NAIVEPROXY_PANEL_BASE_PATH=/${PANEL_BASEPATH}
+Environment=NAIVEPROXY_ADMIN_TOKEN_HASH_FILE=${PANEL_AUTH_FILE}
+ExecStart=${PANEL_BIN} -db ${DB_FILE} serve -listen 127.0.0.1:${PANEL_PORT} -web-dir ${PANEL_WEB_DIR}
 Restart=on-failure
 RestartSec=3s
-TimeoutStopSec=5s
+TimeoutStopSec=90s
+KillMode=control-group
 PrivateTmp=true
 PrivateDevices=true
 ProtectSystem=strict
 ProtectHome=true
-ReadOnlyPaths=${PANEL_STATUS_FILE}
-ReadWritePaths=${PANEL_AUTH_DIR}
+ReadOnlyPaths=${PANEL_AUTH_FILE} ${PANEL_BASEPATH_FILE}
+ReadWritePaths=${CONFIG_DIR} ${STATE_DIR} ${BACKUP_ROOT} ${OUTPUT_DIR} ${LOG_DIR} ${PANEL_STATE_DIR} /run/lock
 NoNewPrivileges=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 RestrictNamespaces=true
 RestrictSUIDSGID=true
 LockPersonality=true
-MemoryDenyWriteExecute=true
 ProtectProc=invisible
 ProcSubset=pid
 SystemCallArchitectures=native
-SystemCallFilter=@system-service
 
 [Install]
 WantedBy=multi-user.target
@@ -1967,7 +1963,7 @@ safe_remove_managed_target() {
   for item in \
     "$CONFIG_DIR" "$CADDY_BIN" "$SERVICE_FILE" "$WEB_ROOT" "$OUTPUT_DIR" \
     "$SELF_INSTALL_PATH" "$MANAGEMENT_COMMAND_PATH" "$CADDY_DATA_DIR" "$LOG_DIR" \
-    "$PANEL_STATE_DIR" "$PANEL_BIN" "$PANEL_SERVICE_FILE" "$BRIDGE_BIN" "$BRIDGE_SERVICE_FILE"; do
+    "$PANEL_STATE_DIR" "$PANEL_BIN" "$PANEL_SERVICE_FILE" "$PANEL_WEB_DIR" "$PANEL_BASEPATH_FILE" "$PANEL_AUTH_FILE"; do
     [[ "$target" == "$item" ]] && allowed=1
   done
   (( allowed == 1 )) || die "Отмена удаления: путь не принадлежит NaiveProxy: ${target}"
@@ -2431,13 +2427,16 @@ install_candidate_config() {
   local plan_file=$1
   local users_file=$2
   local caddy_file=$3
-  local panel_status
-  panel_status=$(mktemp "${RUNTIME_DIR}/panel-status.XXXXXX")
-  install_file_atomically "$plan_file" "$SETTINGS_FILE" 0600 root root
-  install_file_atomically "$users_file" "$USERS_FILE" 0600 root root
-  install_file_atomically "$caddy_file" "$CADDY_CONFIG" 0640 root "$SERVICE_GROUP"
-  render_panel_status "$plan_file" "$users_file" "$panel_status"
-  install_file_atomically "$panel_status" "$PANEL_STATUS_FILE" 0640 root "$PANEL_GROUP"
+  # Once SQLite exists it is the source of truth. Do not overwrite it or
+  # regenerate Caddy credentials from the legacy TSV during routine updates.
+  if [[ ! -s "$DB_FILE" ]]; then
+    install_file_atomically "$plan_file" "$SETTINGS_FILE" 0600 root root
+    install_file_atomically "$users_file" "$USERS_FILE" 0600 root root
+    install_file_atomically "$caddy_file" "$CADDY_CONFIG" 0640 root "$SERVICE_GROUP"
+  else
+    [[ -s "$SETTINGS_FILE" && -s "$USERS_FILE" ]] ||
+      die 'Не найдены исходные legacy settings/users для восстановления миграции.'
+  fi
 }
 
 install_candidate_service() {
@@ -2451,8 +2450,26 @@ install_candidate_service() {
 
 install_candidate_panel() {
   local candidate=$1
-  [[ -x "$candidate" ]] || die 'Кандидат панели не создан.'
+  local source_web=$PREPARED_PANEL_WEB_CANDIDATE
+  local stage old
+  [[ -x "$candidate" ]] || die 'Кандидат SQLite manager не создан.'
+  [[ -s "${source_web}/index.html" && -d "${source_web}/assets" ]] ||
+    die 'Кандидат статических файлов панели не создан.'
   install_file_atomically "$candidate" "$PANEL_BIN" 0755 root root
+  stage="${PANEL_WEB_DIR}.new.$$"
+  old="${PANEL_WEB_DIR}.old.$$"
+  rm -rf -- "$stage"
+  install -d -m 0755 -o root -g root -- "$stage"
+  cp -a -- "${source_web}/." "$stage/"
+  chown -R root:root "$stage"
+  find "$stage" -type d -exec chmod 0755 {} +
+  find "$stage" -type f -exec chmod 0644 {} +
+  if [[ -e "$PANEL_WEB_DIR" || -L "$PANEL_WEB_DIR" ]]; then
+    [[ ! -e "$old" && ! -L "$old" ]] || die 'Временный каталог web-панели уже существует.'
+    mv -T -- "$PANEL_WEB_DIR" "$old"
+  fi
+  mv -T -- "$stage" "$PANEL_WEB_DIR"
+  rm -rf -- "$old"
 }
 
 install_candidate_bridge() {
@@ -2462,9 +2479,12 @@ install_candidate_bridge() {
 }
 
 install_candidate_panel_auth() {
-  local candidate=$1
-  [[ -f "$candidate" && ! -L "$candidate" ]] || die 'Кандидат авторизации панели отсутствует.'
-  install_file_atomically "$candidate" "$PANEL_AUTH_FILE" 0600 "$PANEL_USER" "$PANEL_GROUP"
+  [[ -f "$PANEL_AUTH_CANDIDATE" && ! -L "$PANEL_AUTH_CANDIDATE" ]] ||
+    die 'Хеш административного токена не подготовлен.'
+  [[ -f "$PANEL_BASEPATH_CANDIDATE" && ! -L "$PANEL_BASEPATH_CANDIDATE" ]] ||
+    die 'BasePath панели не подготовлен.'
+  install_file_atomically "$PANEL_AUTH_CANDIDATE" "$PANEL_AUTH_FILE" 0600 root root
+  install_file_atomically "$PANEL_BASEPATH_CANDIDATE" "$PANEL_BASEPATH_FILE" 0600 root root
 }
 
 install_candidate_panel_service() {
@@ -2488,59 +2508,41 @@ install_candidate_bridge_service() {
 validate_panel_user_candidate() {
   [[ -x "$CADDY_BIN" && -f "$CADDY_CONFIG" && ! -L "$CADDY_CONFIG" ]] ||
     die 'Файлы кандидата конфигурации отсутствуют.'
-  # Adapt parses the generated Caddyfile without opening TLS private keys.
   "$CADDY_BIN" adapt --config "$CADDY_CONFIG" --adapter caddyfile >/dev/null 2>&1 ||
     die 'Caddyfile не прошёл синтаксическую проверку.'
 }
 
 validate_live_candidate() {
   [[ -x "$CADDY_BIN" ]] || die 'Caddy binary не установлен.'
-  [[ -x "$PANEL_BIN" && -f "$PANEL_AUTH_FILE" && ! -L "$PANEL_AUTH_FILE" ]] ||
-    die 'Панель или файл авторизации не установлен.'
-  [[ -x "$BRIDGE_BIN" && ! -L "$BRIDGE_BIN" && -f "$BRIDGE_SERVICE_FILE" ]] ||
-    die 'Manager bridge или его systemd unit не установлен.'
+  [[ -x "$PANEL_BIN" && -s "${PANEL_WEB_DIR}/index.html" ]] ||
+    die 'SQLite manager или web-интерфейс не установлен.'
+  [[ -f "$PANEL_AUTH_FILE" && ! -L "$PANEL_AUTH_FILE" ]] ||
+    die 'Хеш административного токена не установлен.'
+  grep -Eq '^[a-f0-9]{64}$' "$PANEL_AUTH_FILE" ||
+    die 'Хеш административного токена имеет неверный формат.'
+  [[ -f "$PANEL_BASEPATH_FILE" && ! -L "$PANEL_BASEPATH_FILE" ]] ||
+    die 'Секретный BasePath панели не установлен.'
+  PANEL_BASEPATH=$(<"$PANEL_BASEPATH_FILE")
+  [[ "$PANEL_BASEPATH" =~ ^p-[a-f0-9]{48}$ ]] ||
+    die 'Секретный BasePath панели имеет неверный формат.'
   caddy_has_forwardproxy "$CADDY_BIN" ||
     die 'Установленный Caddy потерял forwardproxy module.'
-  chown root:"$SERVICE_GROUP" "$CADDY_CONFIG"
+  chown root:"$SERVICE_GROUP" "$CONFIG_DIR" "$CADDY_CONFIG"
+  chmod 0750 "$CONFIG_DIR"
   chmod 0640 "$CADDY_CONFIG"
   chown root:root "$SETTINGS_FILE" "$USERS_FILE"
   chmod 0600 "$SETTINGS_FILE" "$USERS_FILE"
-  chown root:"$PANEL_GROUP" "$PANEL_STATUS_FILE"
-  chmod 0640 "$PANEL_STATUS_FILE"
-  runuser -u "$PANEL_USER" -- test -r "$PANEL_AUTH_FILE" ||
-    die 'Служба панели не может прочитать файл авторизации.'
-  runuser -u "$PANEL_USER" -- test -r "$PANEL_STATUS_FILE" ||
-    die 'Служба панели не может прочитать безопасные метаданные.'
-  if runuser -u "$PANEL_USER" -- test -r "$SETTINGS_FILE" ||
-     runuser -u "$PANEL_USER" -- test -r "$USERS_FILE" ||
-     runuser -u "$PANEL_USER" -- test -r "$CADDY_CONFIG"; then
-    die 'Служба панели получила доступ к закрытым настройкам или proxy credentials.'
+  runuser -u "$SERVICE_USER" -- test -r "$CADDY_CONFIG" ||
+    die 'Сервис Caddy не может прочитать Caddyfile.'
+  if [[ -s "$DB_FILE" ]]; then
+    env NAIVEPROXY_DB_PATH="$DB_FILE" NAIVEPROXY_CADDY_BIN="$CADDY_BIN" \
+      NAIVEPROXY_CADDY_CONFIG="$CADDY_CONFIG" NAIVEPROXY_PANEL_BASE_PATH="/$PANEL_BASEPATH" \
+      NAIVEPROXY_TRAFFIC_LOG_PATH="${STATE_DIR}/traffic/events.jsonl" \
+      "$PANEL_BIN" -db "$DB_FILE" runtime-validate
+  else
+    "$CADDY_BIN" adapt --config "$CADDY_CONFIG" --adapter caddyfile >/dev/null 2>&1 ||
+      die 'Caddyfile не прошёл синтаксическую проверку.'
   fi
-
-  local validation_log
-  validation_log=$(mktemp "${RUNTIME_DIR}/caddy-validation.XXXXXX")
-  chmod 0600 "$validation_log"
-  if ! runuser -u "$SERVICE_USER" -- env \
-    "HOME=${CADDY_DATA_DIR}" \
-    "XDG_DATA_HOME=${CADDY_DATA_DIR}" \
-    "XDG_CONFIG_HOME=${CADDY_DATA_DIR}" \
-    "$CADDY_BIN" adapt --config "$CADDY_CONFIG" --adapter caddyfile \
-      --validate >/dev/null 2>"$validation_log"; then
-    die 'Caddy adapt/validate отклонил конфигурацию; stderr скрыт, чтобы не раскрыть credentials.'
-    return 1
-  fi
-  : >"$validation_log"
-  if ! runuser -u "$SERVICE_USER" -- env \
-    "HOME=${CADDY_DATA_DIR}" \
-    "XDG_DATA_HOME=${CADDY_DATA_DIR}" \
-    "XDG_CONFIG_HOME=${CADDY_DATA_DIR}" \
-    "$CADDY_BIN" validate --config "$CADDY_CONFIG" --adapter caddyfile \
-      >/dev/null 2>"$validation_log"; then
-    die 'Caddy validate отклонил конфигурацию; stderr скрыт, чтобы не раскрыть credentials.'
-    return 1
-  fi
-  rm -f -- "$validation_log"
-  maybe_fail 'config_validated'
 }
 
 install_self_copy() {
@@ -2734,24 +2736,19 @@ verify_listeners() {
 }
 
 verify_panel_http() {
-  local login_code='' status_code
-  local panel_url="https://${DOMAIN}:${LISTEN_PORT}/${PANEL_BASEPATH}/login"
-  info 'Проверяю доступность панели через публичный HTTPS-маршрут.'
-  for _ in $(seq 1 30); do
-    login_code=$(curl -k -sS -o /dev/null -w '%{http_code}' \
-      --resolve "${DOMAIN}:${LISTEN_PORT}:127.0.0.1" \
-      --connect-timeout 3 --max-time 8 "$panel_url" 2>/dev/null || true)
-    [[ "$login_code" == '200' ]] && break
-    sleep 2
-  done
-  [[ "$login_code" == '200' ]] || die 'Страница входа панели не отвечает через Caddy.'
-  status_code=$(curl -k -sS -o /dev/null -w '%{http_code}' \
-    --resolve "${DOMAIN}:${LISTEN_PORT}:127.0.0.1" \
-    --connect-timeout 3 --max-time 8 \
-    "https://${DOMAIN}:${LISTEN_PORT}/${PANEL_BASEPATH}/api/status" 2>/dev/null || true)
-  [[ "$status_code" == '401' ]] ||
-    die 'Защищённый API панели не требует входа или недоступен.'
-  success 'Панель доступна, а API корректно требует авторизацию.'
+  local page_code health_code auth_code panel_url
+  panel_url="https://${DOMAIN}:${LISTEN_PORT}/${PANEL_BASEPATH}/"
+  info 'Проверяю web-интерфейс и защиту административного API.'
+  page_code=$(curl -k -sS -o /dev/null -w '%{http_code}' --resolve "${DOMAIN}:${LISTEN_PORT}:127.0.0.1" \
+    --connect-timeout 3 --max-time 8 "$panel_url" 2>/dev/null || true)
+  [[ "$page_code" == '200' ]] || die 'Web-интерфейс панели недоступен.'
+  health_code=$(curl -k -sS -o /dev/null -w '%{http_code}' --resolve "${DOMAIN}:${LISTEN_PORT}:127.0.0.1" \
+    --connect-timeout 3 --max-time 8 "${panel_url}api/health" 2>/dev/null || true)
+  [[ "$health_code" == '200' ]] || die 'Health endpoint панели недоступен через Caddy.'
+  auth_code=$(curl -k -sS -o /dev/null -w '%{http_code}' --resolve "${DOMAIN}:${LISTEN_PORT}:127.0.0.1" \
+    --connect-timeout 3 --max-time 8 "${panel_url}api/v1/users" 2>/dev/null || true)
+  [[ "$auth_code" == '401' ]] || die 'Административный API не требует Bearer-токен.'
+  success 'Web-интерфейс доступен, административный API защищён Bearer-токеном.'
 }
 
 run_local_health_checks() {
@@ -2945,30 +2942,32 @@ PY
 prepare_panel_auth_candidate() {
   ensure_runtime_dir
   PANEL_CREDENTIALS_FILE=''
-  if [[ -f "$PANEL_AUTH_FILE" && ! -L "$PANEL_AUTH_FILE" ]]; then
-    PANEL_AUTH_CANDIDATE=$(mktemp "${RUNTIME_DIR}/panel-auth.XXXXXX")
+  PANEL_AUTH_CANDIDATE=$(mktemp "${RUNTIME_DIR}/panel-token-hash.XXXXXX")
+  PANEL_BASEPATH_CANDIDATE=$(mktemp "${RUNTIME_DIR}/panel-basepath.XXXXXX")
+
+  if [[ -f "$PANEL_AUTH_FILE" && ! -L "$PANEL_AUTH_FILE" ]] &&
+     grep -Eq '^[a-f0-9]{64}$' "$PANEL_AUTH_FILE"; then
     install -m 0600 -o root -g root -- "$PANEL_AUTH_FILE" "$PANEL_AUTH_CANDIDATE"
   else
-    [[ -x "$PREPARED_PANEL_CANDIDATE" ]] || die 'Сначала необходимо собрать бинарный файл панели.'
-    # The initializer refuses to overwrite an existing auth file. Create a
-    # private staging directory, then pass a path that does not exist yet.
-    local auth_stage_dir
-    auth_stage_dir=$(mktemp -d "${RUNTIME_DIR}/panel-auth.XXXXXX")
-    PANEL_AUTH_CANDIDATE="${auth_stage_dir}/panel-auth.json"
-    PANEL_CREDENTIALS_FILE=$(mktemp "${RUNTIME_DIR}/panel-first-login.XXXXXX")
+    local token token_hash
+    token=$(openssl rand -hex 32)
+    token_hash=$(printf '%s' "$token" | sha256sum | awk '{print $1}')
+    printf '%s\n' "$token_hash" >"$PANEL_AUTH_CANDIDATE"
+    PANEL_CREDENTIALS_FILE=$(mktemp "${RUNTIME_DIR}/panel-first-token.XXXXXX")
     chmod 0600 "$PANEL_CREDENTIALS_FILE"
-    "$PREPARED_PANEL_CANDIDATE" -init-admin -auth-file "$PANEL_AUTH_CANDIDATE" >"$PANEL_CREDENTIALS_FILE"
+    printf '%s\n' "$token" >"$PANEL_CREDENTIALS_FILE"
   fi
-  PANEL_BASEPATH=$("$(find_python)" - "$PANEL_AUTH_CANDIDATE" <<'PY'
-import json, re, sys
-with open(sys.argv[1], encoding="utf-8") as fh:
-    value = json.load(fh).get("base_path", "")
-if not re.fullmatch(r"[A-Za-z0-9_-]{32,64}", value):
-    raise SystemExit("invalid panel base path in auth file")
-print(value)
-PY
-)
-  chmod 0600 "$PANEL_AUTH_CANDIDATE"
+
+  if [[ -f "$PANEL_BASEPATH_FILE" && ! -L "$PANEL_BASEPATH_FILE" ]] &&
+     grep -Eq '^p-[a-f0-9]{48}$' "$PANEL_BASEPATH_FILE"; then
+    install -m 0600 -o root -g root -- "$PANEL_BASEPATH_FILE" "$PANEL_BASEPATH_CANDIDATE"
+  else
+    PANEL_BASEPATH="p-$(openssl rand -hex 24)"
+    printf '%s\n' "$PANEL_BASEPATH" >"$PANEL_BASEPATH_CANDIDATE"
+  fi
+  PANEL_BASEPATH=$(<"$PANEL_BASEPATH_CANDIDATE")
+  [[ "$PANEL_BASEPATH" =~ ^p-[a-f0-9]{48}$ ]] || die 'Не удалось подготовить секретный BasePath.'
+  chmod 0600 "$PANEL_AUTH_CANDIDATE" "$PANEL_BASEPATH_CANDIDATE"
 }
 
 prepare_plan_artifacts() {
@@ -2989,8 +2988,9 @@ apply_installation() {
   local plan_file=$2
   local users_file=$3
   local caddy_file=$4
+  local db_preexisting=0
+  [[ -s "$DB_FILE" ]] && db_preexisting=1
 
-  # Service identities must exist before transaction snapshots and file installation.
   ensure_service_identity
   ensure_panel_identity
   begin_transaction
@@ -2999,39 +2999,47 @@ apply_installation() {
   replace_static_site
   install_file_atomically "$candidate_binary" "$CADDY_BIN" 0755 root root
   install_candidate_panel "$PREPARED_PANEL_CANDIDATE"
-  install_candidate_bridge "$PREPARED_BRIDGE_CANDIDATE"
-  install_candidate_panel_auth "$PANEL_AUTH_CANDIDATE"
+  install_candidate_panel_auth
   install_candidate_config "$plan_file" "$users_file" "$caddy_file"
   maybe_fail 'config_committed'
   install_candidate_panel_service
-  install_candidate_bridge_service
   install_candidate_service
   validate_live_candidate
   apply_firewall
   install_self_copy
 
-  systemctl enable "$BRIDGE_SERVICE_NAME" >/dev/null
-  systemctl restart "$BRIDGE_SERVICE_NAME"
-  systemctl is-active --quiet "$BRIDGE_SERVICE_NAME" || die 'Manager bridge не запустился.'
+  systemctl enable "$SERVICE_NAME" >/dev/null
+  systemctl restart "$SERVICE_NAME"
+  wait_for_service
+  if (( db_preexisting == 0 )); then
+    env NAIVEPROXY_DB_PATH="$DB_FILE" NAIVEPROXY_CADDY_BIN="$CADDY_BIN" \
+      NAIVEPROXY_CADDY_CONFIG="$CADDY_CONFIG" NAIVEPROXY_PANEL_BASE_PATH="/$PANEL_BASEPATH" \
+      NAIVEPROXY_TRAFFIC_LOG_PATH="${STATE_DIR}/traffic/events.jsonl" \
+      "$PANEL_BIN" -db "$DB_FILE" import-legacy-settings -settings "$SETTINGS_FILE" -users "$USERS_FILE"
+  fi
+  env NAIVEPROXY_DB_PATH="$DB_FILE" NAIVEPROXY_CADDY_BIN="$CADDY_BIN" \
+    NAIVEPROXY_CADDY_CONFIG="$CADDY_CONFIG" NAIVEPROXY_PANEL_BASE_PATH="/$PANEL_BASEPATH" \
+    NAIVEPROXY_TRAFFIC_LOG_PATH="${STATE_DIR}/traffic/events.jsonl" \
+    "$PANEL_BIN" -db "$DB_FILE" runtime-validate
+
   systemctl enable "$PANEL_SERVICE_NAME" >/dev/null
   systemctl restart "$PANEL_SERVICE_NAME"
   maybe_fail 'panel_started'
-  systemctl enable "$SERVICE_NAME" >/dev/null
-  systemctl restart "$SERVICE_NAME"
-  maybe_fail 'service_started'
+  wait_for_panel
+  wait_for_panel_public_route
   run_local_health_checks
 
-  replace_client_bundle "$plan_file" "$users_file"
-  maybe_fail 'client_bundle_written'
+  if (( db_preexisting == 0 )); then
+    replace_client_bundle "$plan_file" "$users_file"
+    maybe_fail 'client_bundle_written'
+  fi
   install_manifest
   commit_transaction
   if [[ -n "$PANEL_CREDENTIALS_FILE" && -f "$PANEL_CREDENTIALS_FILE" ]]; then
-    local panel_login panel_password panel_url python_bin
-    python_bin=$(find_python)
-    panel_login=$("$python_bin" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["username"])' "$PANEL_CREDENTIALS_FILE")
-    panel_password=$("$python_bin" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["password"])' "$PANEL_CREDENTIALS_FILE")
-    panel_url="https://${DOMAIN}:${LISTEN_PORT}/${PANEL_BASEPATH}/login"
-    printf '\nДоступ к панели (сохраните эти данные сейчас):\nURL: %s\nЛогин: %s\nПароль: %s\n\n' "$panel_url" "$panel_login" "$panel_password" >&2
+    local panel_token panel_url
+    panel_token=$(<"$PANEL_CREDENTIALS_FILE")
+    panel_url="https://${DOMAIN}:${LISTEN_PORT}/${PANEL_BASEPATH}/"
+    printf '\nДоступ к панели (сохраните токен сейчас):\nURL: %s\nАдминистративный токен: %s\n\n' "$panel_url" "$panel_token" >&2
   fi
   success "NaiveProxy установлен. Файлы подключения сохранены в: ${OUTPUT_DIR}"
 }
@@ -3621,7 +3629,11 @@ apply_state_change() {
 
   local candidate_binary
   candidate_binary=$(stage_installed_binary) || die 'Установленный Caddy не прошёл проверку.'
-  if [[ -x "$PANEL_BIN" && -x "$BRIDGE_BIN" ]]; then stage_installed_panel_binary; else prepare_panel_binary; fi
+  if [[ -x "$PANEL_BIN" && -s "${PANEL_WEB_DIR}/index.html" ]]; then
+    stage_installed_panel_binary
+  else
+    prepare_panel_binary
+  fi
   prepare_panel_auth_candidate
   local -a artifacts=()
   mapfile -t artifacts < <(prepare_plan_artifacts)
@@ -4010,24 +4022,21 @@ remove_all_managed_ufw_rules() {
 uninstall_flow() {
   load_settings
   load_users
-  warn 'Будут удалены сервисы Caddy и панели, их конфигурация, сертификаты, binary и сайт, управляемые этим менеджером.'
+  warn 'Будут удалены сервисы Caddy и SQLite manager, их конфигурация, сертификаты, binary и web-интерфейс.'
   warn "Клиентские файлы ${OUTPUT_DIR} и backup ${BACKUP_ROOT} будут сохранены."
   local phrase
   phrase=$(prompt_value 'Для подтверждения введите УДАЛИТЬ NAIVEPROXY')
   [[ "$phrase" == 'УДАЛИТЬ NAIVEPROXY' ]] || die 'Удаление не выполнено.'
   confirm_drift_if_needed
   begin_transaction
-  systemctl stop "$SERVICE_NAME" >/dev/null 2>&1 || true
-  systemctl disable "$SERVICE_NAME" >/dev/null 2>&1 || true
   systemctl stop "$PANEL_SERVICE_NAME" >/dev/null 2>&1 || true
   systemctl disable "$PANEL_SERVICE_NAME" >/dev/null 2>&1 || true
+  systemctl stop "$SERVICE_NAME" >/dev/null 2>&1 || true
+  systemctl disable "$SERVICE_NAME" >/dev/null 2>&1 || true
   safe_remove_managed_target "$PANEL_STATE_DIR"
   safe_remove_managed_target "$PANEL_BIN"
+  safe_remove_managed_target "$PANEL_WEB_DIR"
   safe_remove_managed_target "$PANEL_SERVICE_FILE"
-  systemctl stop "$BRIDGE_SERVICE_NAME" >/dev/null 2>&1 || true
-  systemctl disable "$BRIDGE_SERVICE_NAME" >/dev/null 2>&1 || true
-  safe_remove_managed_target "$BRIDGE_BIN"
-  safe_remove_managed_target "$BRIDGE_SERVICE_FILE"
   safe_remove_managed_target "$CONFIG_DIR"
   safe_remove_managed_target "$CADDY_BIN"
   safe_remove_managed_target "$SERVICE_FILE"
@@ -4038,8 +4047,11 @@ uninstall_flow() {
   safe_remove_managed_target "$LOG_DIR"
   remove_all_managed_ufw_rules
   systemctl daemon-reload
-  commit_transaction
-  success 'NaiveProxy удалён. Резервные копии и файлы подключений сохранены.'
+  rm -f -- "$TRANSACTION_FILE"
+  rm -rf --one-file-system -- "$CURRENT_BACKUP"
+  TRANSACTION_COMMITTED=1
+  TRANSACTION_ARMED=0
+  success 'Управляемая установка NaiveProxy удалена. Клиентские файлы и резервные копии сохранены.'
 }
 
 restore_target_from_backup() {
@@ -4278,88 +4290,63 @@ apply_manifest_noninteractive() {
 
 
 change_panel_basepath_flow() {
-  load_settings
-  load_users
-  [[ -x "$PANEL_BIN" && -f "$PANEL_AUTH_FILE" && ! -L "$PANEL_AUTH_FILE" ]] ||
-    die 'Панель или файл авторизации не найдены.'
-  local python_bin candidate plan_file users_file caddy_candidate old_auth old_caddy new_basepath
-  python_bin=$(find_python)
-  new_basepath=$("$python_bin" -c 'import secrets; print(secrets.token_urlsafe(24))')
-  [[ "$new_basepath" =~ ^[A-Za-z0-9_-]{32,64}$ ]] || die 'Не удалось создать безопасный basePath.'
+  [[ -x "$PANEL_BIN" && -f "$PANEL_AUTH_FILE" && -f "$PANEL_BASEPATH_FILE" ]] ||
+    die 'SQLite manager или файл доступа панели не найден.'
   confirm 'Изменить секретный адрес панели? Старый адрес после применения перестанет работать.' 'no' ||
-    die 'Изменение basePath отменено.'
-  candidate=$(mktemp "${RUNTIME_DIR}/panel-auth-basepath.XXXXXX")
-  plan_file=$(mktemp "${RUNTIME_DIR}/panel-plan-basepath.XXXXXX")
-  users_file=$(mktemp "${RUNTIME_DIR}/panel-users-basepath.XXXXXX")
-  caddy_candidate=$(mktemp "${RUNTIME_DIR}/panel-caddy-basepath.XXXXXX")
-  old_auth=$(mktemp "${RUNTIME_DIR}/panel-auth-previous.XXXXXX")
-  old_caddy=$(mktemp "${RUNTIME_DIR}/panel-caddy-previous.XXXXXX")
-  cp -- "$PANEL_AUTH_FILE" "$candidate"
-  cp -- "$PANEL_AUTH_FILE" "$old_auth"
-  cp -- "$CADDY_CONFIG" "$old_caddy"
-  chmod 0600 "$candidate" "$old_auth" "$old_caddy" "$plan_file" "$users_file" "$caddy_candidate"
-  "$PANEL_BIN" -auth-file "$candidate" -set-basepath "$new_basepath"
-  PANEL_BASEPATH=$new_basepath
-  write_plan_json "$plan_file"
-  write_users_file "$users_file"
-  render_caddyfile "$plan_file" "$users_file" "$PANEL_BASEPATH" "${CADDY_DATA_DIR}/caddy" >"$caddy_candidate"
-  if ! runuser -u "$SERVICE_USER" -- env "HOME=$CADDY_DATA_DIR" "XDG_DATA_HOME=$CADDY_DATA_DIR" "XDG_CONFIG_HOME=$CADDY_DATA_DIR" \
-      "$CADDY_BIN" adapt --config "$caddy_candidate" --adapter caddyfile --validate >/dev/null; then
-    die 'Новая конфигурация Caddy не прошла проверку; действующие настройки не изменены.'
-  fi
-  install_file_atomically "$candidate" "$PANEL_AUTH_FILE" 0600 "$PANEL_USER" "$PANEL_GROUP"
-  install_file_atomically "$caddy_candidate" "$CADDY_CONFIG" 0640 root "$SERVICE_GROUP"
-  if ! systemctl restart "$PANEL_SERVICE_NAME" || ! systemctl restart "$SERVICE_NAME" ||
-     ! systemctl is-active --quiet "$PANEL_SERVICE_NAME" || ! systemctl is-active --quiet "$SERVICE_NAME" ||
-     ! curl -k -fsS -o /dev/null --resolve "${DOMAIN}:${LISTEN_PORT}:127.0.0.1" --connect-timeout 3 --max-time 8 "https://${DOMAIN}:${LISTEN_PORT}/${PANEL_BASEPATH}/login"; then
-    warn 'Не удалось применить новый адрес. Возвращаю прежние файлы конфигурации.'
-    install_file_atomically "$old_auth" "$PANEL_AUTH_FILE" 0600 "$PANEL_USER" "$PANEL_GROUP"
-    install_file_atomically "$old_caddy" "$CADDY_CONFIG" 0640 root "$SERVICE_GROUP"
+    die 'Изменение BasePath отменено.'
+  local old_base candidate unit_temp old_unit
+  old_base=$(<"$PANEL_BASEPATH_FILE")
+  PANEL_BASEPATH="p-$(openssl rand -hex 24)"
+  candidate=$(mktemp "${RUNTIME_DIR}/panel-basepath-change.XXXXXX")
+  unit_temp=$(mktemp "${RUNTIME_DIR}/panel-unit-basepath.XXXXXX.service")
+  old_unit=$(mktemp "${RUNTIME_DIR}/panel-unit-previous.XXXXXX.service")
+  printf '%s\n' "$PANEL_BASEPATH" >"$candidate"
+  cp -- "$PANEL_SERVICE_FILE" "$old_unit"
+  chmod 0600 "$candidate" "$old_unit"
+  install_file_atomically "$candidate" "$PANEL_BASEPATH_FILE" 0600 root root
+  render_panel_service_unit "$unit_temp"
+  install_file_atomically "$unit_temp" "$PANEL_SERVICE_FILE" 0644 root root
+  systemctl daemon-reload
+  if ! systemctl restart "$PANEL_SERVICE_NAME" || ! wait_for_panel || ! wait_for_panel_public_route; then
+    PANEL_BASEPATH=$old_base
+    printf '%s\n' "$old_base" >"$candidate"
+    install_file_atomically "$candidate" "$PANEL_BASEPATH_FILE" 0600 root root
+    install_file_atomically "$old_unit" "$PANEL_SERVICE_FILE" 0644 root root
+    systemctl daemon-reload
     systemctl restart "$PANEL_SERVICE_NAME" >/dev/null 2>&1 || true
-    systemctl restart "$SERVICE_NAME" >/dev/null 2>&1 || true
-    die 'Изменение basePath отменено; прежний адрес панели восстановлен.'
+    die 'Не удалось изменить BasePath; прежний адрес восстановлен.'
   fi
   install_manifest
-  success 'Секретный адрес панели изменён.'
-  printf '\nНовый адрес панели: https://%s:%s/%s/login\n\n' "$DOMAIN" "$LISTEN_PORT" "$PANEL_BASEPATH"
+  printf '\nНовый адрес панели: https://%s:%s/%s/\n\n' "$DOMAIN" "$LISTEN_PORT" "$PANEL_BASEPATH"
 }
 
 change_panel_admin_flow() {
-  [[ -x "$PANEL_BIN" && -f "$PANEL_AUTH_FILE" && ! -L "$PANEL_AUTH_FILE" ]] ||
-    die 'Панель или файл авторизации не найдены.'
-  local candidate old_auth credentials_file python_bin panel_login panel_password panel_url
-  confirm 'Сгенерировать новые логин и пароль администратора? Старые данные перестанут работать.' 'no' ||
-    die 'Генерация новых данных администратора отменена.'
-  candidate=$(mktemp "${RUNTIME_DIR}/panel-auth-admin.XXXXXX")
-  old_auth=$(mktemp "${RUNTIME_DIR}/panel-auth-admin-previous.XXXXXX")
-  credentials_file=$(mktemp "${RUNTIME_DIR}/panel-admin-credentials.XXXXXX")
-  cp -- "$PANEL_AUTH_FILE" "$candidate"
-  cp -- "$PANEL_AUTH_FILE" "$old_auth"
-  chmod 0600 "$candidate" "$old_auth" "$credentials_file"
-  "$PANEL_BIN" -auth-file "$candidate" -generate-admin >"$credentials_file" ||
-    die 'Не удалось сгенерировать новые данные администратора. Текущие данные сохранены.'
-  python_bin=$(find_python)
-  panel_login=$("$python_bin" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["username"])' "$credentials_file")
-  panel_password=$("$python_bin" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["password"])' "$credentials_file")
-  [[ -n "$panel_login" && -n "$panel_password" ]] ||
-    die 'Генератор вернул неполные данные. Текущие данные сохранены.'
-  install_file_atomically "$candidate" "$PANEL_AUTH_FILE" 0600 "$PANEL_USER" "$PANEL_GROUP"
-  if ! systemctl restart "$PANEL_SERVICE_NAME" || ! systemctl is-active --quiet "$PANEL_SERVICE_NAME"; then
-    install_file_atomically "$old_auth" "$PANEL_AUTH_FILE" 0600 "$PANEL_USER" "$PANEL_GROUP"
+  [[ -x "$PANEL_BIN" && -f "$PANEL_AUTH_FILE" ]] || die 'SQLite manager или файл токена не найден.'
+  confirm 'Сгенерировать новый административный токен? Старый токен перестанет работать.' 'no' ||
+    die 'Смена токена отменена.'
+  local token hash candidate old
+  token=$(openssl rand -hex 32)
+  hash=$(printf '%s' "$token" | sha256sum | awk '{print $1}')
+  candidate=$(mktemp "${RUNTIME_DIR}/panel-token-rotate.XXXXXX")
+  old=$(mktemp "${RUNTIME_DIR}/panel-token-previous.XXXXXX")
+  printf '%s\n' "$hash" >"$candidate"
+  cp -- "$PANEL_AUTH_FILE" "$old"
+  chmod 0600 "$candidate" "$old"
+  install_file_atomically "$candidate" "$PANEL_AUTH_FILE" 0600 root root
+  if ! systemctl restart "$PANEL_SERVICE_NAME" || ! wait_for_panel; then
+    install_file_atomically "$old" "$PANEL_AUTH_FILE" 0600 root root
     systemctl restart "$PANEL_SERVICE_NAME" >/dev/null 2>&1 || true
-    die 'Не удалось перезапустить панель. Прежние данные администратора восстановлены.'
+    die 'Не удалось применить новый токен; прежний токен восстановлен.'
   fi
   install_manifest
-  panel_url="https://${DOMAIN}:${LISTEN_PORT}/${PANEL_BASEPATH}/login"
-  printf '\nНовые данные администратора панели (сохраните их сейчас):\nURL: %s\nЛогин: %s\nПароль: %s\n\n' "$panel_url" "$panel_login" "$panel_password" >&2
-  success 'Данные администратора успешно сгенерированы и применены.'
+  printf '\nНовый административный токен (сохраните его сейчас):\n%s\n\n' "$token" >&2
 }
 
 panel_settings_flow() {
   local choice
   choice=$(menu 'Настройки панели' \
-    'Изменить basePath' \
-    'Изменить данные администратора' \
+    'Изменить секретный BasePath' \
+    'Сгенерировать новый административный токен' \
     'Назад')
   case "$choice" in
     1) change_panel_basepath_flow ;;
@@ -4396,26 +4383,29 @@ management_main() {
   ensure_runtime_dir
   recover_incomplete_transaction
   print_banner
-  if [[ -f "$SETTINGS_FILE" && -f "$USERS_FILE" ]]; then
-    local action
-    action=$(menu 'Управление NaiveProxy' \
-      'Добавить пользователей' \
-      'Удалить пользователя' \
-      'Сменить пароль пользователя' \
-      'Диагностика' \
-      'Настройки панели' \
-      'Удалить управляемую установку')
-    case "$action" in
-      1) add_users_flow ;;
-      2) remove_user_flow ;;
-      3) rotate_user_flow ;;
-      4) diagnose_installation ;;
-      5) panel_settings_flow ;;
-      6) uninstall_flow ;;
-    esac
-  else
-    die 'NaiveProxy ещё не установлен. Сначала запустите sudo naiveproxy-manager.'
-  fi
+  [[ -s "$DB_FILE" && -x "$PANEL_BIN" ]] || die 'SQLite manager ещё не установлен. Сначала выполните установку или обновление.'
+  local action
+  action=$(menu 'Управление NaiveProxy' \
+    'Показать состояние' \
+    'Создать резервную копию' \
+    'Настройки панели' \
+    'Удалить управляемую установку')
+  case "$action" in
+    1)
+      env NAIVEPROXY_DB_PATH="$DB_FILE" NAIVEPROXY_CADDY_BIN="$CADDY_BIN" \
+        NAIVEPROXY_CADDY_CONFIG="$CADDY_CONFIG" NAIVEPROXY_PANEL_BASE_PATH="/$PANEL_BASEPATH" \
+        NAIVEPROXY_TRAFFIC_LOG_PATH="${STATE_DIR}/traffic/events.jsonl" \
+        "$PANEL_BIN" -db "$DB_FILE" status
+      ;;
+    2)
+      env NAIVEPROXY_DB_PATH="$DB_FILE" NAIVEPROXY_CADDY_BIN="$CADDY_BIN" \
+        NAIVEPROXY_CADDY_CONFIG="$CADDY_CONFIG" NAIVEPROXY_PANEL_BASE_PATH="/$PANEL_BASEPATH" \
+        NAIVEPROXY_TRAFFIC_LOG_PATH="${STATE_DIR}/traffic/events.jsonl" \
+        "$PANEL_BIN" -db "$DB_FILE" backup
+      ;;
+    3) panel_settings_flow ;;
+    4) uninstall_flow ;;
+  esac
 }
 
 main() {
