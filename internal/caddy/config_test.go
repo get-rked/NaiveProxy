@@ -148,3 +148,22 @@ func TestRenderAppliesImportedLegacyEgressAndPrivacySettings(t *testing.T) {
  }
  if strings.Contains(got,"\t\t\t\thide_ip"){t.Fatal("hide_ip must respect imported false value")}
 }
+
+
+func TestRenderPreservesLegacyTLSAndDecoyModes(t *testing.T) {
+ baseSettings:=&legacyconfig.Settings{
+  Server:legacyconfig.ServerSettings{HTTP3:true,AutoHTTPSRedirects:true},
+  TLS:legacyconfig.TLSSettings{Mode:"acme",ACMEEmail:"ops@example.com"},
+  Decoy:legacyconfig.DecoySettings{Mode:"reverse_proxy",Upstream:"https://origin.example.net"},
+  Egress:legacyconfig.EgressSettings{TargetPortsMode:"unrestricted",ACLMode:"hardened",DialTimeout:"30s",MaxIdleConns:256,MaxIdleConnsPerHost:8},
+ }
+ cfg:=Config{Domain:"proxy.example.com",ProbeDomain:"gate.example.com",Port:443,AdminPort:2019,TLSACMEEmail:"ops@example.com",LegacySettings:baseSettings,Users:[]Credential{{Username:"alice",Password:"long-secret-password"}}}
+ got,err:=Render(cfg);if err!=nil{t.Fatal(err)}
+ for _,want:=range []string{"tls \\"ops@example.com\\"","reverse_proxy \\"https://origin.example.net\\""}{if !strings.Contains(got,want){t.Errorf("missing %q:\\n%s",want,got)}}
+ baseSettings.Decoy=legacyconfig.DecoySettings{Mode:"redirect",Redirect:"https://www.example.net/path"}
+ got,err=Render(cfg);if err!=nil{t.Fatal(err)}
+ if !strings.Contains(got,"redir \\"https://www.example.net/path\\" 302"){t.Fatalf("redirect decoy missing:\\n%s",got)}
+ baseSettings.Decoy=legacyconfig.DecoySettings{Mode:"respond"}
+ got,err=Render(cfg);if err!=nil{t.Fatal(err)}
+ if !strings.Contains(got,"respond \\"Not Found\\" 404"){t.Fatalf("respond decoy missing:\\n%s",got)}
+}

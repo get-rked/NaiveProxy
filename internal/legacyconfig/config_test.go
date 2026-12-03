@@ -47,3 +47,19 @@ func TestReadSettingsRejectsUnknownFields(t *testing.T) {
 	if err := os.WriteFile(path, []byte(raw), 0600); err != nil { t.Fatal(err) }
 	if _, err := ReadSettings(path); err == nil { t.Fatal("expected strict schema rejection") }
 }
+
+
+func TestValidateRejectsUnsafeTLSDecoyAndUnsupportedUpstream(t *testing.T) {
+ base:=Settings{
+  SchemaVersion:1,
+  Server:ServerSettings{Domain:"proxy.example.com",ListenPort:443},
+  TLS:TLSSettings{Mode:"existing",Certificate:"/etc/naiveproxy/cert.pem",PrivateKey:"/etc/naiveproxy/key.pem"},
+  Decoy:DecoySettings{Mode:"reverse_proxy",Upstream:"https://origin.example.com"},
+  Privacy:PrivacySettings{ProbeMode:"secret_domain",ProbeSecret:"gate.example.com"},
+  Egress:EgressSettings{TargetPortsMode:"unrestricted",ACLMode:"hardened",DialTimeout:"30s",MaxIdleConns:256,MaxIdleConnsPerHost:8},
+ }
+ if err:=base.Validate();err!=nil{t.Fatalf("valid legacy settings rejected: %v",err)}
+ bad:=base;bad.TLS.Certificate="relative/cert.pem";if bad.Validate()==nil{t.Fatal("relative TLS path accepted")}
+ bad=base;bad.Decoy.Upstream="http://origin.example.com";if bad.Validate()==nil{t.Fatal("non-HTTPS decoy upstream accepted")}
+ bad=base;bad.Egress.Upstream="https://hop.example.com";if bad.Validate()==nil{t.Fatal("unsupported upstream hop accepted")}
+}
