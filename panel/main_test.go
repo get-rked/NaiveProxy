@@ -574,11 +574,12 @@ func TestVersionedUserMutationRoutesReachManagerBridge(t *testing.T) {
 		if err := json.Unmarshal(request.Payload, &payload); err != nil {
 			t.Errorf("decode manager payload: %v", err)
 		}
-		return managerResponse{OK: true, Data: map[string]string{
+		data, _ := json.Marshal(map[string]string{
 			"operation_id": strings.Repeat("a", 64),
 			"status": "accepted",
 			"username": payload.Username,
-		}}
+		})
+		return managerResponse{OK: true, Data: data}
 	})
 	s.manager = newManagerClient(socket)
 	cookie, csrf := loginRequestWithCSRF(t, s, credentials)
