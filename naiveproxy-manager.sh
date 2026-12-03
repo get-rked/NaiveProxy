@@ -1648,7 +1648,7 @@ prepare_panel_binary() {
   ensure_build_root
   PREPARED_PANEL_CANDIDATE=''
   local build_dir arch go_arch go_sha go_archive go_root go_bin
-  local node_sha node_archive node_root node_bin npm_bin source_archive source_root source_dir frontend_dir
+  local node_sha node_arch node_archive node_root node_bin npm_bin source_archive source_root source_dir frontend_dir
   PREPARED_BRIDGE_CANDIDATE=''
   build_dir=$(mktemp -d "${BUILD_ROOT}/panel-build.XXXXXX")
   chmod 0700 "$build_dir"
