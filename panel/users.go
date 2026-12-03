@@ -34,13 +34,6 @@ func (s *server) userClientBundle(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, result)
 }
 
-type userClientBundleResponse struct {
-	NaiveLink string `json:"naive_link"`
-	ShadowrocketLink string `json:"shadowrocket_link"`
-	NaiveQR string `json:"naive_qr"`
-	ShadowrocketQR string `json:"shadowrocket_qr"`
-}
-
 func (s *server) createUser(w http.ResponseWriter, r *http.Request) {
 	s.mutateUser(w, r, "users.create", true)
 }
