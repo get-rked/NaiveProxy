@@ -4,13 +4,10 @@ import react from "@vitejs/plugin-react";
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, ".", "VITE_");
   return {
-    // Relative asset URLs keep the UI working under the generated secret base path.
+    // Relative URLs resolve below the secret /p-<48 hex>/ panel prefix.
     base: env.VITE_BASE_PATH || "./",
     plugins: [react()],
     server: { host: "127.0.0.1" },
-    build: {
-      outDir: "../panel/web/dist",
-      emptyOutDir: true,
-    },
+    build: { outDir: "../panel/web/dist", emptyOutDir: true },
   };
 });
