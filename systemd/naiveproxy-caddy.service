@@ -1,0 +1,49 @@
+[Unit]
+Description=NaiveProxy Caddy runtime
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=naiveproxy
+Group=naiveproxy
+WorkingDirectory=/opt/naiveproxy/data
+Environment=NAIVEPROXY_SESSIONS_PATH=/opt/naiveproxy/data/online-sessions.json
+Environment=HOME=/opt/naiveproxy/data/caddy-home
+Environment=XDG_DATA_HOME=/opt/naiveproxy/data/caddy-data
+Environment=XDG_CONFIG_HOME=/opt/naiveproxy/data/caddy-config
+EnvironmentFile=-/etc/naiveproxy/panel.env
+ExecStartPre=/usr/bin/flock --nonblock /opt/naiveproxy/data/.caddy.lock /opt/naiveproxy/bin/npmgr -db /opt/naiveproxy/data/manager.db caddy-prepare
+ExecStartPre=/opt/naiveproxy/bin/caddy validate --config /opt/naiveproxy/data/Caddyfile --adapter caddyfile
+ExecStart=/usr/bin/flock --nonblock --no-fork /opt/naiveproxy/data/.caddy.lock /opt/naiveproxy/bin/caddy run --config /opt/naiveproxy/data/Caddyfile --adapter caddyfile
+ExecReload=/opt/naiveproxy/bin/caddy reload --config /opt/naiveproxy/data/Caddyfile --adapter caddyfile
+Restart=on-failure
+RestartSec=5
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=1000
+TasksMax=256
+LimitNOFILE=65536
+TimeoutStopSec=30
+KillSignal=SIGINT
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+ReadWritePaths=/opt/naiveproxy/data
+
+[Install]
+WantedBy=multi-user.target
