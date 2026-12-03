@@ -31,7 +31,7 @@ export default function AppShell(props:Props){
  return <ConfigProvider theme={{token:{colorPrimary:"#1677ff",borderRadius:7,fontSize:13,colorBgLayout:"#f5f7fa"},components:{Layout:{bodyBg:"#f5f7fa",siderBg:"#fff",headerBg:"#fff"},Menu:{itemSelectedBg:"#e6f4ff",itemSelectedColor:"#1677ff",itemHeight:40}}}}>
   {props.holder}
   <Layout className="shell">
-   <Sider width={208} theme="light" breakpoint="lg" collapsedWidth="0">
+   <Sider width={186} theme="light" breakpoint="lg" collapsedWidth="0">
     <div className="brand"><span className="brand-icon"><ApiOutlined/></span><span>NaiveProxy<small style={{display:"block"}}>MANAGER</small></span></div>
     <Menu mode="inline" selectedKeys={[active]} items={navigation} onClick={({key})=>{setActive(key);location.hash=key}}/>
     <div className="sider-bottom"><Tag color="success">API подключено</Tag><span>Администрирование</span></div>
