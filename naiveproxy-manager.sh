@@ -2748,7 +2748,7 @@ verify_panel_http() {
   status_code=$(curl -k -sS -o /dev/null -w '%{http_code}' \
     --resolve "${DOMAIN}:${LISTEN_PORT}:127.0.0.1" \
     --connect-timeout 3 --max-time 8 \
-    "https://${DOMAIN}/${PANEL_BASEPATH}/api/status" 2>/dev/null || true)
+    "https://${DOMAIN}:${LISTEN_PORT}/${PANEL_BASEPATH}/api/status" 2>/dev/null || true)
   [[ "$status_code" == '401' ]] ||
     die 'Защищённый API панели не требует входа или недоступен.'
   success 'Панель доступна, а API корректно требует авторизацию.'
@@ -3030,7 +3030,7 @@ apply_installation() {
     python_bin=$(find_python)
     panel_login=$("$python_bin" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["username"])' "$PANEL_CREDENTIALS_FILE")
     panel_password=$("$python_bin" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["password"])' "$PANEL_CREDENTIALS_FILE")
-    panel_url="https://${DOMAIN}/${PANEL_BASEPATH}/login"
+    panel_url="https://${DOMAIN}:${LISTEN_PORT}/${PANEL_BASEPATH}/login"
     printf '\nДоступ к панели (сохраните эти данные сейчас):\nURL: %s\nЛогин: %s\nПароль: %s\n\n' "$panel_url" "$panel_login" "$panel_password" >&2
   fi
   success "NaiveProxy установлен. Файлы подключения сохранены в: ${OUTPUT_DIR}"
@@ -4310,7 +4310,7 @@ change_panel_basepath_flow() {
   install_file_atomically "$caddy_candidate" "$CADDY_CONFIG" 0640 root "$SERVICE_GROUP"
   if ! systemctl restart "$PANEL_SERVICE_NAME" || ! systemctl restart "$SERVICE_NAME" ||
      ! systemctl is-active --quiet "$PANEL_SERVICE_NAME" || ! systemctl is-active --quiet "$SERVICE_NAME" ||
-     ! curl -k -fsS -o /dev/null --resolve "${DOMAIN}:${LISTEN_PORT}:127.0.0.1" --connect-timeout 3 --max-time 8 "https://${DOMAIN}/${PANEL_BASEPATH}/login"; then
+     ! curl -k -fsS -o /dev/null --resolve "${DOMAIN}:${LISTEN_PORT}:127.0.0.1" --connect-timeout 3 --max-time 8 "https://${DOMAIN}:${LISTEN_PORT}/${PANEL_BASEPATH}/login"; then
     warn 'Не удалось применить новый адрес. Возвращаю прежние файлы конфигурации.'
     install_file_atomically "$old_auth" "$PANEL_AUTH_FILE" 0600 "$PANEL_USER" "$PANEL_GROUP"
     install_file_atomically "$old_caddy" "$CADDY_CONFIG" 0640 root "$SERVICE_GROUP"
@@ -4349,7 +4349,7 @@ change_panel_admin_flow() {
     die 'Не удалось перезапустить панель. Прежние данные администратора восстановлены.'
   fi
   install_manifest
-  panel_url="https://${DOMAIN}/${PANEL_BASEPATH}/login"
+  panel_url="https://${DOMAIN}:${LISTEN_PORT}/${PANEL_BASEPATH}/login"
   printf '\nНовые данные администратора панели (сохраните их сейчас):\nURL: %s\nЛогин: %s\nПароль: %s\n\n' "$panel_url" "$panel_login" "$panel_password" >&2
   success 'Данные администратора успешно сгенерированы и применены.'
 }
