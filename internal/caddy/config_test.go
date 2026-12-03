@@ -3,7 +3,6 @@ package caddy
 import (
 	"strings"
  "strconv"
- "github.com/get-rked/NaiveProxy/internal/legacyconfig"
 	"testing"
 )
 
@@ -131,51 +130,4 @@ func TestRenderAllMountsPanelBasePathOnEachProbeHostname(t *testing.T) {
   marker:="expression {http.request.tls.server_name} == "+strconv.Quote(host)
   if !strings.Contains(got,marker){t.Errorf("panel BasePath is not routed on %s: %s",host,got)}
  }
-}
-
-
-func TestRenderAppliesImportedLegacyEgressAndPrivacySettings(t *testing.T) {
- settings:=&legacyconfig.Settings{
-  Server:legacyconfig.ServerSettings{HTTP3:false,AutoHTTPSRedirects:false},
-  Privacy:legacyconfig.PrivacySettings{ProbeSecret:"private-probe-secret",HideIP:false,HideVia:true},
-  PAC:legacyconfig.PACSettings{Enabled:true,Path:"/pac/config.pac"},
-  Egress:legacyconfig.EgressSettings{TargetPortsMode:"custom",TargetPorts:[]int{80,443,8443},ACLMode:"allowlist",ACLCustom:[]string{"192.0.2.0/24"},DialTimeout:"15s",MaxIdleConns:32,MaxIdleConnsPerHost:8},
- }
- cfg:=Config{Domain:"proxy.example.com",ProbeDomain:"gate.example.com",Port:443,AdminPort:2019,LegacySettings:settings,Users:[]Credential{{Username:"alice",Password:"long-secret-password"}}}
- got,err:=Render(cfg);if err!=nil{t.Fatal(err)}
- for _,want:=range []string{"order forward_proxy first","protocols h1 h2","auto_https disable_redirects","probe_resistance \"private-probe-secret\"","hide_via","serve_pac \"/pac/config.pac\"","ports 80 443 8443","allow 192.0.2.0/24","deny all","dial_timeout 15s","max_idle_conns 32","max_idle_conns_per_host 8"} {
-  if !strings.Contains(got,want){t.Errorf("missing %q in rendered config:\\n%s",want,got)}
- }
- if strings.Contains(got,"\t\t\t\thide_ip"){t.Fatal("hide_ip must respect imported false value")}
-}
-
-
-func TestRenderPreservesLegacyTLSAndDecoyModes(t *testing.T) {
- baseSettings:=&legacyconfig.Settings{
-  Server:legacyconfig.ServerSettings{HTTP3:true,AutoHTTPSRedirects:true},
-  TLS:legacyconfig.TLSSettings{Mode:"acme",ACMEEmail:"ops@example.com"},
-  Decoy:legacyconfig.DecoySettings{Mode:"reverse_proxy",Upstream:"https://origin.example.net"},
-  Egress:legacyconfig.EgressSettings{TargetPortsMode:"unrestricted",ACLMode:"hardened",DialTimeout:"30s",MaxIdleConns:256,MaxIdleConnsPerHost:8},
- }
- cfg:=Config{Domain:"proxy.example.com",ProbeDomain:"gate.example.com",Port:443,AdminPort:2019,TLSACMEEmail:"ops@example.com",LegacySettings:baseSettings,Users:[]Credential{{Username:"alice",Password:"long-secret-password"}}}
- got,err:=Render(cfg);if err!=nil{t.Fatal(err)}
- for _,want:=range []string{"tls \\"ops@example.com\\"","reverse_proxy \\"https://origin.example.net\\""}{if !strings.Contains(got,want){t.Errorf("missing %q:\\n%s",want,got)}}
- baseSettings.Decoy=legacyconfig.DecoySettings{Mode:"redirect",Redirect:"https://www.example.net/path"}
- got,err=Render(cfg);if err!=nil{t.Fatal(err)}
- if !strings.Contains(got,"redir \\"https://www.example.net/path\\" 302"){t.Fatalf("redirect decoy missing:\\n%s",got)}
- baseSettings.Decoy=legacyconfig.DecoySettings{Mode:"respond"}
- got,err=Render(cfg);if err!=nil{t.Fatal(err)}
- if !strings.Contains(got,"respond \\"Not Found\\" 404"){t.Fatalf("respond decoy missing:\\n%s",got)}
-}
-
-
-func TestRenderRespondDecoyUsesLegacyNotFoundResponse(t *testing.T) {
- settings:=&legacyconfig.Settings{
-  Decoy:legacyconfig.DecoySettings{Mode:"respond",Title:"Ignored title"},
-  Egress:legacyconfig.EgressSettings{TargetPortsMode:"unrestricted",ACLMode:"hardened",DialTimeout:"30s",MaxIdleConns:256,MaxIdleConnsPerHost:8},
-  Egress:legacyconfig.EgressSettings{TargetPortsMode:"unrestricted",ACLMode:"hardened",DialTimeout:"30s",MaxIdleConns:256,MaxIdleConnsPerHost:8},
- }
- cfg:=Config{Domain:"proxy.example.com",ProbeDomain:"gate.example.com",Port:443,AdminPort:2019,LegacySettings:settings,Users:[]Credential{{Username:"alice",Password:"long-secret-password"}}}
- got,err:=Render(cfg);if err!=nil{t.Fatal(err)}
- if !strings.Contains(got,"respond \\"Not Found\\" 404"){t.Fatalf("legacy respond fallback not preserved:\\n%s",got)}
 }

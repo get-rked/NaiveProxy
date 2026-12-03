@@ -10,7 +10,6 @@ import(
  "time"
  "sync"
  "github.com/get-rked/NaiveProxy/internal/domains"
- "github.com/get-rked/NaiveProxy/internal/legacyconfig"
  "github.com/get-rked/NaiveProxy/internal/tlsmanager"
  "github.com/get-rked/NaiveProxy/internal/users"
  "github.com/get-rked/NaiveProxy/internal/upstreams"
@@ -19,7 +18,7 @@ import(
 type RuntimeController interface{Validate(context.Context,string)error;Reload(context.Context,string)error}
 type RuntimeHealthChecker interface{HealthCheck(context.Context)error}
 type RuntimeStopper interface{Stop(context.Context)error}
-type Manager struct{Users *users.Service;Domains *domains.Service;TLS *tlsmanager.Service;Runtime RuntimeController;ConfigPath string;Port int;AdminPort int;TrafficLogPath string;PanelBasePath string;Upstreams *upstreams.Service;LegacySettings *legacyconfig.Settings;applyMu sync.Mutex}
+type Manager struct{Users *users.Service;Domains *domains.Service;TLS *tlsmanager.Service;Runtime RuntimeController;ConfigPath string;Port int;AdminPort int;TrafficLogPath string;PanelBasePath string;Upstreams *upstreams.Service;applyMu sync.Mutex}
 
 func(m *Manager)Render()(string,error){
  if m.Users==nil||m.Domains==nil{return "",fmt.Errorf("Caddy manager: users и domains обязательны")}
@@ -34,15 +33,10 @@ func(m *Manager)Render()(string,error){
   configs:=make([]Config,0,len(profiles))
   for _,p:=range profiles{
    if p.Status!="ready"{continue}
-   cfg:=Config{Domain:p.Hostname,ProbeDomain:p.ProbeDomain,PanelBasePath:m.PanelBasePath,Port:m.Port,AdminPort:m.AdminPort,TrafficLogPath:m.TrafficLogPath,LegacySettings:m.LegacySettings}
+   cfg:=Config{Domain:p.Hostname,ProbeDomain:p.ProbeDomain,PanelBasePath:m.PanelBasePath,Port:m.Port,AdminPort:m.AdminPort,TrafficLogPath:m.TrafficLogPath}
    if m.TrafficLogPath!=""{dataDir:=filepath.Dir(filepath.Dir(m.TrafficLogPath));cfg.ProxySiteDir=filepath.Join(dataDir,"sites","site-one");cfg.ProbeSiteDir=filepath.Join(dataDir,"sites","site-two")}
    for _,u:=range creds{cfg.Users=append(cfg.Users,Credential{ID:u.ID,Username:u.Username,Password:u.Password,TrafficLimitBytes:u.TrafficLimitBytes,TrafficUsedBytes:u.TrafficUsedBytes})}
-   if m.LegacySettings!=nil && m.LegacySettings.TLS.Mode=="existing" {
-    cfg.TLSCertPath=m.LegacySettings.TLS.Certificate
-    cfg.TLSKeyPath=m.LegacySettings.TLS.PrivateKey
-   } else if m.LegacySettings!=nil && m.LegacySettings.TLS.Mode=="acme" {
-    cfg.TLSACMEEmail=m.LegacySettings.TLS.ACMEEmail
-   } else if m.TLS!=nil{cert,key,e:=m.TLS.PathsForDomain(p.ID);if e==nil{cfg.TLSCertPath=cert;cfg.TLSKeyPath=key}else if e!=tlsmanager.ErrNoAssignedCertificate{return "",e}}
+   if m.TLS!=nil{cert,key,e:=m.TLS.PathsForDomain(p.ID);if e==nil{cfg.TLSCertPath=cert;cfg.TLSKeyPath=key}else if e!=tlsmanager.ErrNoAssignedCertificate{return "",e}}
    configs=append(configs,cfg)
   }
   if len(configs)==0{content,err=RenderAdminOnlyWithPanel(m.AdminPort,m.PanelBasePath)}else{content,err=RenderAll(configs)}

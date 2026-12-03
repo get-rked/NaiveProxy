@@ -1,5 +1,5 @@
 package users
-import("crypto/rand";"encoding/base64";"database/sql";"encoding/hex";"fmt";"regexp";"strings";"time";"net/url";"github.com/get-rked/NaiveProxy/internal/secretstore";"github.com/get-rked/NaiveProxy/internal/legacyconfig";"golang.org/x/crypto/argon2")
+import("crypto/rand";"encoding/base64";"database/sql";"encoding/hex";"fmt";"regexp";"strings";"time";"net/url";"github.com/get-rked/NaiveProxy/internal/secretstore";"golang.org/x/crypto/argon2")
 var usernamePattern=regexp.MustCompile("^[a-zA-Z0-9_.@-]{3,64}$")
 type Service struct{db *sql.DB;secrets *secretstore.Store}
 func New(db *sql.DB,secrets *secretstore.Store)*Service{return &Service{db:db,secrets:secrets}}
@@ -144,38 +144,4 @@ func (s *Service) Restore(v Snapshot) error {
   v.TrafficLimitBytes,v.TrafficUsedBytes,v.CreatedAt,v.UpdatedAt)
  if err!=nil{return fmt.Errorf("восстановить пользователя: %w",err)}
  return tx.Commit()
-}
-
- 
-// ImportLegacyTx imports legacy credentials into an empty users table.
-func (s *Service) ImportLegacyTx(tx *sql.Tx, legacy []legacyconfig.User) error {
- if tx == nil { return fmt.Errorf("transaction is required") }
- if s == nil || s.secrets == nil { return fmt.Errorf("хранилище секретов не настроено") }
- if len(legacy) == 0 || len(legacy) > 500 { return fmt.Errorf("legacy users count must be between 1 and 500") }
- type record struct { id, username, hash string; cipher []byte }
- prepared := make([]record, 0, len(legacy))
- seen := make(map[string]bool, len(legacy))
- now := time.Now().UTC().Format(time.RFC3339Nano)
- for _, item := range legacy {
-  username := strings.TrimSpace(item.Username)
-  if len(username) < 3 || !usernamePattern.MatchString(username) { return fmt.Errorf("legacy username is incompatible with the new panel: %q", username) }
-  if len(item.Password) < 12 || len(item.Password) > 128 { return fmt.Errorf("legacy password length is invalid for user %q", username) }
-  key := strings.ToLower(username)
-  if seen[key] { return fmt.Errorf("legacy users contains duplicate username %q", username) }
-  seen[key] = true
-  idBytes, salt := make([]byte,16), make([]byte,16)
-  if _,err:=rand.Read(idBytes);err!=nil{return err}
-  if _,err:=rand.Read(salt);err!=nil{return err}
-  digest:=argon2.IDKey([]byte(item.Password),salt,3,64*1024,2,32)
-  encoded:=fmt.Sprintf("$argon2id$v=19$m=65536,t=3,p=2$%s$%s",hex.EncodeToString(salt),hex.EncodeToString(digest))
-  cipher,err:=s.secrets.Encrypt([]byte(item.Password));if err!=nil{return fmt.Errorf("encrypt legacy credential for %q: %w",username,err)}
-  prepared=append(prepared,record{id:hex.EncodeToString(idBytes),username:username,hash:encoded,cipher:cipher})
- }
- var existing int
- if err:=tx.QueryRow("SELECT COUNT(*) FROM users").Scan(&existing);err!=nil{return err}
- if existing!=0{return fmt.Errorf("legacy import requires an empty users table; refusing to overwrite existing users")}
- for _,item:=range prepared {
-  if _,err:=tx.Exec("INSERT INTO users(id,username,password_hash,password_ciphertext,status,expires_at,traffic_limit_bytes,traffic_used_bytes,created_at,updated_at) VALUES(?,?,?,?,'active',NULL,0,0,?,?)",item.id,item.username,item.hash,item.cipher,now,now);err!=nil{return fmt.Errorf("import legacy user %q: %w",item.username,err)}
- }
- return nil
 }

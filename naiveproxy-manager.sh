@@ -840,7 +840,7 @@ import re
 import sys
 
 plan_path, users_path, panel_basepath, storage_dir = sys.argv[1:5]
-if panel_basepath and not re.fullmatch(r"p-[a-f0-9]{48}", panel_basepath):
+if panel_basepath and not re.fullmatch(r"[A-Za-z0-9_-]{32,64}", panel_basepath):
     raise SystemExit("invalid panel base path")
 with open(plan_path, "r", encoding="utf-8") as fh:
     plan = json.load(fh)
@@ -2963,15 +2963,11 @@ prepare_panel_auth_candidate() {
 import json, re, sys
 with open(sys.argv[1], encoding="utf-8") as fh:
     value = json.load(fh).get("base_path", "")
-if not re.fullmatch(r"(?:p-[a-f0-9]{48}|[A-Za-z0-9_-]{32,64})", value):
+if not re.fullmatch(r"[A-Za-z0-9_-]{32,64}", value):
     raise SystemExit("invalid panel base path in auth file")
 print(value)
 PY
 )
-  if [[ ! "$PANEL_BASEPATH" =~ ^p-[a-f0-9]{48}$ ]]; then
-    PANEL_BASEPATH="p-$(openssl rand -hex 24)"
-    "$PREPARED_PANEL_CANDIDATE" -auth-file "$PANEL_AUTH_CANDIDATE" -set-basepath "$PANEL_BASEPATH"
-  fi
   chmod 0600 "$PANEL_AUTH_CANDIDATE"
 }
 
@@ -3708,7 +3704,7 @@ import re
 import sys
 with open(sys.argv[1], encoding="utf-8") as fh:
     text = fh.read()
-match = re.search(r'handle_path "(p-[a-f0-9]{48})/\*" \{', text)
+match = re.search(r'handle_path "([A-Za-z0-9_-]{32,64})/\*" \{', text)
 if not match:
     raise SystemExit("panel base path could not be read from managed Caddyfile")
 print(match.group(1))
@@ -3813,7 +3809,7 @@ import re
 import sys
 with open(sys.argv[1], encoding="utf-8") as fh:
     text = fh.read()
-match = re.search(r'handle_path "(p-[a-f0-9]{48})/\*" \{', text)
+match = re.search(r'handle_path "([A-Za-z0-9_-]{32,64})/\*" \{', text)
 if not match:
     raise SystemExit("panel base path could not be read from managed Caddyfile")
 print(match.group(1))
@@ -4288,8 +4284,8 @@ change_panel_basepath_flow() {
     die 'Панель или файл авторизации не найдены.'
   local python_bin candidate plan_file users_file caddy_candidate old_auth old_caddy new_basepath
   python_bin=$(find_python)
-  new_basepath=$("$python_bin" -c 'import secrets; print("p-" + secrets.token_hex(24))')
-  [[ "$new_basepath" =~ ^p-[a-f0-9]{48}$ ]] || die 'Не удалось создать безопасный basePath.'
+  new_basepath=$("$python_bin" -c 'import secrets; print(secrets.token_urlsafe(24))')
+  [[ "$new_basepath" =~ ^[A-Za-z0-9_-]{32,64}$ ]] || die 'Не удалось создать безопасный basePath.'
   confirm 'Изменить секретный адрес панели? Старый адрес после применения перестанет работать.' 'no' ||
     die 'Изменение basePath отменено.'
   candidate=$(mktemp "${RUNTIME_DIR}/panel-auth-basepath.XXXXXX")

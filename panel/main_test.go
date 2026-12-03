@@ -243,12 +243,12 @@ func TestConsoleAdminAndBasePathUpdatesPreserveAuthRecord(t *testing.T) {
 	initial, err := initializeAdmin(path)
 	if err != nil { t.Fatal(err) }
 	if err := updateAdminCredentials(path, "console-admin", "a-new-console-password-longer-than-16"); err != nil { t.Fatal(err) }
-	if err := updatePanelBasePath(path, "p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"); err != nil { t.Fatal(err) }
+	if err := updatePanelBasePath(path, "Abcdefghijklmnopqrstuvwxyz_123456"); err != nil { t.Fatal(err) }
 	auth, err := newAuthManager(path)
 	if err != nil { t.Fatal(err) }
 	if auth.file.Username != "console-admin" { t.Fatalf("username = %q", auth.file.Username) }
 	if !auth.passwordMatches("a-new-console-password-longer-than-16") { t.Fatal("new console password does not match stored Argon2id hash") }
-	if auth.file.BasePath != "p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" { t.Fatalf("base path = %q", auth.file.BasePath) }
+	if auth.file.BasePath != "Abcdefghijklmnopqrstuvwxyz_123456" { t.Fatalf("base path = %q", auth.file.BasePath) }
 	if auth.passwordMatches(initial.Password) { t.Fatal("old administrator password remained valid") }
 	if err := updateAdminCredentials(path, "x", "short"); err == nil { t.Fatal("invalid administrator credentials were accepted") }
 	if err := updatePanelBasePath(path, "not-valid"); err == nil { t.Fatal("invalid panel base path was accepted") }

@@ -11,7 +11,6 @@ import(
  "strings"
  "strconv"
  "github.com/get-rked/NaiveProxy/internal/upstreams"
- "github.com/get-rked/NaiveProxy/internal/legacyconfig"
  "time"
  "github.com/get-rked/NaiveProxy/internal/api"
  "github.com/get-rked/NaiveProxy/internal/backup"
@@ -38,16 +37,6 @@ func run(args []string)error{
  apply:=func()error{ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second);defer cancel();return a.Caddy.Apply(ctx)}
  switch fs.Arg(0){
  case "init-db":fmt.Println("База данных и ключ шифрования готовы");return nil
- case "import-legacy-settings":
-  cmd:=flag.NewFlagSet("import-legacy-settings",flag.ContinueOnError);settingsPath:=cmd.String("settings","/opt/naiveproxy/config/settings.json","путь к settings.json");usersPath:=cmd.String("users","/opt/naiveproxy/config/users.tsv","путь к users.tsv")
-  if err:=cmd.Parse(fs.Args()[1:]);err!=nil{return err}
-  settings,err:=legacyconfig.ReadSettings(*settingsPath);if err!=nil{return err}
-  legacyUsers,err:=legacyconfig.ReadUsers(*usersPath);if err!=nil{return err}
-  if len(legacyUsers)==0{return fmt.Errorf("legacy users file is empty; refusing to import an installation without proxy users")}
-  if err=a.ImportLegacy(settings,legacyUsers);err!=nil{return err}
-  count,err:=a.Users.List();if err!=nil{return err}
-  fmt.Printf("Миграция настроек завершена. Учетных записей в базе: %d. Существующие учетные записи не перезаписывались; пароли не выводились.\n",len(count))
-  return nil
  case "domain-add":
   cmd:=flag.NewFlagSet("domain-add",flag.ContinueOnError)
   hostname:=cmd.String("hostname","","домен подключения")

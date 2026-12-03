@@ -1,5 +1,5 @@
 package users
-import("database/sql";"encoding/base64";"net/url";"strings";"path/filepath";"testing";"time";_ "github.com/mattn/go-sqlite3";"github.com/get-rked/NaiveProxy/internal/database";"github.com/get-rked/NaiveProxy/internal/secretstore";"github.com/get-rked/NaiveProxy/internal/legacyconfig")
+import("database/sql";"encoding/base64";"net/url";"strings";"path/filepath";"testing";"time";_ "github.com/mattn/go-sqlite3";"github.com/get-rked/NaiveProxy/internal/database";"github.com/get-rked/NaiveProxy/internal/secretstore")
 func testService(t *testing.T)*Service{t.Helper();db,e:=sql.Open("sqlite3","file:"+t.Name()+"?mode=memory&cache=shared");if e!=nil{t.Fatal(e)};db.SetMaxOpenConns(1);t.Cleanup(func(){db.Close()});if e:=database.Migrate(db);e!=nil{t.Fatal(e)};sec,e:=secretstore.Open(filepath.Join(t.TempDir(),"key"));if e!=nil{t.Fatal(e)};return New(db,sec)}
 func TestCreateListExpiryLimitAndCredentials(t *testing.T){s:=testService(t);expiry:=time.Now().Add(time.Hour).UTC().Format(time.RFC3339);u,e:=s.Create("alice","correct-horse-battery",expiry,1024);if e!=nil{t.Fatal(e)};if u.TrafficLimitBytes!=1024||u.ExpiresAt==""{t.Fatalf("%+v",u)};list,e:=s.List();if e!=nil||len(list)!=1{t.Fatalf("%v %v",list,e)};c,e:=s.Credentials();if e!=nil||len(c)!=1||c[0].Password!="correct-horse-battery"{t.Fatalf("%v %v",c,e)}}
 func TestRejectInvalidInput(t *testing.T){s:=testService(t);for _,v:=range []struct{u,p,x string;l int64}{{"ab","correct-horse-battery","",0},{"bad name","correct-horse-battery","",0},{"bad:name","correct-horse-battery","",0},{"alice","short","",0},{"alice$","correct-horse-battery","",0},{"алиса","correct-horse-battery","",0},{"alice","correct-horse-battery","yesterday",0},{"alice","correct-horse-battery","",-1}}{if _,e:=s.Create(v.u,v.p,v.x,v.l);e==nil{t.Fatalf("accepted invalid input %+v",v)}}}
@@ -74,20 +74,4 @@ func TestProxyURLForShadowrocketUsesNativeHTTPSShareFormat(t *testing.T){
  if string(decoded)!=want{t.Fatalf("decoded payload=%q want %q",decoded,want)}
  if strings.Contains(string(decoded),"gate.") { t.Fatalf("Shadowrocket proxy endpoint must not use the probe domain: %q",decoded) }
  if strings.Contains(got,"correct-horse-battery"){t.Fatal("URI must not expose credentials as plaintext")}
-}
-
- 
-func TestImportLegacyTxEncryptsCredentialsAndRejectsExistingUsers(t *testing.T) {
- s:=testService(t)
- legacy:=[]legacyconfig.User{{Username:"alice",Password:"correct-horse-battery"},{Username:"bob",Password:"another-correct-password"}}
- tx,err:=s.db.Begin();if err!=nil{t.Fatal(err)}
- if err=s.ImportLegacyTx(tx,legacy);err!=nil{tx.Rollback();t.Fatal(err)}
- if err=tx.Commit();err!=nil{t.Fatal(err)}
- creds,err:=s.Credentials();if err!=nil{t.Fatal(err)}
- if len(creds)!=2{t.Fatalf("expected 2 credentials, got %d",len(creds))}
- found:=map[string]string{};for _,c:=range creds{found[c.Username]=c.Password}
- if found["alice"]!=legacy[0].Password||found["bob"]!=legacy[1].Password{t.Fatalf("credentials did not round-trip")}
- tx,err=s.db.Begin();if err!=nil{t.Fatal(err)}
- err=s.ImportLegacyTx(tx,legacy);tx.Rollback()
- if err==nil{t.Fatal("import into non-empty users table was accepted")}
 }
