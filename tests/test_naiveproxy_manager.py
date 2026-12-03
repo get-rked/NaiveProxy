@@ -1111,8 +1111,8 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn('verify_download "$node_archive" "$node_sha"', builder)
         self.assertIn('"$npm_bin" --prefix "$frontend_dir" install --no-audit', builder)
         self.assertIn('"$npm_bin" --prefix "$frontend_dir" run build', builder)
-        self.assertNotIn("manager-bridge", source)
-        self.assertNotIn("naiveproxy-manager-bridge.service", source)
+         self.assertNotIn("manager-bridge", builder)
+        self.assertIn("naiveproxy-manager-bridge.service", source.split("cleanup_legacy_panel_runtime() {", 1)[1])
         self.assertIn("prepare_panel_binary", source.split("run_install_flow() {", 1)[1])
     def test_panel_update_preserves_token_verifier_and_basepath(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")

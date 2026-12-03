@@ -2011,10 +2011,6 @@ rollback_firewall_rules() {
 }
 
 rollback_transaction() {
-  if [[ "${TRANSACTION_SCOPE:-full}" == 'panel_users' ]]; then
-    rollback_panel_user_transaction
-    return $?
-  fi
   (( TRANSACTION_ARMED == 1 && TRANSACTION_COMMITTED == 0 )) || return 0
   (( ROLLBACK_IN_PROGRESS == 0 )) || return 0
   ROLLBACK_IN_PROGRESS=1
