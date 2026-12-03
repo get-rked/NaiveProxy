@@ -1,26 +1,37 @@
 package main
 
 import (
+	"io/fs"
+	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
-func TestLoginPageDisablesHTMLCaching(t *testing.T) {
+func TestDashboardShellIsAvailableBeforeAuthentication(t *testing.T) {
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest("GET", "/login", nil)
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	(&server{}).routes().ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK { t.Fatalf("dashboard status = %d, want 200", recorder.Code) }
+	if !strings.Contains(recorder.Body.String(), "id=\"root\"") { t.Fatal("dashboard shell does not contain the React root") }
+	if recorder.Header().Get("Cache-Control") != "no-store, no-cache, must-revalidate, max-age=0" { t.Fatal("dashboard HTML is cacheable") }
+}
 
-	(&server{}).loginPage(recorder, request)
+func TestDashboardAssetsAreAvailableBeforeAuthentication(t *testing.T) {
+	entries, err := fs.ReadDir(webAssets, "web/dist/assets")
+	if err != nil || len(entries) == 0 { t.Fatalf("embedded assets unavailable: %v", err) }
+	server, _ := testServer(t)
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/assets/"+entries[0].Name(), nil)
+	server.routes().ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK { t.Fatalf("dashboard asset status = %d, want 200", recorder.Code) }
+}
 
-	if recorder.Code != 200 {
-		t.Fatalf("login page status = %d, want 200", recorder.Code)
-	}
-	for name, want := range map[string]string{
-		"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
-		"Pragma":        "no-cache",
-		"Expires":       "0",
-	} {
-		if got := recorder.Header().Get(name); got != want {
-			t.Errorf("%s = %q, want %q", name, got, want)
-		}
+func TestLoginPathServesSameReactShell(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/login", nil)
+	(&server{}).routes().ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), "id=\"root\"") {
+		t.Fatalf("login path did not serve React shell: %d", recorder.Code)
 	}
 }

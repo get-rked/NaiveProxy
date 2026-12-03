@@ -19,7 +19,7 @@ func (s *server) routes() http.Handler {
 	mux.Handle("GET /login.js", http.FileServer(http.FS(assets)))
 	distAssets, err := fs.Sub(webAssets, "web/dist/assets")
 	if err != nil { panic(err) }
-	mux.Handle("GET /assets/", s.auth.require(http.StripPrefix("/assets/", http.FileServer(http.FS(distAssets)))))
+	mux.Handle("GET /assets/", http.StripPrefix("/assets/", http.FileServer(http.FS(distAssets))))
 
 	// Legacy routes remain available while the frontend moves to the versioned API.
 	mux.Handle("GET /api/status", s.auth.require(http.HandlerFunc(s.status)))
