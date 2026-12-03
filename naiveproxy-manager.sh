@@ -4284,7 +4284,7 @@ apply_manifest_noninteractive() {
 
 
 change_panel_basepath_flow() {
-  load_settings
+  load_runtime_settings_from_db
   [[ -x "$PANEL_BIN" && -f "$PANEL_AUTH_FILE" && -f "$PANEL_BASEPATH_FILE" ]] ||
     die 'SQLite manager или файл доступа панели не найден.'
   confirm 'Изменить секретный адрес панели? Старый адрес после применения перестанет работать.' 'no' ||
