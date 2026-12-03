@@ -41,7 +41,6 @@ readonly SERVICE_NAME='naiveproxy-caddy.service'
 readonly SERVICE_USER='naiveproxy'
 readonly SERVICE_GROUP='naiveproxy'
 readonly PANEL_SERVICE_NAME='naiveproxy-panel.service'
-readonly BRIDGE_SERVICE_NAME='naiveproxy-manager-bridge.service'
 readonly PANEL_USER='root'
 readonly PANEL_GROUP='naiveproxy'
 readonly PANEL_PORT='8787'
@@ -62,10 +61,6 @@ SERVICE_FILE="${NAIVEPROXY_MANAGER_SERVICE_FILE:-/etc/systemd/system/${SERVICE_N
 PANEL_STATE_DIR="${NAIVEPROXY_MANAGER_PANEL_STATE_DIR:-${INSTALL_ROOT}/panel-data}"
 PANEL_AUTH_DIR="${PANEL_STATE_DIR}/auth"
 PANEL_BIN="${NAIVEPROXY_MANAGER_PANEL_BIN:-${INSTALL_ROOT}/bin/npmgr}"
-BRIDGE_BIN="${NAIVEPROXY_MANAGER_BRIDGE_BIN:-${INSTALL_ROOT}/bin/naiveproxy-manager-bridge}"
-BRIDGE_SERVICE_FILE="${NAIVEPROXY_MANAGER_BRIDGE_SERVICE_FILE:-/etc/systemd/system/${BRIDGE_SERVICE_NAME}}"
-BRIDGE_SOCKET_DIR="/run/naiveproxy-manager-panel"
-BRIDGE_SOCKET_PATH="${BRIDGE_SOCKET_DIR}/panel.sock"
 PANEL_SERVICE_FILE="${NAIVEPROXY_MANAGER_PANEL_SERVICE_FILE:-/etc/systemd/system/${PANEL_SERVICE_NAME}}"
 PANEL_AUTH_FILE="${PANEL_AUTH_DIR}/admin-token.sha256"
 PANEL_BASEPATH_FILE="${PANEL_STATE_DIR}/basepath"
@@ -87,7 +82,6 @@ CADDY_DATA_DIR="${STATE_DIR}/caddy"
 
 PREPARED_PANEL_CANDIDATE=''
 PREVIOUS_LISTEN_PORT=''
-PREPARED_BRIDGE_CANDIDATE=''
 PANEL_AUTH_CANDIDATE=''
 PANEL_BASEPATH=''
 PANEL_CREDENTIALS_FILE=''
@@ -143,8 +137,6 @@ SERVICE_WAS_ACTIVE=0
 SERVICE_WAS_ENABLED=0
 PANEL_SERVICE_WAS_ACTIVE=0
 PANEL_SERVICE_WAS_ENABLED=0
-BRIDGE_SERVICE_WAS_ACTIVE=0
-BRIDGE_SERVICE_WAS_ENABLED=0
 BUILD_SWAP_FILE=''
 PREPARED_CANDIDATE=''
 LOCK_ACQUIRED=0
@@ -256,7 +248,7 @@ assert_runtime_paths() {
     "$INSTALL_ROOT" "$CONFIG_DIR" "$STATE_DIR" "$BACKUP_ROOT" "$WEB_ROOT" "$LOG_DIR" \
     "$OUTPUT_DIR" "$CADDY_BIN" "$SELF_INSTALL_PATH" "$MANAGEMENT_COMMAND_PATH" "$SERVICE_FILE" \
     "$LOCK_FILE" "$RUNTIME_DIR" "$BUILD_ROOT" "$PANEL_STATE_DIR" "$PANEL_BIN" \
-    "$PANEL_SERVICE_FILE" "$PANEL_STATUS_FILE"; do
+    "$PANEL_SERVICE_FILE" "$PANEL_STATUS_FILE" "$PANEL_WEB_DIR" "$PANEL_AUTH_FILE" "$PANEL_BASEPATH_FILE" "$DB_FILE"; do
     is_safe_absolute_path "$path" || die "Небезопасный служебный путь: ${path}"
   done
 }
@@ -1813,6 +1805,7 @@ Group=${SERVICE_GROUP}
 Environment=HOME=${CADDY_DATA_DIR}
 Environment=XDG_DATA_HOME=${CADDY_DATA_DIR}
 Environment=XDG_CONFIG_HOME=${CADDY_DATA_DIR}
+UMask=0027
 ExecStart=${CADDY_BIN} run --environ --config ${CADDY_CONFIG} --adapter caddyfile
 TimeoutStopSec=90s
 KillMode=control-group
@@ -1856,6 +1849,7 @@ Type=simple
 User=root
 Group=${SERVICE_GROUP}
 WorkingDirectory=${INSTALL_ROOT}
+UMask=0077
 Environment=HOME=${CADDY_DATA_DIR}
 Environment=XDG_DATA_HOME=${CADDY_DATA_DIR}
 Environment=XDG_CONFIG_HOME=${CADDY_DATA_DIR}
@@ -1895,62 +1889,7 @@ EOF
   chmod 0644 "$target"
 }
 
-render_bridge_service_unit() {
-  local target=$1
-  local inaccessible_paths="$PANEL_AUTH_FILE $CADDY_DATA_DIR"
-  [[ -e "$MANAGED_CERT" ]] && inaccessible_paths+=" $MANAGED_CERT"
-  [[ -e "$MANAGED_KEY" ]] && inaccessible_paths+=" $MANAGED_KEY"
-  cat <<EOF >"$target"
-[Unit]
-Description=NaiveProxy privileged management bridge
-After=network.target
-RequiresMountsFor=${PANEL_STATUS_FILE}
 
-[Service]
-Type=simple
-User=root
-Group=${PANEL_GROUP}
-ExecStart=${BRIDGE_BIN} -socket ${BRIDGE_SOCKET_PATH} -status-file ${PANEL_STATUS_FILE} -clients-dir ${OUTPUT_DIR} -group ${PANEL_GROUP} -manager-command ${SELF_INSTALL_PATH}
-Restart=on-failure
-RestartSec=2s
-TimeoutStopSec=90s
-KillMode=control-group
-RuntimeDirectory=naiveproxy-manager-panel
-RuntimeDirectoryMode=0750
-UMask=0007
-PrivateTmp=true
-PrivateDevices=true
-ProtectSystem=strict
-ProtectHome=true
-ReadWritePaths=${CONFIG_DIR} ${STATE_DIR} ${BACKUP_ROOT} ${OUTPUT_DIR} ${RUNTIME_DIR} ${PANEL_STATE_DIR} /run/lock
-InaccessiblePaths=${inaccessible_paths}
-NoNewPrivileges=true
-ProtectKernelTunables=true
-ProtectKernelModules=true
-ProtectControlGroups=true
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
-IPAddressDeny=any
-IPAddressAllow=localhost
-CapabilityBoundingSet=CAP_CHOWN
-RestrictNamespaces=true
-RestrictSUIDSGID=true
-LockPersonality=true
-MemoryDenyWriteExecute=true
-ProtectProc=invisible
-ProcSubset=pid
-SystemCallArchitectures=native
-SystemCallFilter=@system-service
-
-[Install]
-WantedBy=multi-user.target
-EOF
-  chmod 0644 "$target"
-}
-
-validate_bridge_service_unit() {
-  local unit=$1
-  systemd-analyze verify "$unit" >/dev/null
-}
 
 validate_panel_service_unit() {
   local unit=$1
@@ -1963,7 +1902,7 @@ safe_remove_managed_target() {
   for item in \
     "$CONFIG_DIR" "$CADDY_BIN" "$SERVICE_FILE" "$WEB_ROOT" "$OUTPUT_DIR" \
     "$SELF_INSTALL_PATH" "$MANAGEMENT_COMMAND_PATH" "$CADDY_DATA_DIR" "$LOG_DIR" \
-    "$PANEL_STATE_DIR" "$PANEL_BIN" "$PANEL_SERVICE_FILE" "$PANEL_WEB_DIR" "$PANEL_BASEPATH_FILE" "$PANEL_AUTH_FILE"; do
+    "$PANEL_STATE_DIR" "$PANEL_BIN" "$PANEL_SERVICE_FILE" "$PANEL_WEB_DIR"; do
     [[ "$target" == "$item" ]] && allowed=1
   done
   (( allowed == 1 )) || die "Отмена удаления: путь не принадлежит NaiveProxy: ${target}"
@@ -2072,10 +2011,8 @@ begin_transaction() {
   service_is_enabled && SERVICE_WAS_ENABLED=1 || SERVICE_WAS_ENABLED=0
   systemctl is-active --quiet "$PANEL_SERVICE_NAME" && PANEL_SERVICE_WAS_ACTIVE=1 || PANEL_SERVICE_WAS_ACTIVE=0
   systemctl is-enabled --quiet "$PANEL_SERVICE_NAME" && PANEL_SERVICE_WAS_ENABLED=1 || PANEL_SERVICE_WAS_ENABLED=0
-  systemctl is-active --quiet "$BRIDGE_SERVICE_NAME" && BRIDGE_SERVICE_WAS_ACTIVE=1 || BRIDGE_SERVICE_WAS_ACTIVE=0
-  systemctl is-enabled --quiet "$BRIDGE_SERVICE_NAME" && BRIDGE_SERVICE_WAS_ENABLED=1 || BRIDGE_SERVICE_WAS_ENABLED=0
-  printf 'service_active=%s\nservice_enabled=%s\npanel_active=%s\npanel_enabled=%s\nbridge_active=%s\nbridge_enabled=%s\n' \
-    "$SERVICE_WAS_ACTIVE" "$SERVICE_WAS_ENABLED" "$PANEL_SERVICE_WAS_ACTIVE" "$PANEL_SERVICE_WAS_ENABLED" "$BRIDGE_SERVICE_WAS_ACTIVE" "$BRIDGE_SERVICE_WAS_ENABLED" >"${CURRENT_BACKUP}/service.state"
+  printf 'service_active=%s\nservice_enabled=%s\npanel_active=%s\npanel_enabled=%s\n' \
+    "$SERVICE_WAS_ACTIVE" "$SERVICE_WAS_ENABLED" "$PANEL_SERVICE_WAS_ACTIVE" "$PANEL_SERVICE_WAS_ENABLED" >"${CURRENT_BACKUP}/service.state"
 
   snapshot_target 'config' "$CONFIG_DIR"
   snapshot_target 'binary' "$CADDY_BIN"
@@ -2089,8 +2026,7 @@ begin_transaction() {
   snapshot_target 'panel-state' "$PANEL_STATE_DIR"
   snapshot_target 'panel-binary' "$PANEL_BIN"
   snapshot_target 'panel-unit' "$PANEL_SERVICE_FILE"
-  snapshot_target 'bridge-binary' "$BRIDGE_BIN"
-  snapshot_target 'bridge-unit' "$BRIDGE_SERVICE_FILE"
+  snapshot_target 'panel-web' "$PANEL_WEB_DIR"
 
   install -d -m 0750 -o root -g "$SERVICE_GROUP" -- "$STATE_DIR"
   local transaction_tmp
@@ -2163,15 +2099,12 @@ rollback_transaction() {
   local failed=0
   systemctl stop "$SERVICE_NAME" >/dev/null 2>&1 || true
   systemctl stop "$PANEL_SERVICE_NAME" >/dev/null 2>&1 || true
-  systemctl stop "$BRIDGE_SERVICE_NAME" >/dev/null 2>&1 || true
   service_is_active && failed=1
   systemctl is-active --quiet "$PANEL_SERVICE_NAME" && failed=1
-  systemctl is-active --quiet "$BRIDGE_SERVICE_NAME" && failed=1
   restore_target 'panel-state' "$PANEL_STATE_DIR" || failed=1
   restore_target 'panel-binary' "$PANEL_BIN" || failed=1
   restore_target 'panel-unit' "$PANEL_SERVICE_FILE" || failed=1
-  restore_target 'bridge-binary' "$BRIDGE_BIN" || failed=1
-  restore_target 'bridge-unit' "$BRIDGE_SERVICE_FILE" || failed=1
+  restore_target 'panel-web' "$PANEL_WEB_DIR" || failed=1
   restore_target 'config' "$CONFIG_DIR" || failed=1
   restore_target 'binary' "$CADDY_BIN" || failed=1
   restore_target 'unit' "$SERVICE_FILE" || failed=1
@@ -2183,17 +2116,6 @@ rollback_transaction() {
   restore_target 'logs' "$LOG_DIR" || failed=1
   rollback_firewall_rules || failed=1
   systemctl daemon-reload >/dev/null 2>&1 || failed=1
-  if (( BRIDGE_SERVICE_WAS_ENABLED == 1 )); then
-    systemctl enable "$BRIDGE_SERVICE_NAME" >/dev/null 2>&1 || failed=1
-  else
-    systemctl disable "$BRIDGE_SERVICE_NAME" >/dev/null 2>&1 || true
-  fi
-  if (( BRIDGE_SERVICE_WAS_ACTIVE == 1 )); then
-    systemctl start "$BRIDGE_SERVICE_NAME" >/dev/null 2>&1 || failed=1
-    systemctl is-active --quiet "$BRIDGE_SERVICE_NAME" || failed=1
-  else
-    systemctl is-active --quiet "$BRIDGE_SERVICE_NAME" && failed=1
-  fi
   if (( PANEL_SERVICE_WAS_ENABLED == 1 )); then
     systemctl enable "$PANEL_SERVICE_NAME" >/dev/null 2>&1 || failed=1
   else
@@ -2472,11 +2394,6 @@ install_candidate_panel() {
   rm -rf -- "$old"
 }
 
-install_candidate_bridge() {
-  local candidate=$1
-  [[ -x "$candidate" ]] || die 'Кандидат manager bridge не создан.'
-  install_file_atomically "$candidate" "$BRIDGE_BIN" 0755 root root
-}
 
 install_candidate_panel_auth() {
   [[ -f "$PANEL_AUTH_CANDIDATE" && ! -L "$PANEL_AUTH_CANDIDATE" ]] ||
@@ -2496,14 +2413,6 @@ install_candidate_panel_service() {
   systemctl daemon-reload
 }
 
-install_candidate_bridge_service() {
-  local unit_temp
-  unit_temp=$(mktemp "${RUNTIME_DIR}/naiveproxy-bridge-candidate.XXXXXX.service")
-  render_bridge_service_unit "$unit_temp"
-  validate_bridge_service_unit "$unit_temp"
-  install_file_atomically "$unit_temp" "$BRIDGE_SERVICE_FILE" 0644 root root
-  systemctl daemon-reload
-}
 
 validate_panel_user_candidate() {
   [[ -x "$CADDY_BIN" && -f "$CADDY_CONFIG" && ! -L "$CADDY_CONFIG" ]] ||
@@ -4166,11 +4075,7 @@ with open(sys.argv[1], "r", encoding="utf-8") as fh:
   SERVICE_WAS_ENABLED=$(awk -F= '$1=="service_enabled"{print $2}' "${backup}/service.state")
   PANEL_SERVICE_WAS_ACTIVE=$(awk -F= '$1=="panel_active"{print $2}' "${backup}/service.state")
   PANEL_SERVICE_WAS_ENABLED=$(awk -F= '$1=="panel_enabled"{print $2}' "${backup}/service.state")
-  BRIDGE_SERVICE_WAS_ACTIVE=$(awk -F= '$1=="bridge_active"{print $2}' "${backup}/service.state")
-  BRIDGE_SERVICE_WAS_ENABLED=$(awk -F= '$1=="bridge_enabled"{print $2}' "${backup}/service.state")
   PANEL_SERVICE_WAS_ACTIVE=${PANEL_SERVICE_WAS_ACTIVE:-0}
-  BRIDGE_SERVICE_WAS_ACTIVE=${BRIDGE_SERVICE_WAS_ACTIVE:-0}
-  BRIDGE_SERVICE_WAS_ENABLED=${BRIDGE_SERVICE_WAS_ENABLED:-0}
   PANEL_SERVICE_WAS_ENABLED=${PANEL_SERVICE_WAS_ENABLED:-0}
   TRANSACTION_ARMED=1
   TRANSACTION_COMMITTED=0
@@ -4233,7 +4138,7 @@ apply_noninteractive_loaded_plan() {
   fi
   # Applying a manifest is also an installer/update path: always build the
   # pinned panel release so an existing server receives the current frontend,
-  # backend and manager bridge. The auth candidate below preserves admin state.
+  # Unified SQLite manager and React frontend are built from the pinned source snapshot.
   prepare_panel_binary
   prepare_panel_auth_candidate
   local -a artifacts=()
@@ -4416,10 +4321,6 @@ main() {
       ;;
     --help | -h)
       print_help
-      ;;
-    --internal-render-bridge-unit)
-      [[ $# == 2 ]] || die 'Укажите путь для временного systemd unit.'
-      render_bridge_service_unit "$2"
       ;;
     --internal-validate-panel-user-change)
       [[ $# == 1 ]] || die 'Команда принимает только JSON из stdin.'
