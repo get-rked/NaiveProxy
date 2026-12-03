@@ -4,6 +4,7 @@ import (
  "database/sql"
  "fmt"
  "sync"
+ "strings"
  "os"
  "path/filepath"
  "syscall"
@@ -97,8 +98,17 @@ func (a *App) ImportLegacy(settings legacyconfig.Settings, legacyUsers []legacyc
  var existingUsers int
  if err:=a.db.QueryRow("SELECT COUNT(*) FROM users").Scan(&existingUsers);err!=nil{return err}
  if existingUsers>0 {
-  if a.LegacySettings!=nil { return nil }
-  return fmt.Errorf("legacy import requires an empty users table; refusing to overwrite existing users")
+  if a.LegacySettings!=nil && existingUsers==len(legacyUsers) {
+   rows,err:=a.db.Query("SELECT username FROM users")
+   if err!=nil{return err}
+   found:=map[string]bool{}
+   for rows.Next(){var name string;if err:=rows.Scan(&name);err!=nil{rows.Close();return err};found[strings.ToLower(name)]=true}
+   if err:=rows.Err();err!=nil{rows.Close();return err};rows.Close()
+   same:=true
+   for _,user:=range legacyUsers{if !found[strings.ToLower(user.Username)]{same=false;break}}
+   if same{return nil}
+  }
+  return fmt.Errorf("legacy import requires an empty users table unless this exact user set was already imported")
  }
  tx,err:=a.db.Begin();if err!=nil{return err};defer tx.Rollback()
  if err=legacyconfig.SaveTx(tx,settings);err!=nil{return err}
