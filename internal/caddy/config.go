@@ -76,6 +76,10 @@ func RenderMany(configs []Config)(string,error){
   domain:=strings.ToLower(strings.TrimSpace(cfg.Domain));probe:=strings.ToLower(strings.TrimSpace(cfg.ProbeDomain))
   out.WriteString("\troute {\n")
   if panelBasePath!="" {
+   // Redirect the exact mount path to its slash-terminated form so relative
+   // Vite assets and API requests stay beneath the secret BasePath.
+   fmt.Fprintf(&out,"\t\t@np_panel_root_%d {\n\t\t\texpression {http.request.tls.server_name} == %s\n\t\t\tpath %s\n\t\t}\n",i,strconv.Quote(domain),panelBasePath)
+   fmt.Fprintf(&out,"\t\tredir @np_panel_root_%d %s/ 308\n",i,panelBasePath)
    fmt.Fprintf(&out,"\t\t@np_panel_%d {\n\t\t\texpression {http.request.tls.server_name} == %s\n\t\t\tpath %s %s/*\n\t\t}\n",i,strconv.Quote(domain),panelBasePath,panelBasePath)
    fmt.Fprintf(&out,"\t\thandle @np_panel_%d {\n\t\t\turi strip_prefix %s\n\t\t\treverse_proxy 127.0.0.1:8787\n\t\t}\n",i,panelBasePath)
   }
