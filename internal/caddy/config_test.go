@@ -118,7 +118,7 @@ func TestRenderRejectsInvalidPanelBasePath(t *testing.T) {
 }
 
 
-func TestRenderAllMountsPanelBasePathOnEachProbeHostname(t *testing.T) {
+func TestRenderAllMountsPanelBasePathOnEachProxyHostname(t *testing.T) {
  basePath:="/p-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
  users:=[]Credential{{Username:"alice",Password:"long-secret-password"}}
  got,err:=RenderAll([]Config{
