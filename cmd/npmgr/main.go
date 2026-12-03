@@ -45,7 +45,7 @@ func run(args []string)error{
   legacyUsers,err:=legacyconfig.ReadUsers(*usersPath);if err!=nil{return err}
   if len(legacyUsers)==0{return fmt.Errorf("legacy users file is empty; refusing to import an installation without proxy users")}
   if err=a.ImportLegacy(settings,legacyUsers);err!=nil{return err}
-  fmt.Printf("Настройки установщика и учетные записи импортированы атомарно. Пользователей: %d. Пароли не выводились.\\n",len(legacyUsers))
+  fmt.Printf("Настройки установщика и учетные записи импортированы атомарно. Пользователей: %d. Пароли не выводились.\n",len(legacyUsers))
   return nil
  case "domain-add":
   cmd:=flag.NewFlagSet("domain-add",flag.ContinueOnError)

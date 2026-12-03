@@ -93,6 +93,12 @@ func(a *App)Close()error{
 func (a *App) ImportLegacy(settings legacyconfig.Settings, legacyUsers []legacyconfig.User) error {
  if a == nil || a.db == nil || a.Users == nil { return fmt.Errorf("application database is unavailable") }
  if err := settings.Validate(); err != nil { return err }
+ var existingUsers int
+ if err:=a.db.QueryRow("SELECT COUNT(*) FROM users").Scan(&existingUsers);err!=nil{return err}
+ if existingUsers>0 {
+  if a.LegacySettings!=nil { return nil }
+  return fmt.Errorf("legacy import requires an empty users table; refusing to overwrite existing users")
+ }
  tx,err:=a.db.Begin();if err!=nil{return err};defer tx.Rollback()
  if err=legacyconfig.SaveTx(tx,settings);err!=nil{return err}
  if err=a.Users.ImportLegacyTx(tx,legacyUsers);err!=nil{return err}

@@ -114,7 +114,7 @@ func ReadSettings(path string) (Settings, error) {
 }
 
 func (s Settings) Validate() error {
-	if s.Server.Domain == "" || len(s.Server.Domain)>253 || net.ParseIP(s.Server.Domain)!=nil || s.Server.ListenPort < 1 || s.Server.ListenPort > 65535 {
+	if len(s.Server.Domain)>253 || !domainPattern.MatchString(strings.ToLower(s.Server.Domain)) || net.ParseIP(s.Server.Domain)!=nil || s.Server.ListenPort < 1 || s.Server.ListenPort > 65535 {
 		return fmt.Errorf("legacy settings contain an invalid server domain or listen_port")
 	}
 	if s.TLS.Mode != "acme" && s.TLS.Mode != "existing" { return fmt.Errorf("unsupported legacy TLS mode %q", s.TLS.Mode) }
