@@ -37,7 +37,12 @@ func(m *Manager)Render()(string,error){
    cfg:=Config{Domain:p.Hostname,ProbeDomain:p.ProbeDomain,PanelBasePath:m.PanelBasePath,Port:m.Port,AdminPort:m.AdminPort,TrafficLogPath:m.TrafficLogPath,LegacySettings:m.LegacySettings}
    if m.TrafficLogPath!=""{dataDir:=filepath.Dir(filepath.Dir(m.TrafficLogPath));cfg.ProxySiteDir=filepath.Join(dataDir,"sites","site-one");cfg.ProbeSiteDir=filepath.Join(dataDir,"sites","site-two")}
    for _,u:=range creds{cfg.Users=append(cfg.Users,Credential{ID:u.ID,Username:u.Username,Password:u.Password,TrafficLimitBytes:u.TrafficLimitBytes,TrafficUsedBytes:u.TrafficUsedBytes})}
-   if m.TLS!=nil{cert,key,e:=m.TLS.PathsForDomain(p.ID);if e==nil{cfg.TLSCertPath=cert;cfg.TLSKeyPath=key}else if e!=tlsmanager.ErrNoAssignedCertificate{return "",e}}
+   if m.LegacySettings!=nil && m.LegacySettings.TLS.Mode=="existing" {
+    cfg.TLSCertPath=m.LegacySettings.TLS.Certificate
+    cfg.TLSKeyPath=m.LegacySettings.TLS.PrivateKey
+   } else if m.LegacySettings!=nil && m.LegacySettings.TLS.Mode=="acme" {
+    cfg.TLSACMEEmail=m.LegacySettings.TLS.ACMEEmail
+   } else if m.TLS!=nil{cert,key,e:=m.TLS.PathsForDomain(p.ID);if e==nil{cfg.TLSCertPath=cert;cfg.TLSKeyPath=key}else if e!=tlsmanager.ErrNoAssignedCertificate{return "",e}}
    configs=append(configs,cfg)
   }
   if len(configs)==0{content,err=RenderAdminOnlyWithPanel(m.AdminPort,m.PanelBasePath)}else{content,err=RenderAll(configs)}

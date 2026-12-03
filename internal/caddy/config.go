@@ -16,7 +16,7 @@ var (
  panelBasePathPattern=regexp.MustCompile(`^/p-[a-f0-9]{48}$`)
 )
 type Credential struct { ID string; Username string; Password string; TrafficLimitBytes int64; TrafficUsedBytes int64 }
-type Config struct { Domain string; ProbeDomain string; PanelBasePath string; Port int; AdminPort int; Users []Credential; TLSCertPath string; TLSKeyPath string; TrafficLogPath string; ProxySiteDir string; ProbeSiteDir string; LegacySettings *legacyconfig.Settings }
+type Config struct { Domain string; ProbeDomain string; PanelBasePath string; Port int; AdminPort int; Users []Credential; TLSCertPath string; TLSKeyPath string; TLSACMEEmail string; TrafficLogPath string; ProxySiteDir string; ProbeSiteDir string; LegacySettings *legacyconfig.Settings }
 
 // Render builds one Caddy site. Values are validated and quoted before entering Caddyfile.
 func Render(cfg Config)(string,error){return RenderMany([]Config{cfg})}
@@ -43,7 +43,7 @@ func RenderMany(configs []Config)(string,error){
 
   if len(cfg.Users)==0{return "",fmt.Errorf("нельзя создавать прокси без пользователей")}
   if (cfg.TLSCertPath=="")!=(cfg.TLSKeyPath==""){return "",fmt.Errorf("нужно указать оба пути TLS certificate и key")}
-  if cfg.TLSCertPath!=""&&(!filepath.IsAbs(cfg.TLSCertPath)||!filepath.IsAbs(cfg.TLSKeyPath)){return "",fmt.Errorf("пути TLS должны быть абсолютными")}
+  if cfg.TLSCertPath!=""&&(!filepath.IsAbs(cfg.TLSCertPath)||!filepath.IsAbs(cfg.TLSKeyPath)){return "",fmt.Errorf("пути TLS должны быть абсолютными")}; if cfg.TLSACMEEmail!="" && (strings.ContainsAny(cfg.TLSACMEEmail,"\\r\\n\\t ") || !strings.Contains(cfg.TLSACMEEmail,"@")) { return "",fmt.Errorf("некорректный ACME email") }
   if cfg.TrafficLogPath!=""&&!filepath.IsAbs(cfg.TrafficLogPath){return "",fmt.Errorf("путь traffic log должен быть абсолютным")}
   if (cfg.ProxySiteDir=="")!=(cfg.ProbeSiteDir==""){return "",fmt.Errorf("нужно указать оба каталога сайтов-заглушек")}
   if cfg.ProxySiteDir!=""&&(!filepath.IsAbs(cfg.ProxySiteDir)||!filepath.IsAbs(cfg.ProbeSiteDir)){return "",fmt.Errorf("пути сайтов-заглушек должны быть абсолютными")}
@@ -64,11 +64,23 @@ func RenderMany(configs []Config)(string,error){
    fmt.Fprintf(&out,"\t\t@np_panel_%d {\n\t\t\texpression {http.request.tls.server_name} == %s\n\t\t\tpath %s %s/*\n\t\t}\n",i,strconv.Quote(probe),panelBasePath,panelBasePath)
    fmt.Fprintf(&out,"\t\thandle @np_panel_%d {\n\t\t\turi strip_prefix %s\n\t\t\treverse_proxy 127.0.0.1:8787\n\t\t}\n",i,panelBasePath)
   }
-  if cfg.ProxySiteDir!="" {
-   proxyPageExpr:=fmt.Sprintf("{http.request.tls.server_name} == %s && {http.request.method} != \"CONNECT\"",strconv.Quote(domain))
-   fmt.Fprintf(&out,"\t\t@np_proxy_page_%d expression %s\n\t\thandle @np_proxy_page_%d {\n\t\t\troot * %s\n\t\t\tfile_server\n\t\t}\n",i,strconv.Quote(proxyPageExpr),i,strconv.Quote(cfg.ProxySiteDir))
-   probePageExpr:=fmt.Sprintf("{http.request.tls.server_name} == %s",strconv.Quote(probe))
-   fmt.Fprintf(&out,"\t\t@np_probe_page_%d expression %s\n\t\thandle @np_probe_page_%d {\n\t\t\troot * %s\n\t\t\tfile_server\n\t\t}\n",i,strconv.Quote(probePageExpr),i,strconv.Quote(cfg.ProbeSiteDir))
+  if cfg.ProxySiteDir!="" || (cfg.LegacySettings!=nil && cfg.LegacySettings.Decoy.Mode!="") {
+   if cfg.LegacySettings==nil || cfg.LegacySettings.Decoy.Mode=="static" {
+    root:=cfg.ProxySiteDir
+    if cfg.LegacySettings!=nil && cfg.LegacySettings.Decoy.Root!="" { root=cfg.LegacySettings.Decoy.Root }
+    if root!="" { proxyPageExpr:=fmt.Sprintf("{http.request.tls.server_name} == %s && {http.request.method} != \"CONNECT\"",strconv.Quote(domain)); fmt.Fprintf(&out,"\t\t@np_proxy_page_%d expression %s\n\t\thandle @np_proxy_page_%d {\n\t\t\troot * %s\n\t\t\tfile_server\n\t\t}\n",i,strconv.Quote(proxyPageExpr),i,strconv.Quote(root)) }
+   } else {
+    expr:=fmt.Sprintf("{http.request.tls.server_name} == %s && {http.request.method} != \"CONNECT\"",strconv.Quote(domain))
+    fmt.Fprintf(&out,"\t\t@np_proxy_page_%d expression %s\n\t\thandle @np_proxy_page_%d {\n",i,strconv.Quote(expr),i)
+    switch cfg.LegacySettings.Decoy.Mode {
+    case "reverse_proxy": fmt.Fprintf(&out,"\t\t\treverse_proxy %s\n",strconv.Quote(cfg.LegacySettings.Decoy.Upstream))
+    case "redirect": fmt.Fprintf(&out,"\t\t\tredir %s 302\n",strconv.Quote(cfg.LegacySettings.Decoy.Redirect))
+    case "respond": fmt.Fprintf(&out,"\t\t\trespond %s 404\n",strconv.Quote(cfg.LegacySettings.Decoy.Title))
+    default: return "",fmt.Errorf("unsupported legacy decoy mode %q",cfg.LegacySettings.Decoy.Mode)
+    }
+    out.WriteString("\t\t}\n")
+   }
+   if cfg.ProbeSiteDir!="" { probePageExpr:=fmt.Sprintf("{http.request.tls.server_name} == %s",strconv.Quote(probe));fmt.Fprintf(&out,"\t\t@np_probe_page_%d expression %s\n\t\thandle @np_probe_page_%d {\n\t\t\troot * %s\n\t\t\tfile_server\n\t\t}\n",i,strconv.Quote(probePageExpr),i,strconv.Quote(cfg.ProbeSiteDir)) }
    proxyConnectExpr:=fmt.Sprintf("{http.request.tls.server_name} == %s && {http.request.method} == \"CONNECT\"",strconv.Quote(domain))
    fmt.Fprintf(&out,"\t\t@np_profile_%d expression %s\n\t\thandle @np_profile_%d {\n\t\t\tforward_proxy {\n",i,strconv.Quote(proxyConnectExpr),i)
   } else {

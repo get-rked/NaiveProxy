@@ -76,7 +76,7 @@ func open(path string,exclusive bool)(result *App,retErr error){
  backupSvc,err:=backup.New(db,path,dir);if err!=nil{_ = db.Close();return nil,err}
  backupKey,err:=backup.LoadEncryptionKey(os.Getenv("NAIVEPROXY_BACKUP_KEY_FILE"));if err!=nil{_ = db.Close();return nil,fmt.Errorf("load backup encryption key: %w",err)}
  if len(backupKey)==32{if err=backupSvc.SetEncryptionKey(backupKey);err!=nil{_ = db.Close();return nil,err}}
- result=&App{db:db,lock:lock,Users:userSvc,Domains:domainSvc,TLS:tlsSvc,Traffic:trafficSvc,Caddy:caddySvc,Backups:backupSvc,Upstreams:upstreamSvc}
+ result=&App{db:db,lock:lock,Users:userSvc,Domains:domainSvc,TLS:tlsSvc,Traffic:trafficSvc,Caddy:caddySvc,Backups:backupSvc,Upstreams:upstreamSvc,LegacySettings:legacySettings}
  lock=nil
  return result,nil
 }

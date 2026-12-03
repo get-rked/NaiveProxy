@@ -9,6 +9,8 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"net/url"
+	"path/filepath"
 	"time"
 )
 
@@ -116,9 +118,18 @@ func (s Settings) Validate() error {
 		return fmt.Errorf("legacy existing TLS mode requires certificate and private_key paths")
 	}
 	switch s.Decoy.Mode {
-	case "static", "reverse_proxy", "redirect", "respond":
+	case "static":
+		if s.Decoy.Root!="" && !filepath.IsAbs(s.Decoy.Root) { return fmt.Errorf("legacy decoy root must be an absolute path") }
+	case "reverse_proxy":
+		u,err:=url.Parse(s.Decoy.Upstream); if err!=nil || u.Scheme!="https" || u.Host=="" || u.User!=nil { return fmt.Errorf("legacy decoy upstream must be a valid HTTPS URL") }
+	case "redirect":
+		u,err:=url.Parse(s.Decoy.Redirect); if err!=nil || u.Scheme!="https" || u.Host=="" || u.User!=nil { return fmt.Errorf("legacy decoy redirect must be a valid HTTPS URL") }
+	case "respond":
 	default: return fmt.Errorf("unsupported legacy decoy mode %q", s.Decoy.Mode)
 	}
+	if s.TLS.Mode=="existing" && (!filepath.IsAbs(s.TLS.Certificate)||!filepath.IsAbs(s.TLS.PrivateKey)) { return fmt.Errorf("legacy TLS certificate and key paths must be absolute") }
+	if s.TLS.ACMEEmail!="" && (strings.ContainsAny(s.TLS.ACMEEmail,"\\r\\n\\t ") || !strings.Contains(s.TLS.ACMEEmail,"@")) { return fmt.Errorf("legacy ACME email is invalid") }
+	if s.Egress.Upstream!="" { return fmt.Errorf("legacy upstream hop is unsupported by this build; refusing to silently change proxy egress") }
 	if s.Privacy.ProbeMode != "secret_domain" { return fmt.Errorf("unsupported legacy probe mode %q", s.Privacy.ProbeMode) }
 	switch s.Egress.TargetPortsMode {
 	case "web", "common", "custom", "unrestricted":
