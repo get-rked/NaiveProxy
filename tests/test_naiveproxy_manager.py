@@ -148,42 +148,6 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         result = self.run_manager(*args)
         return result.stdout
 
-    def test_panel_user_change_request_validation_is_strict(self) -> None:
-        valid_create = self.run_manager(
-            "--internal-validate-panel-user-change",
-            input_data=json.dumps({
-                "operation": "users.create",
-                "payload": {"username": "alice", "password": "Abcdefghijk1_234"},
-            }),
-        )
-        self.assertEqual(valid_create.stdout.strip(), "users.create\talice")
-
-        valid_delete = self.run_manager(
-            "--internal-validate-panel-user-change",
-            input_data=json.dumps({
-                "operation": "users.delete",
-                "payload": {"username": "alice"},
-            }),
-        )
-        self.assertEqual(valid_delete.stdout.strip(), "users.delete\talice")
-
-        invalid_requests = [
-            {"operation": "users.create", "payload": {"username": "bad user", "password": "Abcdefghijk1_234"}},
-            {"operation": "users.create", "payload": {"username": "alice", "password": "short"}},
-            {"operation": "users.delete", "payload": {"username": "alice", "password": "not-allowed"}},
-            {"operation": "shell.exec", "payload": {"username": "alice"}},
-            {"operation": "users.rotate", "payload": {"username": "alice", "password": "Abcdefghijk1_234", "extra": True}},
-        ]
-        for request in invalid_requests:
-            with self.subTest(request=request):
-                result = self.run_manager(
-                    "--internal-validate-panel-user-change",
-                    input_data=json.dumps(request),
-                    check=False,
-                )
-                self.assertNotEqual(result.returncode, 0)
-                self.assertNotIn("Abcdefghijk1_234", result.stdout + result.stderr)
-
     def test_project_identity_uses_manager_names(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
         self.assertIn("NaiveProxy Server Manager", source)
@@ -337,9 +301,10 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertNotIn("protocols h1 h2 h3", config)
         self.assertIn(":443, proxy.example.com {", config)
         self.assertNotIn(":443, proxy.example.com, probe.example.com", config)
-        self.assertIn("admin off", config)
+        self.assertIn("admin 127.0.0.1:2019", config)
+        self.assertNotIn("admin off", config)
         self.assertIn('storage file_system "/opt/NaiveProxy/data/caddy/caddy"', config)
-        self.assertNotIn("admin 127.0.0.1", config)
+        self.assertIn("admin 127.0.0.1:2019", config)
         self.assertEqual(config.count("basic_auth "), 2)
         self.assertIn('basic_auth "alice" "Abcdefghijk1_234"', config)
         self.assertIn('probe_resistance "probe.example.com"', config)
@@ -601,16 +566,14 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("Установка / обновление", installer)
         self.assertIn("Выход", installer)
         self.assertNotIn("Добавить пользователей", installer)
-        self.assertIn("Добавить пользователей", manager)
-        self.assertIn("Диагностика", manager)
         self.assertIn("Настройки панели", manager)
-        self.assertIn("Изменить basePath", source)
-        self.assertIn("Изменить данные администратора", source)
+        self.assertIn("Создать резервную копию", manager)
         self.assertIn("Удалить управляемую установку", manager)
-        for removed in ("Перенастроить сервер", "Пересоздать клиентские файлы", "Обновить/rebuild Caddy", "Откатить последнюю операцию", "Дополнительные настройки"):
-            self.assertNotIn(removed, manager)
+        self.assertIn("Изменить секретный BasePath", source)
+        self.assertIn("Сгенерировать новый административный токен", source)
+        self.assertNotIn("Добавить пользователей", manager)
+        self.assertNotIn("Диагностика", manager)
         self.assertIn('basename -- "$0")" == \'get-naiveproxy\'', source)
-
     def test_dns_validation_checks_proxy_and_probe_domains(self) -> None:
         code = (
             "export NAIVEPROXY_MANAGER_SOURCE_ONLY=1 NAIVEPROXY_MANAGER_TEST_MODE=1; "
@@ -693,52 +656,6 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         )
 
 
-    def test_panel_status_contains_only_sanitized_metadata(self) -> None:
-        self.write_plan(base_plan())
-        self.write_users([("alice", "proxy-password-should-not-leak")])
-        target = self.temp / "panel-status.json"
-        code = (
-            "export NAIVEPROXY_MANAGER_SOURCE_ONLY=1; "
-            f"source {to_msys(SCRIPT)!r}; "
-            f"render_panel_status {to_msys(self.plan_path)!r} "
-            f"{to_msys(self.users_path)!r} {to_msys(target)!r}"
-        )
-        subprocess.run(
-            [str(BASH), "-lc", code],
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            capture_output=True,
-            check=True,
-            timeout=30,
-        )
-        status = json.loads(target.read_text(encoding="utf-8"))
-        self.assertEqual(status["server"]["domain"], "proxy.example.com")
-        self.assertEqual(status["connections"][0]["id"], "primary")
-        self.assertEqual(status["connections"][0]["domain"], "proxy.example.com")
-        self.assertEqual(status["connections"][0]["port"], 443)
-        self.assertEqual(status["connections"][0]["protocols"], ["http2"])
-        self.assertEqual(status["user_count"], 1)
-        self.assertTrue(status["users_configured"])
-        self.assertNotIn("proxy-password-should-not-leak", target.read_text(encoding="utf-8"))
-        self.assertNotIn("probe_secret", target.read_text(encoding="utf-8"))
-
-    def test_panel_service_cannot_read_proxy_credentials(self) -> None:
-        source = SCRIPT.read_text(encoding="utf-8")
-        identity = source.split("ensure_panel_identity() {", 1)[1].split("\n}", 1)[0]
-        unit = source.split("render_panel_service_unit() {", 1)[1].split("\n}", 1)[0]
-        install = source.split("install_candidate_config() {", 1)[1].split("\n}", 1)[0]
-        validation = source.split("validate_live_candidate() {", 1)[1].split("\n}", 1)[0]
-        self.assertNotIn("--groups \"$SERVICE_GROUP\"", identity)
-        self.assertNotIn("SupplementaryGroups=", unit)
-        self.assertIn('"$SETTINGS_FILE" 0600 root root', install)
-        self.assertIn('"$USERS_FILE" 0600 root root', install)
-        self.assertIn('"$PANEL_STATUS_FILE" 0640 root "$PANEL_GROUP"', install)
-        self.assertIn('test -r "$PANEL_STATUS_FILE"', validation)
-        self.assertIn('test -r "$USERS_FILE"', validation)
-        self.assertIn('chmod 0711 "$CONFIG_DIR"', source)
-
-
     def test_install_health_checks_panel_through_caddy_tls(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
         health = source.split("run_local_health_checks() {", 1)[1].split("\n}", 1)[0]
@@ -779,35 +696,30 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
             timeout=30,
         )
         unit = result.stdout
-        self.assertIn("User=naiveproxy-panel", unit)
-        self.assertIn("Group=naiveproxy-panel", unit)
+        self.assertIn("User=root", unit)
+        self.assertIn("Group=${SERVICE_GROUP}", unit)
         self.assertIn("127.0.0.1:8787", unit)
-        self.assertIn("ReadWritePaths=/opt/NaiveProxy/panel-data/auth", unit)
-        self.assertIn("ReadOnlyPaths=/opt/NaiveProxy/panel-data/panel-status.json", unit)
-        self.assertNotIn("SupplementaryGroups=naiveproxy", unit)
+        self.assertIn("NAIVEPROXY_ADMIN_TOKEN_HASH_FILE=${PANEL_AUTH_FILE}", unit)
+        self.assertIn("NAIVEPROXY_PANEL_BASE_PATH_FILE=${PANEL_BASEPATH_FILE}", unit)
+        self.assertIn("ReadOnlyPaths=${PANEL_AUTH_FILE} ${PANEL_BASEPATH_FILE}", unit)
         self.assertIn("NoNewPrivileges=true", unit)
         self.assertIn("ProtectSystem=strict", unit)
+        self.assertNotIn("naiveproxy-manager-bridge", unit)
         self.assertNotIn("0.0.0.0:8787", unit)
-
     def test_panel_artifacts_are_in_transaction_and_uninstall_allowlist(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
         safe_remove = source.split("safe_remove_managed_target() {", 1)[1].split("\n}", 1)[0]
         transaction = source.split("begin_transaction() {", 1)[1].split("\n}", 1)[0]
         rollback = source.split("rollback_transaction() {", 1)[1].split("\n}", 1)[0]
         uninstall = source.split("uninstall_flow() {", 1)[1].split("\n}", 1)[0]
-        self.assertIn('"$PANEL_STATE_DIR"', safe_remove)
-        self.assertIn('"$PANEL_BIN"', safe_remove)
-        self.assertIn('"$PANEL_SERVICE_FILE"', safe_remove)
-        self.assertIn("snapshot_target 'panel-state'", transaction)
-        self.assertIn("snapshot_target 'panel-binary'", transaction)
-        self.assertIn("snapshot_target 'panel-unit'", transaction)
-        self.assertIn("restore_target 'panel-state'", rollback)
-        self.assertIn("restore_target 'panel-binary'", rollback)
-        self.assertIn("restore_target 'panel-unit'", rollback)
-        self.assertIn('safe_remove_managed_target "$PANEL_STATE_DIR"', uninstall)
+        for path in ("PANEL_STATE_DIR", "PANEL_BIN", "PANEL_SERVICE_FILE", "PANEL_WEB_DIR"):
+            self.assertIn('"' + "$" + path + '"', safe_remove)
+        for label in ("panel-state", "panel-binary", "panel-unit", "panel-web"):
+            self.assertIn(f"snapshot_target '{label}'", transaction)
+            self.assertIn(f"restore_target '{label}'", rollback)
+        self.assertIn('safe_remove_managed_target "$PANEL_WEB_DIR"', uninstall)
         self.assertIn('safe_remove_managed_target "$PANEL_BIN"', uninstall)
         self.assertIn('safe_remove_managed_target "$PANEL_SERVICE_FILE"', uninstall)
-
     def test_systemd_candidate_has_service_suffix(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
         service_body = source.split("install_candidate_service() {", 1)[
@@ -1186,131 +1098,66 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("No client accounts are configured.", report)
         self.assertFalse(any(path.suffix == ".png" for path in output.iterdir()))
 
-    def test_root_bridge_service_is_isolated_and_transactional(self) -> None:
+    def test_installer_builds_one_sqlite_manager_and_react_assets(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
-        unit = source.split("render_bridge_service_unit() {", 1)[1].split("\n}", 1)[0]
-        self.assertIn("User=root", unit)
-        self.assertIn("Group=${PANEL_GROUP}", unit)
-        self.assertIn("RuntimeDirectoryMode=0750", unit)
-        self.assertIn("ReadWritePaths=${CONFIG_DIR}", unit)
-        self.assertIn("InaccessiblePaths=${inaccessible_paths}", unit)
-        self.assertIn('local inaccessible_paths="$PANEL_AUTH_FILE $CADDY_DATA_DIR"', unit)
-        self.assertIn("RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6", unit)
-        self.assertIn("IPAddressDeny=any", unit)
-        self.assertIn("IPAddressAllow=localhost", unit)
-        self.assertIn("CapabilityBoundingSet=CAP_CHOWN", unit)
-        self.assertIn("TimeoutStopSec=90s", unit)
-        self.assertIn("KillMode=control-group", unit)
-        caddy_unit = source.split("render_service_unit() {", 1)[1].split("\n}", 1)[0]
-        self.assertIn("TimeoutStopSec=90s", caddy_unit)
-        self.assertIn("KillMode=control-group", caddy_unit)
-        self.assertIn("-manager-command ${SELF_INSTALL_PATH}", unit)
-        self.assertIn("-clients-dir ${OUTPUT_DIR}", unit)
-        self.assertIn("NoNewPrivileges=true", unit)
-        self.assertIn("RestrictSUIDSGID=true", unit)
-        self.assertIn('snapshot_target \'bridge-binary\' "$BRIDGE_BIN"', source)
-        self.assertIn('snapshot_target \'bridge-unit\' "$BRIDGE_SERVICE_FILE"', source)
-        self.assertIn('restore_target \'bridge-binary\' "$BRIDGE_BIN"', source)
-        self.assertIn('restore_target \'bridge-unit\' "$BRIDGE_SERVICE_FILE"', source)
-        self.assertIn('systemctl restart "$BRIDGE_SERVICE_NAME"', source)
-        transaction = source.split("begin_panel_user_transaction() {", 1)[1].split("\n}\n\nrestore_panel_user_target", 1)[0]
-        self.assertIn('snapshot_target \'panel-settings\' "$SETTINGS_FILE"', transaction)
-        self.assertIn('snapshot_target \'panel-users\' "$USERS_FILE"', transaction)
-        self.assertIn('snapshot_target \'panel-caddyfile\' "$CADDY_CONFIG"', transaction)
-        self.assertNotIn("$CONFIG_DIR", transaction)
-        self.assertNotIn("$MANAGED_KEY", transaction)
-        drift = source.split("verify_panel_user_drift() {", 1)[1].split("\n}\n\ninstall_panel_user_manifest", 1)[0]
-        self.assertIn("assert_sensitive_file_security", drift)
-        self.assertNotIn("$MANAGED_KEY", drift)
-        self.assertNotIn("$CADDY_DATA_DIR", drift)
-        apply = source.split("apply_panel_user_state() {", 1)[1].split("\n}\n\nvalidate_panel_user_change_request", 1)[0]
-        self.assertIn("validate_panel_user_candidate", apply)
-        self.assertIn("run_panel_user_health_checks", apply)
-        self.assertNotIn("validate_live_candidate", apply)
-        self.assertIn("install_panel_user_manifest", apply)
-
-
-    def test_panel_connection_updates_are_dns_validated_and_transactional(self) -> None:
-        source = SCRIPT.read_text(encoding="utf-8")
-        parser = source.split("parse_panel_connection_change_request() {", 1)[1].split(
-            "\n}", 1
-        )[0]
-        apply = source.split("apply_panel_connection_state() {", 1)[1].split(
-            "\n}", 1
-        )[0]
-        command = source.split("panel_connection_change_command() {", 1)[1].split(
-            "\n}", 1
-        )[0]
-        self.assertIn("object_pairs_hook=unique_object", parser)
-        self.assertIn("type(http3) is not bool", parser)
-        self.assertIn("validate_connection_dns", apply)
-        self.assertNotIn("validate_dns", apply)
-        for required in (
-            "verify_manifest_drift",
-            "begin_transaction",
-            "install_candidate_config",
-            "validate_panel_user_candidate",
-            "apply_firewall",
-            "wait_for_tls_and_decoy",
-            "run_panel_user_health_checks",
-            "replace_client_bundle",
-            "install_manifest",
-            "commit_transaction",
-        ):
-            self.assertIn(required, apply)
-        self.assertLess(command.index("PREVIOUS_DOMAIN=$DOMAIN"), command.index("DOMAIN=" + "${PANEL_CONNECTION_REQUEST_FIELDS[0]}"))
-
-    def test_panel_connection_updates_are_exposed_only_through_manager_bridge(self) -> None:
-        routes = (PROJECT / "panel" / "routes.go").read_text(encoding="utf-8")
-        handler = (PROJECT / "panel" / "connections.go").read_text(encoding="utf-8")
-        client = (PROJECT / "panel" / "manager_client.go").read_text(encoding="utf-8")
-        bridge = (PROJECT / "panel" / "cmd" / "manager-bridge" / "main.go").read_text(encoding="utf-8")
-        self.assertIn(
-            'POST /api/connection/update", s.auth.require(s.auth.csrf(http.HandlerFunc(s.updateConnection)))',
-            routes,
-        )
-        self.assertIn('(panelServices{manager: s.manager}).UpdateConnection', handler)
-        self.assertIn('"connection.update": true', client)
-        self.assertIn('case "connection.update":', bridge)
-        self.assertIn('b.runConnectionChange(id, encoded)', bridge)
-
-
-    def test_installer_uses_migrated_panel_release_for_install_and_update(self) -> None:
-        source = SCRIPT.read_text(encoding="utf-8")
-        self.assertRegex(
-            source,
-            r"readonly PANEL_SOURCE_REF='[0-9a-f]{40}'",
-        )
-        panel_builder = source.split("prepare_panel_binary() {", 1)[1].split("\n}", 1)[0]
-        self.assertIn("PANEL_SOURCE_REF", panel_builder)
-        self.assertIn('test ./...', panel_builder)
-        self.assertIn('"$go_bin" build -trimpath', panel_builder)
-        self.assertEqual(panel_builder.count('"$go_bin" build -trimpath'), 2)
-        self.assertIn("NODE_VERSION='22.23.5'", source)
-        self.assertIn('verify_download "$node_archive" "$node_sha"', panel_builder)
-        self.assertIn('"PATH=${node_root}/bin:${ORIGINAL_PATH}"', panel_builder)
-        self.assertIn('"$npm_bin" --prefix "$frontend_dir" install --no-audit', panel_builder)
-        self.assertIn('"$npm_bin" --prefix "$frontend_dir" run build', panel_builder)
-        self.assertIn('frontend_dir}/package.json', panel_builder)
-        self.assertIn('vite.config.ts', panel_builder)
-
-        interactive_install = source.split("run_install_flow() {", 1)[1].split("\n}", 1)[0]
-        self.assertIn("prepare_panel_binary", interactive_install)
-
-        noninteractive_update = source.split("apply_noninteractive_loaded_plan() {", 1)[1].split("\n}", 1)[0]
-        self.assertIn("prepare_panel_binary", noninteractive_update)
-        self.assertNotIn("stage_installed_panel_binary", noninteractive_update)
-        self.assertIn("prepare_panel_auth_candidate", noninteractive_update)
-
-    def test_panel_update_preserves_existing_admin_auth_state(self) -> None:
+        self.assertRegex(source, r"readonly PANEL_SOURCE_REF='[0-9a-f]{40}'")
+        builder = source.split("prepare_panel_binary() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("PANEL_SOURCE_REF", builder)
+        self.assertIn("CGO_ENABLED=1", builder)
+        self.assertIn("./cmd/npmgr", builder)
+        self.assertIn("panel-web", builder)
+        self.assertIn("vite.config.ts", builder)
+        self.assertEqual(builder.count('"$go_bin" build -trimpath'), 1)
+        self.assertIn('verify_download "$node_archive" "$node_sha"', builder)
+        self.assertIn('"$npm_bin" --prefix "$frontend_dir" install --no-audit', builder)
+        self.assertIn('"$npm_bin" --prefix "$frontend_dir" run build', builder)
+        self.assertNotIn("manager-bridge", source)
+        self.assertNotIn("naiveproxy-manager-bridge.service", source)
+        self.assertIn("prepare_panel_binary", source.split("run_install_flow() {", 1)[1])
+    def test_panel_update_preserves_token_verifier_and_basepath(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
         auth = source.split("prepare_panel_auth_candidate() {", 1)[1].split("\n}", 1)[0]
         self.assertIn('if [[ -f "$PANEL_AUTH_FILE" && ! -L "$PANEL_AUTH_FILE" ]]', auth)
+        self.assertIn("grep -Eq '^[a-f0-9]{64}$' \"$PANEL_AUTH_FILE\"", auth)
         self.assertIn('install -m 0600 -o root -g root -- "$PANEL_AUTH_FILE" "$PANEL_AUTH_CANDIDATE"', auth)
+        self.assertIn('install -m 0600 -o root -g root -- "$PANEL_BASEPATH_FILE" "$PANEL_BASEPATH_CANDIDATE"', auth)
         transaction = source.split("begin_transaction() {", 1)[1].split("\n}", 1)[0]
         rollback = source.split("rollback_transaction() {", 1)[1].split("\n}", 1)[0]
         self.assertIn("snapshot_target 'panel-state'", transaction)
         self.assertIn("restore_target 'panel-state'", rollback)
+    def test_unified_manager_imports_legacy_state_atomically(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        app = (PROJECT / "internal" / "app" / "app.go").read_text(encoding="utf-8")
+        self.assertIn('PANEL_BIN="${NAIVEPROXY_MANAGER_PANEL_BIN:-${INSTALL_ROOT}/bin/npmgr}"', source)
+        self.assertIn('DB_FILE="${STATE_DIR}/manager.db"', source)
+        self.assertIn("legacyconfig.SaveTx(tx, settings)", app)
+        self.assertIn("a.Users.ImportLegacyTx(tx, legacyUsers)", app)
+        self.assertIn("INSERT INTO domain_profiles", app)
+        self.assertIn("tx.Commit()", app)
+        self.assertNotIn("BRIDGE", source)
+        self.assertFalse((PROJECT / "panel").exists())
+
+    def test_caddy_admin_and_panel_basepath_are_private(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        unit = source.split("render_panel_service_unit() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("admin 127.0.0.1:2019", source)
+        self.assertIn("NAIVEPROXY_PANEL_BASE_PATH_FILE=${PANEL_BASEPATH_FILE}", unit)
+        self.assertNotIn("Environment=NAIVEPROXY_PANEL_BASE_PATH=/", unit)
+        self.assertIn("Environment=NAIVEPROXY_ADMIN_TOKEN_HASH_FILE=${PANEL_AUTH_FILE}", unit)
+        api = (PROJECT / "internal" / "api" / "server.go").read_text(encoding="utf-8")
+        self.assertIn("func NewWithTokenHash", api)
+        self.assertIn("sha256.Sum256", api)
+
+    def test_panel_service_database_is_private_from_caddy_user(self) -> None:
+        app = (PROJECT / "internal" / "app" / "app.go").read_text(encoding="utf-8")
+        source = SCRIPT.read_text(encoding="utf-8")
+        caddy_unit = source.split("render_service_unit() {", 1)[1].split("\n}", 1)[0]
+        panel_unit = source.split("render_panel_service_unit() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("os.Chmod(path,0600)", app)
+        self.assertIn("User=${SERVICE_USER}", caddy_unit)
+        self.assertIn("User=root", panel_unit)
+        self.assertIn("Group=${SERVICE_GROUP}", panel_unit)
+        self.assertIn('install -d -m 0750 -o root -g "$SERVICE_GROUP" -- "$STATE_DIR"', source)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
