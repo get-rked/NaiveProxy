@@ -1,6 +1,6 @@
 module github.com/get-rked/NaiveProxy
 
-go 1.26.11
+go 1.26.5
 
 require (
 	github.com/caddyserver/forwardproxy v0.0.0

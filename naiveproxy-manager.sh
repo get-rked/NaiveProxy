@@ -1790,7 +1790,7 @@ install_layout() {
   chown root:"$SERVICE_GROUP" "$CONFIG_DIR"
   chmod 0750 "$CONFIG_DIR"
   install -d -m 0750 -o root -g "$SERVICE_GROUP" -- "$STATE_DIR"
-  install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_GROUP" -- "$CADDY_DATA_DIR" "$LOG_DIR"
+  install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_GROUP" -- "$CADDY_DATA_DIR" "$LOG_DIR" "${STATE_DIR}/traffic"
   install -d -m 0700 -o root -g root -- "$BACKUP_ROOT"
   install -d -m 0755 -o root -g root -- "$WEB_ROOT" "$PANEL_WEB_DIR"
   install -d -m 0700 -o root -g root -- "$OUTPUT_DIR"

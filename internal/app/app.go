@@ -52,7 +52,9 @@ func open(path string,exclusive bool)(result *App,retErr error){
  if dir==string(filepath.Separator){return nil,fmt.Errorf("база должна находиться в отдельном приватном каталоге")}
  if err=os.MkdirAll(dir,0700);err!=nil{return nil,fmt.Errorf("создать каталог данных: %w",err)}
  info,err:=os.Lstat(dir);if err!=nil{return nil,fmt.Errorf("проверить каталог данных: %w",err)}
- if !info.IsDir()||info.Mode()&os.ModeSymlink!=0||info.Mode().Perm()&0077!=0{return nil,fmt.Errorf("каталог данных должен быть обычным каталогом с правами 0700")}
+ perm:=info.Mode().Perm()
+ groupPerm:=perm&0070
+ if !info.IsDir()||info.Mode()&os.ModeSymlink!=0||perm&0007!=0||perm&0020!=0||(groupPerm!=0&&groupPerm!=0050){return nil,fmt.Errorf("каталог данных должен иметь права 0700 или 0750 без доступа для остальных")}
  if info,err:=os.Lstat(path);err==nil&&(!info.Mode().IsRegular()||info.Mode()&os.ModeSymlink!=0){return nil,fmt.Errorf("файл базы должен быть обычным файлом")}else if err!=nil&&!os.IsNotExist(err){return nil,err}
 
  var lock *os.File

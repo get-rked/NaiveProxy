@@ -36,6 +36,7 @@ func(m *Manager)Render()(string,error){
    if p.Status!="ready"{continue}
    cfg:=Config{Domain:p.Hostname,ProbeDomain:p.ProbeDomain,PanelBasePath:m.PanelBasePath,Port:m.Port,AdminPort:m.AdminPort,TrafficLogPath:m.TrafficLogPath,LegacySettings:m.LegacySettings}
    if m.TrafficLogPath!=""{dataDir:=filepath.Dir(filepath.Dir(m.TrafficLogPath));cfg.ProxySiteDir=filepath.Join(dataDir,"sites","site-one");cfg.ProbeSiteDir=filepath.Join(dataDir,"sites","site-two")}
+   if m.LegacySettings!=nil && m.LegacySettings.Decoy.Root!="" { cfg.ProbeSiteDir=m.LegacySettings.Decoy.Root }
    for _,u:=range creds{cfg.Users=append(cfg.Users,Credential{ID:u.ID,Username:u.Username,Password:u.Password,TrafficLimitBytes:u.TrafficLimitBytes,TrafficUsedBytes:u.TrafficUsedBytes})}
    if m.LegacySettings!=nil && m.LegacySettings.TLS.Mode=="existing" {
     cfg.TLSCertPath=m.LegacySettings.TLS.Certificate
