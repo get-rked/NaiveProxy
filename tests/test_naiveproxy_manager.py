@@ -145,6 +145,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         ]
         if panel_basepath:
             args.append(panel_basepath)
+        args.append("/opt/NaiveProxy/data/caddy/caddy")
         result = self.run_manager(*args)
         return result.stdout
 
@@ -333,6 +334,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn(":443, proxy.example.com {", config)
         self.assertNotIn(":443, proxy.example.com, probe.example.com", config)
         self.assertIn("admin off", config)
+        self.assertIn('storage file_system "/opt/NaiveProxy/data/caddy/caddy"', config)
         self.assertNotIn("admin 127.0.0.1", config)
         self.assertEqual(config.count("basic_auth "), 2)
         self.assertIn('basic_auth "alice" "Abcdefghijk1_234"', config)
