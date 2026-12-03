@@ -54,8 +54,16 @@ func RenderMany(configs []Config)(string,error){
  if legacy != nil && !legacy.Server.HTTP3 { protocols = "h1 h2" }
  fmt.Fprintf(&out,"{\n\torder forward_proxy first\n\tadmin 127.0.0.1:%d\n\tservers :%d {\n\t\tprotocols %s\n\t}\n",adminPort,port,protocols)
  if legacy != nil && !legacy.Server.AutoHTTPSRedirects { out.WriteString("\tauto_https disable_redirects\n") }
- out.WriteString("}\n\n")
- fmt.Fprintf(&out,":%d, %s {\n",port,strings.Join(hosts,", "))
+ if configs[0].TrafficLogPath != "" {
+  dataDir := filepath.Dir(filepath.Dir(configs[0].TrafficLogPath))
+  storageDir := filepath.Join(dataDir, "caddy", "caddy")
+  fmt.Fprintf(&out, "\tstorage file_system %s\\n", strconv.Quote(storageDir))
+ }
+ if legacy != nil && legacy.Privacy.ExcludeActivityErrorLog {
+  out.WriteString("\tlog {\\n\\t\\texclude http.log.error\\n\\t\\texclude http.handlers.forward_proxy\\n\\t}\\n")
+ }
+ out.WriteString("}\\n\\n")
+ fmt.Fprintf(&out,":%d, %s {\n\tencode zstd gzip\n",port,strings.Join(hosts,", "))
  for _,cfg:=range configs{if cfg.TLSCertPath!=""{fmt.Fprintf(&out,"\ttls %s %s\n",strconv.Quote(cfg.TLSCertPath),strconv.Quote(cfg.TLSKeyPath))}}
  for i,cfg:=range configs{
   domain:=strings.ToLower(strings.TrimSpace(cfg.Domain));probe:=strings.ToLower(strings.TrimSpace(cfg.ProbeDomain))
