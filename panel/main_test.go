@@ -563,3 +563,59 @@ func TestVersionedAPIUsesSessionAndCSRFProtection(t *testing.T) {
 		}
 	}
 }
+
+
+func TestVersionedUserMutationRoutesReachManagerBridge(t *testing.T) {
+	s, credentials := testServer(t)
+	var calls []managerRequest
+	socket := startManagerTestSocket(t, func(request managerRequest) managerResponse {
+		calls = append(calls, request)
+		var payload struct { Username string `json:"username"` }
+		if err := json.Unmarshal(request.Payload, &payload); err != nil {
+			t.Errorf("decode manager payload: %v", err)
+		}
+		return managerResponse{OK: true, Data: map[string]string{
+			"operation_id": strings.Repeat("a", 64),
+			"status": "accepted",
+			"username": payload.Username,
+		}}
+	})
+	s.manager = newManagerClient(socket)
+	cookie, csrf := loginRequestWithCSRF(t, s, credentials)
+
+	requests := []struct {
+		method string
+		path string
+		body string
+		wantOperation string
+	}{
+		{http.MethodPost, "/api/v1/users", `{"username":"alice","password":"Abcdefghijk1_234"}`, "users.create"},
+		{http.MethodPut, "/api/v1/users/alice/password", `{"password":"Zbcdefghijk1_234"}`, "users.rotate"},
+		{http.MethodDelete, "/api/v1/users/alice", "", "users.delete"},
+	}
+	for _, item := range requests {
+		req := httptest.NewRequest(item.method, item.path, strings.NewReader(item.body))
+		req.AddCookie(cookie)
+		req.Header.Set("X-CSRF-Token", csrf)
+		rec := httptest.NewRecorder()
+		s.routes().ServeHTTP(rec, req)
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("%s %s returned %d: %s", item.method, item.path, rec.Code, rec.Body.String())
+		}
+		var accepted acceptedOperation
+		if err := json.Unmarshal(rec.Body.Bytes(), &accepted); err != nil {
+			t.Fatal(err)
+		}
+		if accepted.Status != "accepted" || accepted.OperationID != strings.Repeat("a", 64) {
+			t.Fatalf("unexpected operation response: %+v", accepted)
+		}
+	}
+	if len(calls) != len(requests) {
+		t.Fatalf("manager received %d mutations, want %d", len(calls), len(requests))
+	}
+	for i, item := range requests {
+		if calls[i].Operation != item.wantOperation {
+			t.Errorf("manager call %d = %q, want %q", i, calls[i].Operation, item.wantOperation)
+		}
+	}
+}
