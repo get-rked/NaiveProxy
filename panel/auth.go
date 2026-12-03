@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net"
@@ -61,7 +60,7 @@ type authManager struct {
 	hashSlots chan struct{}
 }
 
-var basePathPattern = regexp.MustCompile(`^p-[a-f0-9]{48}$`)
+var basePathPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{32,64}$`)
 
 func randomToken(bytes int) (string, error) {
 	value := make([]byte, bytes)
@@ -69,18 +68,12 @@ func randomToken(bytes int) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(value), nil
 }
 
-func randomBasePath() (string, error) {
-	value := make([]byte, 24)
-	if _, err := rand.Read(value); err != nil { return "", err }
-	return "p-" + hex.EncodeToString(value), nil
-}
-
 func initializeAdmin(path string) (initialCredentials, error) {
 	var result initialCredentials
 	if _, err := os.Lstat(path); err == nil { return result, errors.New("administrator auth file already exists") } else if !os.IsNotExist(err) { return result, err }
 	username, err := randomToken(9); if err != nil { return result, err }
 	password, err := randomToken(32); if err != nil { return result, err }
-	basePath, err := randomBasePath(); if err != nil { return result, err }
+	basePath, err := randomToken(24); if err != nil { return result, err }
 	salt := make([]byte, 16); if _, err := rand.Read(salt); err != nil { return result, err }
 	hash := argon2.IDKey([]byte(password), salt, authIterations, authMemoryKiB, authParallelism, authKeyLength)
 	record := authFile{Username:username, Salt:base64.RawStdEncoding.EncodeToString(salt), Hash:base64.RawStdEncoding.EncodeToString(hash), BasePath:basePath}
