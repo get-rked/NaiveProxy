@@ -63,3 +63,19 @@ func TestValidateRejectsUnsafeTLSDecoyAndUnsupportedUpstream(t *testing.T) {
  bad=base;bad.Decoy.Upstream="http://origin.example.com";if bad.Validate()==nil{t.Fatal("non-HTTPS decoy upstream accepted")}
  bad=base;bad.Egress.Upstream="https://hop.example.com";if bad.Validate()==nil{t.Fatal("unsupported upstream hop accepted")}
 }
+
+
+func TestValidateRejectsInvalidLegacyValues(t *testing.T) {
+ base:=Settings{
+  SchemaVersion:1,
+  Server:ServerSettings{Domain:"proxy.example.com",ListenPort:443},
+  TLS:TLSSettings{Mode:"acme"},
+  Decoy:DecoySettings{Mode:"static",Title:"Welcome",Root:"/opt/naiveproxy/www"},
+  Privacy:PrivacySettings{ProbeMode:"secret_domain",ProbeSecret:"gate.example.com"},
+  Egress:EgressSettings{TargetPortsMode:"web",TargetPorts:[]int{80,443},ACLMode:"hardened",DialTimeout:"30s",MaxIdleConns:256,MaxIdleConnsPerHost:8},
+ }
+ if err:=base.Validate();err!=nil{t.Fatalf("valid settings rejected: %v",err)}
+ bad:=base;bad.Server.Domain="127.0.0.1";if bad.Validate()==nil{t.Fatal("IP address accepted as server domain")}
+ bad=base;bad.Privacy.ProbeSecret="";if bad.Validate()==nil{t.Fatal("empty probe secret accepted")}
+ bad=base;bad.Decoy.Title="bad\nheader";if bad.Validate()==nil{t.Fatal("multiline decoy title accepted")}
+}

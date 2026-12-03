@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"time"
+	"net"
 )
 
 // Settings is the complete schema_version=1 settings.json written by
@@ -110,7 +111,7 @@ func ReadSettings(path string) (Settings, error) {
 }
 
 func (s Settings) Validate() error {
-	if s.Server.Domain == "" || s.Server.ListenPort < 1 || s.Server.ListenPort > 65535 {
+	if s.Server.Domain == "" || len(s.Server.Domain)>253 || net.ParseIP(s.Server.Domain)!=nil || s.Server.ListenPort < 1 || s.Server.ListenPort > 65535 {
 		return fmt.Errorf("legacy settings contain an invalid server domain or listen_port")
 	}
 	if s.TLS.Mode != "acme" && s.TLS.Mode != "existing" { return fmt.Errorf("unsupported legacy TLS mode %q", s.TLS.Mode) }
@@ -119,7 +120,7 @@ func (s Settings) Validate() error {
 	}
 	switch s.Decoy.Mode {
 	case "static":
-		if s.Decoy.Root!="" && !filepath.IsAbs(s.Decoy.Root) { return fmt.Errorf("legacy decoy root must be an absolute path") }
+		if s.Decoy.Root=="" || !filepath.IsAbs(s.Decoy.Root) { return fmt.Errorf("legacy decoy root must be an absolute path") }
 	case "reverse_proxy":
 		u,err:=url.Parse(s.Decoy.Upstream); if err!=nil || u.Scheme!="https" || u.Host=="" || u.User!=nil { return fmt.Errorf("legacy decoy upstream must be a valid HTTPS URL") }
 	case "redirect":
@@ -129,6 +130,8 @@ func (s Settings) Validate() error {
 	}
 	if s.TLS.Mode=="existing" && (!filepath.IsAbs(s.TLS.Certificate)||!filepath.IsAbs(s.TLS.PrivateKey)) { return fmt.Errorf("legacy TLS certificate and key paths must be absolute") }
 	if s.TLS.ACMEEmail!="" && (strings.ContainsAny(s.TLS.ACMEEmail,"\\r\\n\\t ") || !strings.Contains(s.TLS.ACMEEmail,"@")) { return fmt.Errorf("legacy ACME email is invalid") }
+	if len(s.Decoy.Title)<1 || len(s.Decoy.Title)>80 || strings.ContainsAny(s.Decoy.Title,"\\r\\n") { return fmt.Errorf("legacy decoy title is invalid") }
+	if s.Privacy.ProbeSecret=="" || len(s.Privacy.ProbeSecret)>253 || net.ParseIP(s.Privacy.ProbeSecret)!=nil { return fmt.Errorf("legacy probe secret must be a DNS name") }
 	if s.Egress.Upstream!="" { return fmt.Errorf("legacy upstream hop is unsupported by this build; refusing to silently change proxy egress") }
 	if s.Privacy.ProbeMode != "secret_domain" { return fmt.Errorf("unsupported legacy probe mode %q", s.Privacy.ProbeMode) }
 	switch s.Egress.TargetPortsMode {
