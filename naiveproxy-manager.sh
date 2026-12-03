@@ -72,7 +72,6 @@ BUILD_ROOT="${NAIVEPROXY_MANAGER_BUILD_ROOT:-${INSTALL_ROOT}/.build}"
 
 SETTINGS_FILE="${CONFIG_DIR}/settings.json"
 USERS_FILE="${CONFIG_DIR}/users.tsv"
-PANEL_STATUS_FILE="${PANEL_STATE_DIR}/panel-status.json"
 CADDY_CONFIG="${CONFIG_DIR}/Caddyfile"
 MANIFEST_FILE="${CONFIG_DIR}/manifest.json"
 MANAGED_CERT="${CONFIG_DIR}/tls/fullchain.pem"
@@ -131,7 +130,6 @@ declare -a FIREWALL_RULES_REMOVED=()
 
 TRANSACTION_ARMED=0
 TRANSACTION_COMMITTED=0
-TRANSACTION_SCOPE='full'
 ROLLBACK_IN_PROGRESS=0
 CURRENT_BACKUP=''
 SERVICE_WAS_ACTIVE=0
@@ -249,7 +247,7 @@ assert_runtime_paths() {
     "$INSTALL_ROOT" "$CONFIG_DIR" "$STATE_DIR" "$BACKUP_ROOT" "$WEB_ROOT" "$LOG_DIR" \
     "$OUTPUT_DIR" "$CADDY_BIN" "$SELF_INSTALL_PATH" "$MANAGEMENT_COMMAND_PATH" "$SERVICE_FILE" \
     "$LOCK_FILE" "$RUNTIME_DIR" "$BUILD_ROOT" "$PANEL_STATE_DIR" "$PANEL_BIN" \
-    "$PANEL_SERVICE_FILE" "$PANEL_STATUS_FILE" "$PANEL_WEB_DIR" "$PANEL_AUTH_FILE" "$PANEL_BASEPATH_FILE" "$DB_FILE"; do
+    "$PANEL_SERVICE_FILE" "$PANEL_WEB_DIR" "$PANEL_AUTH_FILE" "$PANEL_BASEPATH_FILE" "$DB_FILE"; do
     is_safe_absolute_path "$path" || die "Небезопасный служебный путь: ${path}"
   done
 }
@@ -1924,82 +1922,7 @@ snapshot_target() {
   fi
 }
 
-begin_panel_user_transaction() {
-  install -d -m 0700 -o root -g root -- "$BACKUP_ROOT"
-  CURRENT_BACKUP=$(mktemp -d "${BACKUP_ROOT}/panel-users-transaction-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")
-  chmod 0700 "$CURRENT_BACKUP"
-  install -d -m 0700 -- "${CURRENT_BACKUP}/payload"
-  : >"${CURRENT_BACKUP}/present.list"
-  service_is_active && SERVICE_WAS_ACTIVE=1 || SERVICE_WAS_ACTIVE=0
-  printf 'service_active=%s\n' "$SERVICE_WAS_ACTIVE" >"${CURRENT_BACKUP}/service.state"
-  snapshot_target 'panel-settings' "$SETTINGS_FILE"
-  snapshot_target 'panel-users' "$USERS_FILE"
-  snapshot_target 'panel-caddyfile' "$CADDY_CONFIG"
-  snapshot_target 'panel-status' "$PANEL_STATUS_FILE"
-  snapshot_target 'panel-clients' "$OUTPUT_DIR"
-  snapshot_target 'panel-manifest' "$MANIFEST_FILE"
-  local marker_tmp
-  marker_tmp=$(mktemp "${STATE_DIR}/.transaction.XXXXXX")
-  printf '{"schema_version":1,"status":"in_progress","scope":"panel_users","backup":%s}\n' \
-    "$(printf '%s' "$CURRENT_BACKUP" | "$(find_python)" -c 'import json,sys; print(json.dumps(sys.stdin.read()))')" >"$marker_tmp"
-  chown root:"$SERVICE_GROUP" "$marker_tmp"
-  chmod 0640 "$marker_tmp"
-  mv -fT "$marker_tmp" "$TRANSACTION_FILE"
-  TRANSACTION_SCOPE='panel_users'
-  TRANSACTION_ARMED=1
-  TRANSACTION_COMMITTED=0
-  maybe_fail 'backup_created'
-}
-
-restore_panel_user_target() {
-  local label=$1 target=$2
-  case "$label:$target" in
-    "panel-settings:$SETTINGS_FILE"|"panel-users:$USERS_FILE"|"panel-caddyfile:$CADDY_CONFIG"|"panel-status:$PANEL_STATUS_FILE"|"panel-clients:$OUTPUT_DIR"|"panel-manifest:$MANIFEST_FILE") ;;
-    *) return 1 ;;
-  esac
-  rm -rf -- "$target"
-  if grep -Fxq "$label" "${CURRENT_BACKUP}/present.list"; then
-    cp -a -- "${CURRENT_BACKUP}/payload/${label}" "$target"
-  fi
-}
-
-rollback_panel_user_transaction() {
-  (( TRANSACTION_ARMED == 1 && TRANSACTION_COMMITTED == 0 )) || return 0
-  (( ROLLBACK_IN_PROGRESS == 0 )) || return 0
-  ROLLBACK_IN_PROGRESS=1
-  warn 'Откатываю изменение пользователей из сохранённого snapshot.'
-  set +e
-  local failed=0
-  systemctl stop "$SERVICE_NAME" >/dev/null 2>&1 || true
-  service_is_active && failed=1
-  restore_panel_user_target 'panel-settings' "$SETTINGS_FILE" || failed=1
-  restore_panel_user_target 'panel-users' "$USERS_FILE" || failed=1
-  restore_panel_user_target 'panel-caddyfile' "$CADDY_CONFIG" || failed=1
-  restore_panel_user_target 'panel-status' "$PANEL_STATUS_FILE" || failed=1
-  restore_panel_user_target 'panel-clients' "$OUTPUT_DIR" || failed=1
-  restore_panel_user_target 'panel-manifest' "$MANIFEST_FILE" || failed=1
-  if (( SERVICE_WAS_ACTIVE == 1 )); then
-    systemctl restart "$SERVICE_NAME" >/dev/null 2>&1 || failed=1
-    service_is_active || failed=1
-  else
-    service_is_active && failed=1
-  fi
-  if (( failed == 0 )); then
-    rm -f -- "$TRANSACTION_FILE" || failed=1
-  fi
-  set -e
-  ROLLBACK_IN_PROGRESS=0
-  if (( failed != 0 )); then
-    error "Откат изменения пользователей не завершён; marker сохранён: ${TRANSACTION_FILE}."
-    return 1
-  fi
-  TRANSACTION_ARMED=0
-  TRANSACTION_SCOPE='full'
-  warn 'Изменение пользователей полностью отменено.'
-}
-
 begin_transaction() {
-  TRANSACTION_SCOPE='full'
   FIREWALL_RULES_ADDED=()
   FIREWALL_RULES_REMOVED=()
   install -d -m 0700 -o root -g root -- "$BACKUP_ROOT"
@@ -2293,59 +2216,6 @@ replace_static_site() {
   fi
 }
 
-render_panel_status() {
-  local plan_file=$1
-  local users_file=$2
-  local target=$3
-  "$(find_python)" - "$plan_file" "$users_file" "$target" <<'PY'
-import json
-import pathlib
-import sys
-
-with open(sys.argv[1], encoding="utf-8") as fh:
-    plan = json.load(fh)
-with open(sys.argv[2], encoding="utf-8") as fh:
-    usernames = []
-    for line_number, line in enumerate(fh, 1):
-        if not line.strip():
-            continue
-        fields = line.rstrip("\r\n").split("\t")
-        if len(fields) != 2 or not fields[0] or not fields[1]:
-            raise SystemExit(f"invalid user record at line {line_number}")
-        username, password = fields
-        if len(username) > 64 or not username.isascii() or not all(ch.isalnum() or ch in "._-" for ch in username):
-            raise SystemExit(f"invalid username at line {line_number}")
-        usernames.append(username)
-if len(usernames) > 500 or len(set(usernames)) != len(usernames):
-    raise SystemExit("user list exceeds limits or contains duplicate names")
-server = plan["server"]
-protocols = ["http2"]
-if bool(server["http3"]):
-    protocols.append("http3")
-connections = [{
-    "id": "primary",
-    "name": "Основное подключение",
-    "domain": server["domain"],
-    "port": int(server["listen_port"]),
-    "protocols": protocols,
-}]
-status = {
-    "server": {
-        "domain": server["domain"],
-        "http3": bool(server["http3"]),
-        "listen_port": int(server["listen_port"]),
-    },
-    "connections": connections,
-    "users_configured": bool(usernames),
-    "user_count": len(usernames),
-    "usernames": usernames,
-}
-target = pathlib.Path(sys.argv[3])
-target.write_text(json.dumps(status, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
-target.chmod(0o640)
-PY
-}
-
 install_candidate_config() {
   local plan_file=$1
   local users_file=$2
@@ -2414,13 +2284,6 @@ install_candidate_panel_service() {
   systemctl daemon-reload
 }
 
-
-validate_panel_user_candidate() {
-  [[ -x "$CADDY_BIN" && -f "$CADDY_CONFIG" && ! -L "$CADDY_CONFIG" ]] ||
-    die 'Файлы кандидата конфигурации отсутствуют.'
-  "$CADDY_BIN" adapt --config "$CADDY_CONFIG" --adapter caddyfile >/dev/null 2>&1 ||
-    die 'Caddyfile не прошёл синтаксическую проверку.'
-}
 
 validate_live_candidate() {
   [[ -x "$CADDY_BIN" ]] || die 'Caddy binary не установлен.'
@@ -2692,7 +2555,7 @@ write_manifest() {
   "$python_bin" - "$target" "$APP_VERSION" "$CONFIG_DIR" \
     "$CADDY_BIN" "$CADDY_CONFIG" "$SETTINGS_FILE" "$USERS_FILE" \
     "$SERVICE_FILE" "$SELF_INSTALL_PATH" "$MANAGED_CERT" "$MANAGED_KEY" \
-    "$WEB_ROOT" "$OUTPUT_DIR" "$PANEL_BIN" "$PANEL_SERVICE_FILE" "$PANEL_WEB_DIR" "$PANEL_AUTH_FILE" "$PANEL_BASEPATH_FILE" "$PANEL_STATUS_FILE" "$PANEL_STATE_DIR" <<'PY'
+    "$WEB_ROOT" "$OUTPUT_DIR" "$PANEL_BIN" "$PANEL_SERVICE_FILE" "$PANEL_WEB_DIR" "$PANEL_AUTH_FILE" "$PANEL_BASEPATH_FILE" "$PANEL_STATE_DIR" <<'PY'
 import hashlib
 import json
 import os
@@ -2747,71 +2610,6 @@ install_manifest() {
   local temp
   temp=$(mktemp "${RUNTIME_DIR}/manifest.XXXXXX")
   write_manifest "$temp"
-  install_file_atomically "$temp" "$MANIFEST_FILE" 0640 root "$SERVICE_GROUP"
-}
-
-verify_panel_user_drift() {
-  [[ -f "$MANIFEST_FILE" && ! -L "$MANIFEST_FILE" ]] || return 1
-  assert_sensitive_file_security "$MANIFEST_FILE" 'manifest.json'
-  "$(find_python)" - "$MANIFEST_FILE" "$CONFIG_DIR" "$SETTINGS_FILE" "$USERS_FILE" "$CADDY_CONFIG" "$PANEL_STATE_DIR" "$PANEL_STATUS_FILE" "$OUTPUT_DIR" <<'PY'
-import hashlib
-import json
-import pathlib
-import sys
-
-manifest_path = pathlib.Path(sys.argv[1])
-with manifest_path.open(encoding="utf-8") as fh:
-    resources = json.load(fh).get("resources", {})
-for raw in sys.argv[2:]:
-    path = pathlib.Path(raw)
-    expected = resources.get(str(path))
-    if expected is None or path.is_symlink() or not path.exists():
-        raise SystemExit(2)
-    stat = path.stat()
-    kind = "directory" if path.is_dir() else "file"
-    if kind != expected.get("kind") or oct(stat.st_mode & 0o777) != expected.get("mode"):
-        raise SystemExit(2)
-    if stat.st_uid != expected.get("uid") or stat.st_gid != expected.get("gid"):
-        raise SystemExit(2)
-    if kind == "file" and hashlib.sha256(path.read_bytes()).hexdigest() != expected.get("sha256"):
-        raise SystemExit(2)
-PY
-}
-
-install_panel_user_manifest() {
-  local temp
-  temp=$(mktemp "${RUNTIME_DIR}/panel-user-manifest.XXXXXX")
-  "$(find_python)" - "$MANIFEST_FILE" "$temp" "$SETTINGS_FILE" "$USERS_FILE" "$CADDY_CONFIG" "$PANEL_STATUS_FILE" "$CONFIG_DIR" "$PANEL_STATE_DIR" "$OUTPUT_DIR" <<'PY'
-import hashlib
-import json
-import os
-import pathlib
-import sys
-
-source, target, *paths = sys.argv[1:]
-with open(source, encoding="utf-8") as fh:
-    manifest = json.load(fh)
-resources = manifest.setdefault("resources", {})
-for raw in paths:
-    path = pathlib.Path(raw)
-    if path.is_symlink() or not path.exists():
-        raise SystemExit("managed resource is missing or unsafe")
-    stat = path.stat()
-    kind = "directory" if path.is_dir() else "file"
-    entry = {
-        "kind": kind,
-        "mode": oct(stat.st_mode & 0o777),
-        "uid": stat.st_uid,
-        "gid": stat.st_gid,
-    }
-    if kind == "file":
-        entry["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
-    resources[str(path)] = entry
-with open(target, "w", encoding="utf-8") as fh:
-    json.dump(manifest, fh, indent=2, sort_keys=True)
-    fh.write("\n")
-os.chmod(target, 0o640)
-PY
   install_file_atomically "$temp" "$MANIFEST_FILE" 0640 root "$SERVICE_GROUP"
 }
 
@@ -2972,7 +2770,7 @@ apply_installation() {
     replace_client_bundle "$plan_file" "$users_file"
     maybe_fail 'client_bundle_written'
   fi
-  rm -f -- "${PANEL_AUTH_DIR}/panel-auth.json" "$PANEL_STATUS_FILE"
+  rm -f -- "${PANEL_AUTH_DIR}/panel-auth.json"
   install_manifest
   commit_transaction
   cleanup_legacy_panel_runtime
@@ -3634,261 +3432,6 @@ apply_state_change() {
   apply_installation "$candidate_binary" "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
 }
 
-parse_panel_connection_change_request() {
-  local parsed
-  # shellcheck disable=SC2016
-  parsed=$("$(find_python)" -c '
-import json
-import re
-import sys
-
-def unique_object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("duplicate key")
-        result[key] = value
-    return result
-
-try:
-    request = json.load(sys.stdin, object_pairs_hook=unique_object)
-    if type(request) is not dict or set(request) != {"operation", "payload"}:
-        raise ValueError("invalid request")
-    payload = request["payload"]
-    if request["operation"] != "connection.update" or type(payload) is not dict or set(payload) != {"domain", "http3"}:
-        raise ValueError("invalid operation")
-    domain = payload["domain"]
-    http3 = payload["http3"]
-    if type(domain) is not str or type(http3) is not bool:
-        raise ValueError("invalid types")
-    domain = domain.lower()
-    if domain.endswith("."):
-        domain = domain[:-1]
-    labels = domain.split(".")
-    if len(domain) < 4 or len(domain) > 253 or len(labels) < 2 or any(
-        not label or len(label) > 63 or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?", label)
-        for label in labels
-    ):
-        raise ValueError("invalid domain")
-    print(domain)
-    print("true" if http3 else "false")
-except Exception:
-    raise SystemExit("invalid panel connection request")
-') || die 'Запрос изменения подключения имеет неверный формат.'
-  mapfile -t PANEL_CONNECTION_REQUEST_FIELDS <<<"$parsed"
-  (( ${#PANEL_CONNECTION_REQUEST_FIELDS[@]} == 2 )) || die 'Запрос изменения подключения неполон.'
-}
-
-validate_connection_dns() {
-  local previous_domain=$1
-  local previous_a current_a previous_aaaa current_aaaa
-  previous_a=$(dig +short A "$previous_domain" | awk '/^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ {print}' | sort -u)
-  current_a=$(dig +short A "$DOMAIN" | awk '/^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ {print}' | sort -u)
-  [[ -n "$previous_a" && -n "$current_a" && "$previous_a" == "$current_a" ]] ||
-    die "A-записи нового домена должны совпадать с адресами действующего домена ${previous_domain}."
-  previous_aaaa=$(dig +short AAAA "$previous_domain" | awk '/:/ {print tolower($0)}' | sort -u)
-  current_aaaa=$(dig +short AAAA "$DOMAIN" | awk '/:/ {print tolower($0)}' | sort -u)
-  [[ "$previous_aaaa" == "$current_aaaa" ]] ||
-    die "AAAA-записи нового домена должны совпадать с адресами действующего домена ${previous_domain}."
-  success "DNS нового домена ${DOMAIN} совпадает с текущим серверным адресом."
-}
-apply_panel_connection_state() {
-  validate_settings
-  validate_user_arrays || die 'Невалидный набор пользователей.'
-  verify_manifest_drift >/dev/null 2>&1 ||
-    die 'Обнаружено внешнее изменение управляемых файлов; изменение подключения остановлено.'
-  if [[ ! -x "$CADDY_BIN" || -L "$CADDY_BIN" ]] || ! caddy_has_forwardproxy "$CADDY_BIN"; then
-    die 'Установленный Caddy не прошёл проверку.'
-  fi
-  if [[ "$TLS_MODE" == 'existing' ]]; then
-    validate_existing_certificate
-  fi
-  validate_connection_dns "$PREVIOUS_DOMAIN"
-  PANEL_BASEPATH=$("$(find_python)" - "$CADDY_CONFIG" <<'PY'
-import re
-import sys
-with open(sys.argv[1], encoding="utf-8") as fh:
-    text = fh.read()
-match = re.search(r'handle_path "([A-Za-z0-9_-]{32,64})/\*" \{', text)
-if not match:
-    raise SystemExit("panel base path could not be read from managed Caddyfile")
-print(match.group(1))
-PY
-)
-  local -a artifacts=()
-  mapfile -t artifacts < <(prepare_plan_artifacts)
-  (( ${#artifacts[@]} == 3 )) || die 'Не удалось подготовить новую конфигурацию подключения.'
-
-  begin_transaction
-  install_candidate_config "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
-  maybe_fail 'config_committed'
-  validate_panel_user_candidate
-  systemctl restart "$SERVICE_NAME"
-  service_is_active || die 'Служба прокси не запустилась после изменения подключения.'
-  maybe_fail 'service_started'
-  apply_firewall
-  wait_for_tls_and_decoy
-  run_panel_user_health_checks
-  replace_client_bundle "${artifacts[0]}" "${artifacts[1]}"
-  maybe_fail 'client_bundle_written'
-  install_manifest
-  commit_transaction
-}
-
-panel_connection_change_command() {
-  noninteractive_guard
-  [[ -f "$SETTINGS_FILE" && ! -L "$SETTINGS_FILE" && -f "$USERS_FILE" && ! -L "$USERS_FILE" ]] ||
-    die 'Управляемая конфигурация подключения не найдена.'
-  parse_panel_connection_change_request
-  load_settings
-  load_users
-  PREVIOUS_DOMAIN=$DOMAIN
-  DOMAIN=${PANEL_CONNECTION_REQUEST_FIELDS[0]}
-  HTTP3_ENABLED=${PANEL_CONNECTION_REQUEST_FIELDS[1]}
-  apply_panel_connection_state >/dev/null
-  printf '{"ok":true}\n'
-}
-
-parse_panel_user_change_request() {
-  local parsed
-  # shellcheck disable=SC2016
-  parsed=$("$(find_python)" -c '
-import json
-import re
-import sys
-
-def unique_object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("duplicate key")
-        result[key] = value
-    return result
-
-try:
-    request = json.load(sys.stdin, object_pairs_hook=unique_object)
-    if type(request) is not dict or set(request) != {"operation", "payload"}:
-        raise ValueError("invalid request")
-    operation = request["operation"]
-    payload = request["payload"]
-    if operation not in {"users.create", "users.delete", "users.rotate"} or type(payload) is not dict:
-        raise ValueError("invalid operation")
-    expected = {"username", "password"} if operation in {"users.create", "users.rotate"} else {"username"}
-    if set(payload) != expected or any(type(value) is not str for value in payload.values()):
-        raise ValueError("invalid payload")
-    username = payload["username"]
-    if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", username):
-        raise ValueError("invalid username")
-    password = payload.get("password", "")
-    if operation in {"users.create", "users.rotate"} and not re.fullmatch(r"[A-Za-z0-9._~!$()*+,=@%/-]{12,128}", password):
-        raise ValueError("invalid password")
-    print(operation)
-    print(username)
-    print(password if password else "-")
-except Exception:
-    raise SystemExit("invalid panel user request")
-') || die 'Запрос управления пользователями имеет неверный формат.'
-  mapfile -t PANEL_USER_REQUEST_FIELDS <<<"$parsed"
-  (( ${#PANEL_USER_REQUEST_FIELDS[@]} == 3 )) || die 'Запрос управления пользователями неполон.'
-}
-
-run_panel_user_health_checks() {
-  info 'Проверяю Caddy, маршрут панели, HTTP/2 и доступность прокси.'
-  wait_for_service
-  wait_for_panel_public_route
-  verify_h2_alpn
-  verify_listeners
-  verify_proxy_connect_if_supported
-}
-
-apply_panel_user_state() {
-  validate_settings
-  validate_user_arrays || die 'Невалидный набор пользователей.'
-  verify_panel_user_drift >/dev/null 2>&1 ||
-    die 'Обнаружено внешнее изменение файлов пользователей; операция панели остановлена.'
-  if [[ ! -x "$CADDY_BIN" || -L "$CADDY_BIN" ]] || ! caddy_has_forwardproxy "$CADDY_BIN"; then
-    die 'Установленный Caddy не прошёл проверку.'
-  fi
-  PANEL_BASEPATH=$("$(find_python)" - "$CADDY_CONFIG" <<'PY'
-import re
-import sys
-with open(sys.argv[1], encoding="utf-8") as fh:
-    text = fh.read()
-match = re.search(r'handle_path "([A-Za-z0-9_-]{32,64})/\*" \{', text)
-if not match:
-    raise SystemExit("panel base path could not be read from managed Caddyfile")
-print(match.group(1))
-PY
-)
-  local -a artifacts=()
-  mapfile -t artifacts < <(prepare_plan_artifacts)
-  (( ${#artifacts[@]} == 3 )) || die 'Не удалось подготовить конфигурацию пользователей.'
-
-  begin_panel_user_transaction
-  install_candidate_config "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
-  maybe_fail 'config_committed'
-  validate_panel_user_candidate
-  systemctl restart "$SERVICE_NAME"
-  service_is_active || die 'Служба прокси не запустилась после изменения пользователей.'
-  maybe_fail 'service_started'
-  run_panel_user_health_checks
-  replace_client_bundle "${artifacts[0]}" "${artifacts[1]}"
-  maybe_fail 'client_bundle_written'
-  install_panel_user_manifest
-  rm -f -- "$TRANSACTION_FILE"
-  printf '%s\n' 'committed' >"${CURRENT_BACKUP}/status"
-  TRANSACTION_COMMITTED=1
-  TRANSACTION_ARMED=0
-  TRANSACTION_SCOPE='full'
-}
-
-validate_panel_user_change_request() {
-  parse_panel_user_change_request
-  printf '%s\t%s\n' "${PANEL_USER_REQUEST_FIELDS[0]}" "${PANEL_USER_REQUEST_FIELDS[1]}"
-}
-
-panel_user_change_command() {
-  noninteractive_guard
-  [[ -f "$SETTINGS_FILE" && ! -L "$SETTINGS_FILE" && -f "$USERS_FILE" && ! -L "$USERS_FILE" ]] ||
-    die 'Управляемая конфигурация пользователей не найдена.'
-  parse_panel_user_change_request
-  local operation=${PANEL_USER_REQUEST_FIELDS[0]}
-  local username=${PANEL_USER_REQUEST_FIELDS[1]}
-  local password=${PANEL_USER_REQUEST_FIELDS[2]}
-  [[ "$password" == "-" ]] && password=""
-  load_settings
-  load_users
-  local index=-1 current
-  for current in "${!USERNAMES[@]}"; do
-    [[ "${USERNAMES[$current]}" == "$username" ]] && index=$current
-  done
-
-  case "$operation" in
-    users.create)
-      (( index < 0 )) || die 'Пользователь с таким логином уже существует.'
-      (( ${#USERNAMES[@]} < 500 )) || die 'Достигнут лимит в 500 пользователей.'
-      USERNAMES+=("$username")
-      PASSWORDS+=("$password")
-      ;;
-    users.delete)
-      (( index >= 0 )) || die 'Пользователь не найден.'
-      unset 'USERNAMES[index]' 'PASSWORDS[index]'
-      USERNAMES=("${USERNAMES[@]}")
-      PASSWORDS=("${PASSWORDS[@]}")
-      ;;
-    users.rotate)
-      (( index >= 0 )) || die 'Пользователь не найден.'
-      PASSWORDS[index]=$password
-      ;;
-    *)
-      die 'Операция управления пользователями не поддерживается.'
-      ;;
-  esac
-
-  apply_panel_user_state >/dev/null
-  printf '{"ok":true,"username":"%s"}\n' "$username"
-}
-
 add_users_flow() {
   load_settings
   load_users
@@ -4412,18 +3955,6 @@ main() {
       ;;
     --help | -h)
       print_help
-      ;;
-    --internal-validate-panel-user-change)
-      [[ $# == 1 ]] || die 'Команда принимает только JSON из stdin.'
-      validate_panel_user_change_request
-      ;;
-    --internal-panel-connection-change)
-      [[ $# == 1 ]] || die 'Команда принимает только JSON из stdin.'
-      panel_connection_change_command
-      ;;
-    --internal-panel-user-change)
-      [[ $# == 1 ]] || die 'Команда принимает только JSON из stdin.'
-      panel_user_change_command
       ;;
     --internal-render-config)
       [[ $# == 3 || $# == 4 || $# == 5 ]] || die 'Нужны SETTINGS_JSON, USERS_TSV, необязательный PANEL_BASEPATH и путь хранилища.'
