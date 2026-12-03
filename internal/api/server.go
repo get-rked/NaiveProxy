@@ -93,7 +93,13 @@ func(s *Server)serveDomains(w http.ResponseWriter,r *http.Request){
  if r.URL.Path=="/api/v1/domains"{switch r.Method{case http.MethodGet:v,e:=s.domains.List();if e!=nil{errOut(w,500,"ошибка чтения доменов");return};jsonOut(w,200,v)
  case http.MethodPost:var in struct{Hostname string `json:"hostname"`;ProbeDomain string `json:"probe_domain"`;CarrierMode string `json:"carrier_mode"`;ExpectedIPs []string `json:"expected_ips"`};if e:=decode(w,r,&in);e!=nil{errOut(w,400,e.Error());return};ctx,cancel:=context.WithTimeout(r.Context(),10*time.Second);defer cancel();p,e:=s.domains.AddWithCarrier(ctx,in.Hostname,in.ProbeDomain,in.ExpectedIPs,in.CarrierMode);if e!=nil{errOut(w,400,e.Error());return};if e:=s.applyRuntime(r.Context());e!=nil{errOut(w,503,"домен сохранён, но Caddy не обновлён: "+e.Error());return};jsonOut(w,201,p)
  default:method(w)};return}
- if !strings.HasPrefix(r.URL.Path,"/api/v1/domains/")||r.Method!=http.MethodDelete{http.NotFound(w,r);return};id:=strings.TrimPrefix(r.URL.Path,"/api/v1/domains/");if id==""||strings.Contains(id,"/"){http.NotFound(w,r);return};if e:=s.domains.Delete(id);e!=nil{errOut(w,404,"профиль домена не найден");return};if e:=s.applyRuntime(r.Context());e!=nil{errOut(w,503,"домен удалён, но Caddy не обновлён: "+e.Error());return};w.WriteHeader(204)
+ if !strings.HasPrefix(r.URL.Path,"/api/v1/domains/")||r.Method!=http.MethodDelete{http.NotFound(w,r);return};id:=strings.TrimPrefix(r.URL.Path,"/api/v1/domains/");if id==""||strings.Contains(id,"/"){http.NotFound(w,r);return}
+ profiles,e:=s.domains.List();if e!=nil{errOut(w,500,"ошибка чтения доменных профилей");return}
+ exists:=false;for _,profile:=range profiles{if profile.ID==id{exists=true;break}}
+ if !exists{errOut(w,404,"профиль домена не найден");return}
+ if len(profiles)<=1{errOut(w,409,"нельзя удалить последний домен: добавьте и проверьте замену, затем удалите старый профиль");return}
+ if e:=s.domains.Delete(id);e!=nil{errOut(w,404,"профиль домена не найден");return}
+ if e:=s.applyRuntime(r.Context());e!=nil{errOut(w,503,"домен удалён, но Caddy не обновлён: "+e.Error());return};w.WriteHeader(204)
 }
 func decode(w http.ResponseWriter,r *http.Request,dst any)error{return decodeLimit(w,r,dst,64*1024)}
 func decodeLimit(w http.ResponseWriter,r *http.Request,dst any,max int64)error{r.Body=http.MaxBytesReader(w,r.Body,max);d:=json.NewDecoder(r.Body);d.DisallowUnknownFields();if e:=d.Decode(dst);e!=nil{return fmt.Errorf("некорректный JSON: %w",e)};var extra any;if e:=d.Decode(&extra);e!=io.EOF{return errors.New("ожидается один JSON-объект")};return nil}
