@@ -84,9 +84,9 @@ func RenderMany(configs []Config)(string,error){
    if user.TrafficLimitBytes<0||user.TrafficUsedBytes<0{return "",fmt.Errorf("traffic counters cannot be negative")}
    if user.ID!=""{fmt.Fprintf(&out,"\t\t\t\ttraffic_limit %s %s %d %d\n",strconv.Quote(user.Username),strconv.Quote(user.ID),user.TrafficLimitBytes,user.TrafficUsedBytes)}else{fmt.Fprintf(&out,"\t\t\t\ttraffic_limit %s %d %d\n",strconv.Quote(user.Username),user.TrafficLimitBytes,user.TrafficUsedBytes)}
   }
-  probeSecret := probe
-  if cfg.LegacySettings != nil && cfg.LegacySettings.Privacy.ProbeSecret != "" { probeSecret = cfg.LegacySettings.Privacy.ProbeSecret }
-  fmt.Fprintf(&out,"\t\t\t\tprobe_resistance %s\n",strconv.Quote(probeSecret))
+  probeDirective := probe
+  if cfg.LegacySettings != nil && cfg.LegacySettings.Privacy.ProbeSecret != "" { probeDirective = strconv.Quote(cfg.LegacySettings.Privacy.ProbeSecret) }
+  fmt.Fprintf(&out,"\t\t\t\tprobe_resistance %s\n",probeDirective)
   if cfg.TrafficLogPath!=""{fmt.Fprintf(&out,"\t\t\t\ttraffic_log %s\n",strconv.Quote(cfg.TrafficLogPath))}
   if cfg.LegacySettings == nil {
    out.WriteString("\t\t\t\thide_ip\n\t\t\t\thide_via\n\t\t\t\tports 80 443\n")
