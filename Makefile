@@ -16,6 +16,6 @@ fmt-check:
 	@test -z "$$(gofmt -l $$(find . -name '*.go' -not -path './vendor/*'))"
 
 frontend-check:
-	cd frontend && npm ci && npm run typecheck && npm run build
+	cd frontend && npm install --no-audit --no-fund --no-progress --package-lock=false && npm run typecheck && npm run build
 
 check: fmt-check deps vet test build
