@@ -2,7 +2,6 @@ package app
 
 import (
  "database/sql"
- "time"
  "fmt"
  "sync"
  "os"
