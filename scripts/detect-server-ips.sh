@@ -26,7 +26,6 @@ detect_family() {
   local family="$1" flag endpoint value
   if [[ "$family" == "4" ]]; then flag="-4"; else flag="-6"; fi
   for endpoint in https://api.ipify.org https://checkip.amazonaws.com; do
-    printf '[IP] Проверка IPv%s через %s...\n' "$family" "$endpoint" >&2
     value="$("$CURL_BIN" --silent --show-error --fail --connect-timeout 5 --max-time 10 "$flag" "$endpoint" 2>/dev/null | tr -d '[:space:]')" || continue
     if [[ "$family" == "4" ]] && valid_ipv4 "$value"; then
       printf '%s' "$value"
