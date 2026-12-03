@@ -85,7 +85,358 @@ type UpstreamVersions struct {
 	RecommendedClientRelease string `json:"recommended_client_release"`
 }
 
-var usernamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+var usernamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}package legacyconfig
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"regexp"
+	"strings"
+	"net/url"
+	"path/filepath"
+	"time"
+	"net"
+)
+
+// Settings is the complete schema_version=1 settings.json written by
+// naiveproxy-manager.sh. Keeping the original semantics in a typed structure
+// lets the database migration validate and preserve settings before Caddy is
+// switched to the unified manager.
+type Settings struct {
+	SchemaVersion int             `json:"schema_version"`
+	ManagerVersion string         `json:"manager_version"`
+	Server ServerSettings        `json:"server"`
+	TLS TLSSettings              `json:"tls"`
+	Decoy DecoySettings          `json:"decoy"`
+	Privacy PrivacySettings      `json:"privacy"`
+	PAC PACSettings              `json:"pac"`
+	Egress EgressSettings        `json:"egress"`
+	Firewall FirewallSettings    `json:"firewall"`
+	InstallMode string           `json:"install_mode"`
+	ServerBuildMode string       `json:"server_build_mode"`
+	UpstreamVersions UpstreamVersions `json:"upstream_versions"`
+}
+
+type ServerSettings struct {
+	Domain string `json:"domain"`
+	ListenPort int `json:"listen_port"`
+	HTTP3 bool `json:"http3"`
+	AutoHTTPSRedirects bool `json:"auto_https_redirects"`
+}
+type TLSSettings struct {
+	Mode string `json:"mode"`
+	ACMEEmail string `json:"acme_email"`
+	Certificate string `json:"certificate"`
+	PrivateKey string `json:"private_key"`
+}
+type DecoySettings struct {
+	Mode string `json:"mode"`
+	Upstream string `json:"upstream"`
+	Redirect string `json:"redirect"`
+	Title string `json:"title"`
+	Root string `json:"root"`
+}
+type PrivacySettings struct {
+	ProbeMode string `json:"probe_mode"`
+	ProbeSecret string `json:"probe_secret"`
+	HideIP bool `json:"hide_ip"`
+	HideVia bool `json:"hide_via"`
+	ExcludeActivityErrorLog bool `json:"exclude_activity_error_log"`
+}
+type PACSettings struct {
+	Enabled bool `json:"enabled"`
+	Path string `json:"path"`
+}
+type EgressSettings struct {
+	TargetPortsMode string `json:"target_ports_mode"`
+	TargetPorts []int `json:"target_ports"`
+	ACLMode string `json:"acl_mode"`
+	ACLCustom []string `json:"acl_custom"`
+	Upstream string `json:"upstream"`
+	DialTimeout string `json:"dial_timeout"`
+	MaxIdleConns int `json:"max_idle_conns"`
+	MaxIdleConnsPerHost int `json:"max_idle_conns_per_host"`
+}
+type FirewallSettings struct {
+	ManageUFW bool `json:"manage_ufw"`
+	OpenHTTPPort bool `json:"open_http_port"`
+}
+type UpstreamVersions struct {
+	CaddyCore string `json:"caddy_core"`
+	ServerRelease string `json:"server_release"`
+	VendoredForwardproxyUpstreamCommit string `json:"vendored_forwardproxy_upstream_commit"`
+	RecommendedClientRelease string `json:"recommended_client_release"`
+}
+
+)
+var domainPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+package legacyconfig
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"regexp"
+	"strings"
+	"net/url"
+	"path/filepath"
+	"time"
+	"net"
+)
+
+// Settings is the complete schema_version=1 settings.json written by
+// naiveproxy-manager.sh. Keeping the original semantics in a typed structure
+// lets the database migration validate and preserve settings before Caddy is
+// switched to the unified manager.
+type Settings struct {
+	SchemaVersion int             `json:"schema_version"`
+	ManagerVersion string         `json:"manager_version"`
+	Server ServerSettings        `json:"server"`
+	TLS TLSSettings              `json:"tls"`
+	Decoy DecoySettings          `json:"decoy"`
+	Privacy PrivacySettings      `json:"privacy"`
+	PAC PACSettings              `json:"pac"`
+	Egress EgressSettings        `json:"egress"`
+	Firewall FirewallSettings    `json:"firewall"`
+	InstallMode string           `json:"install_mode"`
+	ServerBuildMode string       `json:"server_build_mode"`
+	UpstreamVersions UpstreamVersions `json:"upstream_versions"`
+}
+
+type ServerSettings struct {
+	Domain string `json:"domain"`
+	ListenPort int `json:"listen_port"`
+	HTTP3 bool `json:"http3"`
+	AutoHTTPSRedirects bool `json:"auto_https_redirects"`
+}
+type TLSSettings struct {
+	Mode string `json:"mode"`
+	ACMEEmail string `json:"acme_email"`
+	Certificate string `json:"certificate"`
+	PrivateKey string `json:"private_key"`
+}
+type DecoySettings struct {
+	Mode string `json:"mode"`
+	Upstream string `json:"upstream"`
+	Redirect string `json:"redirect"`
+	Title string `json:"title"`
+	Root string `json:"root"`
+}
+type PrivacySettings struct {
+	ProbeMode string `json:"probe_mode"`
+	ProbeSecret string `json:"probe_secret"`
+	HideIP bool `json:"hide_ip"`
+	HideVia bool `json:"hide_via"`
+	ExcludeActivityErrorLog bool `json:"exclude_activity_error_log"`
+}
+type PACSettings struct {
+	Enabled bool `json:"enabled"`
+	Path string `json:"path"`
+}
+type EgressSettings struct {
+	TargetPortsMode string `json:"target_ports_mode"`
+	TargetPorts []int `json:"target_ports"`
+	ACLMode string `json:"acl_mode"`
+	ACLCustom []string `json:"acl_custom"`
+	Upstream string `json:"upstream"`
+	DialTimeout string `json:"dial_timeout"`
+	MaxIdleConns int `json:"max_idle_conns"`
+	MaxIdleConnsPerHost int `json:"max_idle_conns_per_host"`
+}
+type FirewallSettings struct {
+	ManageUFW bool `json:"manage_ufw"`
+	OpenHTTPPort bool `json:"open_http_port"`
+}
+type UpstreamVersions struct {
+	CaddyCore string `json:"caddy_core"`
+	ServerRelease string `json:"server_release"`
+	VendoredForwardproxyUpstreamCommit string `json:"vendored_forwardproxy_upstream_commit"`
+	RecommendedClientRelease string `json:"recommended_client_release"`
+}
+
+)
+var emailPattern = regexp.MustCompile(`^[^[:space:]@]+@[^[:space:]@]+\\.[^[:space:]@]+package legacyconfig
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"regexp"
+	"strings"
+	"net/url"
+	"path/filepath"
+	"time"
+	"net"
+)
+
+// Settings is the complete schema_version=1 settings.json written by
+// naiveproxy-manager.sh. Keeping the original semantics in a typed structure
+// lets the database migration validate and preserve settings before Caddy is
+// switched to the unified manager.
+type Settings struct {
+	SchemaVersion int             `json:"schema_version"`
+	ManagerVersion string         `json:"manager_version"`
+	Server ServerSettings        `json:"server"`
+	TLS TLSSettings              `json:"tls"`
+	Decoy DecoySettings          `json:"decoy"`
+	Privacy PrivacySettings      `json:"privacy"`
+	PAC PACSettings              `json:"pac"`
+	Egress EgressSettings        `json:"egress"`
+	Firewall FirewallSettings    `json:"firewall"`
+	InstallMode string           `json:"install_mode"`
+	ServerBuildMode string       `json:"server_build_mode"`
+	UpstreamVersions UpstreamVersions `json:"upstream_versions"`
+}
+
+type ServerSettings struct {
+	Domain string `json:"domain"`
+	ListenPort int `json:"listen_port"`
+	HTTP3 bool `json:"http3"`
+	AutoHTTPSRedirects bool `json:"auto_https_redirects"`
+}
+type TLSSettings struct {
+	Mode string `json:"mode"`
+	ACMEEmail string `json:"acme_email"`
+	Certificate string `json:"certificate"`
+	PrivateKey string `json:"private_key"`
+}
+type DecoySettings struct {
+	Mode string `json:"mode"`
+	Upstream string `json:"upstream"`
+	Redirect string `json:"redirect"`
+	Title string `json:"title"`
+	Root string `json:"root"`
+}
+type PrivacySettings struct {
+	ProbeMode string `json:"probe_mode"`
+	ProbeSecret string `json:"probe_secret"`
+	HideIP bool `json:"hide_ip"`
+	HideVia bool `json:"hide_via"`
+	ExcludeActivityErrorLog bool `json:"exclude_activity_error_log"`
+}
+type PACSettings struct {
+	Enabled bool `json:"enabled"`
+	Path string `json:"path"`
+}
+type EgressSettings struct {
+	TargetPortsMode string `json:"target_ports_mode"`
+	TargetPorts []int `json:"target_ports"`
+	ACLMode string `json:"acl_mode"`
+	ACLCustom []string `json:"acl_custom"`
+	Upstream string `json:"upstream"`
+	DialTimeout string `json:"dial_timeout"`
+	MaxIdleConns int `json:"max_idle_conns"`
+	MaxIdleConnsPerHost int `json:"max_idle_conns_per_host"`
+}
+type FirewallSettings struct {
+	ManageUFW bool `json:"manage_ufw"`
+	OpenHTTPPort bool `json:"open_http_port"`
+}
+type UpstreamVersions struct {
+	CaddyCore string `json:"caddy_core"`
+	ServerRelease string `json:"server_release"`
+	VendoredForwardproxyUpstreamCommit string `json:"vendored_forwardproxy_upstream_commit"`
+	RecommendedClientRelease string `json:"recommended_client_release"`
+}
+
+)
+var durationPattern = regexp.MustCompile(`^[1-9][0-9]*(ms|s|m|h)package legacyconfig
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"regexp"
+	"strings"
+	"net/url"
+	"path/filepath"
+	"time"
+	"net"
+)
+
+// Settings is the complete schema_version=1 settings.json written by
+// naiveproxy-manager.sh. Keeping the original semantics in a typed structure
+// lets the database migration validate and preserve settings before Caddy is
+// switched to the unified manager.
+type Settings struct {
+	SchemaVersion int             `json:"schema_version"`
+	ManagerVersion string         `json:"manager_version"`
+	Server ServerSettings        `json:"server"`
+	TLS TLSSettings              `json:"tls"`
+	Decoy DecoySettings          `json:"decoy"`
+	Privacy PrivacySettings      `json:"privacy"`
+	PAC PACSettings              `json:"pac"`
+	Egress EgressSettings        `json:"egress"`
+	Firewall FirewallSettings    `json:"firewall"`
+	InstallMode string           `json:"install_mode"`
+	ServerBuildMode string       `json:"server_build_mode"`
+	UpstreamVersions UpstreamVersions `json:"upstream_versions"`
+}
+
+type ServerSettings struct {
+	Domain string `json:"domain"`
+	ListenPort int `json:"listen_port"`
+	HTTP3 bool `json:"http3"`
+	AutoHTTPSRedirects bool `json:"auto_https_redirects"`
+}
+type TLSSettings struct {
+	Mode string `json:"mode"`
+	ACMEEmail string `json:"acme_email"`
+	Certificate string `json:"certificate"`
+	PrivateKey string `json:"private_key"`
+}
+type DecoySettings struct {
+	Mode string `json:"mode"`
+	Upstream string `json:"upstream"`
+	Redirect string `json:"redirect"`
+	Title string `json:"title"`
+	Root string `json:"root"`
+}
+type PrivacySettings struct {
+	ProbeMode string `json:"probe_mode"`
+	ProbeSecret string `json:"probe_secret"`
+	HideIP bool `json:"hide_ip"`
+	HideVia bool `json:"hide_via"`
+	ExcludeActivityErrorLog bool `json:"exclude_activity_error_log"`
+}
+type PACSettings struct {
+	Enabled bool `json:"enabled"`
+	Path string `json:"path"`
+}
+type EgressSettings struct {
+	TargetPortsMode string `json:"target_ports_mode"`
+	TargetPorts []int `json:"target_ports"`
+	ACLMode string `json:"acl_mode"`
+	ACLCustom []string `json:"acl_custom"`
+	Upstream string `json:"upstream"`
+	DialTimeout string `json:"dial_timeout"`
+	MaxIdleConns int `json:"max_idle_conns"`
+	MaxIdleConnsPerHost int `json:"max_idle_conns_per_host"`
+}
+type FirewallSettings struct {
+	ManageUFW bool `json:"manage_ufw"`
+	OpenHTTPPort bool `json:"open_http_port"`
+}
+type UpstreamVersions struct {
+	CaddyCore string `json:"caddy_core"`
+	ServerRelease string `json:"server_release"`
+	VendoredForwardproxyUpstreamCommit string `json:"vendored_forwardproxy_upstream_commit"`
+	RecommendedClientRelease string `json:"recommended_client_release"`
+}
+
+)
 var passwordPattern = regexp.MustCompile(`^[A-Za-z0-9._~!$()*+,=@%/-]{12,128}$`)
 
 type User struct {
@@ -111,7 +462,7 @@ func ReadSettings(path string) (Settings, error) {
 }
 
 func (s Settings) Validate() error {
-	if s.Server.Domain == "" || len(s.Server.Domain)>253 || net.ParseIP(s.Server.Domain)!=nil || s.Server.ListenPort < 1 || s.Server.ListenPort > 65535 {
+	if len(s.Server.Domain)>253 || !domainPattern.MatchString(strings.ToLower(s.Server.Domain)) || net.ParseIP(s.Server.Domain)!=nil || s.Server.ListenPort < 1 || s.Server.ListenPort > 65535 {
 		return fmt.Errorf("legacy settings contain an invalid server domain or listen_port")
 	}
 	if s.TLS.Mode != "acme" && s.TLS.Mode != "existing" { return fmt.Errorf("unsupported legacy TLS mode %q", s.TLS.Mode) }
@@ -129,9 +480,9 @@ func (s Settings) Validate() error {
 	default: return fmt.Errorf("unsupported legacy decoy mode %q", s.Decoy.Mode)
 	}
 	if s.TLS.Mode=="existing" && (!filepath.IsAbs(s.TLS.Certificate)||!filepath.IsAbs(s.TLS.PrivateKey)) { return fmt.Errorf("legacy TLS certificate and key paths must be absolute") }
-	if s.TLS.ACMEEmail!="" && (strings.ContainsAny(s.TLS.ACMEEmail,"\r\n\t ") || !strings.Contains(s.TLS.ACMEEmail,"@")) { return fmt.Errorf("legacy ACME email is invalid") }
+	if s.TLS.ACMEEmail!="" && !emailPattern.MatchString(s.TLS.ACMEEmail) { return fmt.Errorf("legacy ACME email is invalid") }
 	if len(s.Decoy.Title)<1 || len(s.Decoy.Title)>80 || strings.ContainsAny(s.Decoy.Title,"\r\n") { return fmt.Errorf("legacy decoy title is invalid") }
-	if s.Privacy.ProbeSecret=="" || len(s.Privacy.ProbeSecret)>253 || net.ParseIP(s.Privacy.ProbeSecret)!=nil { return fmt.Errorf("legacy probe secret must be a DNS name") }
+	if len(s.Privacy.ProbeSecret)>253 || !domainPattern.MatchString(strings.ToLower(s.Privacy.ProbeSecret)) || net.ParseIP(s.Privacy.ProbeSecret)!=nil { return fmt.Errorf("legacy probe secret must be a DNS name") }
 	if s.Egress.Upstream!="" { return fmt.Errorf("legacy upstream hop is unsupported by this build; refusing to silently change proxy egress") }
 	if s.Privacy.ProbeMode != "secret_domain" { return fmt.Errorf("unsupported legacy probe mode %q", s.Privacy.ProbeMode) }
 	switch s.Egress.TargetPortsMode {
@@ -145,10 +496,14 @@ func (s Settings) Validate() error {
 	if s.Egress.MaxIdleConns < 1 || s.Egress.MaxIdleConnsPerHost < 1 || s.Egress.DialTimeout == "" {
 		return fmt.Errorf("legacy egress connection settings are incomplete")
 	}
-	if _, err := time.ParseDuration(s.Egress.DialTimeout); err != nil {
+	if !durationPattern.MatchString(s.Egress.DialTimeout) { return fmt.Errorf("legacy egress dial_timeout is invalid") }; if _, err := time.ParseDuration(s.Egress.DialTimeout); err != nil {
 		return fmt.Errorf("legacy egress dial_timeout is invalid")
 	}
 	aclPattern := regexp.MustCompile("^[A-Za-z0-9.*:/_-]+$")
+	if (s.Egress.ACLMode=="custom_deny" || s.Egress.ACLMode=="allowlist") && len(s.Egress.ACLCustom)==0 { return fmt.Errorf("legacy custom ACL mode requires at least one rule") }
+	if s.Egress.TargetPortsMode!="unrestricted" && len(s.Egress.TargetPorts)==0 { return fmt.Errorf("legacy target ports mode requires at least one port") }
+	seenPorts:=map[int]bool{}
+	for _, port := range s.Egress.TargetPorts { if seenPorts[port] { return fmt.Errorf("legacy target ports contains a duplicate") }; seenPorts[port]=true }
 	for _, rule := range s.Egress.ACLCustom {
 		if !aclPattern.MatchString(rule) { return fmt.Errorf("legacy ACL contains an invalid rule") }
 	}
