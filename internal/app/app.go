@@ -2,6 +2,7 @@ package app
 
 import (
  "database/sql"
+ "time"
  "fmt"
  "sync"
  "os"
@@ -89,12 +90,14 @@ func(a *App)Close()error{
 }
 
 
-// SaveLegacySettings validates and persists imported installer settings. The
-// active Caddy renderer is deliberately not switched until all directives
-// have a matching implementation and a successful runtime validation.
-func (a *App) SaveLegacySettings(settings legacyconfig.Settings) error {
-	if a == nil || a.db == nil { return fmt.Errorf("application database is unavailable") }
-	if err := legacyconfig.Save(a.db, settings); err != nil { return err }
-	a.LegacySettings = &settings
-	return nil
+// ImportLegacy migrates settings and credentials in one SQLite transaction.
+func (a *App) ImportLegacy(settings legacyconfig.Settings, legacyUsers []legacyconfig.User) error {
+ if a == nil || a.db == nil || a.Users == nil { return fmt.Errorf("application database is unavailable") }
+ if err := settings.Validate(); err != nil { return err }
+ tx,err:=a.db.Begin();if err!=nil{return err};defer tx.Rollback()
+ if err=legacyconfig.SaveTx(tx,settings);err!=nil{return err}
+ if err=a.Users.ImportLegacyTx(tx,legacyUsers);err!=nil{return err}
+ if err=tx.Commit();err!=nil{return err}
+ a.LegacySettings=&settings
+ return nil
 }

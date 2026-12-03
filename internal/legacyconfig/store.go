@@ -14,7 +14,16 @@ func Save(db *sql.DB, settings Settings) error {
 	if err := settings.Validate(); err != nil { return err }
 	raw, err := settings.MarshalCanonical()
 	if err != nil { return fmt.Errorf("encode legacy settings: %w", err) }
-	_, err = db.Exec(`INSERT INTO legacy_runtime_settings(id,settings_json,updated_at)
+	return SaveTx(db, settings)
+}
+
+// SaveTx stores settings in the caller transaction for atomic legacy migration.
+func SaveTx(tx *sql.Tx, settings Settings) error {
+	if tx == nil { return fmt.Errorf("transaction is required") }
+	if err := settings.Validate(); err != nil { return err }
+	raw, err := settings.MarshalCanonical()
+	if err != nil { return fmt.Errorf("encode legacy settings: %w", err) }
+	_, err = tx.Exec(`INSERT INTO legacy_runtime_settings(id,settings_json,updated_at)
 		VALUES(1,?,CURRENT_TIMESTAMP)
 		ON CONFLICT(id) DO UPDATE SET settings_json=excluded.settings_json,updated_at=CURRENT_TIMESTAMP`, string(raw))
 	if err != nil { return fmt.Errorf("save legacy runtime settings: %w", err) }
