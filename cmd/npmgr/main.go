@@ -25,7 +25,9 @@ func readPassword()(string,error){
  v,e:=bufio.NewReader(os.Stdin).ReadString('\n');if e!=nil&&len(v)==0{return "",e};return strings.TrimRight(v,"\r\n"),nil
 }
 func run(args []string)error{
- fs:=flag.NewFlagSet("npmgr",flag.ContinueOnError);dbPath:=fs.String("db","data/manager.db","путь к SQLite")
+ fs:=flag.NewFlagSet("npmgr",flag.ContinueOnError)
+ dbDefault:=strings.TrimSpace(os.Getenv("NAIVEPROXY_DB_PATH"));if dbDefault==""{dbDefault="/opt/NaiveProxy/data/manager.db"}
+ dbPath:=fs.String("db",dbDefault,"путь к SQLite")
  if err:=fs.Parse(args);err!=nil{return err}
  if fs.NArg()==0{return fmt.Errorf("команды: init-db, domain-add, serve, apply, runtime-validate, status, traffic-process, caddy-config, caddy-prepare, caddy-reload, backup, backup-list, backup-delete, restore, user-create, user-list, user-show, user-disable, user-enable, user-password, user-delete, upstream-scan, upstream-list, upstream-add, upstream-delete")}
  if fs.Arg(0)=="restore"{
@@ -39,7 +41,7 @@ func run(args []string)error{
  switch fs.Arg(0){
  case "init-db":fmt.Println("База данных и ключ шифрования готовы");return nil
  case "import-legacy-settings":
-  cmd:=flag.NewFlagSet("import-legacy-settings",flag.ContinueOnError);settingsPath:=cmd.String("settings","/opt/naiveproxy/config/settings.json","путь к settings.json");usersPath:=cmd.String("users","/opt/naiveproxy/config/users.tsv","путь к users.tsv")
+  cmd:=flag.NewFlagSet("import-legacy-settings",flag.ContinueOnError);settingsPath:=cmd.String("settings","/opt/NaiveProxy/config/settings.json","путь к settings.json");usersPath:=cmd.String("users","/opt/NaiveProxy/config/users.tsv","путь к users.tsv")
   if err:=cmd.Parse(fs.Args()[1:]);err!=nil{return err}
   settings,err:=legacyconfig.ReadSettings(*settingsPath);if err!=nil{return err}
   legacyUsers,err:=legacyconfig.ReadUsers(*usersPath);if err!=nil{return err}
@@ -103,7 +105,10 @@ func run(args []string)error{
   if err=apply();err!=nil{if restoreErr:=a.Upstreams.Restore(item);restoreErr!=nil{return fmt.Errorf("Caddy не обновлён (%v), восстановить upstream не удалось: %w",err,restoreErr)};return err}
   fmt.Println("Удалён public_upstream:",item.Hostname);return nil
  case "serve":
-  cmd:=flag.NewFlagSet("serve",flag.ContinueOnError);addr:=cmd.String("listen","127.0.0.1:8787","адрес API");webDir:=cmd.String("web-dir","/usr/share/naiveproxy/web","каталог web UI")
+  cmd:=flag.NewFlagSet("serve",flag.ContinueOnError)
+  listenDefault:=strings.TrimSpace(os.Getenv("NAIVEPROXY_PANEL_LISTEN"));if listenDefault==""{listenDefault="127.0.0.1:8787"}
+  webDefault:=strings.TrimSpace(os.Getenv("NAIVEPROXY_PANEL_WEB_DIR"));if webDefault==""{webDefault="/opt/NaiveProxy/panel-web"}
+  addr:=cmd.String("listen",listenDefault,"адрес API");webDir:=cmd.String("web-dir",webDefault,"каталог web UI")
   if err:=cmd.Parse(fs.Args()[1:]);err!=nil{return err}
   h,err:=api.New(a.Users,os.Getenv("NAIVEPROXY_ADMIN_TOKEN"));if err!=nil{return err}
   h.WithDomains(a.Domains).WithTLS(a.TLS).WithRuntime(a.Caddy).WithBackups(a.Backups).WithUpstreams(a.Upstreams).WithWebDir(*webDir).WithMutationLock(&a.MutationMu)
