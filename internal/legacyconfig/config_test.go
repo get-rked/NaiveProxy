@@ -1,0 +1,49 @@
+package legacyconfig
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestReadSettingsPreservesAllSections(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	raw := `{
+	  "schema_version":1,"manager_version":"1",
+	  "server":{"domain":"proxy.example.com","listen_port":443,"http3":true,"auto_https_redirects":false},
+	  "tls":{"mode":"acme","acme_email":"","certificate":"","private_key":""},
+	  "decoy":{"mode":"static","upstream":"","redirect":"","title":"Welcome","root":"/srv/www"},
+	  "privacy":{"probe_mode":"secret_domain","probe_secret":"probe.example.com","hide_ip":true,"hide_via":true,"exclude_activity_error_log":true},
+	  "pac":{"enabled":true,"path":"/secret/pac.pac"},
+	  "egress":{"target_ports_mode":"custom","target_ports":[80,443,8443],"acl_mode":"allowlist","acl_custom":["203.0.113.0/24"],"upstream":"","dial_timeout":"30s","max_idle_conns":256,"max_idle_conns_per_host":8},
+	  "firewall":{"manage_ufw":true,"open_http_port":false},
+	  "install_mode":"quick","server_build_mode":"source_patched",
+	  "upstream_versions":{"caddy_core":"v2.11.4","server_release":"v2.11.4","vendored_forwardproxy_upstream_commit":"abc","recommended_client_release":"v1"}
+	}`
+	if err := os.WriteFile(path, []byte(raw), 0600); err != nil { t.Fatal(err) }
+	got, err := ReadSettings(path)
+	if err != nil { t.Fatal(err) }
+	if !got.PAC.Enabled || got.Egress.ACLMode != "allowlist" || len(got.Egress.TargetPorts) != 3 || got.Server.AutoHTTPSRedirects {
+		t.Fatalf("legacy settings were not preserved: %+v", got)
+	}
+}
+
+func TestReadUsersRejectsDuplicatesAndPreservesCredentials(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "users.tsv")
+	if err := os.WriteFile(path, []byte("alice\t0123456789ab\n"), 0600); err != nil { t.Fatal(err) }
+	got, err := ReadUsers(path)
+	if err != nil { t.Fatal(err) }
+	if len(got) != 1 || got[0].Username != "alice" || got[0].Password != "0123456789ab" {
+		t.Fatalf("unexpected imported credentials: %+v", got)
+	}
+	if err := os.WriteFile(path, []byte("alice\t0123456789ab\nALICE\t0123456789ab\n"), 0600); err != nil { t.Fatal(err) }
+	if _, err := ReadUsers(path); err == nil { t.Fatal("expected duplicate username rejection") }
+}
+
+func TestReadSettingsRejectsUnknownFields(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	raw := `{"schema_version":1,"unexpected":true}`
+	if err := os.WriteFile(path, []byte(raw), 0600); err != nil { t.Fatal(err) }
+	if _, err := ReadSettings(path); err == nil { t.Fatal("expected strict schema rejection") }
+}
