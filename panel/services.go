@@ -3,93 +3,32 @@ package main
 import (
 	"context"
 	"errors"
+
+	"naiveproxy-panel/internal/application"
+	"naiveproxy-panel/internal/domain"
 )
 
-var errManagerUnavailable = errors.New("manager bridge unavailable")
-var errClientExportIncomplete = errors.New("client export is incomplete")
+var errManagerUnavailable = application.ErrManagerUnavailable
+var errClientExportIncomplete = application.ErrClientExportIncomplete
 
-type panelServices struct {
-	manager *managerClient
-}
+type panelServices struct { manager *managerClient }
+type acceptedOperation = domain.AcceptedOperation
+type operationSnapshot = domain.OperationSnapshot
+type userClientBundleResponse = domain.UserClientBundle
 
-type acceptedOperation struct {
-	OperationID string `json:"operation_id"`
-	Status      string `json:"status"`
-	Username    string `json:"username,omitempty"`
-}
-
-type operationSnapshot struct {
-	OperationID string `json:"operation_id"`
-	Status      string `json:"status"`
-	Username    string `json:"username,omitempty"`
-}
-
-func (s panelServices) call(ctx context.Context, operation string, payload any, output any) error {
-	if s.manager == nil {
-		return errManagerUnavailable
-	}
-	return s.manager.call(ctx, operation, payload, output)
-}
-
-func (s panelServices) ListUsers(ctx context.Context) ([]string, error) {
-	var result struct { Users []string `json:"users"` }
-	if err := s.call(ctx, "users.list", nil, &result); err != nil { return nil, err }
-	if result.Users == nil { result.Users = []string{} }
-	return result.Users, nil
-}
-
-func (s panelServices) UserClients(ctx context.Context, username string) (userClientBundleResponse, error) {
-	var result userClientBundleResponse
-	if err := s.call(ctx, "users.clients", map[string]string{"username": username}, &result); err != nil { return userClientBundleResponse{}, err }
-	if result.NaiveLink == "" || result.ShadowrocketLink == "" || result.NaiveQR == "" || result.ShadowrocketQR == "" {
-		return userClientBundleResponse{}, errClientExportIncomplete
-	}
-	return result, nil
-}
-
+func (s panelServices) service() *application.Service { return application.New(s.manager) }
+func (s panelServices) ListUsers(ctx context.Context) ([]string, error) { return s.service().ListUsers(ctx) }
+func (s panelServices) UserClients(ctx context.Context, username string) (userClientBundleResponse, error) { return s.service().UserClients(ctx, username) }
 func (s panelServices) MutateUser(ctx context.Context, operation, username string, password *string) (acceptedOperation, error) {
-	switch operation {
-	case "users.create", "users.rotate":
-		if password == nil { return acceptedOperation{}, errors.New("password is required") }
-	case "users.delete":
-		if password != nil { return acceptedOperation{}, errors.New("password is not accepted") }
-	default:
-		return acceptedOperation{}, errors.New("unsupported user operation")
-	}
-	payload := map[string]string{"username": username}
-	if password != nil { payload["password"] = *password }
-	var result acceptedOperation
-	if err := s.call(ctx, operation, payload, &result); err != nil { return acceptedOperation{}, err }
-	if !panelOperationIDPattern.MatchString(result.OperationID) || result.Status != "accepted" || result.Username != username {
-		return acceptedOperation{}, errors.New("manager returned an invalid user operation")
-	}
-	return result, nil
+	result, err := s.service().MutateUser(ctx, operation, username, password)
+	if errors.Is(err, application.ErrUnsupportedOperation) { return acceptedOperation{}, errors.New("unsupported user operation") }
+	return result, err
 }
-
-func (s panelServices) OperationStatus(ctx context.Context, id string) (operationSnapshot, error) {
-	var result operationSnapshot
-	if err := s.call(ctx, "operation.status", map[string]string{"id": id}, &result); err != nil { return operationSnapshot{}, err }
-	if result.OperationID != id { return operationSnapshot{}, errors.New("manager returned a mismatched operation") }
-	return result, nil
-}
-
+func (s panelServices) OperationStatus(ctx context.Context, id string) (operationSnapshot, error) { return s.service().OperationStatus(ctx, id) }
 func (s panelServices) ListConnections(ctx context.Context) ([]panelConnection, error) {
-	var result struct { Connections []panelConnection `json:"connections"` }
-	if err := s.call(ctx, "connections.list", nil, &result); err != nil { return nil, err }
-	if result.Connections == nil { result.Connections = []panelConnection{} }
-	return result.Connections, nil
-}
-
-func (s panelServices) UpdateConnection(ctx context.Context, domain string, http3 bool) (acceptedOperation, error) {
-	var result acceptedOperation
-	if err := s.call(ctx, "connection.update", map[string]any{"domain": domain, "http3": http3}, &result); err != nil { return acceptedOperation{}, err }
-	if !panelOperationIDPattern.MatchString(result.OperationID) || result.Status != "accepted" {
-		return acceptedOperation{}, errors.New("manager returned an invalid connection operation")
-	}
+	result, err := s.service().ListConnections(ctx)
+	if err != nil { return nil, err }
 	return result, nil
 }
-
-func (s panelServices) Health(ctx context.Context) error {
-	var result map[string]string
-	return s.call(ctx, "health", nil, &result)
-}
+func (s panelServices) UpdateConnection(ctx context.Context, domainName string, http3 bool) (acceptedOperation, error) { return s.service().UpdateConnection(ctx, domainName, http3) }
+func (s panelServices) Health(ctx context.Context) error { return s.service().Health(ctx) }

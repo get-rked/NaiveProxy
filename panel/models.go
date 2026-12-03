@@ -1,5 +1,7 @@
 package main
 
+import "naiveproxy-panel/internal/domain"
+
 type settings struct {
 	Server struct {
 		Domain string `json:"domain"`
@@ -21,10 +23,4 @@ type statusResponse struct {
 	Service string `json:"service"`
 }
 
-type panelConnection struct {
-	ID string `json:"id"`
-	Name string `json:"name"`
-	Domain string `json:"domain"`
-	Port int `json:"port"`
-	Protocols []string `json:"protocols"`
-}
+type panelConnection = domain.Connection

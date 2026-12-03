@@ -126,3 +126,9 @@ func managerSocketPermissions(path string) error {
 	if info.Mode().Perm()&0007 != 0 { return errors.New("manager bridge socket is accessible by other users") }
 	return nil
 }
+
+// Call exposes the restricted bridge as the application-layer port. The
+// operation allowlist and framing checks remain enforced by call.
+func (c *managerClient) Call(ctx context.Context, operation string, payload any, output any) error {
+	return c.call(ctx, operation, payload, output)
+}
