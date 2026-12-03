@@ -29,6 +29,10 @@ readonly CADDY_CORE_VERSION='v2.11.4'
 readonly GO_VERSION='1.26.5'
 readonly GO_AMD64_SHA256='5c2c3b16caefa1d968a94c1daca04a7ca301a496d9b086e17ad77bb81393f053'
 readonly GO_ARM64_SHA256='fe4789e92b1f33358680864bbe8704289e7bb5fc207d80623c308935bd696d49'
+# Pinned Node.js toolchain used only to build the embedded Vite frontend.
+readonly NODE_VERSION='22.23.5'
+readonly NODE_AMD64_SHA256='cdeb8670a0c81f51b4dc4ac61919f9b1ad917b304bf8221eb939570663d240f8'
+readonly NODE_ARM64_SHA256='2babb9eb5264860d540849f4b064a6fbdebcdc323657d9d382ce23d313fd5e09'
 readonly XCADDY_VERSION='0.4.5'
 readonly XCADDY_AMD64_SHA256='2f96dde11b8ecbb7d652c20e05fddbfd2f58c622b464104309eae512406193cf'
 readonly XCADDY_ARM64_SHA256='6ecb9665a2d654697fe79c379bff5d90a9e8aa9165d4b63f8cb21614c5e5e323'
@@ -1644,14 +1648,20 @@ prepare_panel_binary() {
   ensure_build_root
   PREPARED_PANEL_CANDIDATE=''
   local build_dir arch go_arch go_sha go_archive go_root go_bin
-  local source_archive source_root source_dir
+  local node_sha node_archive node_root node_bin npm_bin source_archive source_root source_dir frontend_dir
   PREPARED_BRIDGE_CANDIDATE=''
   build_dir=$(mktemp -d "${BUILD_ROOT}/panel-build.XXXXXX")
   chmod 0700 "$build_dir"
   arch=$(uname -m)
   case "$arch" in
-    x86_64) go_arch='amd64'; go_sha=$GO_AMD64_SHA256 ;;
-    aarch64 | arm64) go_arch='arm64'; go_sha=$GO_ARM64_SHA256 ;;
+    x86_64)
+      go_arch='amd64'; go_sha=$GO_AMD64_SHA256
+      node_sha=$NODE_AMD64_SHA256; node_arch='x64'
+      ;;
+    aarch64 | arm64)
+      go_arch='arm64'; go_sha=$GO_ARM64_SHA256
+      node_sha=$NODE_ARM64_SHA256; node_arch='arm64'
+      ;;
     *) die "Сборка панели не поддерживает архитектуру ${arch}." ;;
   esac
 
@@ -1681,8 +1691,40 @@ prepare_panel_binary() {
   source_dir=$(find "$source_root" -mindepth 2 -maxdepth 2 -type d -name panel -print -quit)
   [[ -n "$source_dir" && -f "${source_dir}/go.mod" ]] ||
     die 'В закреплённом исходном архиве не найдены файлы панели.'
+  frontend_dir="${source_dir%/panel}/frontend"
+  [[ -f "${frontend_dir}/package.json" && -f "${frontend_dir}/vite.config.ts" ]] ||
+    die 'В закреплённом исходном архиве не найдены исходники Vite frontend.'
 
-  info 'Собираю изолированный бинарный файл панели.'
+  # Build the React/Vite UI from the same immutable source snapshot as the Go
+  # backend. Never embed whatever prebuilt panel/web/dist happened to be committed.
+  node_archive="${build_dir}/node.tar.xz"
+  node_root="${build_dir}/node"
+  download_file "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${node_arch}.tar.xz" "$node_archive"
+  verify_download "$node_archive" "$node_sha"
+  install -d -m 0700 -- "$node_root"
+  tar -xJf "$node_archive" -C "$node_root" --strip-components=1
+  node_bin="${node_root}/bin/node"
+  npm_bin="${node_root}/bin/npm"
+  [[ -x "$node_bin" && -f "$npm_bin" ]] || die 'Не удалось подготовить Node.js toolchain для Vite.'
+  [[ "$("$node_bin" --version)" == "v${NODE_VERSION}" ]] || die 'Версия Node.js не совпадает с закреплённой.'
+
+  info "Устанавливаю frontend-зависимости и собираю Vite на Node.js ${NODE_VERSION}."
+  (
+    cd "$frontend_dir"
+    export PATH="${node_root}/bin:${ORIGINAL_PATH}"
+    export npm_config_cache="${build_dir}/npm-cache"
+    export CI=true
+    "$npm_bin" install --no-audit --no-fund --no-progress --package-lock=false
+    "$npm_bin" run build
+  )
+  [[ -s "${source_dir}/web/dist/index.html" ]] ||
+    die 'Vite не создал panel/web/dist/index.html.'
+  grep -Eq 'assets/[^"]+\.js' "${source_dir}/web/dist/index.html" ||
+    die 'Собранный Vite index.html не ссылается на JavaScript bundle.'
+  grep -Eq 'assets/[^"]+\.css' "${source_dir}/web/dist/index.html" ||
+    die 'Собранный Vite index.html не ссылается на CSS bundle.'
+
+  info 'Собираю backend панели и manager bridge.'
   local -a go_env=(
     "GOROOT=${go_root}"
     "PATH=${go_root}/bin:${ORIGINAL_PATH}"
@@ -1705,7 +1747,6 @@ prepare_panel_binary() {
   [[ -x "$PREPARED_PANEL_CANDIDATE" && -x "$PREPARED_BRIDGE_CANDIDATE" ]] ||
     die 'Не удалось собрать бинарные файлы панели и bridge.'
 }
-
 stage_installed_panel_binary() {
   [[ -x "$PANEL_BIN" && ! -L "$PANEL_BIN" ]] ||
     die 'Установленная панель отсутствует; выполните обновление менеджера.'
