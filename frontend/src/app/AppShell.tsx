@@ -11,7 +11,7 @@ const {Header,Sider,Content}=Layout;
 type Props={
  status?:Status;users:string[];connections:Conn[];loading:boolean;diagnostic?:ConnectionDiagnostics;holder:React.ReactNode;
  onRefresh:()=>void;onMutateUser:(mutation:UserMutation)=>Promise<void>;
- onLoadUserLinks:(username:string)=>Promise<Bundle>;onCheckTLS:()=>void;
+ onLoadUserLinks:(username:string)=>Promise<Bundle>;onCheckTLS:()=>Promise<void>;
  onUpdateConnection:(values:ConnectionUpdate)=>void;onSaveAccount:(values:AccountUpdate)=>void;onLogout:()=>void;
 };
 const navigation=[
