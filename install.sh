@@ -2,12 +2,12 @@
 set -Eeuo pipefail
 
 REPO_URL="${NAIVEPROXY_REPO_URL:-https://github.com/get-rked/NaiveProxy.git}"
-BRANCH="${NAIVEPROXY_BRANCH:-develop/core-user-manager}"
-INSTALL_ROOT="/opt/naiveproxy"
+BRANCH="${NAIVEPROXY_BRANCH:-feature/panel-architecture-migration}"
+INSTALL_ROOT="${NAIVEPROXY_INSTALL_ROOT:-/opt/NaiveProxy}"
 DATA_DIR="$INSTALL_ROOT/data"
 BIN_DIR="$INSTALL_ROOT/bin"
 WEB_DIR="$INSTALL_ROOT/web"
-CONFIG_DIR="/etc/naiveproxy"
+CONFIG_DIR="${NAIVEPROXY_CONFIG_DIR:-${INSTALL_ROOT}/config}"
 GO_VERSION="${NAIVEPROXY_GO_VERSION:-1.26.11}"
 NODE_MAJOR=22
 SKIP_FAIL2BAN="${NAIVEPROXY_SKIP_FAIL2BAN:-0}"
@@ -59,7 +59,7 @@ run_with_progress(){
 
 need_root
 
-if [[ -t 0 && "${NAIVEPROXY_MENU_BYPASS:-0}" != "1" && -d /opt/naiveproxy ]]; then
+if [[ -t 0 && "${NAIVEPROXY_MENU_BYPASS:-0}" != "1" && -d "$INSTALL_ROOT" ]]; then
   bash "$SCRIPT_DIR/scripts/manage.sh"
   exit $?
 fi
@@ -247,7 +247,7 @@ install -o root -g root -m 0755 "$BUILD_DIR/output/caddy" "$BIN_DIR/caddy"
 install -o root -g root -m 0755 "$BUILD_DIR/source/scripts/diagnose-protocols.sh" "$BIN_DIR/diagnose-protocols"
 ln -sfn "$BIN_DIR/caddy" /usr/local/bin/caddy
 find "$WEB_DIR" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
-cp -a "$BUILD_DIR/source/frontend/dist/." "$WEB_DIR/"
+cp -a "$BUILD_DIR/source/panel/web/dist/." "$WEB_DIR/"
 chown -R root:naiveproxy "$WEB_DIR"
 find "$WEB_DIR" -type d -exec chmod 0750 {} +
 find "$WEB_DIR" -type f -exec chmod 0640 {} +
