@@ -2692,7 +2692,7 @@ write_manifest() {
   "$python_bin" - "$target" "$APP_VERSION" "$CONFIG_DIR" \
     "$CADDY_BIN" "$CADDY_CONFIG" "$SETTINGS_FILE" "$USERS_FILE" \
     "$SERVICE_FILE" "$SELF_INSTALL_PATH" "$MANAGED_CERT" "$MANAGED_KEY" \
-    "$WEB_ROOT" "$OUTPUT_DIR" "$PANEL_BIN" "$PANEL_SERVICE_FILE" "$PANEL_STATUS_FILE" "$PANEL_STATE_DIR" <<'PY'
+    "$WEB_ROOT" "$OUTPUT_DIR" "$PANEL_BIN" "$PANEL_SERVICE_FILE" "$PANEL_WEB_DIR" "$PANEL_AUTH_FILE" "$PANEL_BASEPATH_FILE" "$PANEL_STATUS_FILE" "$PANEL_STATE_DIR" <<'PY'
 import hashlib
 import json
 import os
@@ -2723,6 +2723,9 @@ def add_resource(path):
 
 add_resource(config_root)
 add_resource(panel_state_dir)
+if panel_state_dir.is_dir() and not panel_state_dir.is_symlink():
+    for path in sorted(panel_state_dir.rglob("*")):
+        add_resource(path)
 for root in roots:
     add_resource(root)
     if root.is_dir() and not root.is_symlink():
@@ -2816,7 +2819,7 @@ verify_manifest_drift() {
   [[ -f "$MANIFEST_FILE" && ! -L "$MANIFEST_FILE" ]] || return 0
   local python_bin
   python_bin=$(find_python) || die 'Для проверки drift нужен Python 3.'
-  "$python_bin" - "$MANIFEST_FILE" <<'PY'
+  "$python_bin" - "$MANIFEST_FILE" "$DB_FILE" "$CADDY_CONFIG" <<'PY'
 import hashlib
 import json
 import os
@@ -2825,8 +2828,12 @@ import sys
 
 with open(sys.argv[1], "r", encoding="utf-8") as fh:
     manifest = json.load(fh)
+db_path = pathlib.Path(sys.argv[2])
+managed_caddy = str(pathlib.Path(sys.argv[3]))
 bad = []
 for name, expected in manifest.get("resources", {}).items():
+    if db_path.exists() and name == managed_caddy:
+        continue
     path = pathlib.Path(name)
     expected_kind = expected.get("kind", "file")
     kind_matches = path.is_dir() if expected_kind == "directory" else path.is_file()
