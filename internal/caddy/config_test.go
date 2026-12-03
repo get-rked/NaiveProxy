@@ -143,7 +143,7 @@ func TestRenderAppliesImportedLegacyEgressAndPrivacySettings(t *testing.T) {
  }
  cfg:=Config{Domain:"proxy.example.com",ProbeDomain:"gate.example.com",Port:443,AdminPort:2019,LegacySettings:settings,Users:[]Credential{{Username:"alice",Password:"long-secret-password"}}}
  got,err:=Render(cfg);if err!=nil{t.Fatal(err)}
- for _,want:=range []string{"order forward_proxy first","protocols h1 h2","auto_https disable_redirects","probe_resistance \"private-probe-secret\"","hide_via","serve_pac \" /pac/config.pac \"","ports 80 443 8443","allow 192.0.2.0/24","deny all","dial_timeout 15s","max_idle_conns 32","max_idle_conns_per_host 8"} {
+ for _,want:=range []string{"order forward_proxy first","protocols h1 h2","auto_https disable_redirects","probe_resistance \"private-probe-secret\"","hide_via","serve_pac \"/pac/config.pac\"","ports 80 443 8443","allow 192.0.2.0/24","deny all","dial_timeout 15s","max_idle_conns 32","max_idle_conns_per_host 8"} {
   if !strings.Contains(got,want){t.Errorf("missing %q in rendered config:\\n%s",want,got)}
  }
  if strings.Contains(got,"\t\t\t\thide_ip"){t.Fatal("hide_ip must respect imported false value")}
