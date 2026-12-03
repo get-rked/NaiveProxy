@@ -299,7 +299,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
             "/root/source-fullchain.pem\n/root/source-privkey.pem",
         )
 
-    def test_non_443_listener_is_rejected(self) -> None:
+    def test_non_default_listener_port_is_valid(self) -> None:
         self.write_plan(base_plan(server__listen_port=8443))
         result = self.run_manager(
             "--internal-validate-settings",
@@ -307,8 +307,13 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
             to_msys(self.users_path),
             check=False,
         )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("TCP/443", result.stderr)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_custom_listener_port_is_rendered(self) -> None:
+        self.write_plan(base_plan(server__listen_port=8443))
+        config = self.render_config()
+        self.assertIn(":8443, proxy.example.com {", config)
+        self.assertNotIn(":443, proxy.example.com {", config)
 
     def test_duplicate_username_is_rejected(self) -> None:
         self.write_users(

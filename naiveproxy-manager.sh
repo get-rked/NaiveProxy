@@ -83,6 +83,7 @@ TRANSACTION_FILE="${STATE_DIR}/transaction.json"
 CADDY_DATA_DIR="${STATE_DIR}/caddy"
 
 PREPARED_PANEL_CANDIDATE=''
+PREVIOUS_LISTEN_PORT=''
 PREPARED_BRIDGE_CANDIDATE=''
 PANEL_AUTH_CANDIDATE=''
 PANEL_BASEPATH=''
@@ -528,8 +529,6 @@ validate_settings() {
   is_valid_domain "$DOMAIN" || die 'Некорректный домен.'
   DOMAIN=${DOMAIN,,}
   is_valid_port "$LISTEN_PORT" || die 'Некорректный порт сервера.'
-  [[ "$LISTEN_PORT" == '443' ]] ||
-    die 'Naïve forwardproxy должен слушать TCP/443: нестандартный серверный порт не поддерживается upstream-контрактом.'
   [[ "$TLS_MODE" == 'acme' || "$TLS_MODE" == 'existing' ]] || die 'Некорректный режим TLS.'
   is_valid_email_or_empty "$ACME_EMAIL" || die 'Некорректный email ACME.'
   [[ "$HTTP3_ENABLED" == 'true' || "$HTTP3_ENABLED" == 'false' ]] || die 'Некорректный режим HTTP/3.'
@@ -887,7 +886,7 @@ if privacy.get("exclude_activity_error_log", True):
 lines.extend([
     "}",
     "",
-    f":443, {server['domain']} {{",
+    f":{server['listen_port']}, {server['domain']} {{",
     "    encode zstd gzip",
 ])
 if tls["mode"] == "existing":
@@ -1451,16 +1450,16 @@ socket_lines() {
 }
 
 check_port_conflicts() {
-  service_is_active && {
+  if service_is_active && [[ -z "$PREVIOUS_LISTEN_PORT" || "$LISTEN_PORT" == "$PREVIOUS_LISTEN_PORT" ]]; then
     info 'Управляемый сервис уже активен; его listener будет проверен после reload.'
     return 0
-  }
+  fi
   local occupied
-  occupied=$(socket_lines tcp 443 || true)
-  [[ -z "$occupied" ]] || die 'TCP/443 уже занят сторонним процессом. Установщик не перезаписывает чужой web stack.'
+  occupied=$(socket_lines tcp "$LISTEN_PORT" || true)
+  [[ -z "$occupied" ]] || die "TCP/${LISTEN_PORT} уже занят сторонним процессом. Установщик не перезаписывает чужой web stack."
   if [[ "$HTTP3_ENABLED" == 'true' ]]; then
-    occupied=$(socket_lines udp 443 || true)
-    [[ -z "$occupied" ]] || die 'UDP/443 уже занят сторонним процессом; HTTP/3 нельзя включить безопасно.'
+    occupied=$(socket_lines udp "$LISTEN_PORT" || true)
+    [[ -z "$occupied" ]] || die "UDP/${LISTEN_PORT} уже занят сторонним процессом; HTTP/3 нельзя включить безопасно."
   fi
   if [[ "$OPEN_HTTP_PORT" == 'true' || "$AUTO_HTTPS_REDIRECTS" == 'true' ]]; then
     occupied=$(socket_lines tcp 80 || true)
@@ -2300,11 +2299,15 @@ apply_firewall() {
     return 0
   fi
 
-  add_managed_ufw_rule '443/tcp'
+  add_managed_ufw_rule "${LISTEN_PORT}/tcp"
+  if [[ -n "$PREVIOUS_LISTEN_PORT" && "$PREVIOUS_LISTEN_PORT" != "$LISTEN_PORT" ]]; then
+    remove_managed_ufw_rule "${PREVIOUS_LISTEN_PORT}/tcp"
+    remove_managed_ufw_rule "${PREVIOUS_LISTEN_PORT}/udp"
+  fi
   if [[ "$HTTP3_ENABLED" == 'true' ]]; then
-    add_managed_ufw_rule '443/udp'
+    add_managed_ufw_rule "${LISTEN_PORT}/udp"
   else
-    remove_managed_ufw_rule '443/udp'
+    remove_managed_ufw_rule "${LISTEN_PORT}/udp"
   fi
   if [[ "$OPEN_HTTP_PORT" == 'true' ]]; then
     add_managed_ufw_rule '80/tcp'
@@ -2652,9 +2655,9 @@ wait_for_tls_and_decoy() {
   local attempt code
   for ((attempt = 1; attempt <= 90; attempt++)); do
     code=$(curl -sS -o /dev/null -w '%{http_code}' \
-      --resolve "${DOMAIN}:443:127.0.0.1" \
+      --resolve "${DOMAIN}:${LISTEN_PORT}:127.0.0.1" \
       --connect-timeout 3 --max-time 8 \
-      "https://${DOMAIN}/" 2>/dev/null || true)
+      "https://${DOMAIN}:${LISTEN_PORT}/" 2>/dev/null || true)
     if [[ "$code" =~ ^[234][0-9][0-9]$ ]]; then
       return 0
     fi
@@ -2672,7 +2675,7 @@ verify_h2_alpn() {
   output=$(mktemp "${RUNTIME_DIR}/openssl-alpn.XXXXXX")
   chmod 0600 "$output"
   timeout 15 openssl s_client \
-    -connect '127.0.0.1:443' \
+    -connect "127.0.0.1:${LISTEN_PORT}" \
     -servername "$DOMAIN" -alpn h2 \
     </dev/null >"$output" 2>/dev/null || true
   if ! grep -Fq 'ALPN protocol: h2' "$output"; then
@@ -2689,9 +2692,9 @@ verify_proxy_connect() {
   curl_config=$(mktemp "${RUNTIME_DIR}/curl-proxy.XXXXXX")
   chmod 0600 "$curl_config"
   {
-    printf 'proxy = "https://%s:443"\n' "$DOMAIN"
+    printf 'proxy = "https://%s:%s"\n' "$DOMAIN" "$LISTEN_PORT"
     printf 'proxy-user = "%s:%s"\n' "$username" "$password"
-    printf 'resolve = "%s:443:127.0.0.1"\n' "$DOMAIN"
+    printf 'resolve = "%s:%s:127.0.0.1"\n' "$DOMAIN" "$LISTEN_PORT"
     printf 'url = "https://example.com/"\n'
     printf 'output = "/dev/null"\n'
     printf 'silent\nshow-error\nfail\nconnect-timeout = 8\nmax-time = 30\n'
@@ -2721,29 +2724,29 @@ verify_proxy_connect_if_supported() {
 }
 
 verify_listeners() {
-  [[ -n "$(socket_lines tcp 443 || true)" ]] || die 'TCP/443 не слушается.'
+  [[ -n "$(socket_lines tcp "$LISTEN_PORT" || true)" ]] || die "TCP/${LISTEN_PORT} не слушается."
   if [[ "$HTTP3_ENABLED" == 'true' ]]; then
-    [[ -n "$(socket_lines udp 443 || true)" ]] || die 'HTTP/3 выбран, но UDP/443 не слушается.'
+    [[ -n "$(socket_lines udp "$LISTEN_PORT" || true)" ]] || die "HTTP/3 выбран, но UDP/${LISTEN_PORT} не слушается."
   else
-    [[ -z "$(socket_lines udp 443 || true)" ]] ||
-      die 'HTTP/3 отключён, но UDP/443 всё равно слушается.'
+    [[ -z "$(socket_lines udp "$LISTEN_PORT" || true)" ]] ||
+      die "HTTP/3 отключён, но UDP/${LISTEN_PORT} всё равно слушается."
   fi
 }
 
 verify_panel_http() {
   local login_code='' status_code
-  local panel_url="https://${DOMAIN}/${PANEL_BASEPATH}/login"
+  local panel_url="https://${DOMAIN}:${LISTEN_PORT}/${PANEL_BASEPATH}/login"
   info 'Проверяю доступность панели через публичный HTTPS-маршрут.'
   for _ in $(seq 1 30); do
     login_code=$(curl -k -sS -o /dev/null -w '%{http_code}' \
-      --resolve "${DOMAIN}:443:127.0.0.1" \
+      --resolve "${DOMAIN}:${LISTEN_PORT}:127.0.0.1" \
       --connect-timeout 3 --max-time 8 "$panel_url" 2>/dev/null || true)
     [[ "$login_code" == '200' ]] && break
     sleep 2
   done
   [[ "$login_code" == '200' ]] || die 'Страница входа панели не отвечает через Caddy.'
   status_code=$(curl -k -sS -o /dev/null -w '%{http_code}' \
-    --resolve "${DOMAIN}:443:127.0.0.1" \
+    --resolve "${DOMAIN}:${LISTEN_PORT}:127.0.0.1" \
     --connect-timeout 3 --max-time 8 \
     "https://${DOMAIN}/${PANEL_BASEPATH}/api/status" 2>/dev/null || true)
   [[ "$status_code" == '401' ]] ||
@@ -3223,11 +3226,23 @@ collect_tls() {
   fi
 }
 
+collect_listen_port() {
+  local value
+  while true; do
+    value=$(prompt_value 'Порт HTTPS-прокси (TCP; при HTTP/3 также UDP)' "$LISTEN_PORT")
+    if is_valid_port "$value"; then
+      LISTEN_PORT=$((10#$value))
+      return 0
+    fi
+    warn 'Порт должен быть числом от 1 до 65535.'
+  done
+}
+
 collect_transport() {
   local choice
   choice=$(menu 'Сетевой протокол' \
-    'HTTPS / HTTP/2 (TCP 443)' \
-    'HTTPS / HTTP/2 + QUIC / HTTP/3 (TCP и UDP 443)')
+    "HTTPS / HTTP/2 (TCP ${LISTEN_PORT})" \
+    "HTTPS / HTTP/2 + QUIC / HTTP/3 (TCP и UDP ${LISTEN_PORT})")
   if [[ "$choice" == '1' ]]; then
     HTTP3_ENABLED='false'
   else
@@ -3394,6 +3409,7 @@ collect_quick_configuration() {
   INSTALL_MODE='quick'
   SERVER_BUILD_MODE='source_patched'
   prompt_domain "$DOMAIN"
+  collect_listen_port
   prompt_probe_domain "$PROBE_SECRET"
   TLS_MODE='acme'
   ACME_EMAIL=''
@@ -3430,6 +3446,7 @@ collect_guided_configuration() {
   INSTALL_MODE='guided'
   SERVER_BUILD_MODE='source_patched'
   prompt_domain "$DOMAIN"
+  collect_listen_port
   collect_tls
   collect_transport
   if [[ "$allow_keep" == 'true' ]]; then
@@ -3523,6 +3540,7 @@ run_install_flow() {
   if [[ -f "$SETTINGS_FILE" && -f "$USERS_FILE" ]]; then
     existing='true'
     load_settings
+    PREVIOUS_LISTEN_PORT=$LISTEN_PORT
     load_users
     confirm_drift_if_needed
   fi
@@ -3943,6 +3961,7 @@ show_installation_status() {
   load_users
   printf '\nСтатус %s\n' "$APP_NAME"
   printf 'Домен прокси: %s\n' "$DOMAIN"
+  printf 'Порт сервера: %s\n' "$LISTEN_PORT"
   printf 'Домен probe: %s\n' "$PROBE_SECRET"
   printf 'Учётных записей: %d\n' "${#USERNAMES[@]}"
   printf 'HTTP/3: %s\n' "$HTTP3_ENABLED"
@@ -3953,8 +3972,8 @@ show_installation_status() {
     printf 'Forwardproxy module: %s\n' \
       "$(caddy_has_forwardproxy "$CADDY_BIN" && printf yes || printf no)"
   fi
-  printf 'TCP/443 listener: %s\n' "$( [[ -n "$(socket_lines tcp 443 || true)" ]] && printf yes || printf no )"
-  printf 'UDP/443 listener: %s\n' "$( [[ -n "$(socket_lines udp 443 || true)" ]] && printf yes || printf no )"
+  printf 'TCP/%s listener: %s\n' "$LISTEN_PORT" "$( [[ -n "$(socket_lines tcp "$LISTEN_PORT" || true)" ]] && printf yes || printf no )"
+  printf 'UDP/%s listener: %s\n' "$LISTEN_PORT" "$( [[ -n "$(socket_lines udp "$LISTEN_PORT" || true)" ]] && printf yes || printf no )"
   if verify_manifest_drift >/dev/null 2>&1; then
     printf 'Config drift: no\n'
   else
@@ -3981,6 +4000,10 @@ remove_all_managed_ufw_rules() {
   for rule in '80/tcp' '443/tcp' '443/udp'; do
     remove_managed_ufw_rule "$rule"
   done
+  if [[ -n "$LISTEN_PORT" && "$LISTEN_PORT" != '443' ]]; then
+    remove_managed_ufw_rule "${LISTEN_PORT}/tcp"
+    remove_managed_ufw_rule "${LISTEN_PORT}/udp"
+  fi
 }
 
 uninstall_flow() {
@@ -4287,7 +4310,7 @@ change_panel_basepath_flow() {
   install_file_atomically "$caddy_candidate" "$CADDY_CONFIG" 0640 root "$SERVICE_GROUP"
   if ! systemctl restart "$PANEL_SERVICE_NAME" || ! systemctl restart "$SERVICE_NAME" ||
      ! systemctl is-active --quiet "$PANEL_SERVICE_NAME" || ! systemctl is-active --quiet "$SERVICE_NAME" ||
-     ! curl -k -fsS -o /dev/null --resolve "${DOMAIN}:443:127.0.0.1" --connect-timeout 3 --max-time 8 "https://${DOMAIN}/${PANEL_BASEPATH}/login"; then
+     ! curl -k -fsS -o /dev/null --resolve "${DOMAIN}:${LISTEN_PORT}:127.0.0.1" --connect-timeout 3 --max-time 8 "https://${DOMAIN}/${PANEL_BASEPATH}/login"; then
     warn 'Не удалось применить новый адрес. Возвращаю прежние файлы конфигурации.'
     install_file_atomically "$old_auth" "$PANEL_AUTH_FILE" 0600 "$PANEL_USER" "$PANEL_GROUP"
     install_file_atomically "$old_caddy" "$CADDY_CONFIG" 0640 root "$SERVICE_GROUP"
@@ -4297,7 +4320,7 @@ change_panel_basepath_flow() {
   fi
   install_manifest
   success 'Секретный адрес панели изменён.'
-  printf '\nНовый адрес панели: https://%s/%s/login\n\n' "$DOMAIN" "$PANEL_BASEPATH"
+  printf '\nНовый адрес панели: https://%s:%s/%s/login\n\n' "$DOMAIN" "$LISTEN_PORT" "$PANEL_BASEPATH"
 }
 
 change_panel_admin_flow() {
