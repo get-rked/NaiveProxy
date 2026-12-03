@@ -1,56 +1,28 @@
-name: Frontend build
+name: Panel build verification
 on:
-  push:
-    branches:
-      - feature/panel-connections-users
-      - feature/embedded-forwardproxy
-      - feature/panel-architecture-migration
-    paths:
-      - 'frontend/**'
-      - 'panel/main.go'
-      - '.github/workflows/frontend-build.yml'
   workflow_dispatch:
 permissions:
-  contents: write
-concurrency:
-  group: frontend-build-${{ github.ref }}
-  cancel-in-progress: false
+  contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.ref_name }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.24'
-      - name: Install frontend dependencies
+          go-version: '1.26.5'
+      - name: Build React interface
         working-directory: frontend
-        run: npm install
-      - name: Type-check and build Vite frontend
-        working-directory: frontend
-        run: npm run build
-      - name: Commit embedded frontend assets
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f panel/web/dist
-          if ! git diff --cached --quiet; then
-            git commit -m "build(frontend): update embedded Vite assets [skip ci]"
-            git fetch origin "${GITHUB_REF_NAME}"
-          git rebase "origin/${GITHUB_REF_NAME}"
-          git push
-          fi
-      - name: Resolve panel Go dependencies
-        working-directory: panel
-        run: go mod tidy
-      - name: Test panel API
-        working-directory: panel
+          npm install --no-audit --no-fund --no-progress --package-lock=false
+          npm run typecheck
+          npm run build
+      - name: Test manager
         run: go test ./...
-      - name: Build panel with embedded React UI
-        working-directory: panel
-        run: go build -trimpath -o /tmp/naiveproxy-panel .
+      - name: Build manager
+        env:
+          CGO_ENABLED: 1
+        run: go build -trimpath -o /tmp/npmgr ./cmd/npmgr

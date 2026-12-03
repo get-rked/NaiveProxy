@@ -9,7 +9,7 @@ export default defineConfig(({ mode }) => {
     plugins: [react()],
     server: { host: "127.0.0.1" },
     build: {
-      outDir: "../panel/web/dist",
+      outDir: "../panel-web",
       emptyOutDir: true,
     },
   };
