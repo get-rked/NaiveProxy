@@ -1,0 +1,16 @@
+[naiveproxy-caddy]
+enabled = true
+filter = naiveproxy-auth
+backend = systemd
+journalmatch = _SYSTEMD_UNIT=naiveproxy-caddy.service
+maxretry = 5
+findtime = 10m
+bantime = 1h
+[naiveproxy-admin]
+enabled = true
+filter = naiveproxy-admin
+backend = systemd
+journalmatch = _SYSTEMD_UNIT=naiveproxy-manager.service
+maxretry = 5
+findtime = 10m
+bantime = 1h
