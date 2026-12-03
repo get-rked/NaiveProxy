@@ -831,14 +831,16 @@ render_caddyfile() {
   local plan_file=$1
   local users_file=$2
   local panel_basepath=${3:-}
+  local storage_dir=${4:-${CADDY_DATA_DIR}/caddy}
+  is_safe_absolute_path "$storage_dir" || die 'Небезопасный путь хранилища сертификатов Caddy.'
   local python_bin
   python_bin=$(find_python) || die 'Для рендеринга Caddyfile нужен Python 3.'
-  "$python_bin" - "$plan_file" "$users_file" "$panel_basepath" <<'PY'
+  "$python_bin" - "$plan_file" "$users_file" "$panel_basepath" "$storage_dir" <<'PY'
 import json
 import re
 import sys
 
-plan_path, users_path, panel_basepath = sys.argv[1:4]
+plan_path, users_path, panel_basepath, storage_dir = sys.argv[1:5]
 if panel_basepath and not re.fullmatch(r"[A-Za-z0-9_-]{32,64}", panel_basepath):
     raise SystemExit("invalid panel base path")
 with open(plan_path, "r", encoding="utf-8") as fh:
@@ -868,6 +870,7 @@ lines = [
     "{",
     "    order forward_proxy first",
     "    admin off",
+    f"    storage file_system {q(storage_dir)}",
     "    servers {",
     f"        protocols {protocols}",
     "    }",
@@ -2973,7 +2976,7 @@ prepare_plan_artifacts() {
   caddy_file=$(mktemp "${RUNTIME_DIR}/Caddyfile.XXXXXX")
   write_plan_json "$plan_file"
   write_users_file "$users_file"
-  render_caddyfile "$plan_file" "$users_file" "$PANEL_BASEPATH" >"$caddy_file"
+  render_caddyfile "$plan_file" "$users_file" "$PANEL_BASEPATH" "${CADDY_DATA_DIR}/caddy" >"$caddy_file"
   chmod 0600 "$plan_file" "$users_file" "$caddy_file"
   printf '%s\n%s\n%s\n' "$plan_file" "$users_file" "$caddy_file"
 }
@@ -4275,7 +4278,7 @@ change_panel_basepath_flow() {
   PANEL_BASEPATH=$new_basepath
   write_plan_json "$plan_file"
   write_users_file "$users_file"
-  render_caddyfile "$plan_file" "$users_file" "$PANEL_BASEPATH" >"$caddy_candidate"
+  render_caddyfile "$plan_file" "$users_file" "$PANEL_BASEPATH" "${CADDY_DATA_DIR}/caddy" >"$caddy_candidate"
   if ! runuser -u "$SERVICE_USER" -- env "HOME=$CADDY_DATA_DIR" "XDG_DATA_HOME=$CADDY_DATA_DIR" "XDG_CONFIG_HOME=$CADDY_DATA_DIR" \
       "$CADDY_BIN" adapt --config "$caddy_candidate" --adapter caddyfile --validate >/dev/null; then
     die 'Новая конфигурация Caddy не прошла проверку; действующие настройки не изменены.'
@@ -4418,7 +4421,7 @@ main() {
       ;;
     --internal-render-config)
       [[ $# == 3 || $# == 4 ]] || die 'Нужны SETTINGS_JSON, USERS_TSV и необязательный PANEL_BASEPATH.'
-      render_caddyfile "$2" "$3" "${4:-}"
+      render_caddyfile "$2" "$3" "${4:-}" "${CADDY_DATA_DIR}/caddy"
       ;;
     --internal-render-clients)
       [[ $# == 4 ]] || die 'Нужны SETTINGS_JSON, USERS_TSV и OUTPUT_DIR.'
