@@ -7,6 +7,7 @@ import (
  "regexp"
  "strconv"
  "strings"
+ "github.com/get-rked/NaiveProxy/internal/legacyconfig"
 )
 
 var (
@@ -15,7 +16,7 @@ var (
  panelBasePathPattern=regexp.MustCompile(`^/p-[a-f0-9]{48}$`)
 )
 type Credential struct { ID string; Username string; Password string; TrafficLimitBytes int64; TrafficUsedBytes int64 }
-type Config struct { Domain string; ProbeDomain string; PanelBasePath string; Port int; AdminPort int; Users []Credential; TLSCertPath string; TLSKeyPath string; TrafficLogPath string; ProxySiteDir string; ProbeSiteDir string }
+type Config struct { Domain string; ProbeDomain string; PanelBasePath string; Port int; AdminPort int; Users []Credential; TLSCertPath string; TLSKeyPath string; TrafficLogPath string; ProxySiteDir string; ProbeSiteDir string; LegacySettings *legacyconfig.Settings }
 
 // Render builds one Caddy site. Values are validated and quoted before entering Caddyfile.
 func Render(cfg Config)(string,error){return RenderMany([]Config{cfg})}
@@ -48,7 +49,13 @@ func RenderMany(configs []Config)(string,error){
   if cfg.ProxySiteDir!=""&&(!filepath.IsAbs(cfg.ProxySiteDir)||!filepath.IsAbs(cfg.ProbeSiteDir)){return "",fmt.Errorf("пути сайтов-заглушек должны быть абсолютными")}
  }
  var out strings.Builder
- fmt.Fprintf(&out,"{\n\tadmin 127.0.0.1:%d\n\tservers :%d {\n\t\tprotocols h1 h2 h3\n\t}\n}\n\n:%d, %s {\n",adminPort,port,port,strings.Join(hosts,", "))
+ legacy := configs[0].LegacySettings
+ protocols := "h1 h2 h3"
+ if legacy != nil && !legacy.Server.HTTP3 { protocols = "h1 h2" }
+ fmt.Fprintf(&out,"{\n\torder forward_proxy first\n\tadmin 127.0.0.1:%d\n\tservers :%d {\n\t\tprotocols %s\n\t}\n",adminPort,port,protocols)
+ if legacy != nil && !legacy.Server.AutoHTTPSRedirects { out.WriteString("\tauto_https disable_redirects\n") }
+ out.WriteString("}\n\n")
+ fmt.Fprintf(&out,":%d, %s {\n",port,strings.Join(hosts,", "))
  for _,cfg:=range configs{if cfg.TLSCertPath!=""{fmt.Fprintf(&out,"\ttls %s %s\n",strconv.Quote(cfg.TLSCertPath),strconv.Quote(cfg.TLSKeyPath))}}
  for i,cfg:=range configs{
   domain:=strings.ToLower(strings.TrimSpace(cfg.Domain));probe:=strings.ToLower(strings.TrimSpace(cfg.ProbeDomain))
@@ -77,9 +84,40 @@ func RenderMany(configs []Config)(string,error){
    if user.TrafficLimitBytes<0||user.TrafficUsedBytes<0{return "",fmt.Errorf("traffic counters cannot be negative")}
    if user.ID!=""{fmt.Fprintf(&out,"\t\t\t\ttraffic_limit %s %s %d %d\n",strconv.Quote(user.Username),strconv.Quote(user.ID),user.TrafficLimitBytes,user.TrafficUsedBytes)}else{fmt.Fprintf(&out,"\t\t\t\ttraffic_limit %s %d %d\n",strconv.Quote(user.Username),user.TrafficLimitBytes,user.TrafficUsedBytes)}
   }
-  fmt.Fprintf(&out,"\t\t\t\tprobe_resistance %s\n",probe)
+  probeSecret := probe
+  if cfg.LegacySettings != nil && cfg.LegacySettings.Privacy.ProbeSecret != "" { probeSecret = cfg.LegacySettings.Privacy.ProbeSecret }
+  fmt.Fprintf(&out,"\t\t\t\tprobe_resistance %s\n",strconv.Quote(probeSecret))
   if cfg.TrafficLogPath!=""{fmt.Fprintf(&out,"\t\t\t\ttraffic_log %s\n",strconv.Quote(cfg.TrafficLogPath))}
-  out.WriteString("\t\t\t\thide_ip\n\t\t\t\thide_via\n\t\t\t\tports 80 443\n\t\t\t}\n\t\t}\n\t}\n")
+  if cfg.LegacySettings == nil {
+   out.WriteString("\t\t\t\thide_ip\n\t\t\t\thide_via\n\t\t\t\tports 80 443\n")
+  } else {
+   legacy := cfg.LegacySettings
+   if legacy.Privacy.HideIP { out.WriteString("\t\t\t\thide_ip\n") }
+   if legacy.Privacy.HideVia { out.WriteString("\t\t\t\thide_via\n") }
+   if legacy.PAC.Enabled { fmt.Fprintf(&out,"\t\t\t\tserve_pac %s\n",strconv.Quote(legacy.PAC.Path)) }
+   if legacy.Egress.Upstream != "" {
+    fmt.Fprintf(&out,"\t\t\t\tupstream %s\n",strconv.Quote(legacy.Egress.Upstream))
+   } else {
+    if legacy.Egress.TargetPortsMode != "unrestricted" {
+     if len(legacy.Egress.TargetPorts)==0 { return "",fmt.Errorf("legacy target ports list is empty") }
+     ports:=make([]string,0,len(legacy.Egress.TargetPorts))
+     for _,v:=range legacy.Egress.TargetPorts { ports=append(ports,strconv.Itoa(v)) }
+     fmt.Fprintf(&out,"\t\t\t\tports %s\n",strings.Join(ports," "))
+    }
+    denies:=[]string{"0.0.0.0/8","10.0.0.0/8","100.64.0.0/10","127.0.0.0/8","169.254.0.0/16","172.16.0.0/12","192.0.0.0/24","192.0.2.0/24","192.168.0.0/16","198.18.0.0/15","198.51.100.0/24","203.0.113.0/24","224.0.0.0/4","240.0.0.0/4","255.255.255.255/32","::/128","::1/128","64:ff9b:1::/48","100::/64","2001:db8::/32","fc00::/7","fe80::/10","ff00::/8"}
+    out.WriteString("\t\t\t\tacl {\n")
+    fmt.Fprintf(&out,"\t\t\t\t\tdeny %s\n",strings.Join(denies," "))
+    if legacy.Egress.ACLMode=="custom_deny" && len(legacy.Egress.ACLCustom)>0 {
+     fmt.Fprintf(&out,"\t\t\t\t\tdeny %s\n",strings.Join(legacy.Egress.ACLCustom," "))
+     out.WriteString("\t\t\t\t\tallow all\n")
+    } else if legacy.Egress.ACLMode=="allowlist" && len(legacy.Egress.ACLCustom)>0 {
+     fmt.Fprintf(&out,"\t\t\t\t\tallow %s\n\t\t\t\t\tdeny all\n",strings.Join(legacy.Egress.ACLCustom," "))
+    } else { out.WriteString("\t\t\t\t\tallow all\n") }
+    out.WriteString("\t\t\t\t}\n")
+   }
+   fmt.Fprintf(&out,"\t\t\t\tdial_timeout %s\n\t\t\t\tmax_idle_conns %d\n\t\t\t\tmax_idle_conns_per_host %d\n",legacy.Egress.DialTimeout,legacy.Egress.MaxIdleConns,legacy.Egress.MaxIdleConnsPerHost)
+  }
+  out.WriteString("\t\t\t}\n\t\t}\n\t}\n")
  }
  out.WriteString("}\n")
  return out.String(),nil
