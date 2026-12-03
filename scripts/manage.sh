@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-BRANCH="develop/core-user-manager"
+BRANCH="feature/panel-architecture-migration"
 REPO_URL="https://github.com/get-rked/NaiveProxy.git"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
-INSTALL_ROOT="/opt/naiveproxy"
-CONFIG_DIR="/etc/naiveproxy"
+INSTALL_ROOT="/opt/NaiveProxy"
+CONFIG_DIR="$INSTALL_ROOT/config"
 
 [[ "${EUID}" -eq 0 ]] || { echo "Запустите от root: sudo bash install.sh"; exit 1; }
 
@@ -55,14 +55,15 @@ uninstall(){
   read -r -p 'Для подтверждения введите DELETE: ' confirmation
   [[ "$confirmation" == "DELETE" ]] || { echo "Удаление отменено."; pause; return; }
 
-  systemctl disable --now naiveproxy-manager.service naiveproxy-caddy.service 2>/dev/null || true
+  systemctl disable --now naiveproxy-manager.service naiveproxy-caddy.service naiveproxy-panel.service naiveproxy-manager-bridge.service 2>/dev/null || true
   systemctl daemon-reload
-  rm -f /etc/systemd/system/naiveproxy-manager.service /etc/systemd/system/naiveproxy-caddy.service
+  rm -f /etc/systemd/system/naiveproxy-manager.service /etc/systemd/system/naiveproxy-caddy.service /etc/systemd/system/naiveproxy-panel.service /etc/systemd/system/naiveproxy-manager-bridge.service
   # Remove the shared Caddy command only when it is our symlink.
   if [[ -L /usr/local/bin/caddy && "$(readlink -f /usr/local/bin/caddy 2>/dev/null || true)" == "$INSTALL_ROOT/bin/caddy" ]]; then
     rm -f /usr/local/bin/caddy
   fi
   bash "$SCRIPT_DIR/scripts/remove-fail2ban-rules.sh"
+  rm -f /usr/local/bin/get-naiveproxy
   rm -rf -- "$INSTALL_ROOT" "$CONFIG_DIR" /var/backups/naiveproxy
   if id naiveproxy >/dev/null 2>&1; then userdel naiveproxy 2>/dev/null || true; fi
 

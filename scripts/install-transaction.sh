@@ -5,18 +5,25 @@ ROOT="${NAIVEPROXY_TRANSACTION_ROOT:-/}"
 SYSTEMCTL_BIN="${NAIVEPROXY_SYSTEMCTL_BIN:-systemctl}"
 ACTION="${1:-}"
 SNAPSHOT="${2:-}"
-SERVICES=(naiveproxy-caddy.service naiveproxy-manager.service fail2ban.service)
+SERVICES=(naiveproxy-caddy.service naiveproxy-manager.service naiveproxy-panel.service naiveproxy-manager-bridge.service fail2ban.service)
 PATHS=(
-  opt/naiveproxy/bin
-  opt/naiveproxy/web
-  opt/naiveproxy/data
-  etc/naiveproxy
+  opt/NaiveProxy/bin
+  opt/NaiveProxy/web
+  opt/NaiveProxy/data
+  opt/NaiveProxy/config
+  opt/NaiveProxy/panel-data
+  opt/NaiveProxy/www
+  opt/NaiveProxy/clients
+  opt/NaiveProxy/logs
   etc/systemd/system/naiveproxy-caddy.service
   etc/systemd/system/naiveproxy-manager.service
+  etc/systemd/system/naiveproxy-panel.service
+  etc/systemd/system/naiveproxy-manager-bridge.service
   etc/fail2ban/filter.d/naiveproxy-auth.conf
   etc/fail2ban/filter.d/naiveproxy-admin.conf
   etc/fail2ban/jail.d/naiveproxy.local
   usr/local/bin/caddy
+  usr/local/bin/get-naiveproxy
 )
 
 die(){ printf '[transaction] %s\n' "$*" >&2; exit 1; }
@@ -71,7 +78,7 @@ begin)
 
   # Stop writers before archiving SQLite so committed WAL pages are checkpointed
   # and the database, key, WAL and SHM files are captured as one consistent set.
-  for service in naiveproxy-manager.service naiveproxy-caddy.service; do
+  for service in naiveproxy-manager.service naiveproxy-caddy.service naiveproxy-panel.service naiveproxy-manager-bridge.service; do
     if grep -E "^$service active " "$SNAPSHOT/services" >/dev/null; then
       if ! "$SYSTEMCTL_BIN" stop "$service"; then
         restore_service_states
@@ -86,8 +93,8 @@ begin)
 
   if (( "${#present[@]}" > 0 )); then
     if tar -C "$ROOT" -cpf "$SNAPSHOT/files.tar" --numeric-owner \
-      --exclude='opt/naiveproxy/data/traffic' \
-      --exclude='opt/naiveproxy/data/backups' "${present[@]}"; then
+      --exclude='opt/NaiveProxy/data/traffic' \
+      --exclude='opt/NaiveProxy/data/backups' "${present[@]}"; then
       :
     else
       restore_service_states
@@ -112,7 +119,7 @@ rollback)
   done
   while IFS= read -r path; do
     case "$path" in
-      opt/naiveproxy/data)
+      opt/NaiveProxy/data)
         if grep -Fxq "$path" "$SNAPSHOT/present"; then
           data="$(root_path "$path")"
           if [[ -d "$data" && ! -L "$data" ]]; then
