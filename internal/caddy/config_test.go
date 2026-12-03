@@ -173,6 +173,7 @@ func TestRenderRespondDecoyUsesLegacyNotFoundResponse(t *testing.T) {
  settings:=&legacyconfig.Settings{
   Decoy:legacyconfig.DecoySettings{Mode:"respond",Title:"Ignored title"},
   Egress:legacyconfig.EgressSettings{TargetPortsMode:"unrestricted",ACLMode:"hardened",DialTimeout:"30s",MaxIdleConns:256,MaxIdleConnsPerHost:8},
+  Egress:legacyconfig.EgressSettings{TargetPortsMode:"unrestricted",ACLMode:"hardened",DialTimeout:"30s",MaxIdleConns:256,MaxIdleConnsPerHost:8},
  }
  cfg:=Config{Domain:"proxy.example.com",ProbeDomain:"gate.example.com",Port:443,AdminPort:2019,LegacySettings:settings,Users:[]Credential{{Username:"alice",Password:"long-secret-password"}}}
  got,err:=Render(cfg);if err!=nil{t.Fatal(err)}

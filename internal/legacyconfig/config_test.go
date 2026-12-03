@@ -54,7 +54,7 @@ func TestValidateRejectsUnsafeTLSDecoyAndUnsupportedUpstream(t *testing.T) {
   SchemaVersion:1,
   Server:ServerSettings{Domain:"proxy.example.com",ListenPort:443},
   TLS:TLSSettings{Mode:"existing",Certificate:"/etc/naiveproxy/cert.pem",PrivateKey:"/etc/naiveproxy/key.pem"},
-  Decoy:DecoySettings{Mode:"reverse_proxy",Upstream:"https://origin.example.com"},
+  Decoy:DecoySettings{Mode:"reverse_proxy",Upstream:"https://origin.example.com",Title:"Welcome"},
   Privacy:PrivacySettings{ProbeMode:"secret_domain",ProbeSecret:"gate.example.com"},
   Egress:EgressSettings{TargetPortsMode:"unrestricted",ACLMode:"hardened",DialTimeout:"30s",MaxIdleConns:256,MaxIdleConnsPerHost:8},
  }
