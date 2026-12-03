@@ -17,7 +17,7 @@ type Props={
 const navigation=[
  {key:"overview",icon:<AppstoreOutlined/>,label:"Обзор"},
  {key:"users",icon:<TeamOutlined/>,label:"Пользователи"},
- {key:"connections",icon:<CloudServerOutlined/>,label:"Домены и соединения"},
+ {key:"connections",icon:<CloudServerOutlined/>,label:"Домены и Self-SNI"},
  {key:"settings",icon:<SettingOutlined/>,label:"Настройки"}
 ];
 export default function AppShell(props:Props){
