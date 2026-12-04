@@ -7,7 +7,7 @@ on:
       - feature/panel-architecture-migration
     paths:
       - 'frontend/**'
-      - 'panel/main.go'
+      - 'panel/**'
       - '.github/workflows/frontend-build.yml'
   workflow_dispatch:
 permissions:
