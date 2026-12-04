@@ -1804,6 +1804,7 @@ Group=${SERVICE_GROUP}
 Environment=HOME=${CADDY_DATA_DIR}
 Environment=XDG_DATA_HOME=${CADDY_DATA_DIR}
 Environment=XDG_CONFIG_HOME=${CADDY_DATA_DIR}
+Environment=NAIVEPROXY_SESSIONS_PATH=${STATE_DIR}/traffic/sessions.json
 UMask=0027
 ExecStart=${CADDY_BIN} run --environ --config ${CADDY_CONFIG} --adapter caddyfile
 TimeoutStopSec=90s
@@ -1857,6 +1858,7 @@ Environment=NAIVEPROXY_CADDY_BIN=${CADDY_BIN}
 Environment=NAIVEPROXY_CADDY_CONFIG=${CADDY_CONFIG}
 Environment=NAIVEPROXY_CADDY_ADMIN_ENDPOINT=http://127.0.0.1:2019/config/
 Environment=NAIVEPROXY_TRAFFIC_LOG_PATH=${STATE_DIR}/traffic/events.jsonl
+Environment=NAIVEPROXY_SESSIONS_PATH=${STATE_DIR}/traffic/sessions.json
 Environment=NAIVEPROXY_PANEL_BASE_PATH_FILE=${PANEL_BASEPATH_FILE}
 Environment=NAIVEPROXY_ADMIN_TOKEN_HASH_FILE=${PANEL_AUTH_FILE}
 ExecStart=${PANEL_BIN} -db ${DB_FILE} serve -listen 127.0.0.1:${PANEL_PORT} -web-dir ${PANEL_WEB_DIR}
