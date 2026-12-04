@@ -697,7 +697,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         )
         unit = result.stdout
         self.assertIn("User=root", unit)
-        self.assertIn("Group=${SERVICE_GROUP}", unit)
+        self.assertIn("Group=naiveproxy", unit)
         self.assertIn("127.0.0.1:8787", unit)
         self.assertIn("NAIVEPROXY_ADMIN_TOKEN_HASH_FILE=${PANEL_AUTH_FILE}", unit)
         self.assertIn("NAIVEPROXY_PANEL_BASE_PATH_FILE=${PANEL_BASEPATH_FILE}", unit)
@@ -946,7 +946,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
 
     def test_standalone_installer_downloads_pinned_forwardproxy_source(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
-        source_ref = "852a666b392795381f1877e0c4ae8b1782472240"
+        source_ref = "e7958ff713245c58ee1efcd1fc333f871fa6f7da"
         self.assertIn(f"readonly FORWARDPROXY_SOURCE_REF='{source_ref}'", source)
         self.assertIn(
             'https://codeload.github.com/get-rked/NaiveProxy/tar.gz/${FORWARDPROXY_SOURCE_REF}',
