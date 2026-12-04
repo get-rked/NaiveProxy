@@ -75,18 +75,14 @@ jobs:
           npm run build
           test -s "$source_dir/web/dist/index.html"
           find "$source_dir/web/dist/assets" -maxdepth 1 -type f \\( -name '*.js' -o -name '*.css' \\) -size +0c | grep -q .
+          node --check "$source_dir/web/login.js"
+          for asset in "$source_dir"/web/dist/assets/*.js; do node --check "$asset"; done
           cd "$source_dir"
           go mod download
           go test ./...
           go test -race ./...
           go build -o "$RUNNER_TEMP/naiveproxy-panel-pinned" .
           go build -o "$RUNNER_TEMP/naiveproxy-manager-bridge-pinned" ./cmd/manager-bridge
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22.14.0'
-      - name: Panel JavaScript syntax
-        run: node --check panel/web/login.js && for asset in panel/web/dist/assets/*.js; do node --check "$asset"; done
       - name: Bash syntax
         run: bash -n naiveproxy-manager.sh
       - name: Unit tests
