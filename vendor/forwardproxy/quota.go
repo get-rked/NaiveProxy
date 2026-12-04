@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 )
@@ -37,7 +38,6 @@ func configureUserQuotas(credentials [][]byte, limits []TrafficLimit) map[string
 
 	configs := make(map[string]TrafficLimit, len(limits))
 	for _, limit := range limits { configs[limit.Username] = limit }
-	active := make(map[string]bool, len(credentials))
 	result := make(map[string]*userQuota, len(credentials))
 	for _, encoded := range credentials {
 		raw, err := base64.StdEncoding.DecodeString(string(encoded))
@@ -48,8 +48,12 @@ func configureUserQuotas(credentials [][]byte, limits []TrafficLimit) map[string
 		hash := sha256.Sum256(raw)
 		config := configs[username]
 		identity := config.UserID
-		if identity == "" { identity = username }
-		active[identity] = true
+		if identity == "" {
+			// Handlers without an explicit manager user ID (including independent
+			// Caddy instances and upstream tests) must not revoke each other's
+			// credentials merely because they share a username.
+			identity = fmt.Sprintf("%s:%x", username, hash)
+		}
 		state := quotaRegistry.states[identity]
 		if state == nil || state.revoked.Load() || state.credentialHash != hash {
 			previousUsed := int64(0)
@@ -64,9 +68,6 @@ func configureUserQuotas(credentials [][]byte, limits []TrafficLimit) map[string
 			state.limit.Store(config.LimitBytes)
 		}
 		result[username] = state
-	}
-	for identity, state := range quotaRegistry.states {
-		if !active[identity] { state.revoked.Store(true); delete(quotaRegistry.states, identity) }
 	}
 	return result
 }
