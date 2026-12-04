@@ -1644,15 +1644,22 @@ prepare_panel_binary() {
   ensure_build_root
   PREPARED_PANEL_CANDIDATE=''
   local build_dir arch go_arch go_sha go_archive go_root go_bin
-  local source_archive source_root source_dir
+  local node_arch node_sha node_archive node_root node_bin npm_bin
+  local source_archive source_root source_dir frontend_dir
   PREPARED_BRIDGE_CANDIDATE=''
-  build_dir=$(mktemp -d "${BUILD_ROOT}/panel-build.XXXXXX")
+  build_dir=$(mktemp -d "\${BUILD_ROOT}/panel-build.XXXXXX")
   chmod 0700 "$build_dir"
   arch=$(uname -m)
   case "$arch" in
-    x86_64) go_arch='amd64'; go_sha=$GO_AMD64_SHA256 ;;
-    aarch64 | arm64) go_arch='arm64'; go_sha=$GO_ARM64_SHA256 ;;
-    *) die "Сборка панели не поддерживает архитектуру ${arch}." ;;
+    x86_64)
+      go_arch='amd64'; go_sha=$GO_AMD64_SHA256
+      node_arch='x64'; node_sha='69b09dba5c8dcb05c4e4273a4340db1005abeafe3927efda2bc5b249e80437ec'
+      ;;
+    aarch64 | arm64)
+      go_arch='arm64'; go_sha=$GO_ARM64_SHA256
+      node_arch='arm64'; node_sha='08bfbf538bad0e8cbb0269f0173cca28d705874a67a22f60b57d99dc99e30050'
+      ;;
+    *) die "Сборка панели не поддерживает архитектуру \${arch}." ;;
   esac
 
   if [[ -n "$PREPARED_CANDIDATE" ]]; then
@@ -1660,52 +1667,75 @@ prepare_panel_binary() {
   else
     go_root=''
   fi
-  if [[ -x "${go_root}/bin/go" ]]; then
-    go_bin="${go_root}/bin/go"
+  if [[ -x "\${go_root}/bin/go" ]]; then
+    go_bin="\${go_root}/bin/go"
   else
-    go_archive="${build_dir}/go.tar.gz"
-    download_file "https://go.dev/dl/go${GO_VERSION}.linux-${go_arch}.tar.gz" "$go_archive"
+    go_archive="\${build_dir}/go.tar.gz"
+    download_file "https://go.dev/dl/go\${GO_VERSION}.linux-\${go_arch}.tar.gz" "$go_archive"
     verify_download "$go_archive" "$go_sha"
-    install -d -m 0700 -- "${build_dir}/toolchain"
-    tar -xzf "$go_archive" -C "${build_dir}/toolchain"
-    go_root="${build_dir}/toolchain/go"
-    go_bin="${go_root}/bin/go"
+    install -d -m 0700 -- "\${build_dir}/toolchain"
+    tar -xzf "$go_archive" -C "\${build_dir}/toolchain"
+    go_root="\${build_dir}/toolchain/go"
+    go_bin="\${go_root}/bin/go"
   fi
   [[ -x "$go_bin" ]] || die 'Не удалось подготовить Go toolchain для панели.'
 
-  source_archive="${build_dir}/naiveproxy-source.tar.gz"
-  source_root="${build_dir}/source"
+  node_archive="\${build_dir}/node.tar.xz"
+  node_root="\${build_dir}/toolchain/node"
+  download_file "https://nodejs.org/dist/v22.14.0/node-v22.14.0-linux-\${node_arch}.tar.xz" "$node_archive"
+  verify_download "$node_archive" "$node_sha"
+  install -d -m 0700 -- "$node_root"
+  tar -xJf "$node_archive" --strip-components=1 -C "$node_root"
+  node_bin="\${node_root}/bin/node"
+  npm_bin="\${node_root}/bin/npm"
+  [[ -x "$node_bin" && -x "$npm_bin" ]] || die 'Не удалось подготовить Node.js toolchain для Vite.'
+
+  source_archive="\${build_dir}/naiveproxy-source.tar.gz"
+  source_root="\${build_dir}/source"
   install -d -m 0700 -- "$source_root"
-  download_file "https://codeload.github.com/get-rked/NaiveProxy/tar.gz/${PANEL_SOURCE_REF}" "$source_archive"
+  download_file "https://codeload.github.com/get-rked/NaiveProxy/tar.gz/\${PANEL_SOURCE_REF}" "$source_archive"
   tar -xzf "$source_archive" -C "$source_root"
   source_dir=$(find "$source_root" -mindepth 2 -maxdepth 2 -type d -name panel -print -quit)
-  [[ -n "$source_dir" && -f "${source_dir}/go.mod" ]] ||
+  frontend_dir=$(find "$source_root" -mindepth 2 -maxdepth 2 -type d -name frontend -print -quit)
+  [[ -n "$source_dir" && -f "\${source_dir}/go.mod" ]] ||
     die 'В закреплённом исходном архиве не найдены файлы панели.'
+  [[ -n "$frontend_dir" && -f "\${frontend_dir}/package.json" ]] ||
+    die 'В закреплённом исходном архиве не найдены исходники Vite frontend.'
+
+  info 'Устанавливаю зависимости frontend и собираю интерфейс через Vite.'
+  (
+    cd "$frontend_dir"
+    env PATH="\${node_root}/bin:\${ORIGINAL_PATH}" "$node_bin" "$npm_bin" install --no-audit --no-fund --no-progress
+    env PATH="\${node_root}/bin:\${ORIGINAL_PATH}" "$node_bin" "$npm_bin" run build
+  )
+  [[ -s "\${source_dir}/web/dist/index.html" ]] ||
+    die 'Vite не создал panel/web/dist/index.html.'
+  find "\${source_dir}/web/dist/assets" -maxdepth 1 -type f \( -name '*.js' -o -name '*.css' \) -size +0c | grep -q . ||
+    die 'Vite не создал JS/CSS assets панели.'
 
   info 'Собираю изолированный бинарный файл панели.'
   local -a go_env=(
-    "GOROOT=${go_root}"
-    "PATH=${go_root}/bin:${ORIGINAL_PATH}"
+    "GOROOT=\${go_root}"
+    "PATH=\${go_root}/bin:\${node_root}/bin:\${ORIGINAL_PATH}"
     'GOTOOLCHAIN=local'
-    "GOPATH=${build_dir}/gopath"
-    "GOCACHE=${build_dir}/gocache"
+    "GOPATH=\${build_dir}/gopath"
+    "GOCACHE=\${build_dir}/gocache"
     'CGO_ENABLED=0'
     'GOMAXPROCS=1'
     'GOFLAGS=-p=1'
   )
   (
     cd "$source_dir"
-    env "${go_env[@]}" "$go_bin" mod tidy
-    env "${go_env[@]}" "$go_bin" test ./...
-    env "${go_env[@]}" "$go_bin" build -trimpath -ldflags '-s -w' -o "${build_dir}/naiveproxy-panel" .
-    env "${go_env[@]}" "$go_bin" build -trimpath -ldflags '-s -w' -o "${build_dir}/naiveproxy-manager-bridge" ./cmd/manager-bridge
+    env "\${go_env[@]}" "$go_bin" mod tidy
+    env "\${go_env[@]}" "$go_bin" test ./...
+    env "\${go_env[@]}" "$go_bin" build -trimpath -ldflags '-s -w' -o "\${build_dir}/naiveproxy-panel" .
+    env "\${go_env[@]}" "$go_bin" build -trimpath -ldflags '-s -w' -o "\${build_dir}/naiveproxy-manager-bridge" ./cmd/manager-bridge
   )
-  PREPARED_PANEL_CANDIDATE="${build_dir}/naiveproxy-panel"
-  PREPARED_BRIDGE_CANDIDATE="${build_dir}/naiveproxy-manager-bridge"
+  PREPARED_PANEL_CANDIDATE="\${build_dir}/naiveproxy-panel"
+  PREPARED_BRIDGE_CANDIDATE="\${build_dir}/naiveproxy-manager-bridge"
   [[ -x "$PREPARED_PANEL_CANDIDATE" && -x "$PREPARED_BRIDGE_CANDIDATE" ]] ||
     die 'Не удалось собрать бинарные файлы панели и bridge.'
 }
-
 stage_installed_panel_binary() {
   [[ -x "$PANEL_BIN" && ! -L "$PANEL_BIN" ]] ||
     die 'Установленная панель отсутствует; выполните обновление менеджера.'

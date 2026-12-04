@@ -1,16 +1,16 @@
 import React from "react";
-import {Alert,Button,Card,Col,Descriptions,Row,Space,Statistic,Table,Tag,Typography} from "antd";
-import {CheckCircleOutlined} from "@ant-design/icons";
-import type {Status,ConnectionDiagnostics} from "../../shared/models";
-
-type Props = {
- status?: Status;
- users: string[];
- diagnostic?: ConnectionDiagnostics;
- onCheckTLS: () => void;
- onRefresh: () => void;
-};
-
-export default function OverviewPage({status,users,diagnostic,onCheckTLS,onRefresh}: Props) {
- return <><div className="page-heading"><div><Typography.Title level={3}>Обзор системы</Typography.Title><Typography.Text type="secondary">Состояние NaiveProxy и быстрые действия</Typography.Text></div><Space><Button icon={<CheckCircleOutlined/>} onClick={()=>void onCheckTLS()}>Проверить конфигурацию</Button><Button type="primary" onClick={()=>void onRefresh()}>Обновить данные</Button></Space></div><Row gutter={[16,16]}>{[{t:"Пользователи",v:status?.user_count??users.length,h:"Учётные записи прокси"},{t:"Домен подключения",v:status?.domain||"Не настроен",h:"Основной профиль"},{t:"Сервис Caddy",v:status?.service||"Проверка",h:"Состояние службы"},{t:"Транспорт",v:status?(status.http3?"HTTP/2 + HTTP/3":"HTTPS / HTTP/2"):"—",h:"Режим соединения"}].map(x=><Col xs={24} sm={12} xl={6} key={x.t}><Card className="metric-card"><Statistic title={x.t} value={x.v}/><Typography.Text type="secondary">{x.h}</Typography.Text></Card></Col>)}</Row><Row gutter={[16,16]} className="overview-row"><Col xs={24} xl={12}><Card title="Последние пользователи" extra={<a href="#users">Все пользователи</a>}><Table size="small" pagination={false} dataSource={users.slice(0,5).map(u=>({username:u,key:u}))} columns={[{title:"Логин",dataIndex:"username"},{title:"Статус",render:()=> <Tag color="green">Активен</Tag>}]} locale={{emptyText:"Пользователей пока нет"}}/></Card></Col><Col xs={24} xl={12}><Card title="Основное соединение"><Descriptions column={1} size="small"><Descriptions.Item label="Домен">{status?.domain||"—"}</Descriptions.Item><Descriptions.Item label="Порт">{status?.listen_port||"—"}</Descriptions.Item><Descriptions.Item label="Транспорт">{status?.http3?"HTTP/2 + HTTP/3":"HTTPS / HTTP/2"}</Descriptions.Item></Descriptions></Card></Col></Row>{diagnostic&&<Alert className="section-alert" type={diagnostic.status==="tls_valid"?"success":"warning"} message={diagnostic.status} description={diagnostic.error||diagnostic.subject}/>}</>;
+import {Alert,Button,Card,Col,Row,Space,Statistic,Table,Tag,Typography} from "antd";
+import {CheckCircleOutlined,ThunderboltOutlined} from "@ant-design/icons";
+import type {Status,ConnectionDiagnostics,Conn} from "../../shared/models";
+type Props={status?:Status;users:string[];connections:Conn[];diagnostic?:ConnectionDiagnostics;onCheckTLS:()=>void;onRefresh:()=>void};
+export default function OverviewPage({status,users,connections,diagnostic,onCheckTLS,onRefresh}:Props){
+ const domain=connections[0]?.domain||status?.domain||"—";
+ const rows=users.slice(0,5).map(username=>({username,key:username}));
+ const domains=connections.map(c=>({key:c.id,domain:c.domain,probe:"—",transport:c.protocols.join(" / ")||"—",ip:"—"}));
+ return <><div className="page-heading"><div><Typography.Title level={3}>Обзор системы</Typography.Title><Typography.Text type="secondary">Состояние NaiveProxy и быстрые действия</Typography.Text></div><Space><Button icon={<CheckCircleOutlined/>} onClick={onCheckTLS}>Проверить конфигурацию</Button><Button type="primary" icon={<ThunderboltOutlined/>} onClick={onRefresh}>Применить</Button></Space></div>
+ <Row gutter={[16,16]}>{[{title:"Пользователи",value:status?.user_count??users.length,help:"0 активных"},{title:"Доменов / SNI",value:connections.length||(domain!=="—"?1:0),help:"Профили Self-SNI"},{title:"TLS сертификаты",value:diagnostic?.tls_valid?1:0,help:"Импортированные"},{title:"Активные пользователи",value:"—",help:"Доступ к прокси"}].map(x=><Col xs={24} sm={12} xl={6} key={x.title}><Card className="metric-card"><Statistic title={x.title} value={x.value}/><Typography.Text type="secondary">{x.help}</Typography.Text></Card></Col>)}</Row>
+ <Row gutter={[16,16]} className="overview-row"><Col xs={24} xl={12}><Card title="Последние пользователи" extra={<a href="#users">Все пользователи</a>}><Table size="small" pagination={false} dataSource={rows} columns={[{title:"Логин",dataIndex:"username",render:(v:string)=><Typography.Text strong>{v}</Typography.Text>},{title:"Статус",render:()=> <Tag color="success">Активен</Tag>},{title:"Подключение",render:()=>domain}]} locale={{emptyText:"No data"}}/></Card></Col><Col xs={24} xl={12}><Card title="Доменные профили" extra={<a href="#connections">Все домены</a>}><Table size="small" pagination={false} dataSource={domains} columns={[{title:"Домен подключения",dataIndex:"domain",render:(v:string)=><Typography.Text strong>{v}</Typography.Text>},{title:"Self-SNI / probe",dataIndex:"probe"},{title:"Транспорт",dataIndex:"transport",render:(v:string)=><Tag color="cyan">{v}</Tag>},{title:"DNS IP",dataIndex:"ip"}]} locale={{emptyText:"No data"}}/></Card></Col></Row>
+ <Alert className="section-alert" type="info" showIcon message="TLS и Self-SNI" description="Для автоматического ACME домены должны указывать на сервер, а входящие порты 80 и 443 должны быть доступны. При импорте собственного сертификата проверьте SAN для обоих доменов профиля."/>
+ {diagnostic&&<Alert style={{marginTop:16}} type={diagnostic.tls_valid?"success":"warning"} showIcon message={diagnostic.status} description={diagnostic.error||diagnostic.subject}/>}
+ </>;
 }
