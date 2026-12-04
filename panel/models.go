@@ -25,6 +25,7 @@ type panelConnection struct {
 	ID string `json:"id"`
 	Name string `json:"name"`
 	Domain string `json:"domain"`
+	ProbeDomain string `json:"probe_domain"`
 	Port int `json:"port"`
 	Protocols []string `json:"protocols"`
 }
