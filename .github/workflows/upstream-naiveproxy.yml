@@ -5,13 +5,6 @@ on:
     branches:
       - feature/embedded-forwardproxy
       - feature/panel-architecture-migration
-  pull_request:
-    branches:
-      - experiment/upstream-naiveproxy-baseline
-      - feature/panel-user-management
-      - feature/panel-connections-users
-      - feature/embedded-forwardproxy
-      - feature/panel-architecture-migration
   workflow_dispatch:
 
 jobs:
