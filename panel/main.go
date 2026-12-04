@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-//go:embed web/*
+//go:embed web/dist
 var webAssets embed.FS
 
 var panelUsernamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
