@@ -21,7 +21,7 @@ jobs:
       - name: Test vendored forwardproxy module
         working-directory: vendor/forwardproxy
         run: |
-          go mod download
+          go mod tidy
           go test ./...
           go test -race ./...
       - name: Build Caddy with vendored forwardproxy
@@ -78,11 +78,11 @@ jobs:
           npm install --no-audit --no-fund --no-progress
           npm run build
           test -s "$source_dir/web/dist/index.html"
-          find "$source_dir/web/dist/assets" -maxdepth 1 -type f \\( -name '*.js' -o -name '*.css' \\) -size +0c | grep -q .
+          find "$source_dir/web/dist/assets" -maxdepth 1 -type f \( -name '*.js' -o -name '*.css' \) -size +0c | grep -q .
           node --check "$source_dir/web/login.js"
           for asset in "$source_dir"/web/dist/assets/*.js; do node --check "$asset"; done
           cd "$source_dir"
-          go mod download
+          go mod tidy
           go test ./...
           go test -race ./...
           go build -o "$RUNNER_TEMP/naiveproxy-panel-pinned" .
