@@ -1,5 +1,5 @@
 import React,{useState} from "react";
-import {Alert,Button,Card,Collapse,Descriptions,Form,Input,Modal,Select,Space,Table,Tag,Typography} from "antd";
+import {Button,Card,Collapse,Descriptions,Form,Input,Modal,Select,Space,Table,Tag,Typography} from "antd";
 import {EditOutlined,SafetyCertificateOutlined} from "@ant-design/icons";
 import type {Status,Conn,ConnectionDiagnostics,ConnectionTLSDetails,ConnectionUpdate} from "../../shared/models";
 type Props={status?:Status;connections:Conn[];diagnostic?:ConnectionDiagnostics;onCheckTLS:()=>void;onUpdateConnection:(values:ConnectionUpdate)=>void};
@@ -39,8 +39,7 @@ export default function ConnectionsPage({status,connections,diagnostic,onCheckTL
  const openEdit=()=>{form.setFieldsValue({domain:status?.domain||connections[0]?.domain||"",http3:status?.http3?"true":"false"});setEditOpen(true)};
  const save=(v:{domain:string;http3:string})=>{onUpdateConnection({domain:v.domain,http3:v.http3==="true"});setEditOpen(false)};
  return <><div className="page-heading"><div><Typography.Title level={3}>Домены и Self-SNI</Typography.Title><Typography.Text type="secondary">Проверка DNS и настройка SNI-профилей</Typography.Text></div></div>
- <Alert className="section-alert" type="info" showIcon message="Оба DNS-имени должны разрешаться в IP этого сервера." description="Укажите домен подключения и отдельный probe-домен. Проверка A/AAAA выполняется при сохранении профиля."/>
- <Card><Table rowKey="key" dataSource={rows} pagination={{pageSize:10}} columns={[
+ <Card><Table rowKey="key" dataSource={rows} pagination={false} columns={[
  {title:"Домен подключения",dataIndex:"domain",render:(v:string)=><Typography.Text strong>{v}</Typography.Text>},
  {title:"Self-SNI / probe",dataIndex:"probe"},
  {title:"Транспорт",dataIndex:"transport",render:(v:string)=><Tag color="cyan">{v}</Tag>},
