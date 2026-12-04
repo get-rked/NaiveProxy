@@ -3296,7 +3296,7 @@ settings = value.get("legacy_settings")
 if not isinstance(settings, dict):
     raise SystemExit("SQLite does not contain imported runtime settings")
 json.dump(settings, sys.stdout, ensure_ascii=False, indent=2)
-sys.stdout.write("\\n")
+sys.stdout.write(chr(10))
 ' >"$settings_tmp"; then
     rm -f -- "$settings_tmp"
     die 'В SQLite отсутствуют корректные сохранённые runtime settings; обновление остановлено без изменения данных.'

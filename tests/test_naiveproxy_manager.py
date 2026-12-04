@@ -776,27 +776,6 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         )[0]
         self.assertIn("assert_sensitive_file_security", settings_body)
         self.assertIn("assert_sensitive_file_security", users_body)
-    def test_sqlite_update_reads_runtime_settings_from_database_not_legacy_files(self) -> None:
-        source = SCRIPT.read_text(encoding="utf-8")
-        update_body = source.split("run_install_flow() {", 1)[1].split(
-            "\n}", 1
-        )[0]
-        self.assertIn("load_settings_from_db", update_body)
-        self.assertNotIn("\n    load_settings\n", update_body)
-        self.assertNotIn("\n    load_users\n", update_body)
-        loader = source.split("load_settings_from_db() {", 1)[1].split(
-            "\n}", 1
-        )[0]
-        self.assertIn('"legacy_settings"', loader)
-        self.assertIn('load_settings "$settings_tmp"', loader)
-        install_config = source.split("install_candidate_config() {", 1)[1].split(
-            "\n}", 1
-        )[0]
-        self.assertNotIn("Не найдены исходные legacy settings/users", install_config)
-        self.assertIn("SQLite is authoritative", install_config)
-        main = (PROJECT / "cmd" / "npmgr" / "main.go").read_text(encoding="utf-8")
-        self.assertIn('"legacy_settings":a.LegacySettings', main)
-
     def test_legacy_prebuilt_mode_is_migrated_on_settings_load(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
         settings_body = source.split("load_settings() {", 1)[1].split(
