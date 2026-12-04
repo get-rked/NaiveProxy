@@ -1,6 +1,6 @@
 import React,{useEffect,useState} from "react";
 import {Button,ConfigProvider,Layout,Menu,Space,Tag,Typography,theme} from "antd";
-import {AppstoreOutlined,TeamOutlined,GlobalOutlined,DatabaseOutlined,ReloadOutlined,LogoutOutlined,CloudServerOutlined} from "@ant-design/icons";
+import {ApiOutlined,AppstoreOutlined,TeamOutlined,GlobalOutlined,DatabaseOutlined,ReloadOutlined,LogoutOutlined,CloudServerOutlined} from "@ant-design/icons";
 import type {Bundle,Conn,Status,UserMutation,ConnectionUpdate,AccountUpdate,ConnectionDiagnostics} from "../shared/models";
 import OverviewPage from "../features/overview/OverviewPage";
 import ConnectionsPage from "../features/connections/ConnectionsPage";
