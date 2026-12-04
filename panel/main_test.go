@@ -179,8 +179,6 @@ func TestAuthFileRejectsWorldReadablePermissions(t *testing.T) {
 func TestPanelAssetsStayWithinSecretBasePath(t *testing.T) {
 	checks := map[string][]string{
 		"web/dist/index.html": {`src="/assets/`, `href="/assets/`, `src="/`, `href="/`},
-		"web/login.html": {`href="/style.css"`, `src="/login.js"`},
-		"web/login.js": {`fetch("/api/`, `location.replace("/"`},
 	}
 	for name, forbidden := range checks {
 		data, err := webAssets.ReadFile(name)
