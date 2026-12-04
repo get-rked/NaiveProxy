@@ -3243,12 +3243,14 @@ run_preflight() {
 
 
 load_runtime_settings_from_db() {
-  [[ -s "$DB_FILE" && -x "$PANEL_BIN" ]] || die 'SQLite manager или база данных не найдены.'
+  local manager_bin="${PREPARED_PANEL_CANDIDATE:-$PANEL_BIN}"
+  [[ -s "$DB_FILE" ]] || die "SQLite-база не найдена или пуста: $DB_FILE"
+  [[ -x "$manager_bin" ]] || die "SQLite manager не найден или не исполняемый: $manager_bin"
   local payload parsed
   payload=$(env NAIVEPROXY_DB_PATH="$DB_FILE" NAIVEPROXY_CADDY_BIN="$CADDY_BIN" \
     NAIVEPROXY_CADDY_CONFIG="$CADDY_CONFIG" NAIVEPROXY_PANEL_BASE_PATH_FILE="$PANEL_BASEPATH_FILE" \
     NAIVEPROXY_TRAFFIC_LOG_PATH="${STATE_DIR}/traffic/events.jsonl" \
-    "$PANEL_BIN" -db "$DB_FILE" panel-info) || die 'Не удалось прочитать активные параметры подключения из SQLite.'
+    "$manager_bin" -db "$DB_FILE" panel-info) || die 'Не удалось прочитать активные параметры подключения из SQLite.'
   parsed=$(printf '%s' "$payload" | "$(find_python)" -c '
 import json,sys
 value=json.load(sys.stdin)
@@ -3277,19 +3279,21 @@ print(probe)
 run_install_flow() {
   if [[ -s "$DB_FILE" ]]; then
     info 'Обновляю менеджер и Caddy; состояние SQLite сохраняется без изменений.'
+    install_dependencies
+    # Build the pinned manager first: the installed binary may be missing or damaged,
+    # but the freshly built candidate can still read and preserve the existing SQLite DB.
+    prepare_panel_binary
     load_runtime_settings_from_db
     PANEL_DB_PREEXISTING=1
     USERNAMES=()
     PASSWORDS=()
     confirm_drift_if_needed
-    install_dependencies
     local candidate_binary
     candidate_binary=$(stage_installed_binary || true)
     if [[ -z "${candidate_binary:-}" ]]; then
       prepare_candidate_binary
       candidate_binary=$PREPARED_CANDIDATE
     fi
-    prepare_panel_binary
     prepare_panel_auth_candidate
     apply_installation "$candidate_binary" "" "" ""
     return 0

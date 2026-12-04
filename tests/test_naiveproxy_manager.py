@@ -780,6 +780,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         source = SCRIPT.read_text(encoding="utf-8")
         update_body = source.split("run_install_flow() {", 1)[1].split("\n}", 1)[0]
         self.assertIn("load_runtime_settings_from_db", update_body)
+        self.assertLess(update_body.index("prepare_panel_binary"), update_body.index("load_runtime_settings_from_db"))
         self.assertNotIn("load_initial_settings", update_body)
         self.assertNotIn("load_initial_users", update_body)
         self.assertIn('apply_installation "$candidate_binary" "" "" ""', update_body)
