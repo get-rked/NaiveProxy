@@ -35,7 +35,7 @@ function CertificateCard({title,data}:{title:string;data?:ConnectionTLSDetails})
 export default function ConnectionsPage({status,connections,diagnostic,onCheckTLS,onUpdateConnection}:Props){
  const [tlsOpen,setTlsOpen]=useState(false),[editOpen,setEditOpen]=useState(false);
  const [form]=Form.useForm();
- const rows=connections.map(c=>({key:c.id,domain:c.domain,probe:c.probe_domain||"—",transport:c.protocols.join(" / "),ip:"—",state:status?.status==="configured"?"ready":"—"}));
+ const rows=connections.map(c=>({key:c.id,domain:c.domain,probe:c.probe_domain||"—",transport:c.protocols.join(" / "),ip:c.resolved_ips?.join(", ")||"—",state:status?.status==="configured"?"ready":"—"}));
  const openEdit=()=>{form.setFieldsValue({domain:status?.domain||connections[0]?.domain||"",http3:status?.http3?"true":"false"});setEditOpen(true)};
  const save=(v:{domain:string;http3:string})=>{onUpdateConnection({domain:v.domain,http3:v.http3==="true"});setEditOpen(false)};
  return <><div className="page-heading"><div><Typography.Title level={3}>Домены и Self-SNI</Typography.Title><Typography.Text type="secondary">Проверка DNS и настройка SNI-профилей</Typography.Text></div></div>
