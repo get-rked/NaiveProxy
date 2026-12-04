@@ -3723,6 +3723,7 @@ ${APP_NAME} ${APP_VERSION}
   --internal-render-clients SETTINGS_JSON USERS_TSV OUTPUT_DIR
   --internal-render-site OUTPUT_DIR TITLE
   --internal-validate-settings SETTINGS_JSON USERS_TSV
+  --internal-render-panel-unit UNIT_PATH
 
 Внимание: render-config выводит credentials, а render-clients/render-site записывают файлы.
 
@@ -3964,6 +3965,11 @@ main() {
       load_settings "$2"
       load_users "$3"
       printf '%s\n' 'OK'
+      ;;
+    --internal-render-panel-unit)
+      [[ $# == 2 ]] || die 'Нужен путь UNIT_PATH.'
+      render_panel_service_unit "$2"
+      validate_panel_service_unit "$2"
       ;;
     --status)
       require_root

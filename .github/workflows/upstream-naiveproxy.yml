@@ -61,20 +61,14 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version: '1.26.5'
-      - name: Download panel API dependencies
-        working-directory: panel
-        run: go mod tidy
-      - name: Test isolated panel API
-        working-directory: panel
+      - name: Download manager dependencies
+        run: go mod download
+      - name: Test manager packages
         run: go test ./...
-      - name: Race-test isolated panel API
-        working-directory: panel
+      - name: Race-test manager packages
         run: go test -race ./...
-      - name: Build isolated panel API
-        working-directory: panel
-        run: |
-          go build -o /tmp/naiveproxy-panel .
-          go build -o /tmp/naiveproxy-manager-bridge ./cmd/manager-bridge
+      - name: Build unified manager and API
+        run: go build -o /tmp/npmgr ./cmd/npmgr
       - name: Test installer-pinned panel source archive
         run: |
           panel_ref=$(sed -n "s/^readonly PANEL_SOURCE_REF='\\([^']*\\)'/\\1/p" naiveproxy-manager.sh)
@@ -84,15 +78,16 @@ jobs:
           mkdir -p "$source_root"
           curl -fsSL "https://codeload.github.com/get-rked/NaiveProxy/tar.gz/$panel_ref" -o "$archive"
           tar -xzf "$archive" -C "$source_root"
-          panel_dir=$(find "$source_root" -mindepth 2 -maxdepth 2 -type d -name panel -print -quit)
-          test -n "$panel_dir"
-          cd "$panel_dir"
-          go mod tidy
+          source_dir=$(find "$source_root" -mindepth 1 -maxdepth 1 -type d -print -quit)
+          test -n "$source_dir"
+          test -f "$source_dir/go.mod"
+          test -f "$source_dir/frontend/package.json"
+          cd "$source_dir"
+          go mod download
           go test ./...
           go test -race ./...
           sudo "$(command -v go)" test ./...
-          go build -o "$RUNNER_TEMP/naiveproxy-panel-pinned" .
-          go build -o "$RUNNER_TEMP/naiveproxy-manager-bridge-pinned" ./cmd/manager-bridge
+          go build -o "$RUNNER_TEMP/npmgr-pinned" ./cmd/npmgr
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -101,27 +96,36 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y qrencode shellcheck
-      - name: Panel JavaScript syntax
-        run: node --check panel/web/login.js && for asset in panel/web/dist/assets/*.js; do node --check "$asset"; done
+      - name: Build React frontend
+        run: |
+          npm --prefix frontend install --no-audit --no-fund --no-progress --package-lock=false
+          npm --prefix frontend run build
+          test -s panel-web/index.html
       - name: Bash syntax
         run: bash -n naiveproxy-manager.sh
       - name: Unit tests
         env:
           BASH_BIN: /usr/bin/bash
         run: python3 tests/test_naiveproxy_manager.py
-      - name: Verify privileged bridge systemd unit
+      - name: Verify unified manager systemd unit
         run: |
           command -v systemd-analyze
-          sudo groupadd --system naiveproxy-panel || true
           layout="$RUNNER_TEMP/naiveproxy-unit-layout"
-          mkdir -p "$layout/config" "$layout/data/caddy" "$layout/backups" "$layout/clients" "$layout/panel-data/auth" "$layout/run"
-          touch "$layout/panel-data/auth/panel-auth.json"
-          unit="$RUNNER_TEMP/naiveproxy-manager-bridge.service"
+          mkdir -p "$layout/config" "$layout/data/traffic" "$layout/data/caddy" "$layout/backups" "$layout/clients" "$layout/panel-data/auth" "$layout/run" "$layout/panel-web"
+          touch "$layout/panel-data/auth/admin-token.sha256" "$layout/panel-data/basepath"
+          unit="$RUNNER_TEMP/naiveproxy-panel.service"
           NAIVEPROXY_MANAGER_INSTALL_ROOT="$layout" \
-          NAIVEPROXY_MANAGER_RUNTIME_DIR="$layout/run" \
-          NAIVEPROXY_MANAGER_SELF_PATH=/usr/bin/true \
-          NAIVEPROXY_MANAGER_BRIDGE_BIN=/usr/bin/true \
-            bash naiveproxy-manager.sh --internal-render-bridge-unit "$unit"
+          NAIVEPROXY_MANAGER_CONFIG_DIR="$layout/config" \
+          NAIVEPROXY_MANAGER_STATE_DIR="$layout/data" \
+          NAIVEPROXY_MANAGER_BACKUP_ROOT="$layout/backups" \
+          NAIVEPROXY_MANAGER_OUTPUT_DIR="$layout/clients" \
+          NAIVEPROXY_MANAGER_LOG_DIR="$layout/logs" \
+          NAIVEPROXY_MANAGER_PANEL_STATE_DIR="$layout/panel-data" \
+          NAIVEPROXY_MANAGER_PANEL_BIN=/usr/bin/true \
+          NAIVEPROXY_MANAGER_PANEL_WEB_DIR="$layout/panel-web" \
+          NAIVEPROXY_MANAGER_PANEL_SERVICE_FILE="$unit" \
+          NAIVEPROXY_MANAGER_CADDY_BIN=/usr/bin/true \
+            bash naiveproxy-manager.sh --internal-render-panel-unit "$unit"
           systemd-analyze verify "$unit"
       - name: ShellCheck
         run: shellcheck -x naiveproxy-manager.sh
