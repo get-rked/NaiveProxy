@@ -90,8 +90,8 @@ jobs:
             (cd "$1" && find . -type f -name '*.go' -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)
           }
           diff -u <(go_sources_digest "$source_dir") <(go_sources_digest "$GITHUB_WORKSPACE")
-          cmp "$source_dir/go.mod" "$GITHUB_WORKSPACE/go.mod"
-          cmp "$source_dir/go.sum" "$GITHUB_WORKSPACE/go.sum"
+          cmp "$source_dir/go.mod" <(git show HEAD:go.mod)
+          cmp "$source_dir/go.sum" <(git show HEAD:go.sum)
           diff -qr "$source_dir/frontend" "$GITHUB_WORKSPACE/frontend"
       - name: Set up Python
         uses: actions/setup-python@v5
