@@ -9,4 +9,4 @@ require (
  golang.org/x/term v0.27.0
 )
 
-replace github.com/caddyserver/forwardproxy => ./third_party/forwardproxy
+replace github.com/caddyserver/forwardproxy => ./vendor/forwardproxy
