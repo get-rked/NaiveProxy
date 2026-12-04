@@ -23,7 +23,7 @@ func securityHeaders(next http.Handler) http.Handler {
   w.Header().Set("Strict-Transport-Security", "max-age=31536000")
   w.Header().Set("X-Permitted-Cross-Domain-Policies", "none")
   w.Header().Set("Cache-Control", "no-store")
-  w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'nonce-"+nonce+"'; style-src 'self' 'nonce-"+nonce+"'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")
+  w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'nonce-"+nonce+"'; style-src 'self' 'nonce-"+nonce+"'; style-src-attr 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")
   next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), cspNonceContextKey{}, nonce)))
  })
 }
