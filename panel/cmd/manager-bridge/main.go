@@ -603,7 +603,7 @@ func (b bridge) readSnapshot() (statusSnapshot, error) {
 	for _, connection := range snapshot.Connections {
 		if connection.ID != "primary" || !connectionIDPattern.MatchString(connection.ID) ||
 			len(connection.Name) == 0 || len(connection.Name) > 80 || strings.ContainsAny(connection.Name, "\r\n\t") ||
-			!validConnectionDomain(connection.Domain) || !validConnectionDomain(connection.ProbeDomain) || strings.EqualFold(connection.Domain, connection.ProbeDomain) || connection.Port < 1 || connection.Port > 65535 ||
+			!validConnectionDomain(connection.Domain) || (connection.ProbeDomain != "" && (!validConnectionDomain(connection.ProbeDomain) || strings.EqualFold(connection.Domain, connection.ProbeDomain))) || connection.Port < 1 || connection.Port > 65535 ||
 			seenIDs[connection.ID] {
 			return statusSnapshot{}, errors.New("invalid connection in status metadata")
 		}
