@@ -690,7 +690,7 @@ func serveHijack(w http.ResponseWriter, targetConn net.Conn, username, trafficLo
 	if quota != nil { quotaUserID = quota.userID }
 	stopReporter := startTrafficReporter(trafficLogPath, username, quotaUserID, uploaded, downloaded, logger)
 	defer stopReporter()
-	countedClient := &countingConn{Conn: clientConn, readCounter: uploaded, writeCounter: downloaded, quota: quota}
+	countedClient := &countingConn{Conn: clientConn, readCounter: uploaded, writeCounter: downloaded, quota: quota, peer: targetConn}
 
 	// Buffered bytes have already been read from the client connection, so
 	// account for them explicitly before starting the bidirectional pumps.
@@ -928,20 +928,27 @@ type countingConn struct {
 	readCounter *atomic.Int64
 	writeCounter *atomic.Int64
 	quota *userQuota
+	peer io.Closer
 	closeOnce sync.Once
+}
+func (c *countingConn) close() {
+	c.closeOnce.Do(func() {
+		_ = c.Conn.Close()
+		if c.peer != nil { _ = c.peer.Close() }
+	})
 }
 func (c *countingConn) Read(p []byte) (int, error) {
 	if len(p) == 0 { return c.Conn.Read(p) }
 	reserved, tracked := int64(len(p)), false
 	if c.quota != nil {
 		reserved, tracked = c.quota.Reserve(int64(len(p)))
-		if reserved == 0 { c.closeOnce.Do(func(){ _ = c.Conn.Close() }); return 0, ErrTrafficQuotaExceeded }
+		if reserved == 0 { c.close(); return 0, ErrTrafficQuotaExceeded }
 		if reserved < int64(len(p)) { p = p[:int(reserved)] }
 	}
 	n, err := c.Conn.Read(p)
 	if c.quota != nil {
 		c.quota.Refund(reserved, int64(n), tracked)
-		if c.quota.Exceeded() { c.closeOnce.Do(func(){ _ = c.Conn.Close() }) }
+		if c.quota.Exceeded() { c.close() }
 	}
 	if n > 0 && c.readCounter != nil { c.readCounter.Add(int64(n)) }
 	return n, err
@@ -951,13 +958,13 @@ func (c *countingConn) Write(p []byte) (int, error) {
 	reserved, tracked := int64(len(p)), false
 	if c.quota != nil {
 		reserved, tracked = c.quota.Reserve(int64(len(p)))
-		if reserved == 0 { c.closeOnce.Do(func(){ _ = c.Conn.Close() }); return 0, ErrTrafficQuotaExceeded }
+		if reserved == 0 { c.close(); return 0, ErrTrafficQuotaExceeded }
 		if reserved < int64(len(p)) { p = p[:int(reserved)] }
 	}
 	n, err := c.Conn.Write(p)
 	if c.quota != nil {
 		c.quota.Refund(reserved, int64(n), tracked)
-		if c.quota.Exceeded() { c.closeOnce.Do(func(){ _ = c.Conn.Close() }) }
+		if c.quota.Exceeded() { c.close() }
 	}
 	if n > 0 && c.writeCounter != nil { c.writeCounter.Add(int64(n)) }
 	return n, err
