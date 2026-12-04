@@ -44,7 +44,7 @@ readonly PANEL_SERVICE_NAME='naiveproxy-panel.service'
 readonly PANEL_GROUP='naiveproxy'
 readonly PANEL_PORT='8787'
 # Immutable panel source snapshot; advance this ref when publishing panel changes.
-readonly PANEL_SOURCE_REF='63afe11d2d526ff6f9194dc1081819d9538bf5e1'
+readonly PANEL_SOURCE_REF='6c2cde96d8e1d77629b0ffc4fa90773a4e1588e4'
 
 INSTALL_ROOT="${NAIVEPROXY_MANAGER_INSTALL_ROOT:-/opt/NaiveProxy}"
 CONFIG_DIR="${NAIVEPROXY_MANAGER_CONFIG_DIR:-${INSTALL_ROOT}/config}"
