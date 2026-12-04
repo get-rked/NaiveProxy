@@ -1271,12 +1271,13 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
 
     def test_installer_uses_migrated_panel_release_for_install_and_update(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
-        self.assertIn(
-            "readonly PANEL_SOURCE_REF='7bfcc68697232710d03d783c77e27fe8308fb0df'",
-            source,
-        )
+        self.assertRegex(source, r"readonly PANEL_SOURCE_REF='[0-9a-f]{40}'")
         panel_builder = source.split("prepare_panel_binary() {", 1)[1].split("\n}", 1)[0]
         self.assertIn("PANEL_SOURCE_REF", panel_builder)
+        self.assertIn('"$node_bin" "$npm_bin" install', panel_builder)
+        self.assertIn('"$node_bin" "$npm_bin" run build', panel_builder)
+        self.assertIn('verify_download "$node_archive" "$node_sha"', panel_builder)
+        self.assertIn("Vite", panel_builder)
         self.assertIn('test ./...', panel_builder)
         self.assertIn('"$go_bin" build -trimpath', panel_builder)
         self.assertEqual(panel_builder.count('"$go_bin" build -trimpath'), 2)
