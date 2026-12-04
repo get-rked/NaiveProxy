@@ -272,6 +272,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 			}
 		}
 	}
+	if errors.Is(authErr, ErrTrafficQuotaExceeded) {
+		return caddyhttp.Error(http.StatusTooManyRequests, authErr)
+	}
 	if h.ProbeResistance != nil && len(h.ProbeResistance.Domain) > 0 && reqHost == h.ProbeResistance.Domain {
 		return serveHiddenPage(w, authErr)
 	}
@@ -964,63 +967,6 @@ func (c *countingConn) CloseWrite() error {
 	return nil
 }
 
-type countingReadCloser struct {
-	io.ReadCloser
-	counter *atomic.Int64
-	quota *userQuota
-	closer io.Closer
-}
-func (c *countingReadCloser) Read(p []byte) (int, error) {
-	if len(p) == 0 { return c.ReadCloser.Read(p) }
-	reserved, tracked := int64(len(p)), false
-	if c.quota != nil {
-		reserved, tracked = c.quota.Reserve(int64(len(p)))
-		if reserved == 0 {
-			if c.closer != nil { _ = c.closer.Close() }
-			_ = c.ReadCloser.Close()
-			return 0, ErrTrafficQuotaExceeded
-		}
-		if reserved < int64(len(p)) { p = p[:int(reserved)] }
-	}
-	n, err := c.ReadCloser.Read(p)
-	if c.quota != nil {
-		c.quota.Refund(reserved, int64(n), tracked)
-		if c.quota.Exceeded() {
-			if c.closer != nil { _ = c.closer.Close() }
-			_ = c.ReadCloser.Close()
-		}
-	}
-	if n > 0 && c.counter != nil { c.counter.Add(int64(n)) }
-	return n, err
-}
-
-type countingWriter struct {
-	io.Writer
-	counter *atomic.Int64
-	quota *userQuota
-	closer io.Closer
-}
-func (c *countingWriter) Unwrap() http.ResponseWriter {
-	if unwrapper, ok := c.Writer.(interface{ Unwrap() http.ResponseWriter }); ok { return unwrapper.Unwrap() }
-	rw, _ := c.Writer.(http.ResponseWriter)
-	return rw
-}
-func (c *countingWriter) Write(p []byte) (int, error) {
-	if len(p) == 0 { return c.Writer.Write(p) }
-	reserved, tracked := int64(len(p)), false
-	if c.quota != nil {
-		reserved, tracked = c.quota.Reserve(int64(len(p)))
-		if reserved == 0 { if c.closer != nil { _ = c.closer.Close() }; return 0, ErrTrafficQuotaExceeded }
-		if reserved < int64(len(p)) { p = p[:int(reserved)] }
-	}
-	n, err := c.Writer.Write(p)
-	if c.quota != nil {
-		c.quota.Refund(reserved, int64(n), tracked)
-		if c.quota.Exceeded() && c.closer != nil { _ = c.closer.Close() }
-	}
-	if n > 0 && c.counter != nil { c.counter.Add(int64(n)) }
-	return n, err
-}
 
 const (
 	trafficLogMaxBytes int64 = 10 << 20
