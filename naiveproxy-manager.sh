@@ -2224,8 +2224,8 @@ install_candidate_config() {
     install_file_atomically "$users_file" "$USERS_FILE" 0600 root root
     install_file_atomically "$caddy_file" "$CADDY_CONFIG" 0640 root "$SERVICE_GROUP"
   else
-    [[ -s "$SETTINGS_FILE" && -s "$USERS_FILE" ]] ||
-      die 'Не найдены исходные legacy settings/users для восстановления миграции.'
+    # SQLite is authoritative after migration; legacy settings/users files may be absent.
+    :
   fi
 }
 
@@ -3280,6 +3280,32 @@ run_preflight() {
   success 'Preflight завершён без блокирующих ошибок.'
 }
 
+load_settings_from_db() {
+  local payload settings_tmp python_bin
+  payload=$(env NAIVEPROXY_DB_PATH="$DB_FILE" NAIVEPROXY_CADDY_BIN="$CADDY_BIN" \
+    NAIVEPROXY_CADDY_CONFIG="$CADDY_CONFIG" NAIVEPROXY_PANEL_BASE_PATH_FILE="$PANEL_BASEPATH_FILE" \
+    NAIVEPROXY_TRAFFIC_LOG_PATH="${STATE_DIR}/traffic/events.jsonl" \
+    "$PANEL_BIN" -db "$DB_FILE" panel-info) || die 'Не удалось прочитать сохранённые настройки из SQLite.'
+  python_bin=$(find_python) || die 'Для чтения настроек нужен Python 3.'
+  settings_tmp=$(mktemp "${RUNTIME_DIR}/settings-from-db.XXXXXX")
+  if ! printf '%s' "$payload" | "$python_bin" -c '
+import json
+import sys
+value = json.load(sys.stdin)
+settings = value.get("legacy_settings")
+if not isinstance(settings, dict):
+    raise SystemExit("SQLite does not contain imported runtime settings")
+json.dump(settings, sys.stdout, ensure_ascii=False, indent=2)
+sys.stdout.write("\\n")
+' >"$settings_tmp"; then
+    rm -f -- "$settings_tmp"
+    die 'В SQLite отсутствуют корректные сохранённые runtime settings; обновление остановлено без изменения данных.'
+  fi
+  chmod 0600 "$settings_tmp"
+  load_settings "$settings_tmp"
+  rm -f -- "$settings_tmp"
+}
+
 load_runtime_settings_from_db() {
   [[ -s "$DB_FILE" && -x "$PANEL_BIN" ]] || die 'SQLite manager или база данных не найдены.'
   local payload parsed
@@ -3313,8 +3339,9 @@ run_install_flow() {
   local existing='false'
   if [[ -s "$DB_FILE" ]]; then
     info 'Обновляю единый SQLite manager без перезаписи базы и настроек из legacy-файлов.'
-    load_settings
-    load_users
+    load_settings_from_db
+    USERNAMES=()
+    PASSWORDS=()
     load_runtime_settings_from_db
     confirm_drift_if_needed
     install_dependencies
