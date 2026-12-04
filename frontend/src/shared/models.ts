@@ -12,6 +12,7 @@ export type Conn = {
   id: string;
   name: string;
   domain: string;
+  probe_domain: string;
   port: number;
   protocols: string[];
 };
