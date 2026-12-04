@@ -6,6 +6,7 @@ type settings struct {
 		HTTP3 bool `json:"http3"`
 		ListenPort int `json:"listen_port"`
 	} `json:"server"`
+	Privacy struct { ProbeSecret string `json:"probe_secret"` } `json:"privacy"`
 	UsersConfigured bool `json:"users_configured"`
 	UserCount int `json:"user_count"`
 	Usernames []string `json:"usernames"`
