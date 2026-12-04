@@ -375,9 +375,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 			if quota != nil { quotaUserID = quota.userID }
 			stopReporter := startTrafficReporter(h.TrafficLogPath, userID, quotaUserID, uploaded, downloaded, h.logger)
 			defer stopReporter()
-			reader := &countingReadCloser{ReadCloser: r.Body, counter: uploaded, quota: quota, closer: targetConn}
-			writer := &countingWriter{Writer: w, counter: downloaded, quota: quota, closer: targetConn}
-			return dualStream(targetConn, reader, writer, r.Header.Get("Padding") != "")
+			// Count and enforce quota at the upstream socket. This keeps Naive
+			// padding bytes out of both usage totals and the user's quota.
+			countedTarget := &countingConn{Conn: targetConn, readCounter: downloaded, writeCounter: uploaded, quota: quota}
+			return dualStream(countedTarget, r.Body, w, r.Header.Get("Padding") != "")
 		}
 
 		panic("There was a check for http version, yet it's incorrect")
