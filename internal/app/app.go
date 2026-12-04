@@ -114,7 +114,6 @@ func (a *App) ImportLegacy(settings legacyconfig.Settings, legacyUsers []legacyc
   return fmt.Errorf("application database is unavailable")
  }
  if err := settings.Validate(); err != nil { return err }
- if len(legacyUsers) == 0 { return fmt.Errorf("legacy users file is empty; refusing to import an installation without proxy users") }
 
  var existingUsers int
  if err := a.db.QueryRow("SELECT COUNT(*) FROM users").Scan(&existingUsers); err != nil { return err }

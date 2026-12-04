@@ -46,7 +46,6 @@ func run(args []string)error{
   if err:=cmd.Parse(fs.Args()[1:]);err!=nil{return err}
   settings,err:=legacyconfig.ReadSettings(*settingsPath);if err!=nil{return err}
   legacyUsers,err:=legacyconfig.ReadUsers(*usersPath);if err!=nil{return err}
-  if len(legacyUsers)==0{return fmt.Errorf("legacy users file is empty; refusing to import an installation without proxy users")}
   if err=a.ImportLegacy(settings,legacyUsers);err!=nil{return err}
   fmt.Printf("Настройки установщика и учетные записи импортированы атомарно. Пользователей: %d. Пароли не выводились.\n",len(legacyUsers))
   return nil

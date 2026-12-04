@@ -75,3 +75,17 @@ func TestProxyURLForShadowrocketUsesNativeHTTPSShareFormat(t *testing.T){
  if strings.Contains(string(decoded),"gate.") { t.Fatalf("Shadowrocket proxy endpoint must not use the probe domain: %q",decoded) }
  if strings.Contains(got,"correct-horse-battery"){t.Fatal("URI must not expose credentials as plaintext")}
 }
+
+func TestImportLegacyTxAllowsEmptyUsers(t *testing.T) {
+ s := testService(t)
+ tx, err := s.db.Begin()
+ if err != nil { t.Fatal(err) }
+ if err := s.ImportLegacyTx(tx, nil); err != nil {
+  tx.Rollback()
+  t.Fatalf("empty legacy user list should be valid for a fresh installation: %v", err)
+ }
+ if err := tx.Commit(); err != nil { t.Fatal(err) }
+ var count int
+ if err := s.db.QueryRow("SELECT COUNT(*) FROM users").Scan(&count); err != nil { t.Fatal(err) }
+ if count != 0 { t.Fatalf("user count=%d, want 0", count) }
+}

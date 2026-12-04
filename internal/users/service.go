@@ -151,7 +151,7 @@ func (s *Service) Restore(v Snapshot) error {
 func (s *Service) ImportLegacyTx(tx *sql.Tx, legacy []legacyconfig.User) error {
  if tx == nil { return fmt.Errorf("transaction is required") }
  if s == nil || s.secrets == nil { return fmt.Errorf("хранилище секретов не настроено") }
- if len(legacy) == 0 || len(legacy) > 500 { return fmt.Errorf("legacy users count must be between 1 and 500") }
+ if len(legacy) > 500 { return fmt.Errorf("legacy users count must not exceed 500") }
  type record struct { id, username, hash string; cipher []byte }
  prepared := make([]record, 0, len(legacy))
  seen := make(map[string]bool, len(legacy))
