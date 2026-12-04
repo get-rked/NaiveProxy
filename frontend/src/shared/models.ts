@@ -24,13 +24,19 @@ export type Bundle = {
   shadowrocket_qr: string;
 };
 
-export type ConnectionDiagnostics = {
-  status: string; domain: string; port: number; resolved_ips: string[];
-  tls_valid: boolean; tls_version?: string; cipher_suite?: string;
-  subject?: string; issuer?: string; serial_number?: string;
-  not_before?: string; not_after?: string; days_remaining: number;
+export type CertificateSummary = {
+  subject: string; issuer: string; serial_number: string; not_before: string; not_after: string;
+  dns_names: string[]; signature_algorithm: string; public_key_algorithm: string;
+};
+export type ConnectionTLSDetails = {
+  status: string; domain: string; port: number; resolved_ips: string[]; tls_valid: boolean;
+  tls_version?: string; cipher_suite?: string; subject?: string; issuer?: string; serial_number?: string;
+  dns_names: string[]; ip_addresses: string[]; email_addresses: string[];
+  signature_algorithm?: string; public_key_algorithm?: string; certificate_version?: number;
+  chain: CertificateSummary[]; not_before?: string; not_after?: string; days_remaining: number;
   error?: string; checked_at: string;
 };
+export type ConnectionDiagnostics = { connection: ConnectionTLSDetails; probe: ConnectionTLSDetails };
 export type AcceptedOperation = { operation_id: string; status: "accepted"; username?: string };
 export type UserMutation =
   | { action: "create"; payload: { username: string; password: string } }
