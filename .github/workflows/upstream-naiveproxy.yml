@@ -110,10 +110,21 @@ jobs:
       - name: Verify unified manager systemd unit
         run: |
           command -v systemd-analyze
+          sudo groupadd --system naiveproxy || true
           layout="$RUNNER_TEMP/naiveproxy-unit-layout"
-          mkdir -p "$layout/config" "$layout/data/traffic" "$layout/data/caddy" "$layout/backups" "$layout/clients" "$layout/panel-data/auth" "$layout/run" "$layout/panel-web"
+          mkdir -p "$layout/config" "$layout/data/traffic" "$layout/data/caddy" "$layout/backups" "$layout/clients" "$layout/logs" "$layout/panel-data/auth" "$layout/run" "$layout/panel-web"
           touch "$layout/panel-data/auth/admin-token.sha256" "$layout/panel-data/basepath"
           unit="$RUNNER_TEMP/naiveproxy-panel.service"
+          caddy_stub="$RUNNER_TEMP/naiveproxy-caddy.service"
+          cat >"$caddy_stub" <<'UNIT'
+          [Unit]
+          Description=Test Caddy dependency
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/bin/true
+          UNIT
+          sudo install -m 0644 "$caddy_stub" /etc/systemd/system/naiveproxy-caddy.service
+          trap 'sudo rm -f /etc/systemd/system/naiveproxy-caddy.service' EXIT
           NAIVEPROXY_MANAGER_INSTALL_ROOT="$layout" \
           NAIVEPROXY_MANAGER_CONFIG_DIR="$layout/config" \
           NAIVEPROXY_MANAGER_STATE_DIR="$layout/data" \
