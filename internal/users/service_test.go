@@ -76,11 +76,11 @@ func TestProxyURLForShadowrocketUsesNativeHTTPSShareFormat(t *testing.T){
  if strings.Contains(got,"correct-horse-battery"){t.Fatal("URI must not expose credentials as plaintext")}
 }
 
-func TestImportLegacyTxAllowsEmptyUsers(t *testing.T) {
+func TestCreateInitialTxAllowsEmptyUsers(t *testing.T) {
  s := testService(t)
  tx, err := s.db.Begin()
  if err != nil { t.Fatal(err) }
- if err := s.ImportLegacyTx(tx, nil); err != nil {
+ if err := s.CreateInitialTx(tx, nil); err != nil {
   tx.Rollback()
   t.Fatalf("empty legacy user list should be valid for a fresh installation: %v", err)
  }

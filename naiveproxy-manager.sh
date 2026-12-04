@@ -69,8 +69,6 @@ LOCK_FILE="${NAIVEPROXY_MANAGER_LOCK_FILE:-/run/lock/naiveproxy-manager.lock}"
 RUNTIME_DIR="${NAIVEPROXY_MANAGER_RUNTIME_DIR:-/run/naiveproxy-manager}"
 BUILD_ROOT="${NAIVEPROXY_MANAGER_BUILD_ROOT:-${INSTALL_ROOT}/.build}"
 
-SETTINGS_FILE="${CONFIG_DIR}/settings.json"
-USERS_FILE="${CONFIG_DIR}/users.tsv"
 CADDY_CONFIG="${CONFIG_DIR}/Caddyfile"
 MANIFEST_FILE="${CONFIG_DIR}/manifest.json"
 MANAGED_CERT="${CONFIG_DIR}/tls/fullchain.pem"
@@ -690,8 +688,8 @@ sys.stdout.write("\n")
   chmod 0600 "$target"
 }
 
-load_settings() {
-  local source=${1:-$SETTINGS_FILE}
+load_initial_settings() {
+  local source=${1:?initial settings file is required}
   assert_sensitive_file_security "$source" 'settings.json'
   local python_bin
   python_bin=$(find_python) || die 'Для чтения настроек нужен Python 3.'
@@ -778,10 +776,6 @@ for field in fields:
   OPEN_HTTP_PORT=${values[27]}
   INSTALL_MODE=${values[28]}
   SERVER_BUILD_MODE=${values[29]}
-  # Migrate legacy manifests: builds now always use the repository-local module.
-  if [[ "$SERVER_BUILD_MODE" == 'upstream_prebuilt' ]]; then
-    SERVER_BUILD_MODE='source_patched'
-  fi
   if [[ "$TLS_MODE" == 'existing' ]]; then
     [[ -n "$SOURCE_CERT_PATH" && -n "$SOURCE_KEY_PATH" ]] ||
       die 'Для existing TLS settings.json должен содержать certificate и private_key.'
@@ -803,8 +797,8 @@ write_users_file() {
   done
 }
 
-load_users() {
-  local source=${1:-$USERS_FILE}
+load_initial_users() {
+  local source=${1:?initial users file is required}
   assert_sensitive_file_security "$source" 'users.tsv'
   USERNAMES=()
   PASSWORDS=()
@@ -2214,21 +2208,12 @@ replace_static_site() {
 }
 
 install_candidate_config() {
-  local plan_file=$1
-  local users_file=$2
-  local caddy_file=$3
-  # Once SQLite exists it is the source of truth. Do not overwrite it or
-  # regenerate Caddy credentials from the legacy TSV during routine updates.
+  local caddy_file=$1
   if [[ ! -s "$DB_FILE" ]]; then
-    install_file_atomically "$plan_file" "$SETTINGS_FILE" 0600 root root
-    install_file_atomically "$users_file" "$USERS_FILE" 0600 root root
+    [[ -s "$caddy_file" ]] || die 'Не подготовлен начальный Caddyfile.'
     install_file_atomically "$caddy_file" "$CADDY_CONFIG" 0640 root "$SERVICE_GROUP"
-  else
-    # SQLite is authoritative after migration; legacy settings/users files may be absent.
-    :
   fi
 }
-
 install_candidate_service() {
   local unit_temp
   unit_temp=$(mktemp "${RUNTIME_DIR}/naiveproxy-candidate.XXXXXX.service")
@@ -2300,8 +2285,6 @@ validate_live_candidate() {
   chown root:"$SERVICE_GROUP" "$CONFIG_DIR" "$CADDY_CONFIG"
   chmod 0750 "$CONFIG_DIR"
   chmod 0640 "$CADDY_CONFIG"
-  chown root:root "$SETTINGS_FILE" "$USERS_FILE"
-  chmod 0600 "$SETTINGS_FILE" "$USERS_FILE"
   runuser -u "$SERVICE_USER" -- test -r "$CADDY_CONFIG" ||
     die 'Сервис Caddy не может прочитать Caddyfile.'
   if [[ -s "$DB_FILE" ]]; then
@@ -2484,7 +2467,7 @@ can_run_default_proxy_health_check() {
 
 verify_proxy_connect_if_supported() {
   if (( PANEL_DB_PREEXISTING == 1 )); then
-    info 'CONNECT smoke пропущен: действующие учётные данные управляются SQLite и не читаются из legacy users.tsv.'
+    info 'CONNECT smoke пропущен: действующие учётные данные управляются SQLite и не читаются из SQLite.'
     return 0
   fi
   if (( ${#USERNAMES[@]} == 0 )); then
@@ -2550,7 +2533,7 @@ write_manifest() {
   local python_bin
   python_bin=$(find_python) || die 'Для manifest нужен Python 3.'
   "$python_bin" - "$target" "$APP_VERSION" "$CONFIG_DIR" \
-    "$CADDY_BIN" "$CADDY_CONFIG" "$SETTINGS_FILE" "$USERS_FILE" \
+    "$CADDY_BIN" "$CADDY_CONFIG" \
     "$SERVICE_FILE" "$SELF_INSTALL_PATH" "$MANAGED_CERT" "$MANAGED_KEY" \
     "$WEB_ROOT" "$OUTPUT_DIR" "$PANEL_BIN" "$PANEL_SERVICE_FILE" "$PANEL_WEB_DIR" "$PANEL_AUTH_FILE" "$PANEL_BASEPATH_FILE" "$PANEL_STATE_DIR" <<'PY'
 import hashlib
@@ -2698,7 +2681,7 @@ prepare_plan_artifacts() {
   printf '%s\n%s\n%s\n' "$plan_file" "$users_file" "$caddy_file"
 }
 
-cleanup_legacy_panel_runtime() {
+cleanup_previous_panel_runtime() {
   systemctl stop naiveproxy-manager-bridge.service >/dev/null 2>&1 || true
   systemctl disable naiveproxy-manager-bridge.service >/dev/null 2>&1 || true
   rm -f -- /etc/systemd/system/naiveproxy-manager-bridge.service
@@ -2733,7 +2716,7 @@ apply_installation() {
   install_file_atomically "$candidate_binary" "$CADDY_BIN" 0755 root root
   install_candidate_panel "$PREPARED_PANEL_CANDIDATE"
   install_candidate_panel_auth
-  install_candidate_config "$plan_file" "$users_file" "$caddy_file"
+  install_candidate_config "$caddy_file"
   maybe_fail 'config_committed'
   install_candidate_panel_service
   install_candidate_service
@@ -2748,7 +2731,7 @@ apply_installation() {
     env NAIVEPROXY_DB_PATH="$DB_FILE" NAIVEPROXY_CADDY_BIN="$CADDY_BIN" \
       NAIVEPROXY_CADDY_CONFIG="$CADDY_CONFIG" NAIVEPROXY_PANEL_BASE_PATH_FILE="$PANEL_BASEPATH_FILE" \
       NAIVEPROXY_TRAFFIC_LOG_PATH="${STATE_DIR}/traffic/events.jsonl" \
-      "$PANEL_BIN" -db "$DB_FILE" import-legacy-settings -settings "$SETTINGS_FILE" -users "$USERS_FILE"
+      "$PANEL_BIN" -db "$DB_FILE" initialize -settings "$plan_file" -users "$users_file"
   fi
   env NAIVEPROXY_DB_PATH="$DB_FILE" NAIVEPROXY_CADDY_BIN="$CADDY_BIN" \
     NAIVEPROXY_CADDY_CONFIG="$CADDY_CONFIG" NAIVEPROXY_PANEL_BASE_PATH_FILE="$PANEL_BASEPATH_FILE" \
@@ -2770,7 +2753,7 @@ apply_installation() {
   rm -f -- "${PANEL_AUTH_DIR}/panel-auth.json"
   install_manifest
   commit_transaction
-  cleanup_legacy_panel_runtime
+  cleanup_previous_panel_runtime
   if [[ -n "$PANEL_CREDENTIALS_FILE" && -f "$PANEL_CREDENTIALS_FILE" ]]; then
     local panel_token panel_url
     panel_token=$(<"$PANEL_CREDENTIALS_FILE")
@@ -2895,30 +2878,12 @@ collect_manual_users() {
   done
 }
 
-collect_imported_users() {
-  local path
-  while true; do
-    path=$(prompt_value 'Абсолютный путь к TSV-файлу login<TAB>password')
-    if is_safe_absolute_path "$path" && [[ -f "$path" && ! -L "$path" ]]; then
-      load_users "$path"
-      return 0
-    fi
-    warn 'Нужен обычный абсолютный файл, не symlink.'
-  done
-}
 
 collect_users() {
-  local allow_keep=${1:-false}
   local choice count prefix
-  local -a labels=(
-    'Сгенерировать логины и стойкие пароли'
-    'Ввести логины и пароли вручную'
-    'Импортировать защищённый TSV'
-  )
-  if [[ "$allow_keep" == 'true' && ${#USERNAMES[@]} -gt 0 ]]; then
-    labels+=("Сохранить текущих пользователей (${#USERNAMES[@]})")
-  fi
-  choice=$(menu 'Пользователи и доступы' "${labels[@]}")
+  choice=$(menu 'Пользователи и доступы' \
+    'Сгенерировать логины и стойкие пароли' \
+    'Ввести логины и пароли вручную')
   case "$choice" in
     1)
       count=$(prompt_count 'Количество пользователей' '1')
@@ -2927,23 +2892,15 @@ collect_users() {
         is_valid_username "$prefix" && break
         warn 'Недопустимый префикс.'
       done
-      create_generated_users 1 user
+      create_generated_users "$count" "$prefix"
       ;;
     2)
       count=$(prompt_count 'Количество пользователей' '1')
       collect_manual_users "$count"
       ;;
-    3)
-      collect_imported_users
-      ;;
-    4)
-      [[ "$allow_keep" == 'true' ]] || die 'Некорректный выбор пользователей.'
-      validate_user_arrays || die 'Текущий набор пользователей повреждён.'
-      ;;
     *) die 'Некорректный выбор пользователей.' ;;
   esac
 }
-
 collect_tls() {
   local choice
   choice=$(menu 'Настройка TLS' \
@@ -3280,31 +3237,6 @@ run_preflight() {
   success 'Preflight завершён без блокирующих ошибок.'
 }
 
-load_settings_from_db() {
-  local payload settings_tmp python_bin
-  payload=$(env NAIVEPROXY_DB_PATH="$DB_FILE" NAIVEPROXY_CADDY_BIN="$CADDY_BIN" \
-    NAIVEPROXY_CADDY_CONFIG="$CADDY_CONFIG" NAIVEPROXY_PANEL_BASE_PATH_FILE="$PANEL_BASEPATH_FILE" \
-    NAIVEPROXY_TRAFFIC_LOG_PATH="${STATE_DIR}/traffic/events.jsonl" \
-    "$PANEL_BIN" -db "$DB_FILE" panel-info) || die 'Не удалось прочитать сохранённые настройки из SQLite.'
-  python_bin=$(find_python) || die 'Для чтения настроек нужен Python 3.'
-  settings_tmp=$(mktemp "${RUNTIME_DIR}/settings-from-db.XXXXXX")
-  if ! printf '%s' "$payload" | "$python_bin" -c '
-import json
-import sys
-value = json.load(sys.stdin)
-settings = value.get("legacy_settings")
-if not isinstance(settings, dict):
-    raise SystemExit("SQLite does not contain imported runtime settings")
-json.dump(settings, sys.stdout, ensure_ascii=False, indent=2)
-sys.stdout.write(chr(10))
-' >"$settings_tmp"; then
-    rm -f -- "$settings_tmp"
-    die 'В SQLite отсутствуют корректные сохранённые runtime settings; обновление остановлено без изменения данных.'
-  fi
-  chmod 0600 "$settings_tmp"
-  load_settings "$settings_tmp"
-  rm -f -- "$settings_tmp"
-}
 
 load_runtime_settings_from_db() {
   [[ -s "$DB_FILE" && -x "$PANEL_BIN" ]] || die 'SQLite manager или база данных не найдены.'
@@ -3319,30 +3251,32 @@ value=json.load(sys.stdin)
 domain=value.get("domain","")
 port=value.get("port",0)
 http3=value.get("http3",False)
-if not isinstance(domain,str) or not domain or not isinstance(port,int) or not 1<=port<=65535 or type(http3) is not bool:
+probe=value.get("probe_domain","")
+if not isinstance(domain,str) or not domain or not isinstance(port,int) or not 1<=port<=65535 or type(http3) is not bool or not isinstance(probe,str) or not probe:
     raise SystemExit("invalid runtime settings")
 print(domain)
 print(port)
 print("true" if http3 else "false")
+print(probe)
 ') || die 'Параметры подключения в SQLite имеют неверный формат.'
   local -a fields=()
   mapfile -t fields <<<"$parsed"
-  (( ${#fields[@]} == 3 )) || die 'Не удалось разобрать параметры подключения из SQLite.'
+  (( ${#fields[@]} == 4 )) || die 'Не удалось разобрать параметры подключения из SQLite.'
   DOMAIN=${fields[0]}
   LISTEN_PORT=${fields[1]}
   HTTP3_ENABLED=${fields[2]}
+  PROBE_SECRET=${fields[3]}
   [[ -f "$PANEL_BASEPATH_FILE" && ! -L "$PANEL_BASEPATH_FILE" ]] || die "Файл BasePath панели отсутствует."
   PANEL_BASEPATH=$(<"$PANEL_BASEPATH_FILE")
   [[ "$PANEL_BASEPATH" =~ ^p-[a-f0-9]{48}$ ]] || die "Файл BasePath панели повреждён."
 }
 run_install_flow() {
-  local existing='false'
   if [[ -s "$DB_FILE" ]]; then
-    info 'Обновляю единый SQLite manager без перезаписи базы и настроек из legacy-файлов.'
-    load_settings_from_db
+    info 'Обновляю менеджер и Caddy; состояние SQLite сохраняется без изменений.'
+    load_runtime_settings_from_db
+    PANEL_DB_PREEXISTING=1
     USERNAMES=()
     PASSWORDS=()
-    load_runtime_settings_from_db
     confirm_drift_if_needed
     install_dependencies
     local candidate_binary
@@ -3353,35 +3287,19 @@ run_install_flow() {
     fi
     prepare_panel_binary
     prepare_panel_auth_candidate
-    local -a artifacts=()
-    mapfile -t artifacts < <(prepare_plan_artifacts)
-    (( ${#artifacts[@]} == 3 )) || die 'Не удалось подготовить артефакты обновления.'
-    apply_installation "$candidate_binary" "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
+    apply_installation "$candidate_binary" "" "" ""
     return 0
   fi
 
-  if [[ -f "$SETTINGS_FILE" && -f "$USERS_FILE" ]]; then
-    existing='true'
-    load_settings
-    PREVIOUS_LISTEN_PORT=$LISTEN_PORT
-    load_users
-    confirm_drift_if_needed
-  fi
-
-  collect_quick_configuration "$existing"
+  collect_quick_configuration false
   validate_settings
   validate_user_arrays || die 'Невалидный набор пользователей.'
   install_dependencies
   run_preflight
 
   local candidate_binary
-  if [[ "$existing" == 'true' ]]; then
-    candidate_binary=$(stage_installed_binary || true)
-  fi
-  if [[ -z "${candidate_binary:-}" ]]; then
-    prepare_candidate_binary
-    candidate_binary=$PREPARED_CANDIDATE
-  fi
+  prepare_candidate_binary
+  candidate_binary=$PREPARED_CANDIDATE
   prepare_panel_binary
   prepare_panel_auth_candidate
 
@@ -3390,160 +3308,18 @@ run_install_flow() {
   (( ${#artifacts[@]} == 3 )) || die 'Не удалось подготовить plan artifacts.'
   apply_installation "$candidate_binary" "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
 }
-
-append_generated_users() {
-  local count=$1
-  local prefix=$2
-  local index=1 added=0 username
-  while (( added < count )); do
-    printf -v username '%s-%03d' "$prefix" "$index"
-    ((++index))
-    username_exists "$username" && continue
-    is_valid_username "$username" || die "Невалидное сгенерированное имя: ${username}"
-    USERNAMES+=("$username")
-    PASSWORDS+=("$(generate_password)")
-    ((++added))
-  done
-}
-
-append_manual_users() {
-  local count=$1
-  local index username password
-  for ((index = 1; index <= count; index++)); do
-    while true; do
-      username=$(prompt_value "Новый логин ${index}")
-      is_valid_username "$username" || {
-        warn 'Недопустимый логин.'
-        continue
-      }
-      username_exists "$username" && {
-        warn 'Такой логин уже существует.'
-        continue
-      }
-      break
-    done
-    while true; do
-      password=$(prompt_secret "Пароль ${username}")
-      is_valid_password "$password" && break
-      warn 'Пароль не соответствует безопасному формату.'
-    done
-    USERNAMES+=("$username")
-    PASSWORDS+=("$password")
-  done
-}
-
-apply_state_change() {
-  [[ ! -s "$DB_FILE" ]] ||
-    die 'После перехода на SQLite настройки подключения и пользователей меняются в web-панели. Legacy wizard не перезаписывает базу.'
-  local action_label=$1
-  validate_settings
-  validate_user_arrays || die 'Невалидный набор пользователей.'
-  confirm "${action_label}?" 'no' || die 'Изменения не применены.'
-  confirm_drift_if_needed
-  check_port_conflicts
-
-  local candidate_binary
-  candidate_binary=$(stage_installed_binary) || die 'Установленный Caddy не прошёл проверку.'
-  if [[ -x "$PANEL_BIN" && -s "${PANEL_WEB_DIR}/index.html" ]]; then
-    stage_installed_panel_binary
-  else
-    prepare_panel_binary
-  fi
-  prepare_panel_auth_candidate
-  local -a artifacts=()
-  mapfile -t artifacts < <(prepare_plan_artifacts)
-  (( ${#artifacts[@]} == 3 )) || die 'Не удалось подготовить plan artifacts.'
-  apply_installation "$candidate_binary" "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
-}
-
-add_users_flow() {
-  load_settings
-  load_users
-  local choice count prefix
-  choice=$(menu 'Создание учётных записей' \
-    'Создать случайный пароль' \
-    'Задать свой пароль')
-  count=$(prompt_count 'Сколько пользователей добавить' '1')
-  (( ${#USERNAMES[@]} + count <= 500 )) || die 'Итоговое количество превысит 500.'
-  if [[ "$choice" == '1' ]]; then
-    while true; do
-      prefix=$(prompt_value 'Префикс новых логинов' 'user')
-      is_valid_username "$prefix" && break
-      warn 'Недопустимый префикс.'
-    done
-    append_generated_users "$count" "$prefix"
-  else
-    append_manual_users "$count"
-  fi
-  apply_state_change 'Добавить пользователей и перезагрузить конфигурацию'
-}
-
-remove_user_flow() {
-  load_settings
-  load_users
-  (( ${#USERNAMES[@]} > 0 )) || die 'Пользователей для удаления нет.'
-  local value index=-1 current
-  value=$(prompt_value 'Точный логин для удаления')
-  for current in "${!USERNAMES[@]}"; do
-    [[ "${USERNAMES[$current]}" == "$value" ]] && index=$current
-  done
-  (( index >= 0 )) || die 'Пользователь не найден.'
-  unset 'USERNAMES[index]' 'PASSWORDS[index]'
-  USERNAMES=("${USERNAMES[@]}")
-  PASSWORDS=("${PASSWORDS[@]}")
-  apply_state_change "Удалить пользователя ${value}"
-}
-
-rotate_user_flow() {
-  load_settings
-  load_users
-  local value index=-1 current choice password
-  value=$(prompt_value 'Точный логин для смены пароля')
-  for current in "${!USERNAMES[@]}"; do
-    [[ "${USERNAMES[$current]}" == "$value" ]] && index=$current
-  done
-  (( index >= 0 )) || die 'Пользователь не найден.'
-  choice=$(menu 'Обновление пароля' 'Создать случайный пароль' 'Задать свой пароль')
-  if [[ "$choice" == '1' ]]; then
-    password=$(generate_password)
-  else
-    while true; do
-      password=$(prompt_secret "Обновление пароля ${value}")
-      is_valid_password "$password" && break
-      warn 'Пароль не соответствует безопасному формату.'
-    done
-  fi
-  PASSWORDS[index]=$password
-  apply_state_change "Сменить пароль пользователя ${value}"
-}
-
-export_clients_flow() {
-  load_settings
-  load_users
-  confirm_drift_if_needed
-  confirm "Пересоздать защищённый клиентский bundle в ${OUTPUT_DIR}?" 'yes' ||
-    die 'Экспорт отменён.'
-  begin_transaction
-  replace_client_bundle "$SETTINGS_FILE" "$USERS_FILE"
-  commit_transaction
-  success "Файлы подключения пересозданы: ${OUTPUT_DIR}"
-}
-
 show_installation_status() {
-  load_settings
-  load_users
+  load_runtime_settings_from_db
   printf '\nСтатус %s\n' "$APP_NAME"
   printf 'Домен прокси: %s\n' "$DOMAIN"
   printf 'Порт сервера: %s\n' "$LISTEN_PORT"
   printf 'Домен probe: %s\n' "$PROBE_SECRET"
-  printf 'Учётных записей: %d\n' "${#USERNAMES[@]}"
   printf 'HTTP/3: %s\n' "$HTTP3_ENABLED"
   printf 'Сервис active: %s\n' "$(service_is_active && printf yes || printf no)"
   printf 'Сервис enabled: %s\n' "$(service_is_enabled && printf yes || printf no)"
   if [[ -x "$CADDY_BIN" ]]; then
     printf 'Caddy: %s\n' "$("$CADDY_BIN" version 2>/dev/null || printf unknown)"
-    printf 'Forwardproxy module: %s\n' \
-      "$(caddy_has_forwardproxy "$CADDY_BIN" && printf yes || printf no)"
+    printf 'Forwardproxy module: %s\n' "$(caddy_has_forwardproxy "$CADDY_BIN" && printf yes || printf no)"
   fi
   printf 'TCP/%s listener: %s\n' "$LISTEN_PORT" "$( [[ -n "$(socket_lines tcp "$LISTEN_PORT" || true)" ]] && printf yes || printf no )"
   printf 'UDP/%s listener: %s\n' "$LISTEN_PORT" "$( [[ -n "$(socket_lines udp "$LISTEN_PORT" || true)" ]] && printf yes || printf no )"
@@ -3553,7 +3329,6 @@ show_installation_status() {
     printf 'Config drift: YES\n'
   fi
 }
-
 diagnose_installation() {
   [[ -s "$DB_FILE" ]] && PANEL_DB_PREEXISTING=1
   if [[ -s "$DB_FILE" ]]; then load_runtime_settings_from_db; fi
@@ -3583,9 +3358,7 @@ remove_all_managed_ufw_rules() {
 }
 
 uninstall_flow() {
-  load_settings
-  load_users
-  if [[ -s "$DB_FILE" ]]; then load_runtime_settings_from_db; fi
+  load_runtime_settings_from_db
   warn 'Будут удалены сервисы Caddy и SQLite manager, их конфигурация, сертификаты, binary и web-интерфейс.'
   warn "Клиентские файлы ${OUTPUT_DIR} и backup ${BACKUP_ROOT} будут сохранены."
   local phrase
@@ -3595,7 +3368,7 @@ uninstall_flow() {
   begin_transaction
   systemctl stop "$PANEL_SERVICE_NAME" >/dev/null 2>&1 || true
   systemctl disable "$PANEL_SERVICE_NAME" >/dev/null 2>&1 || true
-  cleanup_legacy_panel_runtime
+  cleanup_previous_panel_runtime
   systemctl stop "$SERVICE_NAME" >/dev/null 2>&1 || true
   systemctl disable "$SERVICE_NAME" >/dev/null 2>&1 || true
   safe_remove_managed_target "$PANEL_STATE_DIR"
@@ -3691,12 +3464,16 @@ rollback_previous_operation_flow() {
   fi
   if [[ "$old_active" == '1' && -f "$SERVICE_FILE" ]]; then
     systemctl start "$SERVICE_NAME"
-    load_settings
-    load_users
-    run_local_health_checks
+    if [[ -s "$DB_FILE" ]]; then
+      load_runtime_settings_from_db
+      PANEL_DB_PREEXISTING=1
+      USERNAMES=()
+      PASSWORDS=()
+      run_local_health_checks
+    fi
   fi
-  if [[ -f "$SETTINGS_FILE" ]]; then
-    load_settings
+  if [[ -s "$DB_FILE" ]]; then
+    load_runtime_settings_from_db
     apply_firewall
   else
     remove_all_managed_ufw_rules
@@ -3741,7 +3518,6 @@ ${APP_NAME} ${APP_VERSION}
   sudo naiveproxy-manager --diagnose
   sudo naiveproxy-manager --apply-quick PROXY_DOMAIN PROBE_DOMAIN --yes
   sudo get-naiveproxy
-  sudo naiveproxy-manager --apply-manifest SETTINGS_JSON USERS_TSV --yes
   naiveproxy-manager.sh --version
 
 Внутренние тестовые команды:
@@ -3801,6 +3577,7 @@ apply_quick_noninteractive() {
   [[ $# == 3 && "$3" == '--yes' ]] ||
     die 'Формат: --apply-quick PROXY_DOMAIN PROBE_DOMAIN --yes'
   noninteractive_guard
+  [[ ! -s "$DB_FILE" ]] || die 'Установка уже инициализирована; обновление выполняется через интерактивное меню.'
   DOMAIN=${1,,}
   PROBE_SECRET=${2,,}
   is_valid_domain "$DOMAIN" || die 'Некорректный домен прокси.'
@@ -3834,14 +3611,6 @@ apply_quick_noninteractive() {
   apply_noninteractive_loaded_plan
 }
 
-apply_manifest_noninteractive() {
-  [[ $# == 3 && "$3" == '--yes' ]] ||
-    die 'Формат: --apply-manifest SETTINGS_JSON USERS_TSV --yes'
-  noninteractive_guard
-  load_settings "$1"
-  load_users "$2"
-  apply_noninteractive_loaded_plan
-}
 
 
 change_panel_basepath_flow() {
@@ -3988,8 +3757,8 @@ main() {
       ;;
     --internal-validate-settings)
       [[ $# == 3 ]] || die 'Нужны SETTINGS_JSON и USERS_TSV.'
-      load_settings "$2"
-      load_users "$3"
+      load_initial_settings "$2"
+      load_initial_users "$3"
       printf '%s\n' 'OK'
       ;;
     --internal-render-panel-unit)
@@ -4014,10 +3783,6 @@ main() {
     --apply-quick)
       shift
       apply_quick_noninteractive "$@"
-      ;;
-    --apply-manifest)
-      shift
-      apply_manifest_noninteractive "$@"
       ;;
     --manage)
       shift

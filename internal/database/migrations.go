@@ -183,11 +183,24 @@ func migrations() []migration {
 			return err
 		}},
 		{version: 12, apply: func(tx *sql.Tx) error {
-			_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS legacy_runtime_settings (
+			_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS runtime_settings (
 				id INTEGER PRIMARY KEY CHECK(id=1),
 				settings_json TEXT NOT NULL,
 				updated_at TEXT NOT NULL
 			)`)
+			return err
+		}},
+		{version: 13, apply: func(tx *sql.Tx) error {
+			var oldExists, newExists int
+			if err := tx.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='legacy_runtime_settings'").Scan(&oldExists); err != nil { return err }
+			if oldExists == 0 { return nil }
+			if err := tx.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='runtime_settings'").Scan(&newExists); err != nil { return err }
+			if newExists == 0 {
+				_, err := tx.Exec("ALTER TABLE legacy_runtime_settings RENAME TO runtime_settings")
+				return err
+			}
+			if _, err := tx.Exec("INSERT OR REPLACE INTO runtime_settings SELECT * FROM legacy_runtime_settings"); err != nil { return err }
+			_, err := tx.Exec("DROP TABLE legacy_runtime_settings")
 			return err
 		}},
 	}

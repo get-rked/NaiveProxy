@@ -36,11 +36,45 @@ func TestMigrateAppliesEveryVersionAndIsIdempotent(t *testing.T) {
 	if count != expected || max != expected {
 		t.Fatalf("migration ledger count=%d max=%d, want %d/%d", count, max, expected, expected)
 	}
-	for _, table := range []string{"users", "domain_profiles", "tls_certificates", "domain_tls_assignments", "traffic_events", "traffic_state", "domain_names", "public_upstreams"} {
+	for _, table := range []string{"users", "domain_profiles", "tls_certificates", "domain_tls_assignments", "traffic_events", "traffic_state", "domain_names", "public_upstreams", "runtime_settings"} {
 		var name string
 		if err := db.QueryRow("SELECT name FROM sqlite_master WHERE type='table' AND name=?", table).Scan(&name); err != nil {
 			t.Fatalf("table %s missing: %v", table, err)
 		}
+	}
+}
+
+
+func TestMigrateRenamesInternalRuntimeSettingsTable(t *testing.T) {
+	db := openMigrationDB(t)
+	if _, err := db.Exec(`
+		CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+		CREATE TABLE legacy_runtime_settings(id INTEGER PRIMARY KEY CHECK(id=1), settings_json TEXT NOT NULL, updated_at TEXT NOT NULL);
+		INSERT INTO legacy_runtime_settings(id,settings_json,updated_at) VALUES(1,'{"server":{"domain":"proxy.example.com"}}','2026-12-04T00:00:00Z');
+	`); err != nil {
+		t.Fatal(err)
+	}
+	for version := 1; version <= 12; version++ {
+		if _, err := db.Exec("INSERT INTO schema_migrations(version) VALUES(?)", version); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Migrate(db); err != nil {
+		t.Fatalf("rename runtime settings table: %v", err)
+	}
+	var raw string
+	if err := db.QueryRow("SELECT settings_json FROM runtime_settings WHERE id=1").Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if raw != `{"server":{"domain":"proxy.example.com"}}` {
+		t.Fatalf("runtime settings were changed: %s", raw)
+	}
+	var oldCount int
+	if err := db.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='legacy_runtime_settings'").Scan(&oldCount); err != nil {
+		t.Fatal(err)
+	}
+	if oldCount != 0 {
+		t.Fatal("old internal table name still exists")
 	}
 }
 

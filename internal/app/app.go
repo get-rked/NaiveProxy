@@ -17,7 +17,7 @@ import (
 
  _ "github.com/mattn/go-sqlite3"
  "github.com/get-rked/NaiveProxy/internal/backup"
- "github.com/get-rked/NaiveProxy/internal/legacyconfig"
+ "github.com/get-rked/NaiveProxy/internal/settings"
  "github.com/get-rked/NaiveProxy/internal/caddy"
  "github.com/get-rked/NaiveProxy/internal/database"
  "github.com/get-rked/NaiveProxy/internal/domains"
@@ -39,7 +39,7 @@ type App struct {
  Caddy *caddy.Manager
  Backups *backup.Service
  Upstreams *upstreams.Service
- LegacySettings *legacyconfig.Settings
+ Settings *settings.Settings
 }
 
 func Open(path string)(*App,error){return open(path,false)}
@@ -80,8 +80,8 @@ func open(path string,exclusive bool)(result *App,retErr error){
  userSvc:=users.New(db,secrets)
  domainSvc:=domains.New(db,nil)
  upstreamSvc:=upstreams.New(db,nil)
- legacySettings,err:=legacyconfig.Load(db);if err!=nil{_ = db.Close();return nil,err}
- caddyPort:=443; if legacySettings!=nil && legacySettings.Server.ListenPort>0 { caddyPort=legacySettings.Server.ListenPort }
+ runtimeSettings,err:=settings.Load(db);if err!=nil{_ = db.Close();return nil,err}
+ caddyPort:=443; if runtimeSettings!=nil && runtimeSettings.Server.ListenPort>0 { caddyPort=runtimeSettings.Server.ListenPort }
  caddyBin:=envOr("NAIVEPROXY_CADDY_BIN","caddy")
  caddyConfig:=envOr("NAIVEPROXY_CADDY_CONFIG",filepath.Join(dir,"Caddyfile"))
  caddyAdmin:=envOr("NAIVEPROXY_CADDY_ADMIN_ENDPOINT","http://127.0.0.1:2019/config/")
@@ -91,11 +91,11 @@ func open(path string,exclusive bool)(result *App,retErr error){
   panelBasePath=strings.TrimSpace(string(raw))
   if panelBasePath!=""&&!strings.HasPrefix(panelBasePath,"/"){panelBasePath="/"+panelBasePath}
  }
- caddySvc:=&caddy.Manager{Users:userSvc,Domains:domainSvc,TLS:tlsSvc,Runtime:caddy.Runtime{Binary:caddyBin,AdminEndpoint:caddyAdmin},ConfigPath:caddyConfig,Port:caddyPort,AdminPort:2019,TrafficLogPath:trafficPath,PanelBasePath:panelBasePath,Upstreams:upstreamSvc,LegacySettings:legacySettings}
+ caddySvc:=&caddy.Manager{Users:userSvc,Domains:domainSvc,TLS:tlsSvc,Runtime:caddy.Runtime{Binary:caddyBin,AdminEndpoint:caddyAdmin},ConfigPath:caddyConfig,Port:caddyPort,AdminPort:2019,TrafficLogPath:trafficPath,PanelBasePath:panelBasePath,Upstreams:upstreamSvc,Settings:runtimeSettings}
  backupSvc,err:=backup.New(db,path,dir);if err!=nil{_ = db.Close();return nil,err}
  backupKey,err:=backup.LoadEncryptionKey(os.Getenv("NAIVEPROXY_BACKUP_KEY_FILE"));if err!=nil{_ = db.Close();return nil,fmt.Errorf("load backup encryption key: %w",err)}
  if len(backupKey)==32{if err=backupSvc.SetEncryptionKey(backupKey);err!=nil{_ = db.Close();return nil,err}}
- result=&App{db:db,lock:lock,Users:userSvc,Domains:domainSvc,TLS:tlsSvc,Traffic:trafficSvc,Caddy:caddySvc,Backups:backupSvc,Upstreams:upstreamSvc,LegacySettings:legacySettings}
+ result=&App{db:db,lock:lock,Users:userSvc,Domains:domainSvc,TLS:tlsSvc,Traffic:trafficSvc,Caddy:caddySvc,Backups:backupSvc,Upstreams:upstreamSvc,Settings:runtimeSettings}
  lock=nil
  return result,nil
 }
@@ -108,44 +108,20 @@ func(a *App)Close()error{
 }
 
 
-// ImportLegacy migrates installer settings, the primary domain and proxy credentials atomically.
-func (a *App) ImportLegacy(settings legacyconfig.Settings, legacyUsers []legacyconfig.User) error {
+// Initialize creates the first domain profile, runtime settings and proxy users atomically.
+func (a *App) Initialize(initial settings.Settings, initialUsers []settings.User) error {
  if a == nil || a.db == nil || a.Users == nil || a.Domains == nil {
   return fmt.Errorf("application database is unavailable")
  }
- if err := settings.Validate(); err != nil { return err }
-
- var existingUsers int
+ if err := initial.Validate(); err != nil { return err }
+ var existingUsers, existingDomains int
  if err := a.db.QueryRow("SELECT COUNT(*) FROM users").Scan(&existingUsers); err != nil { return err }
- if existingUsers > 0 {
-  if a.LegacySettings != nil && existingUsers == len(legacyUsers) {
-   rows, err := a.db.Query("SELECT username FROM users")
-   if err != nil { return err }
-   found := map[string]bool{}
-   for rows.Next() {
-    var name string
-    if err := rows.Scan(&name); err != nil { rows.Close(); return err }
-    found[strings.ToLower(name)] = true
-   }
-   if err := rows.Err(); err != nil { rows.Close(); return err }
-   rows.Close()
-   same := true
-   for _, user := range legacyUsers {
-    if !found[strings.ToLower(user.Username)] { same = false; break }
-   }
-   if same {
-    var domainCount int
-    if err := a.db.QueryRow("SELECT COUNT(*) FROM domain_profiles WHERE hostname=? COLLATE NOCASE", settings.Server.Domain).Scan(&domainCount); err != nil { return err }
-    if domainCount == 1 { return nil }
-   }
-  }
-  return fmt.Errorf("legacy import requires an empty users table unless this exact migration is already complete")
- }
-
+ if err := a.db.QueryRow("SELECT COUNT(*) FROM domain_profiles").Scan(&existingDomains); err != nil { return err }
+ if existingUsers != 0 || existingDomains != 0 { return fmt.Errorf("initialization requires an empty database") }
  ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
  defer cancel()
- resolved, err := net.DefaultResolver.LookupIP(ctx, "ip", settings.Server.Domain)
- if err != nil { return fmt.Errorf("resolve legacy proxy domain: %w", err) }
+ resolved, err := net.DefaultResolver.LookupIP(ctx, "ip", initial.Server.Domain)
+ if err != nil { return fmt.Errorf("resolve proxy domain: %w", err) }
  expected := make([]string, 0, len(resolved))
  seen := map[string]bool{}
  for _, ip := range resolved {
@@ -153,11 +129,11 @@ func (a *App) ImportLegacy(settings legacyconfig.Settings, legacyUsers []legacyc
   value := ip.String()
   if !seen[value] { seen[value] = true; expected = append(expected, value) }
  }
- if len(expected) == 0 { return fmt.Errorf("legacy proxy domain has no usable A/AAAA records") }
+ if len(expected) == 0 { return fmt.Errorf("proxy domain has no usable A/AAAA records") }
  carrier := "https"
- if settings.Server.HTTP3 { carrier = "both" }
- profile, err := a.Domains.ValidateWithCarrier(ctx, settings.Server.Domain, settings.Privacy.ProbeSecret, expected, carrier)
- if err != nil { return fmt.Errorf("validate legacy domain profile: %w", err) }
+ if initial.Server.HTTP3 { carrier = "both" }
+ profile, err := a.Domains.ValidateWithCarrier(ctx, initial.Server.Domain, initial.Privacy.ProbeSecret, expected, carrier)
+ if err != nil { return fmt.Errorf("validate initial domain profile: %w", err) }
  idBytes := make([]byte, 16)
  if _, err := rand.Read(idBytes); err != nil { return err }
  profile.ID = hex.EncodeToString(idBytes)
@@ -166,32 +142,30 @@ func (a *App) ImportLegacy(settings legacyconfig.Settings, legacyUsers []legacyc
  expectedJSON, _ := json.Marshal(profile.ExpectedIPs)
  resolvedJSON, _ := json.Marshal(profile.ResolvedIPs)
  probeJSON, _ := json.Marshal(profile.ProbeResolvedIPs)
-
  tx, err := a.db.Begin()
  if err != nil { return err }
  defer tx.Rollback()
- if err = legacyconfig.SaveTx(tx, settings); err != nil { return err }
- if err = a.Users.ImportLegacyTx(tx, legacyUsers); err != nil { return err }
+ if err = settings.SaveTx(tx, initial); err != nil { return err }
+ if err = a.Users.CreateInitialTx(tx, initialUsers); err != nil { return err }
  if _, err = tx.Exec(`INSERT INTO domain_profiles
   (id,hostname,probe_domain,carrier_mode,expected_ips,resolved_ips,probe_resolved_ips,status,created_at,updated_at)
   VALUES(?,?,?,?,?,?,?,'ready',?,?)`, profile.ID, profile.Hostname, profile.ProbeDomain,
   profile.CarrierMode, string(expectedJSON), string(resolvedJSON), string(probeJSON), now, now); err != nil {
-  return fmt.Errorf("import legacy domain profile: %w", err)
+  return fmt.Errorf("create initial domain profile: %w", err)
  }
  for _, name := range []string{profile.Hostname, profile.ProbeDomain} {
   if _, err = tx.Exec("INSERT INTO domain_names(name,profile_id) VALUES(?,?)", name, profile.ID); err != nil {
-   return fmt.Errorf("import legacy domain name %q: %w", name, err)
+   return fmt.Errorf("create initial domain name %q: %w", name, err)
   }
  }
  if err = tx.Commit(); err != nil { return err }
- a.LegacySettings = &settings
+ a.Settings = &initial
  if a.Caddy != nil {
-  a.Caddy.LegacySettings = &settings
-  a.Caddy.Port = settings.Server.ListenPort
+  a.Caddy.Settings = &initial
+  a.Caddy.Port = initial.Server.ListenPort
  }
  return nil
 }
-
 func envOr(name, fallback string) string {
  if value := strings.TrimSpace(os.Getenv(name)); value != "" { return value }
  return fallback

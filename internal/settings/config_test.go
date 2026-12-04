@@ -1,4 +1,4 @@
-package legacyconfig
+package settings
 
 import (
 	"os"
@@ -22,30 +22,30 @@ func TestReadSettingsPreservesAllSections(t *testing.T) {
 	  "upstream_versions":{"caddy_core":"v2.11.4","server_release":"v2.11.4","vendored_forwardproxy_upstream_commit":"abc","recommended_client_release":"v1"}
 	}`
 	if err := os.WriteFile(path, []byte(raw), 0600); err != nil { t.Fatal(err) }
-	got, err := ReadSettings(path)
+	got, err := ReadInitialSettings(path)
 	if err != nil { t.Fatal(err) }
 	if !got.PAC.Enabled || got.Egress.ACLMode != "allowlist" || len(got.Egress.TargetPorts) != 3 || got.Server.AutoHTTPSRedirects {
-		t.Fatalf("legacy settings were not preserved: %+v", got)
+		t.Fatalf("initial settings were not preserved: %+v", got)
 	}
 }
 
 func TestReadUsersRejectsDuplicatesAndPreservesCredentials(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "users.tsv")
 	if err := os.WriteFile(path, []byte("alice\t0123456789ab\n"), 0600); err != nil { t.Fatal(err) }
-	got, err := ReadUsers(path)
+	got, err := ReadInitialUsers(path)
 	if err != nil { t.Fatal(err) }
 	if len(got) != 1 || got[0].Username != "alice" || got[0].Password != "0123456789ab" {
 		t.Fatalf("unexpected imported credentials: %+v", got)
 	}
 	if err := os.WriteFile(path, []byte("alice\t0123456789ab\nALICE\t0123456789ab\n"), 0600); err != nil { t.Fatal(err) }
-	if _, err := ReadUsers(path); err == nil { t.Fatal("expected duplicate username rejection") }
+	if _, err := ReadInitialUsers(path); err == nil { t.Fatal("expected duplicate username rejection") }
 }
 
 func TestReadSettingsRejectsUnknownFields(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
 	raw := `{"schema_version":1,"unexpected":true}`
 	if err := os.WriteFile(path, []byte(raw), 0600); err != nil { t.Fatal(err) }
-	if _, err := ReadSettings(path); err == nil { t.Fatal("expected strict schema rejection") }
+	if _, err := ReadInitialSettings(path); err == nil { t.Fatal("expected strict schema rejection") }
 }
 
 
@@ -58,7 +58,7 @@ func TestValidateRejectsUnsafeTLSDecoyAndUnsupportedUpstream(t *testing.T) {
   Privacy:PrivacySettings{ProbeMode:"secret_domain",ProbeSecret:"gate.example.com"},
   Egress:EgressSettings{TargetPortsMode:"unrestricted",ACLMode:"hardened",DialTimeout:"30s",MaxIdleConns:256,MaxIdleConnsPerHost:8},
  }
- if err:=base.Validate();err!=nil{t.Fatalf("valid legacy settings rejected: %v",err)}
+ if err:=base.Validate();err!=nil{t.Fatalf("valid initial settings rejected: %v",err)}
  bad:=base;bad.TLS.Certificate="relative/cert.pem";if bad.Validate()==nil{t.Fatal("relative TLS path accepted")}
  bad=base;bad.Decoy.Upstream="http://origin.example.com";if bad.Validate()==nil{t.Fatal("non-HTTPS decoy upstream accepted")}
  bad=base;bad.Egress.Upstream="https://hop.example.com";if bad.Validate()==nil{t.Fatal("unsupported upstream hop accepted")}

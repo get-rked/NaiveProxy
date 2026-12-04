@@ -246,7 +246,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         code = (
             "export NAIVEPROXY_MANAGER_SOURCE_ONLY=1 NAIVEPROXY_MANAGER_TEST_MODE=1; "
             f"source {to_msys(SCRIPT)!r}; "
-            f"load_settings {to_msys(self.plan_path)!r}; "
+            f"load_initial_settings {to_msys(self.plan_path)!r}; "
             "printf '%s\\n%s' \"$SOURCE_CERT_PATH\" \"$SOURCE_KEY_PATH\""
         )
         result = subprocess.run(
@@ -447,7 +447,8 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         output.mkdir()
         self.run_manager(
             "--internal-render-site",
-            to_msys(output),            "<Proxy & Service>",
+            to_msys(output),
+            "<Proxy & Service>",
         )
         index = (output / "index.html").read_text(encoding="utf-8")
         self.assertIn("&lt;Proxy &amp; Service&gt;", index)
@@ -765,49 +766,39 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         )[0]
         self.assertIn("PROBE_SECRET=$(prompt_secret", probe_body)
 
-    def test_sensitive_inputs_use_permission_guard(self) -> None:
+    def test_initial_setup_files_use_permission_guard(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
-        settings_body = source.split("load_settings() {", 1)[1].split(
+        settings_body = source.split("load_initial_settings() {", 1)[1].split(
             "\n}", 1
         )[0]
-        users_body = source.split("load_users() {", 1)[1].split(
+        users_body = source.split("load_initial_users() {", 1)[1].split(
             "\n}", 1
         )[0]
         self.assertIn("assert_sensitive_file_security", settings_body)
         self.assertIn("assert_sensitive_file_security", users_body)
-    def test_sqlite_update_reads_runtime_settings_from_database_not_legacy_files(self) -> None:
+    def test_sqlite_update_uses_database_without_legacy_install_files(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
-        update_body = source.split("run_install_flow() {", 1)[1].split(
-            "\n}", 1
-        )[0]
-        sqlite_update_body = update_body.split(
-            '  if [[ -s "$DB_FILE" ]]; then', 1
-        )[1].split(
-            '\n  if [[ -f "$SETTINGS_FILE" && -f "$USERS_FILE" ]]; then', 1
-        )[0]
-        self.assertIn("load_settings_from_db", sqlite_update_body)
-        self.assertNotIn("\n    load_settings\n", sqlite_update_body)
-        self.assertNotIn("\n    load_users\n", sqlite_update_body)
-        loader = source.split("load_settings_from_db() {", 1)[1].split(
-            "\n}", 1
-        )[0]
-        self.assertIn('"legacy_settings"', loader)
-        self.assertIn('load_settings "$settings_tmp"', loader)
-        install_config = source.split("install_candidate_config() {", 1)[1].split(
-            "\n}", 1
-        )[0]
-        self.assertNotIn("Не найдены исходные legacy settings/users", install_config)
-        self.assertIn("SQLite is authoritative", install_config)
+        update_body = source.split("run_install_flow() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("load_runtime_settings_from_db", update_body)
+        self.assertNotIn("load_initial_settings", update_body)
+        self.assertNotIn("load_initial_users", update_body)
+        self.assertIn('apply_installation "$candidate_binary" "" "" ""', update_body)
+        self.assertNotIn("SETTINGS_FILE", source)
+        self.assertNotIn("USERS_FILE", source)
+        self.assertNotIn("load_settings_from_db", source)
+        self.assertIn('initialize -settings "$plan_file" -users "$users_file"', source)
+        install_config = source.split("install_candidate_config() {", 1)[1].split("\n}", 1)[0]
+        self.assertNotIn("settings.json", install_config)
+        self.assertNotIn("users.tsv", install_config)
         main = (PROJECT / "cmd" / "npmgr" / "main.go").read_text(encoding="utf-8")
-        self.assertIn('"legacy_settings":a.LegacySettings', main)
+        self.assertIn('case "initialize":', main)
+        self.assertNotIn("import-legacy-settings", main)
+        self.assertIn('"probe_domain":domains[0].ProbeDomain', main)
 
-    def test_legacy_prebuilt_mode_is_migrated_on_settings_load(self) -> None:
+    def test_initial_settings_do_not_migrate_legacy_build_modes(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
-        settings_body = source.split("load_settings() {", 1)[1].split(
-            "\n}", 1
-        )[0]
-        self.assertIn('if [[ "$SERVER_BUILD_MODE" == \'upstream_prebuilt\' ]]; then', settings_body)
-        self.assertIn("SERVER_BUILD_MODE='source_patched'", settings_body)
+        settings_body = source.split("load_initial_settings() {", 1)[1].split("\n}", 1)[0]
+        self.assertNotIn("upstream_prebuilt", settings_body)
 
 
     def test_failed_rollback_keeps_transaction_marker(self) -> None:
@@ -902,3 +893,287 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
     def test_dns_rejects_any_foreign_a_record(self) -> None:
         code = (
             "export NAIVEPROXY_MANAGER_SOURCE_ONLY=1 NAIVEPROXY_MANAGER_TEST_MODE=1; "
+            f"source {to_msys(SCRIPT)!r}; "
+            "DOMAIN=proxy.example.com; "
+            "resolve_public_ipv4(){ printf '192.0.2.10'; }; "
+            "dig(){ if [[ \"$2\" == A ]]; then "
+            "printf '192.0.2.10\\n198.51.100.20\\n'; fi; }; "
+            "validate_dns"
+        )
+        result = subprocess.run(
+            [str(BASH), "-lc", code],
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("посторонний IPv4", result.stderr)
+
+    def test_installed_binary_reuse_checks_requested_version(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        stage_body = source.split("stage_installed_binary() {", 1)[1].split(
+            "\n}", 1
+        )[0]
+        self.assertIn("CADDY_CORE_VERSION", stage_body)
+        self.assertNotIn("v2.11.2", stage_body)
+
+    def test_caddy_module_check_avoids_pipefail_sigpipe(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        helper = source.split("caddy_has_forwardproxy() {", 1)[1].split(
+            "\n}", 1
+        )[0]
+        self.assertIn("modules=$(", helper)
+        self.assertNotIn("list-modules --versions 2>/dev/null |", source)
+
+    def test_alpn_check_does_not_capture_nul_bytes_in_bash_variable(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        helper = source.split("verify_h2_alpn() {", 1)[1].split(
+            "\n}", 1
+        )[0]
+        self.assertIn('mktemp "${RUNTIME_DIR}/openssl-alpn.', helper)
+        self.assertNotIn("output=$(timeout", helper)
+
+    def test_atomic_install_preserves_existing_parent_mode(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        helper = source.split("install_file_atomically() {", 1)[1].split(
+            "\n}", 1
+        )[0]
+        self.assertIn('[[ -e "$parent" || -L "$parent" ]]', helper)
+        self.assertIn('[[ -d "$parent" && ! -L "$parent" ]]', helper)
+        self.assertNotIn('install -d -m 0755 -- "$parent"\n  temp=', helper)
+
+    def test_apt_waits_for_fresh_server_package_lock(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        dependencies = source.split("install_dependencies() {", 1)[1].split(
+            "\n}", 1
+        )[0]
+        self.assertEqual(dependencies.count("DPkg::Lock::Timeout=300"), 2)
+
+    def test_source_build_pins_goroot_to_downloaded_toolchain(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        build = source.split("prepare_source_built_caddy() {", 1)[1].split(
+            "\n}", 1
+        )[0]
+        self.assertIn('export GOROOT="${build_dir}/toolchain/go"', build)
+        self.assertIn('export PATH="${GOROOT}/bin:${PATH}"', build)
+
+    def test_standalone_installer_downloads_pinned_forwardproxy_source(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        source_ref = "e7958ff713245c58ee1efcd1fc333f871fa6f7da"
+        self.assertIn(f"readonly FORWARDPROXY_SOURCE_REF='{source_ref}'", source)
+        self.assertIn(
+            'https://codeload.github.com/get-rked/NaiveProxy/tar.gz/${FORWARDPROXY_SOURCE_REF}',
+            source,
+        )
+
+        archive_path = self.temp / "repository-source.tar.gz"
+        archive_root = f"NaiveProxy-{source_ref}/vendor/forwardproxy"
+        with tarfile.open(archive_path, "w:gz") as archive:
+            for name, content in (
+                ("go.mod", "module github.com/caddyserver/forwardproxy\\n"),
+                ("forwardproxy.go", "package forwardproxy\\n"),
+            ):
+                payload = content.encode("utf-8")
+                entry = tarfile.TarInfo(f"{archive_root}/{name}")
+                entry.size = len(payload)
+                archive.addfile(entry, io.BytesIO(payload))
+
+        standalone_dir = self.temp / "standalone"
+        standalone_dir.mkdir()
+        build_dir = self.temp / "build"
+        build_dir.mkdir()
+        env = os.environ.copy()
+        env.update({
+            "NAIVEPROXY_MANAGER_SOURCE_ONLY": "1",
+            "NAIVEPROXY_MANAGER_TEST_MODE": "1",
+            "TEST_ARCHIVE": str(archive_path),
+            "TEST_BUILD_DIR": str(build_dir),
+        })
+        code = (
+            f"source {to_msys(SCRIPT)!r}; "
+            f"SCRIPT_DIR={to_msys(standalone_dir)!r}; "
+            'download_file() { cp -- "$TEST_ARCHIVE" "$2"; }; '
+            'resolve_forwardproxy_module "$TEST_BUILD_DIR"; '
+            'printf "%s\\n" "$FORWARDPROXY_MODULE_DIR"'
+        )
+        result = subprocess.run(
+            [str(BASH), "-lc", code],
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            capture_output=True,
+            check=True,
+            env=env,
+            timeout=30,
+        )
+        module_dir = Path(result.stdout.strip().splitlines()[-1])
+        self.assertTrue((module_dir / "go.mod").is_file())
+        self.assertTrue((module_dir / "forwardproxy.go").is_file())
+        self.assertIn("forwardproxy-source", str(module_dir))
+
+    def test_source_build_reserves_disk_for_cache_and_temporary_swap(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        build = source.split("prepare_source_built_caddy() {", 1)[1].split(
+            "\n}", 1
+        )[0]
+        self.assertIn("required_free_kib=5242880", build)
+        self.assertIn("required_free_kib=3145728", build)
+        self.assertLess(
+            build.index("required_free_kib=5242880"),
+            build.index('fallocate -l 2G "$BUILD_SWAP_FILE"'),
+        )
+
+    def test_status_is_not_full_network_diagnosis(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        main_body = source.split("\nmain() {", 1)[1].split("\n}", 1)[0]
+        status_branch = main_body.split("--status)", 1)[1].split(
+            "--diagnose)", 1
+        )[0]
+        self.assertIn("show_installation_status", status_branch)
+        self.assertNotIn("diagnose_installation", status_branch)
+
+
+
+    def test_panel_route_is_scoped_and_precedes_forward_proxy(self) -> None:
+        basepath = "aBcdEF0123456789_aBcdEF0123456789"
+        self.write_users([("alice", "Abcdefghijk1_234")])
+        config = self.render_config(basepath)
+        panel_route = config.index(f'handle_path "/{basepath}/*"')
+        proxy_route = config.index("forward_proxy {")
+        self.assertLess(panel_route, proxy_route)
+        self.assertIn("reverse_proxy 127.0.0.1:8787", config)
+        self.assertIn("header_up X-Real-IP {remote_host}", config)
+        self.assertIn(f'redir "/{basepath}/" 308', config)
+
+    def test_panel_route_rejects_untrusted_basepath(self) -> None:
+        self.write_users([])
+        result = self.run_manager(
+            "--internal-render-config",
+            to_msys(self.plan_path),
+            to_msys(self.users_path),
+            "../not-a-secret",
+            check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("invalid panel base path", result.stderr)
+
+    def test_empty_user_list_disables_proxy_and_probe(self) -> None:
+        self.write_users([])
+        config = self.render_config()
+        self.assertNotIn("forward_proxy {", config)
+        self.assertNotIn("basic_auth ", config)
+        self.assertNotIn("probe_resistance ", config)
+        self.assertIn("file_server", config)
+
+    def test_empty_user_list_is_valid(self) -> None:
+        self.write_users([])
+        result = self.run_manager(
+            "--internal-validate-settings",
+            to_msys(self.plan_path),
+            to_msys(self.users_path),
+        )
+        self.assertEqual(result.stdout.strip(), "OK")
+
+    def test_client_bundle_exports_shadowrocket_and_naive_qr_links(self) -> None:
+        self.write_users([("alice", "Abcdefghijk1_234")])
+        output = self.temp / "bundle"
+        output.mkdir()
+        self.run_manager(
+            "--internal-render-clients",
+            to_msys(self.plan_path),
+            to_msys(self.users_path),
+            to_msys(output),
+        )
+        import base64
+        shadow = (output / "shadowrocket-001-alice.uri").read_text(encoding="utf-8").strip()
+        scheme, remainder = shadow.split("://", 1)
+        self.assertEqual(scheme, "http2")
+        encoded, query = remainder.split("?", 1)
+        decoded = base64.b64decode(encoded).decode("utf-8")
+        self.assertEqual(decoded, "alice:Abcdefghijk1_234@proxy.example.com:443")
+        self.assertTrue(query.startswith("padding=1&uot=2&tfo=1#alice"))
+        naive = (output / "naive-001-alice.uri").read_text(encoding="utf-8").strip()
+        self.assertTrue(naive.startswith("naive+https://alice:Abcdefghijk1_234@proxy.example.com:443#alice"))
+        self.assertEqual((output / "naive-001-alice.png").read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
+        self.assertEqual((output / "shadowrocket-001-alice.png").read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
+
+    def test_empty_client_bundle_does_not_create_credentials_or_qr(self) -> None:
+        self.write_users([])
+        output = self.temp / "bundle"
+        output.mkdir()
+        self.run_manager(
+            "--internal-render-clients",
+            to_msys(self.plan_path),
+            to_msys(self.users_path),
+            to_msys(output),
+        )
+        report = (output / "clients.txt").read_text(encoding="utf-8")
+        self.assertIn("No client accounts are configured.", report)
+        self.assertFalse(any(path.suffix == ".png" for path in output.iterdir()))
+
+    def test_installer_builds_one_sqlite_manager_and_react_assets(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        self.assertRegex(source, r"readonly PANEL_SOURCE_REF='[0-9a-f]{40}'")
+        builder = source.split("prepare_panel_binary() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("PANEL_SOURCE_REF", builder)
+        self.assertIn("CGO_ENABLED=1", builder)
+        self.assertIn("./cmd/npmgr", builder)
+        self.assertIn("panel-web", builder)
+        self.assertIn("vite.config.ts", builder)
+        self.assertEqual(builder.count('"$go_bin" build -trimpath'), 1)
+        self.assertIn('verify_download "$node_archive" "$node_sha"', builder)
+        self.assertIn('"$npm_bin" --prefix "$frontend_dir" install --no-audit', builder)
+        self.assertIn('"$npm_bin" --prefix "$frontend_dir" run build', builder)
+        self.assertNotIn("manager-bridge", builder)
+        self.assertIn("naiveproxy-manager-bridge.service", source.split("cleanup_previous_panel_runtime() {", 1)[1])
+        self.assertIn("prepare_panel_binary", source.split("run_install_flow() {", 1)[1])
+    def test_panel_update_preserves_token_verifier_and_basepath(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        auth = source.split("prepare_panel_auth_candidate() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn('if [[ -f "$PANEL_AUTH_FILE" && ! -L "$PANEL_AUTH_FILE" ]]', auth)
+        self.assertIn("grep -Eq '^[a-f0-9]{64}$' \"$PANEL_AUTH_FILE\"", auth)
+        self.assertIn('install -m 0600 -o root -g root -- "$PANEL_AUTH_FILE" "$PANEL_AUTH_CANDIDATE"', auth)
+        self.assertIn('install -m 0600 -o root -g root -- "$PANEL_BASEPATH_FILE" "$PANEL_BASEPATH_CANDIDATE"', auth)
+        transaction = source.split("begin_transaction() {", 1)[1].split("\n}", 1)[0]
+        rollback = source.split("rollback_transaction() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("snapshot_target 'panel-state'", transaction)
+        self.assertIn("restore_target 'panel-state'", rollback)
+    def test_unified_manager_initializes_sqlite_state_atomically(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        app = (PROJECT / "internal" / "app" / "app.go").read_text(encoding="utf-8")
+        self.assertIn('PANEL_BIN="${NAIVEPROXY_MANAGER_PANEL_BIN:-${INSTALL_ROOT}/bin/npmgr}"', source)
+        self.assertIn('DB_FILE="${STATE_DIR}/manager.db"', source)
+        self.assertIn("settings.SaveTx(tx, initial)", app)
+        self.assertIn("a.Users.CreateInitialTx(tx, initialUsers)", app)
+        self.assertIn("INSERT INTO domain_profiles", app)
+        self.assertIn("tx.Commit()", app)
+        self.assertNotIn("BRIDGE", source)
+        self.assertFalse((PROJECT / "panel").exists())
+
+    def test_caddy_admin_and_panel_basepath_are_private(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        unit = source.split("render_panel_service_unit() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("admin 127.0.0.1:2019", source)
+        self.assertIn("NAIVEPROXY_PANEL_BASE_PATH_FILE=${PANEL_BASEPATH_FILE}", unit)
+        self.assertNotIn("Environment=NAIVEPROXY_PANEL_BASE_PATH=/", unit)
+        self.assertIn("Environment=NAIVEPROXY_ADMIN_TOKEN_HASH_FILE=${PANEL_AUTH_FILE}", unit)
+        api = (PROJECT / "internal" / "api" / "server.go").read_text(encoding="utf-8")
+        self.assertIn("func NewWithTokenHash", api)
+        self.assertIn("sha256.Sum256", api)
+
+    def test_panel_service_database_is_private_from_caddy_user(self) -> None:
+        app = (PROJECT / "internal" / "app" / "app.go").read_text(encoding="utf-8")
+        source = SCRIPT.read_text(encoding="utf-8")
+        caddy_unit = source.split("render_service_unit() {", 1)[1].split("\n}", 1)[0]
+        panel_unit = source.split("render_panel_service_unit() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("os.Chmod(path,0600)", app)
+        self.assertIn("User=${SERVICE_USER}", caddy_unit)
+        self.assertIn("User=root", panel_unit)
+        self.assertIn("Group=${SERVICE_GROUP}", panel_unit)
+        self.assertIn('install -d -m 0750 -o root -g "$SERVICE_GROUP" -- "$STATE_DIR"', source)
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

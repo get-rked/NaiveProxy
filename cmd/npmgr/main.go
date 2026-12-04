@@ -12,7 +12,7 @@ import(
  "strings"
  "strconv"
  "github.com/get-rked/NaiveProxy/internal/upstreams"
- "github.com/get-rked/NaiveProxy/internal/legacyconfig"
+ "github.com/get-rked/NaiveProxy/internal/settings"
  "time"
  "github.com/get-rked/NaiveProxy/internal/api"
  "github.com/get-rked/NaiveProxy/internal/backup"
@@ -30,7 +30,7 @@ func run(args []string)error{
  dbDefault:=strings.TrimSpace(os.Getenv("NAIVEPROXY_DB_PATH"));if dbDefault==""{dbDefault="/opt/NaiveProxy/data/manager.db"}
  dbPath:=fs.String("db",dbDefault,"путь к SQLite")
  if err:=fs.Parse(args);err!=nil{return err}
- if fs.NArg()==0{return fmt.Errorf("команды: init-db, domain-add, serve, apply, runtime-validate, status, traffic-process, caddy-config, caddy-prepare, caddy-reload, backup, backup-list, backup-delete, restore, user-create, user-list, user-show, user-disable, user-enable, user-password, user-delete, upstream-scan, upstream-list, upstream-add, upstream-delete")}
+ if fs.NArg()==0{return fmt.Errorf("команды: init-db, initialize, domain-add, serve, apply, runtime-validate, status, traffic-process, caddy-config, caddy-prepare, caddy-reload, backup, backup-list, backup-delete, restore, user-create, user-list, user-show, user-disable, user-enable, user-password, user-delete, upstream-scan, upstream-list, upstream-add, upstream-delete")}
  if fs.Arg(0)=="restore"{
   cmd:=flag.NewFlagSet("restore",flag.ContinueOnError);archive:=cmd.String("file","","путь к архиву резервной копии")
   if err:=cmd.Parse(fs.Args()[1:]);err!=nil{return err};if *archive==""{return fmt.Errorf("укажите -file")}
@@ -41,13 +41,13 @@ func run(args []string)error{
  apply:=func()error{ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second);defer cancel();return a.Caddy.Apply(ctx)}
  switch fs.Arg(0){
  case "init-db":fmt.Println("База данных и ключ шифрования готовы");return nil
- case "import-legacy-settings":
-  cmd:=flag.NewFlagSet("import-legacy-settings",flag.ContinueOnError);settingsPath:=cmd.String("settings","/opt/NaiveProxy/config/settings.json","путь к settings.json");usersPath:=cmd.String("users","/opt/NaiveProxy/config/users.tsv","путь к users.tsv")
+ case "initialize":
+  cmd:=flag.NewFlagSet("initialize",flag.ContinueOnError);settingsPath:=cmd.String("settings","","путь к временному файлу начальных настроек");usersPath:=cmd.String("users","","путь к временному файлу начальных пользователей")
   if err:=cmd.Parse(fs.Args()[1:]);err!=nil{return err}
-  settings,err:=legacyconfig.ReadSettings(*settingsPath);if err!=nil{return err}
-  legacyUsers,err:=legacyconfig.ReadUsers(*usersPath);if err!=nil{return err}
-  if err=a.ImportLegacy(settings,legacyUsers);err!=nil{return err}
-  fmt.Printf("Настройки установщика и учетные записи импортированы атомарно. Пользователей: %d. Пароли не выводились.\n",len(legacyUsers))
+  initialSettings,err:=settings.ReadInitialSettings(*settingsPath);if err!=nil{return err}
+  initialUsers,err:=settings.ReadInitialUsers(*usersPath);if err!=nil{return err}
+  if err=a.Initialize(initialSettings,initialUsers);err!=nil{return err}
+  fmt.Printf("Начальная конфигурация и учетные записи сохранены в SQLite атомарно. Пользователей: %d. Пароли не выводились.\n",len(initialUsers))
   return nil
  case "domain-add":
   cmd:=flag.NewFlagSet("domain-add",flag.ContinueOnError)
@@ -131,10 +131,10 @@ func run(args []string)error{
   domains,err:=a.Domains.List();if err!=nil{return err}
   if len(domains)==0{return fmt.Errorf("домен подключения не настроен")}
   port:=443
-  if a.LegacySettings!=nil&&a.LegacySettings.Server.ListenPort>0{port=a.LegacySettings.Server.ListenPort}
+  if a.Settings!=nil&&a.Settings.Server.ListenPort>0{port=a.Settings.Server.ListenPort}
   http3:=false
   for _,domain:=range domains{if domain.CarrierMode=="quic"||domain.CarrierMode=="both"{http3=true}}
-  return json.NewEncoder(os.Stdout).Encode(map[string]any{"domain":domains[0].Hostname,"port":port,"http3":http3,"legacy_settings":a.LegacySettings})
+  return json.NewEncoder(os.Stdout).Encode(map[string]any{"domain":domains[0].Hostname,"probe_domain":domains[0].ProbeDomain,"port":port,"http3":http3})
  case "status":
   ctx,cancel:=context.WithTimeout(context.Background(),5*time.Second);defer cancel()
   if err:=a.Caddy.HealthCheck(ctx);err!=nil{return fmt.Errorf("Caddy health-check: %w",err)}

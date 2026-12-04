@@ -1,4 +1,4 @@
-package legacyconfig
+package settings
 
 import (
 	"bufio"
@@ -15,10 +15,8 @@ import (
 	"net"
 )
 
-// Settings is the complete schema_version=1 settings.json written by
-// naiveproxy-manager.sh. Keeping the original semantics in a typed structure
-// lets the database migration validate and preserve settings before Caddy is
-// switched to the unified manager.
+// Settings is the validated runtime configuration collected during initial setup
+// and stored as one typed record in SQLite.
 type Settings struct {
 	SchemaVersion int             `json:"schema_version"`
 	ManagerVersion string         `json:"manager_version"`
@@ -96,26 +94,26 @@ type User struct {
 	Password string
 }
 
-// ReadSettings parses the legacy file strictly: unknown fields, malformed
+// ReadInitialSettings parses the initial setup file strictly: unknown fields, malformed
 // values, trailing JSON and unsupported schema versions fail before migration.
-func ReadSettings(path string) (Settings, error) {
+func ReadInitialSettings(path string) (Settings, error) {
 	file, err := os.Open(path)
-	if err != nil { return Settings{}, fmt.Errorf("open legacy settings: %w", err) }
+	if err != nil { return Settings{}, fmt.Errorf("open initial settings: %w", err) }
 	defer file.Close()
 	decoder := json.NewDecoder(file)
 	decoder.DisallowUnknownFields()
 	var settings Settings
-	if err := decoder.Decode(&settings); err != nil { return Settings{}, fmt.Errorf("decode legacy settings: %w", err) }
+	if err := decoder.Decode(&settings); err != nil { return Settings{}, fmt.Errorf("decode initial settings: %w", err) }
 	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF { return Settings{}, fmt.Errorf("legacy settings must contain exactly one JSON object") }
-	if settings.SchemaVersion != 1 { return Settings{}, fmt.Errorf("unsupported legacy settings schema_version %d", settings.SchemaVersion) }
+	if err := decoder.Decode(&extra); err != io.EOF { return Settings{}, fmt.Errorf("initial settings must contain exactly one JSON object") }
+	if settings.SchemaVersion != 1 { return Settings{}, fmt.Errorf("unsupported initial settings schema_version %d", settings.SchemaVersion) }
 	if err := settings.Validate(); err != nil { return Settings{}, err }
 	return settings, nil
 }
 
 func (s Settings) Validate() error {
 	if len(s.Server.Domain)>253 || !domainPattern.MatchString(strings.ToLower(s.Server.Domain)) || net.ParseIP(s.Server.Domain)!=nil || s.Server.ListenPort < 1 || s.Server.ListenPort > 65535 {
-		return fmt.Errorf("legacy settings contain an invalid server domain or listen_port")
+		return fmt.Errorf("initial settings contain an invalid server domain or listen_port")
 	}
 	if s.TLS.Mode != "acme" && s.TLS.Mode != "existing" { return fmt.Errorf("unsupported legacy TLS mode %q", s.TLS.Mode) }
 	if s.TLS.Mode == "existing" && (s.TLS.Certificate == "" || s.TLS.PrivateKey == "") {
@@ -153,11 +151,11 @@ func (s Settings) Validate() error {
 	}
 	aclPattern := regexp.MustCompile("^[A-Za-z0-9.*:/_-]+$")
 	if (s.Egress.ACLMode=="custom_deny" || s.Egress.ACLMode=="allowlist") && len(s.Egress.ACLCustom)==0 { return fmt.Errorf("legacy custom ACL mode requires at least one rule") }
-	if s.Egress.TargetPortsMode!="unrestricted" && len(s.Egress.TargetPorts)==0 { return fmt.Errorf("legacy target ports mode requires at least one port") }
+	if s.Egress.TargetPortsMode!="unrestricted" && len(s.Egress.TargetPorts)==0 { return fmt.Errorf("target ports mode requires at least one port") }
 	seenPorts:=map[int]bool{}
-	for _, port := range s.Egress.TargetPorts { if seenPorts[port] { return fmt.Errorf("legacy target ports contains a duplicate") }; seenPorts[port]=true }
+	for _, port := range s.Egress.TargetPorts { if seenPorts[port] { return fmt.Errorf("target ports contains a duplicate") }; seenPorts[port]=true }
 	for _, rule := range s.Egress.ACLCustom {
-		if !aclPattern.MatchString(rule) { return fmt.Errorf("legacy ACL contains an invalid rule") }
+		if !aclPattern.MatchString(rule) { return fmt.Errorf("ACL contains an invalid rule") }
 	}
 	for _, port := range s.Egress.TargetPorts {
 		if port < 1 || port > 65535 { return fmt.Errorf("legacy target port %d is invalid", port) }
@@ -165,11 +163,11 @@ func (s Settings) Validate() error {
 	return nil
 }
 
-// ReadUsers reads the tab-separated legacy credential file without logging or
+// ReadInitialUsers reads the tab-separated initial credential file without logging or
 // transforming passwords. Duplicate names and malformed records are rejected.
-func ReadUsers(path string) ([]User, error) {
+func ReadInitialUsers(path string) ([]User, error) {
 	file, err := os.Open(path)
-	if err != nil { return nil, fmt.Errorf("open legacy users: %w", err) }
+	if err != nil { return nil, fmt.Errorf("open initial users: %w", err) }
 	defer file.Close()
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 4096), 16*1024)
@@ -180,18 +178,18 @@ func ReadUsers(path string) ([]User, error) {
 		line++
 		raw := strings.TrimSuffix(scanner.Text(), "\r")
 		if raw == "" { continue }
-		if strings.Count(raw, "\t") != 1 { return nil, fmt.Errorf("legacy users line %d must contain exactly two tab-separated fields", line) }
+		if strings.Count(raw, "\t") != 1 { return nil, fmt.Errorf("initial users line %d must contain exactly two tab-separated fields", line) }
 		parts := strings.SplitN(raw, "\t", 2)
 		user := User{Username: parts[0], Password: parts[1]}
-		if !usernamePattern.MatchString(user.Username) { return nil, fmt.Errorf("legacy users line %d has an invalid username", line) }
-		if !passwordPattern.MatchString(user.Password) { return nil, fmt.Errorf("legacy users line %d has an invalid password format", line) }
+		if !usernamePattern.MatchString(user.Username) { return nil, fmt.Errorf("initial users line %d has an invalid username", line) }
+		if !passwordPattern.MatchString(user.Password) { return nil, fmt.Errorf("initial users line %d has an invalid password format", line) }
 		key := strings.ToLower(user.Username)
-		if _, ok := seen[key]; ok { return nil, fmt.Errorf("legacy users contains duplicate username %q", user.Username) }
+		if _, ok := seen[key]; ok { return nil, fmt.Errorf("initial users contains duplicate username %q", user.Username) }
 		seen[key] = struct{}{}
 		users = append(users, user)
-		if len(users) > 500 { return nil, fmt.Errorf("legacy users exceeds the 500-user limit") }
+		if len(users) > 500 { return nil, fmt.Errorf("initial users exceeds the 500-user limit") }
 	}
-	if err := scanner.Err(); err != nil { return nil, fmt.Errorf("read legacy users: %w", err) }
+	if err := scanner.Err(); err != nil { return nil, fmt.Errorf("read initial users: %w", err) }
 	return users, nil
 }
 
