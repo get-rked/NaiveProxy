@@ -134,7 +134,7 @@ func run(args []string)error{
   if a.LegacySettings!=nil&&a.LegacySettings.Server.ListenPort>0{port=a.LegacySettings.Server.ListenPort}
   http3:=false
   for _,domain:=range domains{if domain.CarrierMode=="quic"||domain.CarrierMode=="both"{http3=true}}
-  return json.NewEncoder(os.Stdout).Encode(map[string]any{"domain":domains[0].Hostname,"port":port,"http3":http3})
+  return json.NewEncoder(os.Stdout).Encode(map[string]any{"domain":domains[0].Hostname,"port":port,"http3":http3,"legacy_settings":a.LegacySettings})
  case "status":
   ctx,cancel:=context.WithTimeout(context.Background(),5*time.Second);defer cancel()
   if err:=a.Caddy.HealthCheck(ctx);err!=nil{return fmt.Errorf("Caddy health-check: %w",err)}
