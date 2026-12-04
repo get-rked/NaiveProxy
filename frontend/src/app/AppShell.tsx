@@ -1,6 +1,6 @@
 import React,{useEffect,useState} from "react";
 import {Button,ConfigProvider,Layout,Menu,Space,Tag,Typography,theme} from "antd";
-import {AppstoreOutlined,TeamOutlined,GlobalOutlined,DatabaseOutlined,ReloadOutlined,LogoutOutlined,ApiOutlined} from "@ant-design/icons";
+import {AppstoreOutlined,TeamOutlined,GlobalOutlined,DatabaseOutlined,ReloadOutlined,LogoutOutlined,CloudServerOutlined} from "@ant-design/icons";
 import type {Bundle,Conn,Status,UserMutation,ConnectionUpdate,AccountUpdate,ConnectionDiagnostics} from "../shared/models";
 import OverviewPage from "../features/overview/OverviewPage";
 import ConnectionsPage from "../features/connections/ConnectionsPage";
@@ -20,7 +20,7 @@ export default function AppShell(props:Props){
  useEffect(()=>{const onHashChange=()=>setActive(location.hash.slice(1)||"overview");window.addEventListener("hashchange",onHashChange);return()=>window.removeEventListener("hashchange",onHashChange)},[]);
  const current=navigation.find(item=>item.key===active)?.label||"Обзор";
  return <ConfigProvider csp={{nonce:document.querySelector<HTMLMetaElement>('meta[name="csp-nonce"]')?.content||""}} theme={{algorithm:theme.defaultAlgorithm}}>
- {props.holder}<Layout className="shell"><Sider theme="light" breakpoint="lg" collapsedWidth="0"><div className="brand"><span className="brand-icon"><ApiOutlined/></span><span>NaiveProxy<small>MANAGER</small></span></div><Menu mode="inline" selectedKeys={[active]} items={navigation} onClick={({key})=>{setActive(key);location.hash=key}}/><div className="sider-bottom"><Tag color="success">API подключено</Tag><span>Администрирование</span></div></Sider><Layout><Header className="topbar"><Typography.Text strong>{current}</Typography.Text><Space><Button icon={<ReloadOutlined/>} onClick={props.onRefresh} loading={props.loading}>Обновить</Button><Button icon={<LogoutOutlined/>} onClick={props.onLogout}>Выйти</Button></Space></Header><Content className="content">
+ {props.holder}<Layout className="shell"><Sider theme="light" breakpoint="lg" collapsedWidth="0"><div className="brand"><span className="brand-icon"><ApiOutlined/></span><span>NaiveProxy<br/><small>MANAGER</small></span></div><Menu mode="inline" selectedKeys={[active]} items={navigation} onClick={({key})=>{setActive(key);location.hash=key}}/><div className="sider-bottom"><Tag color="success">API подключено</Tag><span>Администрирование</span></div></Sider><Layout><Header className="topbar"><Typography.Text strong>{current}</Typography.Text><Space><Button icon={<ReloadOutlined/>} onClick={props.onRefresh} loading={props.loading}>Обновить</Button><Button icon={<LogoutOutlined/>} onClick={props.onLogout}>Выйти</Button></Space></Header><Content className="content">
  {active==="overview"&&<OverviewPage status={props.status} users={props.users} connections={props.connections} onRefresh={props.onRefresh}/>}
  {active==="users"&&<UsersPage users={props.users} loading={props.loading} onMutate={props.onMutateUser} onLoadLinks={props.onLoadUserLinks}/>}
  {active==="connections"&&<ConnectionsPage status={props.status} connections={props.connections} diagnostic={props.diagnostic} onCheckTLS={props.onCheckTLS} onUpdateConnection={props.onUpdateConnection}/>}
