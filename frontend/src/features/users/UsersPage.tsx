@@ -8,7 +8,7 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks}:Props){
  const [createOpen,setCreateOpen]=useState(false),[passwordOpen,setPasswordOpen]=useState(false),[linkUser,setLinkUser]=useState(""),[expiryUser,setExpiryUser]=useState(""),[limitUser,setLimitUser]=useState("");
  const [bundle,setBundle]=useState<Bundle>();const [settings,setSettings]=useState<Record<string,LocalSettings>>({});
  const [userForm]=Form.useForm(),[passwordForm]=Form.useForm(),[expiryForm]=Form.useForm(),[limitForm]=Form.useForm();
- const update=(username:string,patch:Partial<LocalSettings>)=>setSettings(prev=>({...prev,[username]:{limit:prev[username]?.limit??0,...prev[username],...patch}}));
+ const update=(username:string,patch:Partial<LocalSettings>)=>setSettings(prev=>({...prev,[username]:{...prev[username],...patch,limit:patch.limit??prev[username]?.limit??0}}));
  async function createUser(v:{username:string;password:string;expires?:any;limit?:number}){try{await onMutate({action:"create",payload:{username:v.username,password:v.password}});setSettings(p=>({...p,[v.username]:{expires:v.expires?.toISOString(),limit:v.limit||0}}));setCreateOpen(false);userForm.resetFields()}catch{}}
  async function rotatePassword(v:{username:string;password:string}){try{await onMutate({action:"rotate",payload:v});setPasswordOpen(false);passwordForm.resetFields()}catch{}}
  async function showLinks(username:string){setLinkUser(username);setBundle(undefined);try{setBundle(await onLoadLinks(username))}catch(e){message.error(e instanceof Error?e.message:"Ссылки недоступны")}}
