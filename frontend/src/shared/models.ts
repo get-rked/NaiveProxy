@@ -13,6 +13,8 @@ export type Conn = {
   name: string;
   domain: string;
   probe_domain: string;
+  resolved_ips: string[];
+  probe_resolved_ips: string[];
   port: number;
   protocols: string[];
 };
