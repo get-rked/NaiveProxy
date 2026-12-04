@@ -73,7 +73,7 @@ jobs:
           frontend_dir=$(find "$source_root" -mindepth 2 -maxdepth 2 -type d -name frontend -print -quit)
           test -n "$source_dir"
           test -n "$frontend_dir"
-          diff -qr panel "$source_dir"
+          diff -qr --exclude=dist panel "$source_dir"
           cd "$frontend_dir"
           npm install --no-audit --no-fund --no-progress
           npm run build
