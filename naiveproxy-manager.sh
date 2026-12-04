@@ -3308,6 +3308,21 @@ run_install_flow() {
   (( ${#artifacts[@]} == 3 )) || die 'Не удалось подготовить plan artifacts.'
   apply_installation "$candidate_binary" "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
 }
+append_generated_users() {
+  local count=$1
+  local prefix=$2
+  local index=1 added=0 username
+  while (( added < count )); do
+    printf -v username '%s-%03d' "$prefix" "$index"
+    ((++index))
+    username_exists "$username" && continue
+    is_valid_username "$username" || die "Невалидное сгенерированное имя: ${username}"
+    USERNAMES+=("$username")
+    PASSWORDS+=("$(generate_password)")
+    ((++added))
+  done
+}
+
 show_installation_status() {
   load_runtime_settings_from_db
   printf '\nСтатус %s\n' "$APP_NAME"
