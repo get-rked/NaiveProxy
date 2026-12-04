@@ -1063,7 +1063,7 @@ func recordTraffic(path, username, userID string, uploaded, downloaded int64, lo
 	if info, statErr := os.Stat(dir); statErr == nil && info.Mode().Perm() != 0700 {
 		if err := os.Chmod(dir, 0700); err != nil { if logger != nil { logger.Warn("traffic log directory permission update failed", zap.Error(err)) }; return }
 	}
-	line := append(data, '\\n')
+	line := append(data, '\n')
 	if err := rotateTrafficLog(path, int64(len(line))); err != nil { if logger != nil { logger.Warn("traffic log rotation failed", zap.Error(err)) }; return }
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil { if logger != nil { logger.Warn("traffic log open failed", zap.Error(err)) }; return }
