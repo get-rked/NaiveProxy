@@ -16,6 +16,8 @@ import (
 	"time"
 )
 
+type certificateSummary struct { Subject string `json:"subject"`; Issuer string `json:"issuer"`; SerialNumber string `json:"serial_number"`; NotBefore string `json:"not_before"`; NotAfter string `json:"not_after"`; DNSNames []string `json:"dns_names"`; SignatureAlgorithm string `json:"signature_algorithm"`; PublicKeyAlgorithm string `json:"public_key_algorithm"` }
+
 type connectionDiagnostics struct {
 	Status       string   `json:"status"`
 	Domain       string   `json:"domain"`
@@ -27,6 +29,13 @@ type connectionDiagnostics struct {
 	Subject      string   `json:"subject,omitempty"`
 	Issuer       string   `json:"issuer,omitempty"`
 	SerialNumber string   `json:"serial_number,omitempty"`
+	DNSNames []string `json:"dns_names"`
+	IPAddresses []string `json:"ip_addresses"`
+	EmailAddresses []string `json:"email_addresses"`
+	SignatureAlgorithm string `json:"signature_algorithm,omitempty"`
+	PublicKeyAlgorithm string `json:"public_key_algorithm,omitempty"`
+	Version int `json:"certificate_version,omitempty"`
+	Chain []certificateSummary `json:"chain"`
 	NotBefore    string   `json:"not_before,omitempty"`
 	NotAfter     string   `json:"not_after,omitempty"`
 	DaysRemaining int     `json:"days_remaining"`
@@ -68,7 +77,15 @@ func (s *server) connectionDiagnostics(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 7*time.Second)
 	defer cancel()
-	result := inspectConnectionTLS(ctx, cfg.Server.Domain, cfg.Server.ListenPort)
+	probe := strings.TrimSpace(cfg.Privacy.ProbeSecret)
+	if !validDNSName(probe) || strings.EqualFold(probe, cfg.Server.Domain) {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error":"probe domain is unavailable"})
+		return
+	}
+	result := map[string]any{
+		"connection": inspectConnectionTLS(ctx, cfg.Server.Domain, cfg.Server.ListenPort),
+		"probe": inspectConnectionTLS(ctx, probe, cfg.Server.ListenPort),
+	}
 	writeJSON(w, http.StatusOK, result)
 }
 
@@ -140,6 +157,17 @@ func inspectConnectionTLS(ctx context.Context, domain string, port int) connecti
 	result.Subject = leaf.Subject.String()
 	result.Issuer = leaf.Issuer.String()
 	result.SerialNumber = strings.ToUpper(hex.EncodeToString(leaf.SerialNumber.Bytes()))
+	result.DNSNames = append([]string{}, leaf.DNSNames...)
+	result.IPAddresses = make([]string, 0, len(leaf.IPAddresses))
+	for _, ip := range leaf.IPAddresses { result.IPAddresses = append(result.IPAddresses, ip.String()) }
+	result.EmailAddresses = append([]string{}, leaf.EmailAddresses...)
+	result.SignatureAlgorithm = leaf.SignatureAlgorithm.String()
+	result.PublicKeyAlgorithm = leaf.PublicKeyAlgorithm.String()
+	result.Version = leaf.Version
+	result.Chain = make([]certificateSummary, 0, len(state.PeerCertificates))
+	for _, cert := range state.PeerCertificates {
+		result.Chain = append(result.Chain, certificateSummary{Subject:cert.Subject.String(), Issuer:cert.Issuer.String(), SerialNumber:strings.ToUpper(hex.EncodeToString(cert.SerialNumber.Bytes())), NotBefore:cert.NotBefore.UTC().Format(time.RFC3339), NotAfter:cert.NotAfter.UTC().Format(time.RFC3339), DNSNames:append([]string{}, cert.DNSNames...), SignatureAlgorithm:cert.SignatureAlgorithm.String(), PublicKeyAlgorithm:cert.PublicKeyAlgorithm.String()})
+	}
 	result.NotBefore = leaf.NotBefore.UTC().Format(time.RFC3339)
 	result.NotAfter = leaf.NotAfter.UTC().Format(time.RFC3339)
 	result.DaysRemaining = int(time.Until(leaf.NotAfter).Hours() / 24)
