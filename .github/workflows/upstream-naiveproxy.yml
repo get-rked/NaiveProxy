@@ -51,6 +51,10 @@ jobs:
 
   test:
     runs-on: ubuntu-24.04
+    env:
+      # The root vendor/ directory contains only the local forwardproxy module,
+      # not a complete Go vendor tree for the manager's dependencies.
+      GOFLAGS: -mod=mod
     defaults:
       run:
         working-directory: .
@@ -86,7 +90,7 @@ jobs:
           go mod download
           go test ./...
           go test -race ./...
-          sudo "$(command -v go)" test ./...
+          sudo env GOFLAGS=-mod=mod "$(command -v go)" test ./...
           go build -o "$RUNNER_TEMP/npmgr-pinned" ./cmd/npmgr
       - name: Set up Python
         uses: actions/setup-python@v5
