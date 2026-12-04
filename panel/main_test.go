@@ -87,7 +87,7 @@ func TestPanelRootRedirectsToLoginAndProtectedAPIRequiresSession(t *testing.T) {
 	if rec.Code!=http.StatusUnauthorized { t.Fatalf("protected API returned %d without a session",rec.Code) }
 	rec=httptest.NewRecorder()
 	s.routes().ServeHTTP(rec,httptest.NewRequest(http.MethodGet,"/login",nil))
-	if rec.Code!=http.StatusOK || !strings.Contains(rec.Body.String(),`id="login-form"`) { t.Fatalf("login page unavailable: %d",rec.Code) }
+	if rec.Code!=http.StatusOK || !strings.Contains(rec.Body.String(),`id="root"`) || !strings.Contains(rec.Body.String(),`name="csp-nonce"`) { t.Fatalf("Vite login document unavailable: %d",rec.Code) }
 }
 
 func TestLoginReturnsSessionAndStatusOnlySafeMetadata(t *testing.T) {
