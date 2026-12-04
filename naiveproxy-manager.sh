@@ -1726,7 +1726,7 @@ prepare_panel_binary() {
     "GOCACHE=${build_dir}/gocache"
     'CGO_ENABLED=1'
     'GOMAXPROCS=1'
-    'GOFLAGS=-p=1'
+    'GOFLAGS=-mod=mod -p=1'
   )
   (
     cd "$source_dir"
