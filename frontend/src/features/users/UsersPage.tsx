@@ -1,5 +1,5 @@
 import React,{useMemo,useState} from "react";
-import {Button,Card,DatePicker,Form,Input,InputNumber,Modal,Popconfirm,Space,Table,Tag,Typography,message} from "antd";
+import {Button,Card,Collapse,DatePicker,Divider,Form,Input,InputNumber,Modal,Popconfirm,Select,Space,Table,Tag,Typography,message} from "antd";
 import {CopyOutlined,PlusOutlined,LinkOutlined,PauseCircleOutlined,CalendarOutlined,LockOutlined,EditOutlined,DeleteOutlined} from "@ant-design/icons";
 import type {Bundle,UserMutation} from "../../shared/models";
 type Props={users:string[];loading:boolean;onMutate:(mutation:UserMutation)=>Promise<void>;onLoadLinks:(username:string)=>Promise<Bundle>};
@@ -14,6 +14,9 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks}:Props){
  async function showLinks(username:string){setLinkUser(username);setBundle(undefined);try{setBundle(await onLoadLinks(username))}catch(e){message.error(e instanceof Error?e.message:"Ссылки недоступны")}}
  async function copy(value:string){try{await navigator.clipboard.writeText(value);message.success("Ссылка скопирована")}catch{message.error("Не удалось скопировать ссылку")}}
  const data=useMemo(()=>users.map(username=>({username,...(settings[username]||{limit:0})})),[users,settings]);
+ const domain=bundle?.naive_link.match(/@([^:/?]+)/)?.[1]||"—";
+ const transport=bundle?.naive_link.startsWith("naive+https://")?"HTTPS / HTTP/2":"—";
+ const linkFields=bundle?[{key:"naive",title:"NaiveProxy",value:bundle.naive_link,qr:bundle.naive_qr},{key:"shadowrocket",title:"Shadowrocket",value:bundle.shadowrocket_link,qr:bundle.shadowrocket_qr}]:[];
  return <><div className="page-heading"><div><Typography.Title level={3}>Пользователи</Typography.Title><Typography.Text type="secondary">Учётные записи, срок действия и лимиты трафика</Typography.Text></div><Button type="primary" icon={<PlusOutlined/>} onClick={()=>setCreateOpen(true)}>Добавить пользователя</Button></div>
  <Card><Table rowKey="username" loading={loading} dataSource={data} pagination={{pageSize:10}} columns={[
  {title:"Логин",dataIndex:"username",render:(v:string)=><Typography.Text strong>{v}</Typography.Text>},
@@ -34,6 +37,15 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks}:Props){
  <Modal title="Сменить пароль" open={passwordOpen} onCancel={()=>setPasswordOpen(false)} onOk={()=>passwordForm.submit()} okText="Сохранить"><Form form={passwordForm} layout="vertical" onFinish={rotatePassword}><Form.Item name="username" label="Пользователь"><Input disabled/></Form.Item><Form.Item name="password" label="Новый пароль" rules={[{required:true,min:12,max:128}]}><Input.Password/></Form.Item></Form></Modal>
  <Modal title={"Срок действия — "+expiryUser} open={!!expiryUser} onCancel={()=>setExpiryUser("")} onOk={()=>expiryForm.submit()} okText="Сохранить"><Form form={expiryForm} onFinish={v=>{update(expiryUser,{expires:v.expires?.toISOString()});setExpiryUser("")}} layout="vertical"><Form.Item name="expires" label="Действует до (необязательно)"><DatePicker showTime style={{width:"100%"}}/></Form.Item></Form><Typography.Text type="secondary">Настройка пока действует только в интерфейсе панели.</Typography.Text></Modal>
  <Modal title={"Лимит трафика — "+limitUser} open={!!limitUser} onCancel={()=>setLimitUser("")} onOk={()=>limitForm.submit()} okText="Сохранить"><Form form={limitForm} onFinish={v=>{update(limitUser,{limit:v.limit||0});setLimitUser("")}} layout="vertical"><Form.Item name="limit" label="Лимит трафика, байт" extra="0 — без ограничения"><InputNumber min={0} style={{width:"100%"}}/></Form.Item></Form><Typography.Text type="secondary">Настройка пока действует только в интерфейсе панели.</Typography.Text></Modal>
- <Modal title={"Ссылки подключения — "+linkUser} open={!!linkUser} onCancel={()=>{setLinkUser("");setBundle(undefined)}} footer={null} width={620}>{!bundle?<Typography.Text type="secondary">Загружаем ссылки и QR-коды…</Typography.Text>:<div className="link-grid">{[{title:"NaiveProxy",link:bundle.naive_link,qr:bundle.naive_qr},{title:"Shadowrocket",link:bundle.shadowrocket_link,qr:bundle.shadowrocket_qr}].map(c=><Card size="small" title={c.title} key={c.title}><div className="client-link">{c.link}</div><Button block style={{marginTop:10}} icon={<CopyOutlined/>} onClick={()=>void copy(c.link)}>Скопировать ссылку {c.title}</Button><img className="qr-image" src={"data:image/png;base64,"+c.qr} alt={"QR "+c.title}/></Card>)}</div>}</Modal>
+ <Modal className="connection-links-modal" title={"Ссылки подключения — "+linkUser} open={!!linkUser} onCancel={()=>{setLinkUser("");setBundle(undefined)}} footer={null} width={500} destroyOnClose>
+ {!bundle?<Typography.Text type="secondary">Загружаем ссылки и QR-коды…</Typography.Text>:<div className="connection-links-content">
+ <div className="connection-link-field"><Typography.Text>Домен подключения</Typography.Text><Select disabled value={domain} options={[{value:domain,label:domain}]} /></div>
+ <div className="connection-link-field"><Typography.Text>Транспорт NaiveProxy</Typography.Text><Select disabled value={transport} options={[{value:transport,label:transport}]} /></div>
+ <div className="connection-link-field"><Typography.Text>Ссылка для NaiveProxy</Typography.Text><Input readOnly value={bundle.naive_link}/><Typography.Text type="secondary" className="connection-link-hint">Ссылка содержит данные доступа. Не передавайте её посторонним.</Typography.Text><Button block icon={<CopyOutlined/>} onClick={()=>void copy(bundle.naive_link)}>Скопировать ссылку NaiveProxy</Button></div>
+ <Divider/>
+ <div className="connection-link-field"><Typography.Text>Ссылка для Shadowrocket</Typography.Text><Input readOnly value={bundle.shadowrocket_link}/><Typography.Text type="secondary" className="connection-link-hint">Для Shadowrocket используется HTTPS / HTTP/2.</Typography.Text><Button type="primary" block icon={<CopyOutlined/>} onClick={()=>void copy(bundle.shadowrocket_link)}>Скопировать ссылку Shadowrocket</Button></div>
+ <Collapse className="connection-link-qr" items={linkFields.map(c=>({key:c.key,label:"QR-код "+c.title,children:<img className="qr-image" src={"data:image/png;base64,"+c.qr} alt={"QR "+c.title}/>}))}/>
+ </div>}
+ </Modal>
  </>;
 }
