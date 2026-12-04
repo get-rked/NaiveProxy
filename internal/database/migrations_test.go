@@ -32,8 +32,9 @@ func TestMigrateAppliesEveryVersionAndIsIdempotent(t *testing.T) {
 	if err := db.QueryRow("SELECT COUNT(*), MAX(version) FROM schema_migrations").Scan(&count, &max); err != nil {
 		t.Fatal(err)
 	}
-	if count != 11 || max != 11 {
-		t.Fatalf("migration ledger count=%d max=%d, want 11/11", count, max)
+	expected := len(migrations())
+	if count != expected || max != expected {
+		t.Fatalf("migration ledger count=%d max=%d, want %d/%d", count, max, expected, expected)
 	}
 	for _, table := range []string{"users", "domain_profiles", "tls_certificates", "domain_tls_assignments", "traffic_events", "traffic_state", "domain_names", "public_upstreams"} {
 		var name string
@@ -78,8 +79,8 @@ func TestMigrateUpgradesVersionOneDatabaseWithoutLosingUsers(t *testing.T) {
 	if err := db.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 11 {
-		t.Fatalf("expected all 11 migrations recorded, got %d", count)
+	if expected := len(migrations()); count != expected {
+		t.Fatalf("expected all %d migrations recorded, got %d", expected, count)
 	}
 }
 
