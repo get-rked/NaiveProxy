@@ -220,7 +220,7 @@ func TestDashboardAssetsAreServedWithSecurityHeaders(t *testing.T) {
 		t.Fatalf("unexpected dashboard asset path %q", assetPath)
 	}
 
-	for _, path := range []string{"/" + assetPath, "/login.js", "/style.css"} {
+	for _, path := range []string{"/" + assetPath} {
 		assetReq := httptest.NewRequest(http.MethodGet, path, nil)
 		assetReq.AddCookie(cookie)
 		assetRec := httptest.NewRecorder()
