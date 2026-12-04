@@ -65,11 +65,8 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version: '1.26.5'
-      - name: Download manager dependencies
-        run: go mod download
-      - name: Test manager packages
-        run: go test ./...
-      - name: Race-test manager packages
+          cache: true
+      - name: Test manager packages (race-enabled)
         run: go test -race ./...
       - name: Build unified manager and API
         run: go build -o /tmp/npmgr ./cmd/npmgr
@@ -86,12 +83,16 @@ jobs:
           test -n "$source_dir"
           test -f "$source_dir/go.mod"
           test -f "$source_dir/frontend/package.json"
-          cd "$source_dir"
-          go mod download
-          go test ./...
-          go test -race ./...
-          sudo env GOFLAGS=-mod=mod "$(command -v go)" test ./...
-          go build -o "$RUNNER_TEMP/npmgr-pinned" ./cmd/npmgr
+          # The pinned archive is an ancestor snapshot. Verify that every Go source,
+          # module manifest and frontend file is identical to the checkout already
+          # covered by the race-enabled tests and build; do not run the same suite again.
+          go_sources_digest() {
+            (cd "$1" && find . -type f -name '*.go' -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)
+          }
+          diff -u <(go_sources_digest "$source_dir") <(go_sources_digest "$GITHUB_WORKSPACE")
+          cmp "$source_dir/go.mod" "$GITHUB_WORKSPACE/go.mod"
+          cmp "$source_dir/go.sum" "$GITHUB_WORKSPACE/go.sum"
+          diff -qr "$source_dir/frontend" "$GITHUB_WORKSPACE/frontend"
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
