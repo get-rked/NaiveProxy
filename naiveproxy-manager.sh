@@ -2382,8 +2382,12 @@ wait_for_panel_public_route() {
     if [[ "$response" == *'"status":"ok"'* ]]; then
       return 0
     fi
+    if (( attempt == 1 || attempt % 5 == 0 )); then
+      report_acme_rate_limit
+    fi
     sleep 1
   done
+  report_acme_rate_limit
   warn 'Маршрут панели не ответил вовремя. Последняя TLS/HTTP-проверка:'
   curl -kvsS --connect-timeout 3 --max-time 8 \
     --resolve "${DOMAIN}:${LISTEN_PORT}:127.0.0.1" "$url" -o /dev/null >&2 || true
