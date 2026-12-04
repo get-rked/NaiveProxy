@@ -2392,6 +2392,7 @@ connections = [{
     "id": "primary",
     "name": "Основное подключение",
     "domain": server["domain"],
+    "probe_domain": plan.get("privacy", {}).get("probe_secret", ""),
     "port": int(server["listen_port"]),
     "protocols": protocols,
 }]
