@@ -41,7 +41,6 @@ readonly SERVICE_NAME='naiveproxy-caddy.service'
 readonly SERVICE_USER='naiveproxy'
 readonly SERVICE_GROUP='naiveproxy'
 readonly PANEL_SERVICE_NAME='naiveproxy-panel.service'
-readonly PANEL_USER='root'
 readonly PANEL_GROUP='naiveproxy'
 readonly PANEL_PORT='8787'
 # Immutable panel source snapshot; advance this ref when publishing panel changes.
@@ -3681,7 +3680,7 @@ rollback_previous_operation_flow() {
 
 recover_incomplete_transaction() {
   [[ -f "$TRANSACTION_FILE" && ! -L "$TRANSACTION_FILE" ]] || return 0
-  local python_bin backup scope
+  local python_bin backup
   python_bin=$(find_python) || die 'Для восстановления transaction нужен Python 3.'
   backup=$("$python_bin" -c '
 import json,sys
