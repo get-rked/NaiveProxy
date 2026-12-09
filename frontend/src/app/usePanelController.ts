@@ -2,11 +2,11 @@ import {useCallback,useEffect,useState} from "react";
 import {message} from "antd";
 import {$,post} from "../shared/api";
 import {waitForOperation} from "../shared/operations";
-import type {AccountUpdate,AcceptedOperation,Bundle,Conn,ConnectionDiagnostics,ConnectionUpdate,Status,UserMutation,UsersResponse,ConnectionsResponse} from "../shared/models";
+import type {AccountUpdate,AcceptedOperation,Bundle,Conn,ConnectionDiagnostics,ConnectionUpdate,Status,UserMutation,UsersResponse,ConnectionsResponse,PanelUser} from "../shared/models";
 
 export function usePanelController(){
  const [status,setStatus]=useState<Status>();
- const [users,setUsers]=useState<string[]>([]);
+ const [users,setUsers]=useState<PanelUser[]>([]);
  const [connections,setConnections]=useState<Conn[]>([]);
  const [loading,setLoading]=useState(false);
  const [diagnostic,setDiagnostic]=useState<ConnectionDiagnostics>();
@@ -27,9 +27,21 @@ export function usePanelController(){
  },[toast]);
 
  useEffect(()=>{void refresh()},[refresh]);
+ useEffect(()=>{
+  const timer=window.setInterval(()=>{
+   $<UsersResponse>("api/users").then(result=>setUsers(result.users||[])).catch(()=>undefined);
+  },5000);
+  return ()=>window.clearInterval(timer);
+ },[]);
 
  const mutateUser=useCallback(async({action,payload}:UserMutation)=>{
   try{
+   if(action==="update"){
+    await post("api/users/update",payload);
+    toast.success("Настройки пользователя сохранены");
+    await refresh();
+    return;
+   }
    const accepted=await post<AcceptedOperation,UserMutation["payload"]>("api/users/"+action,payload);
    await waitForOperation(accepted.operation_id);
    toast.success("Изменения применены");
