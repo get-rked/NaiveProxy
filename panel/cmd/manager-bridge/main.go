@@ -753,6 +753,7 @@ func main() {
 	clientsDir := flag.String("clients-dir", "/opt/NaiveProxy/clients", "private client export directory")
 	group := flag.String("group", "naiveproxy-panel", "panel access group")
 	managerCommand := flag.String("manager-command", "/opt/NaiveProxy/bin/naiveproxy-manager", "fixed root manager command for user changes")
+	backupRoot := flag.String("backup-root", "/opt/NaiveProxy/backups", "root-only backup storage directory")
 	flag.Parse()
 
 	listener, err := prepareSocket(*socket, *group)
@@ -769,7 +770,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "manager command is unavailable or unsafe")
 		os.Exit(1)
 	}
-	bridge := bridge{statusFile: *statusFile, clientsDir: *clientsDir, managerCommand: *managerCommand, operations: newOperationRegistry(), startDelay: 2 * time.Second, backupRoot: "/opt/NaiveProxy/backups"}
+	bridge := bridge{statusFile: *statusFile, clientsDir: *clientsDir, managerCommand: *managerCommand, operations: newOperationRegistry(), startDelay: 2 * time.Second, backupRoot: *backupRoot}
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
 	go func() {

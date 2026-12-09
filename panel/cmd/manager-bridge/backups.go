@@ -38,6 +38,7 @@ func secureBackupRoot(root string)error{
  if err:=os.MkdirAll(root,0700);err!=nil{return err}
  st,err:=os.Lstat(root);if err!=nil{return err}
  if !st.IsDir()||st.Mode()&os.ModeSymlink!=0||st.Mode().Perm()!=0700{return errors.New("unsafe backup root")}
+ stat,ok:=st.Sys().(*syscall.Stat_t);if !ok||stat.Uid!=0{return errors.New("backup root must be owned by root")}
  if os.Geteuid()==0{v,ok:=st.Sys().(*syscall.Stat_t);if !ok||v.Uid!=0{return errors.New("backup root is not root-owned")}}
  return nil
 }
@@ -52,8 +53,8 @@ func listBackupFiles(root string)([]backupSummary,error){
   if !e.IsDir()||!backupIDPattern.MatchString(e.Name()){continue}
   d:=filepath.Join(root,e.Name());ds,err:=os.Lstat(d);if err!=nil||!ds.IsDir()||ds.Mode()&os.ModeSymlink!=0||ds.Mode().Perm()!=0700{continue}
   p:=filepath.Join(d,"snapshot.tar.gz");fi,err:=os.Lstat(p);if err!=nil||!fi.Mode().IsRegular()||fi.Mode()&os.ModeSymlink!=0||fi.Mode().Perm()!=0600||fi.Size()>backupArchiveLimit{continue}
-  if _,err:=verifyBackup(p,e.Name());err!=nil{continue}
-  m,_:=verifyBackup(p,e.Name());out=append(out,backupSummary{ID:e.Name(),CreatedAt:m.CreatedAt.Format(time.RFC3339),Size:fi.Size()})
+  stat,ok:=fi.Sys().(*syscall.Stat_t);if !ok||stat.Uid!=0{continue}
+  m,err:=verifyBackup(p,e.Name());if err!=nil{continue};out=append(out,backupSummary{ID:e.Name(),CreatedAt:m.CreatedAt.Format(time.RFC3339),Size:fi.Size()})
  }
  sort.Slice(out,func(i,j int)bool{return out[i].ID>out[j].ID});return out,nil
 }
@@ -73,7 +74,10 @@ func (b bridge) startBackup(_ request,operation,id string)response{
 func (b bridge) runBackup(opID,operation,id string){
  b.updateOperation(opID,"running");var err error
  if operation=="backups.create"{_,err=createBackupArchive(b.backupRoot)}else if operation=="backups.restore"{err=restoreBackupArchive(b.backupRoot,id)}else{err=errors.New("unsupported backup operation")}
- if err!=nil{b.updateOperation(opID,"failed")}else{b.updateOperation(opID,"succeeded")}
+ if err!=nil{b.updateOperation(opID,"failed");return}
+ b.updateOperation(opID,"succeeded")
+ // Allow the panel to observe the terminal state before restarting the replaced bridge binary.
+ if operation=="backups.restore" { time.AfterFunc(8*time.Second,func(){_ = exec.Command("systemctl","restart","naiveproxy-manager-bridge.service").Run()}) }
 }
 func createBackupArchive(root string)(backupSummary,error){
  if os.Geteuid()!=0{return backupSummary{},errors.New("root privileges required")}
@@ -114,15 +118,18 @@ func verifyBackup(path,id string)(backupManifest,error){
  f,err:=os.Open(path);if err!=nil{return manifest,err};defer f.Close()
  gz,err:=gzip.NewReader(f);if err!=nil{return manifest,err};defer gz.Close();tr:=tar.NewReader(gz);seen:=map[string]bool{};found:=false
  entries:=0;var expanded int64
+ actualFiles:=map[string]string{}
  for{h,e:=tr.Next();if e==io.EOF{break};if e!=nil{return manifest,e};entries++;if entries>100001||h.Size<0||h.Size>backupArchiveLimit{return manifest,errors.New("archive entry limits exceeded")};expanded+=h.Size;if expanded>backupArchiveLimit{return manifest,errors.New("archive expanded size exceeds limit")}
   if h.Name=="manifest.json"{if found||h.Typeflag!=tar.TypeReg||h.Size>8<<20{return manifest,errors.New("invalid manifest entry")};d,e:=io.ReadAll(io.LimitReader(tr,8<<20+1));if e!=nil{return manifest,e};if e=json.Unmarshal(d,&manifest);e!=nil{return manifest,e};found=true;continue}
   clean:=filepath.Clean(filepath.FromSlash(strings.TrimPrefix(h.Name,"payload/")));if !strings.HasPrefix(h.Name,"payload/")||filepath.IsAbs(clean)||clean=="."||clean==".."||strings.HasPrefix(clean,".."+string(filepath.Separator))||seen[h.Name]{return manifest,errors.New("unsafe archive path")}
   if h.Typeflag!=tar.TypeReg&&h.Typeflag!=tar.TypeDir{return manifest,errors.New("unsupported archive entry type")}
   seen[h.Name]=true
+  if h.Typeflag==tar.TypeReg {hash:=sha256.New();n,e:=io.Copy(hash,tr);if e!=nil{return manifest,e};if n!=h.Size{return manifest,errors.New("truncated archive entry")};actualFiles[filepath.ToSlash(clean)]=hex.EncodeToString(hash.Sum(nil))}
  }
  if !found||manifest.Version!=1||manifest.ID!=id||!backupIDPattern.MatchString(id)||len(manifest.Files)>100000||len(manifest.Services)!=3||manifest.Files==nil{return manifest,errors.New("manifest mismatch")}
  for _,service:=range []string{"naiveproxy-caddy.service","naiveproxy-panel.service","naiveproxy-manager-bridge.service"}{if _,ok:=manifest.Services[service];!ok{return manifest,errors.New("manifest service state is incomplete")}}
- for name,sum:=range manifest.Files{if len(sum)!=64{ return manifest,errors.New("invalid file checksum")};if _,e:=hex.DecodeString(sum);e!=nil{return manifest,e};if filepath.IsAbs(name)||filepath.Clean(name)!=name||strings.HasPrefix(name,".."){return manifest,errors.New("invalid manifest path")}}
+ if len(actualFiles)!=len(manifest.Files){return manifest,errors.New("archive file inventory does not match manifest")}
+ for name,sum:=range manifest.Files{if len(sum)!=64{ return manifest,errors.New("invalid file checksum")};if _,e:=hex.DecodeString(sum);e!=nil{return manifest,e};if filepath.IsAbs(name)||filepath.Clean(name)!=name||strings.HasPrefix(name,".."){return manifest,errors.New("invalid manifest path")};if actualFiles[name]!=sum{return manifest,errors.New("archive file checksum mismatch")}}
  return manifest,nil
 }
 func restoreBackupArchive(root,id string)error{
