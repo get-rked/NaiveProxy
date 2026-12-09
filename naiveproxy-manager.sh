@@ -944,13 +944,17 @@ if panel_basepath:
 # Per-DNS-record HTML decoys are served from isolated read-only directories.
 from pathlib import Path
 decoy_root = Path(decoys_path)
+allowed_decoy_domains = {server['domain'], privacy.get('probe_secret', '')}
 decoy_dirs = {}
 if decoy_root.is_dir() and not decoy_root.is_symlink():
     for directory in decoy_root.iterdir():
         if not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?", directory.name) or directory.is_symlink() or not directory.is_dir():
             raise SystemExit("invalid decoy site directory")
-        decoy_dirs[directory.name] = directory
+        if directory.name in allowed_decoy_domains:
+            decoy_dirs[directory.name] = directory
 if staged_domain and staged_html:
+    if staged_domain not in allowed_decoy_domains:
+        raise SystemExit("staged decoy domain is not configured")
     if not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?", staged_domain):
         raise SystemExit("invalid staged decoy domain")
     decoy_dirs[staged_domain] = decoy_root / staged_domain
