@@ -2,6 +2,7 @@ package main
 
 import (
  "bytes"
+ "context"
  "archive/tar"
  "compress/gzip"
  "crypto/rand"
@@ -11,6 +12,7 @@ import (
  "errors"
  "fmt"
  "io"
+ "net/http"
  "os"
  "os/exec"
  "path/filepath"
@@ -246,6 +248,7 @@ func restoreBackupArchiveAt(root,installRoot,id string)error{
  if e:=exec.Command("systemctl","daemon-reload").Run();e!=nil{return rollbackAndReport(errors.New("systemd reload failed"))}
  if e:=exec.Command(filepath.Join(installRoot,"bin","caddy"),"validate","--config",filepath.Join(installRoot,"config","Caddyfile"),"--adapter","caddyfile").Run();e!=nil{return rollbackAndReport(errors.New("restored Caddy configuration failed validation"))}
  for _,svc:=range services{if states[svc].Enabled{if e:=exec.Command("systemctl","enable",svc).Run();e!=nil{return rollbackAndReport(fmt.Errorf("could not enable %s",svc))}}else{if e:=exec.Command("systemctl","disable",svc).Run();e!=nil{return rollbackAndReport(fmt.Errorf("could not disable %s",svc))}};if states[svc].Active{if e:=exec.Command("systemctl","start",svc).Run();e!=nil{return rollbackAndReport(fmt.Errorf("service %s failed to start",svc))};if systemdState(svc)!="active"{return rollbackAndReport(fmt.Errorf("service %s did not become active",svc))}}else{_ = exec.Command("systemctl","stop",svc).Run()}}
+ if states["naiveproxy-panel.service"].Active{if e:=waitForPanelHealth();e!=nil{return rollbackAndReport(e)}}
  if states["naiveproxy-manager-bridge.service"].Enabled{if e:=exec.Command("systemctl","enable","naiveproxy-manager-bridge.service").Run();e!=nil{return rollbackAndReport(errors.New("could not restore Manager Bridge enabled state"))}}else{if e:=exec.Command("systemctl","disable","naiveproxy-manager-bridge.service").Run();e!=nil{return rollbackAndReport(errors.New("could not restore Manager Bridge enabled state"))}}
  for _,target:=range applied{_ = os.RemoveAll(target+".restore-old")}
  return nil
@@ -350,4 +353,16 @@ func readLastBackupOperation(path string)(persistedBackupOperation,bool){
  if decoder.Decode(&result)!=nil||decoder.Decode(new(any))!=io.EOF{return persistedBackupOperation{},false}
  if !regexp.MustCompile("^[a-f0-9]{64}$").MatchString(result.ID)||result.Created.IsZero()||time.Since(result.Created)>24*time.Hour||time.Now().Before(result.Created)||(result.Status!="succeeded"&&result.Status!="failed")||!backupIDPattern.MatchString(result.BackupID)&&result.BackupID!=""{return persistedBackupOperation{},false}
  return result,true
+}
+
+func waitForPanelHealth()error{
+ deadline:=time.Now().Add(20*time.Second)
+ client:=&http.Client{Timeout:1500*time.Millisecond}
+ for time.Now().Before(deadline){
+  ctx,cancel:=context.WithTimeout(context.Background(),1500*time.Millisecond)
+  request,err:=http.NewRequestWithContext(ctx,http.MethodGet,"http://127.0.0.1:8787/api/health",nil)
+  if err==nil{response,requestErr:=client.Do(request);if requestErr==nil{_ = response.Body.Close();if response.StatusCode==http.StatusOK{cancel();return nil}}}
+  cancel();time.Sleep(500*time.Millisecond)
+ }
+ return errors.New("restored panel did not pass its health check")
 }
