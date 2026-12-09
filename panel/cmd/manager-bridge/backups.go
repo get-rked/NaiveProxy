@@ -118,6 +118,7 @@ func verifyBackup(path,id string)(backupManifest,error){
   seen[h.Name]=true
  }
  if !found||manifest.Version!=1||manifest.ID!=id||!backupIDPattern.MatchString(id)||len(manifest.Files)>100000||len(manifest.Services)!=3||manifest.Files==nil{return manifest,errors.New("manifest mismatch")}
+ for _,service:=range []string{"naiveproxy-caddy.service","naiveproxy-panel.service","naiveproxy-manager-bridge.service"}{if _,ok:=manifest.Services[service];!ok{return manifest,errors.New("manifest service state is incomplete")}}
  for name,sum:=range manifest.Files{if len(sum)!=64{ return manifest,errors.New("invalid file checksum")};if _,e:=hex.DecodeString(sum);e!=nil{return manifest,e};if filepath.IsAbs(name)||filepath.Clean(name)!=name||strings.HasPrefix(name,".."){return manifest,errors.New("invalid manifest path")}}
  return manifest,nil
 }
