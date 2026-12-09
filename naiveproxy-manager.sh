@@ -189,6 +189,33 @@ caddy_has_forwardproxy() {
   grep -Fq 'http.handlers.forward_proxy' <<<"$modules"
 }
 
+# Module presence alone is insufficient: older forwardproxy builds do not
+# understand the policy and accounting directives required by managed users.
+caddy_has_user_accounting() {
+  local binary=$1
+  local config
+  [[ -x "$binary" ]] || return 1
+  ensure_runtime_dir || return 1
+  config=$(mktemp "${RUNTIME_DIR}/caddy-accounting-check.XXXXXX") || return 1
+  chmod 0600 "$config"
+  cat >"$config" <<'CADDY'
+:443 {
+    route {
+        forward_proxy {
+            policy_file "/tmp/naiveproxy-policy-check.json"
+            usage_file "/tmp/naiveproxy-usage-check.json"
+        }
+    }
+}
+CADDY
+  if "$binary" adapt --config "$config" --adapter caddyfile >/dev/null 2>&1; then
+    rm -f -- "$config"
+    return 0
+  fi
+  rm -f -- "$config"
+  return 1
+}
+
 find_python() {
   if have python3; then
     printf '%s' 'python3'
@@ -1638,6 +1665,8 @@ prepare_candidate_binary() {
   "$candidate" version >/dev/null
   caddy_has_forwardproxy "$candidate" ||
     die 'Собранный Caddy не содержит http.handlers.forward_proxy.'
+  caddy_has_user_accounting "$candidate" ||
+    die 'Собранный Caddy не поддерживает policy_file и usage_file; установка остановлена до замены рабочей версии.'
   grep -Fq "${CADDY_CORE_VERSION#v}" <<<"$("$candidate" version)" ||
     die 'Версия собранного Caddy не совпадает с закреплённой.'
   maybe_fail 'binary_staged'
@@ -2573,6 +2602,8 @@ validate_live_candidate() {
     die 'Manager bridge или его systemd unit не установлен.'
   caddy_has_forwardproxy "$CADDY_BIN" ||
     die 'Установленный Caddy потерял forwardproxy module.'
+  caddy_has_user_accounting "$CADDY_BIN" ||
+    die 'Установленный Caddy не поддерживает policy_file и usage_file. Обновите прокси через установщик.'
   chown root:"$SERVICE_GROUP" "$CADDY_CONFIG"
   chmod 0640 "$CADDY_CONFIG"
   chown root:root "$SETTINGS_FILE" "$USERS_FILE"
@@ -3566,6 +3597,9 @@ collect_expert_configuration() {
 stage_installed_binary() {
   [[ -x "$CADDY_BIN" && ! -L "$CADDY_BIN" ]] || return 1
   caddy_has_forwardproxy "$CADDY_BIN" || return 1
+  # Force a source rebuild during install/update when the installed binary
+  # predates per-user policy and traffic accounting support.
+  caddy_has_user_accounting "$CADDY_BIN" || return 1
   local installed_version
   installed_version=$("$CADDY_BIN" version 2>/dev/null) || return 1
   grep -Fq "${CADDY_CORE_VERSION}" <<<"$installed_version" || return 1
