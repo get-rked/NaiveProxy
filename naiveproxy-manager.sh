@@ -4229,7 +4229,7 @@ try:
     os.fchmod(fd,stat.S_IMODE(st.st_mode))
     if os.geteuid()==0: os.fchown(fd,st.st_uid,st.st_gid)
     with os.fdopen(fd,"w",encoding="utf-8") as target:
-        json.dump(doc,target,ensure_ascii=False,separators=(",",":"));target.write("\\n");target.flush();os.fsync(target.fileno())
+        json.dump(doc,target,ensure_ascii=False,separators=(",",":"));target.write("\n");target.flush();os.fsync(target.fileno())
     os.replace(tmp,path)
 finally:
     if os.path.exists(tmp): os.unlink(tmp)
