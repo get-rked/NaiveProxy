@@ -145,11 +145,11 @@ func restoreBackupArchive(root,id string)error{
  _=rollback
  services:=[]string{"naiveproxy-caddy.service","naiveproxy-panel.service"}
  states:=manifest.Services
- previous:=map[string]string{}
- for _,svc:=range services{previous[svc]=systemdState(svc)}
+ previous:=map[string]string{};previousEnabled:=map[string]bool{}
+ for _,svc:=range services{previous[svc]=systemdState(svc);previousEnabled[svc]=systemdEnabled(svc)}
  for _,svc:=range services{if previous[svc]=="active"{if e:=exec.Command("systemctl","stop",svc).Run();e!=nil{for _,restoreSvc:=range services{if previous[restoreSvc]=="active"{_ = exec.Command("systemctl","start",restoreSvc).Run()}};return fmt.Errorf("could not stop %s before restore",svc)}}}
  applied:=[]string{}
- rollbackLive:=func(){for i:=len(applied)-1;i>=0;i--{_ = restoreOneTargetFromArchive(filepath.Join(root,rollback.ID,"snapshot.tar.gz"),applied[i])};for _,svc:=range services{if previous[svc]=="active"{_ = exec.Command("systemctl","start",svc).Run()}}}
+ rollbackLive:=func(){for i:=len(applied)-1;i>=0;i--{_ = restoreOneTargetFromArchive(filepath.Join(root,rollback.ID,"snapshot.tar.gz"),applied[i])};for _,svc:=range services{if previousEnabled[svc]{_ = exec.Command("systemctl","enable",svc).Run()}else{_ = exec.Command("systemctl","disable",svc).Run()};if previous[svc]=="active"{_ = exec.Command("systemctl","start",svc).Run()}else{_ = exec.Command("systemctl","stop",svc).Run()}};_ = exec.Command("systemctl","daemon-reload").Run()}
  for _,target:=range backupTargets{
   if _,e:=os.Lstat(target);e!=nil&&!os.IsNotExist(e){err=e;break}
   if _,e:=os.Stat(filepath.Join(staged,strings.TrimPrefix(target,"/")));os.IsNotExist(e){continue}
@@ -159,11 +159,11 @@ func restoreBackupArchive(root,id string)error{
   applied=append(applied,target)
  }
  if err!=nil{rollbackLive();return fmt.Errorf("restore failed and rollback was attempted: %w",err)}
- for _,target:=range applied{_ = os.RemoveAll(target+".restore-old")}
- _=exec.Command("systemctl","daemon-reload").Run()
  if e:=exec.Command("systemctl","daemon-reload").Run();e!=nil{rollbackLive();return fmt.Errorf("systemd reload failed; rollback was attempted")}
- for _,svc:=range services{if states[svc].Enabled{if e:=exec.Command("systemctl","enable",svc).Run();e!=nil{rollbackLive();return fmt.Errorf("could not enable %s; rollback was attempted",svc)}}else{_ = exec.Command("systemctl","disable",svc).Run()};if states[svc].Active{if e:=exec.Command("systemctl","start",svc).Run();e!=nil{rollbackLive();return fmt.Errorf("service %s failed to start; rollback was attempted",svc)};if systemdState(svc)!="active"{rollbackLive();return fmt.Errorf("service %s did not become active; rollback was attempted",svc)}}else{_ = exec.Command("systemctl","stop",svc).Run()}}
- if states["naiveproxy-manager-bridge.service"].Enabled{_ = exec.Command("systemctl","enable","naiveproxy-manager-bridge.service").Run()}else{_ = exec.Command("systemctl","disable","naiveproxy-manager-bridge.service").Run()}
+ if e:=exec.Command("/opt/NaiveProxy/bin/caddy","validate","--config","/opt/NaiveProxy/config/Caddyfile","--adapter","caddyfile").Run();e!=nil{rollbackLive();return fmt.Errorf("restored Caddy configuration failed validation; rollback was attempted")}
+ for _,svc:=range services{if states[svc].Enabled{if e:=exec.Command("systemctl","enable",svc).Run();e!=nil{rollbackLive();return fmt.Errorf("could not enable %s; rollback was attempted",svc)}}else{if e:=exec.Command("systemctl","disable",svc).Run();e!=nil{rollbackLive();return fmt.Errorf("could not disable %s; rollback was attempted",svc)}};if states[svc].Active{if e:=exec.Command("systemctl","start",svc).Run();e!=nil{rollbackLive();return fmt.Errorf("service %s failed to start; rollback was attempted",svc)};if systemdState(svc)!="active"{rollbackLive();return fmt.Errorf("service %s did not become active; rollback was attempted",svc)}}else{_ = exec.Command("systemctl","stop",svc).Run()}}
+ if states["naiveproxy-manager-bridge.service"].Enabled{if e:=exec.Command("systemctl","enable","naiveproxy-manager-bridge.service").Run();e!=nil{rollbackLive();return errors.New("could not restore Manager Bridge enabled state")}}else{if e:=exec.Command("systemctl","disable","naiveproxy-manager-bridge.service").Run();e!=nil{rollbackLive();return errors.New("could not restore Manager Bridge enabled state")}}
+ for _,target:=range applied{_ = os.RemoveAll(target+".restore-old")}
  return nil
 }
 func allowedBackupPath(path string)bool{for _,root:=range backupTargets{if path==root||strings.HasPrefix(path,root+string(filepath.Separator)){return true}};return false}
@@ -180,7 +180,7 @@ func restoreOneTargetFromArchive(archive,target string)error{
   rel:=strings.TrimPrefix(h.Name,"payload/");if rel!=rootName&&!strings.HasPrefix(rel,rootName+"/"){continue}
   if h.Typeflag!=tar.TypeReg&&h.Typeflag!=tar.TypeDir{return errors.New("unsupported rollback archive entry")}
   suffix:=strings.TrimPrefix(rel,rootName);suffix=strings.TrimLeft(suffix,string(filepath.Separator));dst:=filepath.Join(tmp,"root",suffix)
-  if h.Typeflag==tar.TypeDir{if err=os.MkdirAll(dst,0700);err!=nil{return err};found=true;continue}
+  if h.Typeflag==tar.TypeDir{if err=os.MkdirAll(dst,0700);err!=nil{return err};directories=append(directories,rollbackDirectoryMetadata{path:dst,mode:os.FileMode(h.Mode)&0777,uid:int(h.Uid),gid:int(h.Gid)});found=true;continue}
   if h.Size<0||h.Size>backupArchiveLimit{return errors.New("invalid rollback file size")}
   if err=os.MkdirAll(filepath.Dir(dst),0700);err!=nil{return err}
   out,e:=os.OpenFile(dst,os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600);if e!=nil{return e};hash:=sha256.New();n,e:=io.Copy(out,io.TeeReader(tr,hash));ce:=out.Close();if e==nil{e=ce};if e!=nil{return e}
@@ -188,6 +188,7 @@ func restoreOneTargetFromArchive(archive,target string)error{
   if err=os.Chmod(dst,os.FileMode(h.Mode)&0777);err!=nil{return err};_ = os.Chown(dst,int(h.Uid),int(h.Gid));found=true
  }
  if !found{return errors.New("rollback target missing from snapshot")}
+ sort.Slice(directories,func(i,j int)bool{return len(directories[i].path)>len(directories[j].path)});for _,dir:=range directories{if err=os.Chmod(dir.path,dir.mode);err!=nil{return err};if err=os.Chown(dir.path,dir.uid,dir.gid);err!=nil{return err}}
  staged:=filepath.Join(tmp,"root");if _,err=os.Lstat(staged);err!=nil{return err}
  old:=target+".rollback-old";_ = os.RemoveAll(old)
  if _,err=os.Lstat(target);err==nil{if err=os.Rename(target,old);err!=nil{return err}}
