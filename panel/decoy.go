@@ -9,18 +9,7 @@ import (
  "unicode/utf8"
 )
 
-var decoyDomainPattern=regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+package main
-
-import (
- "encoding/json"
- "io"
- "net/http"
- "regexp"
- "strings"
- "unicode/utf8"
-)
-
-)
+var decoyDomainPattern=regexp.MustCompile("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$")
 
 func validDecoyDomain(domain string)bool{
  if len(domain)<4||len(domain)>253||!decoyDomainPattern.MatchString(domain){return false}
