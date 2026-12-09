@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -1169,6 +1170,22 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("reverse_proxy 127.0.0.1:8787", config)
         self.assertIn("header_up X-Real-IP {remote_host}", config)
         self.assertIn(f'redir "/{basepath}/" 308', config)
+
+    def test_panel_basepath_extraction_matches_rendered_route(self) -> None:
+        basepath = "aBcdEF0123456789_aBcdEF0123456789"
+        self.write_users([("alice", "Abcdefghijk1_234")])
+        config = self.render_config(basepath)
+        source = SCRIPT.read_text(encoding="utf-8")
+        apply = source.split("apply_panel_user_state() {", 1)[1].split(
+            "\n}\n\nvalidate_panel_user_change_request", 1
+        )[0]
+        pattern_line = next(
+            line for line in apply.splitlines() if "match = re.search" in line
+        )
+        pattern = re.search(r"re.search\((r'.*?')", pattern_line).group(1)
+        match = re.search(eval(pattern), config)
+        self.assertIsNotNone(match)
+        self.assertEqual(match.group(1), basepath)
 
     def test_panel_route_rejects_untrusted_basepath(self) -> None:
         self.write_users([])
