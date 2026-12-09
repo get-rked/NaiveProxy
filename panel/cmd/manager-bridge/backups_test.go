@@ -102,7 +102,7 @@ func TestBackupOperationStatusPersistsAcrossBridgeRestart(t *testing.T) {
 
 func TestCopyStagedTargetCopiesFilesAndDirectories(t *testing.T) {
  source:=t.TempDir();nested:=filepath.Join(source,"nested");if err:=os.Mkdir(nested,0750);err!=nil{t.Fatal(err)}
- file:=filepath.Join(nested,"config.json");if err:=os.WriteFile(file,[]byte("snapshot"),0640);err!=nil{t.Fatal(err)}
+ file:=filepath.Join(nested,"config.json");if err:=os.WriteFile(file,[]byte("snapshot"),0640);err!=nil{t.Fatal(err)};if err:=os.Chmod(file,0640);err!=nil{t.Fatal(err)}
  target:=filepath.Join(t.TempDir(),"restored")
  if err:=copyStagedTarget(source,target);err!=nil{t.Fatal(err)}
  data,err:=os.ReadFile(filepath.Join(target,"nested","config.json"));if err!=nil{t.Fatal(err)}
