@@ -150,6 +150,7 @@ func createBackupArchiveForTargets(root string,targets []string)(backupSummary,e
  }
  data,err:=json.Marshal(manifest);if err==nil{err=tw.WriteHeader(&tar.Header{Name:"manifest.json",Mode:0600,Size:int64(len(data)),ModTime:created})};if err==nil{_,err=tw.Write(data)}
  if e:=tw.Close();err==nil{err=e};if e:=gz.Close();err==nil{err=e};if e:=file.Close();err==nil{err=e};if err!=nil{return result,err}
+ archiveInfo,err:=os.Stat(filepath.Join(temp,"snapshot.tar.gz"));if err!=nil{return result,err};if archiveInfo.Size()>backupArchiveLimit{return result,errors.New("compressed backup exceeds maximum size")}
  final:=filepath.Join(root,id);if err=os.Rename(temp,final);err!=nil{return result,err};if err=os.Chmod(final,0700);err!=nil{return result,err}
  st,err:=os.Stat(filepath.Join(final,"snapshot.tar.gz"));if err!=nil{_ = os.RemoveAll(final);return result,err}
  summary:=backupSummary{ID:id,CreatedAt:created.Format(time.RFC3339),Size:st.Size()}
