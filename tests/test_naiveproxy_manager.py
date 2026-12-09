@@ -253,6 +253,20 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_bridge_unit_supports_runtime_directory_and_netlink_checks(self) -> None:
+        unit_path = self.temp / "naiveproxy-manager-bridge.service"
+        self.run_manager("--internal-render-bridge-unit", to_msys(unit_path))
+        unit = unit_path.read_text(encoding="utf-8")
+        self.assertIn("RuntimeDirectory=naiveproxy-manager naiveproxy-manager-panel", unit)
+        read_write_paths = next(
+            line for line in unit.splitlines() if line.startswith("ReadWritePaths=")
+        )
+        self.assertNotIn("/run/naiveproxy-manager", read_write_paths)
+        self.assertIn(
+            "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK",
+            unit,
+        )
+
     def test_settings_and_users_validate(self) -> None:
         result = self.run_manager(
             "--internal-validate-settings",
