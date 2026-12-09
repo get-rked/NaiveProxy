@@ -78,6 +78,9 @@ func (s *server) connectionDiagnostics(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 7*time.Second)
 	defer cancel()
 	probe := strings.TrimSpace(cfg.Privacy.ProbeSecret)
+	if configured, listErr := (panelServices{manager:s.manager}).ListConnections(r.Context()); listErr == nil && len(configured) > 0 && strings.TrimSpace(configured[0].ProbeDomain) != "" {
+		probe = strings.TrimSpace(configured[0].ProbeDomain)
+	}
 	if !validDNSName(probe) || strings.EqualFold(probe, cfg.Server.Domain) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error":"probe domain is unavailable"})
 		return

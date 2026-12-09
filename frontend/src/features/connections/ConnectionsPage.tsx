@@ -36,14 +36,14 @@ export default function ConnectionsPage({status,connections,diagnostic,onCheckTL
  const [tlsOpen,setTlsOpen]=useState(false),[editOpen,setEditOpen]=useState(false);
  const [form]=Form.useForm();
  const rows=connections.map(c=>({key:c.id,domain:c.domain,probe:c.probe_domain||"—",transport:c.protocols.join(" / "),ip:c.resolved_ips?.join(", ")||"—",state:status?.status==="configured"?"ready":"—"}));
- const openEdit=()=>{form.setFieldsValue({domain:status?.domain||connections[0]?.domain||"",http3:status?.http3?"true":"false"});setEditOpen(true)};
- const save=(v:{domain:string;http3:string})=>{onUpdateConnection({domain:v.domain,http3:v.http3==="true"});setEditOpen(false)};
+ const openEdit=()=>{form.setFieldsValue({http3:status?.http3?"true":"false"});setEditOpen(true)};
+ const save=(v:{http3:string})=>{onUpdateConnection({domain:status?.domain||connections[0]?.domain||"",http3:v.http3==="true"});setEditOpen(false)};
  return <><div className="page-heading"><div><Typography.Title level={3}>Домены и Self-SNI</Typography.Title><Typography.Text type="secondary">Проверка DNS и настройка SNI-профилей</Typography.Text></div></div>
  <Card><Table rowKey="key" dataSource={rows} pagination={false} columns={[
  {title:"Домен подключения",dataIndex:"domain",render:(v:string)=><Typography.Text strong>{v}</Typography.Text>},
  {title:"Self-SNI / probe",dataIndex:"probe"},
  {title:"Транспорт",dataIndex:"transport",render:(v:string)=><Tag color="cyan">{v}</Tag>},
- {title:"DNS IP",dataIndex:"ip"},
+ {title:"IP",dataIndex:"ip"},
  {title:"Статус",dataIndex:"state",render:(v:string)=><Tag color="success">{v}</Tag>},
  {title:"Действия",width:180,render:()=> <Space wrap><Button size="small" icon={<SafetyCertificateOutlined/>} onClick={()=>{setTlsOpen(true);onCheckTLS()}}>TLS</Button><Button size="small" icon={<EditOutlined/>} onClick={openEdit}>Изменить</Button></Space>}
  ]} locale={{emptyText:"Домены ещё не добавлены"}}/></Card>
@@ -55,9 +55,9 @@ export default function ConnectionsPage({status,connections,diagnostic,onCheckTL
  </Modal>
  <Modal title="Изменить подключение" open={editOpen} onCancel={()=>setEditOpen(false)} onOk={()=>form.submit()} okText="Применить изменения" width={500}>
  <Form form={form} layout="vertical" onFinish={save}>
- <Form.Item name="domain" label="Домен подключения" rules={[{required:true,message:"Укажите домен"},{type:"string",pattern:/^(?=.{4,253}$)(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}$/,message:"Некорректный домен"}]}><Input placeholder="proxy.example.com"/></Form.Item>
+ <Typography.Paragraph type="secondary">Изменение DNS-записей доступно только через CLI.</Typography.Paragraph>
  <Form.Item name="http3" label="Тип подключения" rules={[{required:true}]}><Select options={[{value:"false",label:"HTTPS / HTTP/2"},{value:"true",label:"HTTP/2 + HTTP/3"}]}/></Form.Item>
- <Typography.Text type="secondary">После применения конфигурация будет проверена, затем служба прокси перезапустится.</Typography.Text>
+ <Typography.Text type="secondary">После изменения транспорта конфигурация будет проверена, затем служба прокси перезапустится.</Typography.Text>
  </Form>
  </Modal>
  </>;
