@@ -98,13 +98,18 @@ func (s *server) sampleSystemMetrics() {
  result.ServerIP=primaryServerIP()
  sample:=metricSample{SampledAt:result.SampledAt,CPUPercent:result.CPUPercent,RXBytesPerSecond:result.RXBytesPerSecond,TXBytesPerSecond:result.TXBytesPerSecond,TCPConnections:result.TCPConnections,UDPConnections:result.UDPConnections,MemoryPercent:metricPercent(result.MemoryUsed,result.MemoryTotal),SwapPercent:metricPercent(result.SwapUsed,result.SwapTotal),DiskPercent:metricPercent(result.DiskUsed,result.DiskTotal)}
  s.metrics.mu.Lock()
- s.metrics.history=append(s.metrics.history,sample)
- cutoff:=now.Add(-metricHistoryWindow)
- first:=0
- for first<len(s.metrics.history)&&s.metrics.history[first].SampledAt.Before(cutoff){first++}
- if first>0 { s.metrics.history=append([]metricSample(nil),s.metrics.history[first:]...) }
+ s.metrics.history=trimMetricHistory(s.metrics.history,sample)
  s.metrics.latest=result
  s.metrics.mu.Unlock()
+}
+
+func trimMetricHistory(history []metricSample, sample metricSample) []metricSample {
+ history=append(history,sample)
+ cutoff:=sample.SampledAt.Add(-metricHistoryWindow)
+ first:=0
+ for first<len(history)&&history[first].SampledAt.Before(cutoff){first++}
+ if first>0 { history=append([]metricSample(nil),history[first:]...) }
+ return history
 }
 
 func metricPercent(used,total uint64)float64 { if total==0{return 0};return float64(used)*100/float64(total) }

@@ -133,3 +133,5 @@ html,body,#root{min-height:100%;margin:0}
 .overview-chart-tooltip span{font-size:11px;font-weight:650}
 .monitor-card{overflow:visible!important}
 .monitor-card .ant-card-body{overflow:visible}
+.monitor-card .overview-chart-wrap{height:45px}
+.monitor-network-chart .overview-chart-wrap,.monitor-connection-chart .overview-chart-wrap{height:100%;width:100%}
