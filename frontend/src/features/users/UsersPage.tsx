@@ -1,6 +1,6 @@
 import React,{useState} from "react";
 import {Button,Card,Collapse,DatePicker,Divider,Form,Input,InputNumber,Modal,Popconfirm,Select,Space,Table,Tag,Typography,message,Tooltip,Popover,Progress,Switch} from "antd";
-import {CopyOutlined,PlusOutlined,LinkOutlined,CalendarOutlined,LockOutlined,EditOutlined,DeleteOutlined,ReloadOutlined,InfoCircleOutlined,SwapOutlined} from "@ant-design/icons";
+import {CopyOutlined,PlusOutlined,LinkOutlined,CalendarOutlined,LockOutlined,EditOutlined,DeleteOutlined,ReloadOutlined,InfoCircleOutlined} from "@ant-design/icons";
 import dayjs,{Dayjs} from "dayjs";
 import type {Bundle,PanelUser,UserMutation,UserPolicy} from "../../shared/models";
 
@@ -35,20 +35,25 @@ const policyFor=(user:PanelUser,patch:Partial<UserPolicy>):UserPolicy=>({
  disabled:patch.disabled??user.disabled??false
 });
 export default function UsersPage({users,loading,onMutate,onLoadLinks}:Props){
- const [createOpen,setCreateOpen]=useState(false),[passwordOpen,setPasswordOpen]=useState(false),[linkUser,setLinkUser]=useState(""),[expiryUser,setExpiryUser]=useState<PanelUser>(),[limitUser,setLimitUser]=useState<PanelUser>();
+ const [createOpen,setCreateOpen]=useState(false),[linkUser,setLinkUser]=useState(""),[editUser,setEditUser]=useState<PanelUser>();
  const [bundle,setBundle]=useState<Bundle>();
- const [userForm]=Form.useForm(),[passwordForm]=Form.useForm(),[expiryForm]=Form.useForm(),[limitForm]=Form.useForm();
+ const [userForm]=Form.useForm(),[editForm]=Form.useForm();
  async function createUser(v:UserFormValues){
   try{
    await onMutate({action:"create",payload:{username:v.username,password:v.password,expires_at:v.expires?.toISOString()||"",traffic_limit_bytes:gigabytesToBytes(v.limit),disabled:false}});
    setCreateOpen(false);userForm.resetFields();
   }catch{}
  }
- async function rotatePassword(v:{username:string;password:string}){
-  try{await onMutate({action:"rotate",payload:v});setPasswordOpen(false);passwordForm.resetFields()}catch{}
+ async function updatePolicy(user:PanelUser,patch:Partial<UserPolicy>,username=user.username){
+  await onMutate({action:"update",payload:{username,...policyFor(user,patch)}});
  }
- async function updatePolicy(user:PanelUser,patch:Partial<UserPolicy>){
-  await onMutate({action:"update",payload:{username:user.username,...policyFor(user,patch)}});
+ async function editUserSubmit(v:{username:string;password?:string;expires?:Dayjs|null;limit?:number}){
+  if(!editUser)return;
+  const oldUsername=editUser.username,newUsername=v.username.trim();
+  if(newUsername!==oldUsername){await onMutate({action:"rename",payload:{username:oldUsername,new_username:newUsername,...(v.password?{password:v.password}:{})}});}
+  else if(v.password){await onMutate({action:"rotate",payload:{username:oldUsername,password:v.password}});}
+  await updatePolicy(editUser,{expires_at:v.expires?.toISOString()||"",traffic_limit_bytes:gigabytesToBytes(v.limit)},newUsername);
+  setEditUser(undefined);editForm.resetFields();
  }
  async function showLinks(username:string){
   setLinkUser(username);setBundle(undefined);
@@ -75,8 +80,8 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks}:Props){
      <Button size="small" block icon={<LockOutlined/>} onClick={()=>{passwordForm.setFieldsValue({username:r.username});setPasswordOpen(true)}}>Сменить пароль</Button>
     </Space>
    </div>}><Tooltip title="Информация о пользователе"><Button type="text" size="small" icon={<InfoCircleOutlined/>}/></Tooltip></Popover>
-   <Tooltip title={r.disabled?"Включить пользователя":"Отключить пользователя"}><Button type="text" size="small" icon={<SwapOutlined/>} onClick={()=>void updatePolicy(r,{disabled:!r.disabled})}/></Tooltip>
-   <Tooltip title="Изменить лимит и срок"><Button type="text" size="small" icon={<EditOutlined/>} onClick={()=>{setLimitUser(r);limitForm.setFieldsValue({limit:bytesToGigabytes(r.traffic_limit_bytes||0)})}}/></Tooltip>
+   <Popconfirm title={"Сбросить счётчик трафика пользователя "+r.username+"?"} description="Отправленный и полученный трафик будут обнулены." onConfirm={()=>void onMutate({action:"reset-traffic",payload:{username:r.username}})}><Tooltip title="Сбросить трафик"><Button type="text" size="small" icon={<ReloadOutlined/>}/></Tooltip></Popconfirm>
+   <Tooltip title="Изменить"><Button type="text" size="small" icon={<EditOutlined/>} onClick={()=>{setEditUser(r);editForm.setFieldsValue({username:r.username,password:"",expires:r.expires_at?dayjs(r.expires_at):null,limit:bytesToGigabytes(r.traffic_limit_bytes||0)})}}/></Tooltip>
    <Popconfirm title={"Удалить пользователя "+r.username+"?"} onConfirm={()=>void onMutate({action:"delete",payload:{username:r.username}})}><Tooltip title="Удалить"><Button type="text" danger size="small" icon={<DeleteOutlined/>}/></Tooltip></Popconfirm>
   </Space>},
   {title:"Включён",key:"enabled",width:84,align:"center" as const,render:(_:unknown,r:PanelUser)=><Switch size="small" checked={!r.disabled} onChange={checked=>void updatePolicy(r,{disabled:!checked})}/>},
@@ -88,7 +93,7 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks}:Props){
    const tip=<div className="user-hover-card"><div className="user-traffic-values"><span>↑</span><b>{formatBytes(r.uploaded_bytes||0)}</b><span>↓</span><b>{formatBytes(r.downloaded_bytes||0)}</b></div><small>Отправлено / Получено</small><small>Всего: {formatBytes(r.used_bytes)}</small></div>; return <Tooltip title={tip} placement="top"><div className="user-traffic-cell user-hover-target"><span>{formatBytes(r.used_bytes)}</span><Progress percent={unlimited?100:percent} showInfo={false} size="small" strokeColor="#722ed1" trailColor="#f1edf7"/><span className="user-traffic-limit">{unlimited?"∞":formatBytes(r.traffic_limit_bytes)}</span></div></Tooltip>;
   }},
   {title:"Скорость",key:"speed",width:160,align:"center" as const,render:()=><div className="user-speed-cell">—</div>},
-  {title:"Устройства",key:"devices",width:120,align:"center" as const,render:(_:unknown,r:PanelUser)=>{const deviceCards=(r.devices||[]).slice().reverse().map((device,index)=><div className="user-device-entry" key={device.remote_ip+"-"+index}><strong>{device.user_agent||"Неизвестный клиент"}</strong><small>IP-адрес: {device.remote_ip||"Нет данных"}</small><small>Последнее появление: {device.last_seen?new Date(device.last_seen).toLocaleString("ru-RU"):"Нет данных"}</small></div>);const tip=<div className="user-hover-card user-device-popover"><b>Устройства · {deviceCards.length}</b>{deviceCards.length?deviceCards:<small>Данные о подключённых устройствах пока не собраны</small>}</div>;return <Tooltip title={tip} placement="top"><span className="user-device-value user-hover-target">{r.active_sessions} / Безлимит</span></Tooltip>;}},
+  {title:"Устройства",key:"devices",width:120,align:"center" as const,render:(_:unknown,r:PanelUser)=>{const tip=<div className="user-hover-card user-device-popover"><b>Последнее подключение</b><strong>{r.last_user_agent||"Клиент не передал название приложения"}</strong><small>IP-адрес: {r.last_remote_ip||"Нет данных"}</small><small>Время: {r.last_seen?new Date(r.last_seen).toLocaleString("ru-RU"):"Нет данных"}</small></div>;return <Tooltip title={tip} placement="top"><span className="user-device-value user-hover-target">{r.last_remote_ip?"Последнее":"Нет данных"}</span></Tooltip>;}} ,
   {title:"Остаток",key:"remaining",width:110,align:"center" as const,render:(_:unknown,r:PanelUser)=><span className="user-metric-pill">{r.traffic_limit_bytes?formatBytes(Math.max(0,r.traffic_limit_bytes-r.used_bytes)):"∞"}</span>},
   {title:"Длительность",key:"duration",width:130,align:"center" as const,render:(_:unknown,r:PanelUser)=><span className="user-metric-pill">{r.expires_at?(()=>{const ms=new Date(r.expires_at).getTime()-Date.now();if(ms<=0)return "Истёк";const days=Math.ceil(ms/86400000);return days+" дн."})():"∞"}</span>}
  ];
@@ -103,20 +108,12 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks}:Props){
     <Form.Item name="limit" label="Лимит трафика, ГБ" initialValue={0} extra="0 — без ограничения; 1 ГБ = 1024 МБ"><InputNumber min={0} step={0.1} precision={2} style={{width:"100%"}}/></Form.Item>
    </Form>
   </Modal>
-  <Modal title="Сменить пароль" open={passwordOpen} onCancel={()=>setPasswordOpen(false)} onOk={()=>passwordForm.submit()} okText="Сохранить">
-   <Form form={passwordForm} layout="vertical" onFinish={rotatePassword}>
-    <Form.Item name="username" label="Пользователь"><Input disabled/></Form.Item>
-    <Form.Item name="password" label="Новый пароль" rules={[{required:true,min:12,max:128}]}><Input.Password/></Form.Item>
-   </Form>
-  </Modal>
-  <Modal title={"Срок действия — "+(expiryUser?.username||"")} open={!!expiryUser} onCancel={()=>setExpiryUser(undefined)} onOk={()=>expiryForm.submit()} okText="Сохранить">
-   <Form form={expiryForm} layout="vertical" onFinish={async v=>{if(expiryUser){await updatePolicy(expiryUser,{expires_at:v.expires?.toISOString()||""});setExpiryUser(undefined)}}}>
+  <Modal title={"Изменить пользователя — "+(editUser?.username||"")} open={!!editUser} onCancel={()=>{setEditUser(undefined);editForm.resetFields()}} onOk={()=>editForm.submit()} okText="Сохранить">
+   <Form form={editForm} layout="vertical" onFinish={editUserSubmit}>
+    <Form.Item name="username" label="Логин" rules={[{required:true,pattern:/^[A-Za-z0-9._-]{1,64}$/}]}><Input/></Form.Item>
+    <Form.Item name="password" label="Новый пароль (пусто — без изменений)" rules={[{min:12,max:128}]}><Input.Password autoComplete="new-password"/></Form.Item>
     <Form.Item name="expires" label="Действует до (пусто — без срока)"><DatePicker showTime allowClear style={{width:"100%"}}/></Form.Item>
-   </Form>
-  </Modal>
-  <Modal title={"Лимит трафика — "+(limitUser?.username||"")} open={!!limitUser} onCancel={()=>setLimitUser(undefined)} onOk={()=>limitForm.submit()} okText="Сохранить">
-   <Form form={limitForm} layout="vertical" onFinish={async v=>{if(limitUser){await updatePolicy(limitUser,{traffic_limit_bytes:gigabytesToBytes(v.limit)});setLimitUser(undefined)}}}>
-    <Form.Item name="limit" label="Лимит трафика, ГБ" extra="0 — без ограничения; 1 ГБ = 1024 МБ"><InputNumber min={0} step={0.1} precision={2} style={{width:"100%"}}/></Form.Item>
+    <Form.Item name="limit" label="Лимит трафика, ГБ" extra="0 — без ограничения"><InputNumber min={0} step={0.1} precision={2} style={{width:"100%"}}/></Form.Item>
    </Form>
   </Modal>
   <Modal className="connection-links-modal" title={"Ссылки подключения — "+linkUser} open={!!linkUser} onCancel={()=>{setLinkUser("");setBundle(undefined)}} footer={null} width={500} destroyOnClose>

@@ -96,14 +96,14 @@ html,body,#root{min-height:100%;margin:0}
 /* Compact user registry styled to match the panel's light dashboard. */
 .users-table-card{overflow:hidden}
 .users-table .ant-table{font-size:13px}
-.users-table .ant-table-thead>tr>th{background:#faf9f5!important;color:#454545;font-weight:650;white-space:nowrap;border-bottom:1px solid #dedbd2!important;padding:14px 10px!important}
-.users-table .ant-table-thead>tr>th:not(:last-child)::before{background:#dedbd2!important;height:20px!important}
-.users-table .ant-table-tbody>tr>td{padding:13px 10px!important;border-bottom:1px solid #e8e4da!important;background:#fff;white-space:nowrap}
-.users-table .ant-table-tbody>tr:hover>td{background:#fcfbf8!important}
+.users-table .ant-table-thead>tr>th{background:#f5f7fa!important;color:#344054;font-weight:650;white-space:nowrap;border-bottom:1px solid #e8edf3!important;padding:14px 10px!important}
+.users-table .ant-table-thead>tr>th:not(:last-child)::before{background:#e8edf3!important;height:20px!important}
+.users-table .ant-table-tbody>tr>td{padding:13px 10px!important;border-bottom:1px solid #e8edf3!important;background:#fff;white-space:nowrap}
+.users-table .ant-table-tbody>tr:hover>td{background:#f5faff!important}
 .user-row-actions{gap:9px!important;white-space:nowrap}
-.user-row-actions .ant-btn{color:#5d5a54;padding:2px!important;width:22px;height:24px}
+.user-row-actions .ant-btn{color:#667085;padding:2px!important;width:22px;height:24px}
 .user-row-actions .ant-btn-dangerous{color:#b85a4c}
-.user-client-name{font-size:13px;color:#303030}
+.user-client-name{font-size:13px;color:#20242a}
 .user-online-tag,.user-offline-tag{margin:0;border:0;border-radius:4px;font-size:11px;padding:2px 9px}
 .user-online-tag{background:#e8f6ec;color:#247a42}
 .user-offline-tag{background:#f1f0ed;color:#5e5b55}
@@ -112,15 +112,15 @@ html,body,#root{min-height:100%;margin:0}
 .user-traffic-cell .ant-progress-inner{border-radius:8px}
 .user-traffic-cell .ant-progress-bg{border-radius:8px}
 .user-traffic-limit{color:#777;min-width:18px}
-.user-speed-cell{background:#f5f4f1;border-radius:5px;padding:4px 8px;color:#555;min-height:24px}
+.user-speed-cell{background:#f5f7fa;border-radius:5px;padding:4px 8px;color:#475467;min-height:24px}
 .user-device-value{display:inline-block;background:#e6f3ff;color:#1764ad;padding:3px 8px;border-radius:3px;font-size:11px}
 .user-metric-pill{display:inline-block;background:#f7f0ff;color:#722ed1;padding:3px 8px;border-radius:4px;font-size:12px}
 .user-info-popover{min-width:210px;display:flex;flex-direction:column;gap:9px}
 .user-info-popover>div{display:flex;justify-content:space-between;gap:12px;font-size:12px}
-.user-info-popover>div span{color:#85817a}
-.user-info-popover>div b{font-weight:550;color:#34312d;text-align:right}
+.user-info-popover>div span{color:#667085}
+.user-info-popover>div b{font-weight:550;color:#20242a;text-align:right}
 @media(max-width:767px){.users-table-card{margin:0 -4px}.users-table .ant-table-thead>tr>th,.users-table .ant-table-tbody>tr>td{padding:10px 8px!important}}
 
-.user-hover-target{cursor:help}.user-hover-card{display:flex;flex-direction:column;gap:7px;min-width:190px;color:#333}.user-hover-card small{font-size:11px;color:#777;line-height:1.45}.user-traffic-values{display:flex;align-items:center;gap:7px;white-space:nowrap;font-size:13px}.user-traffic-values span{color:#777;font-size:16px}.user-traffic-values b{font-weight:550}.user-device-popover{min-width:300px;max-width:390px}.user-device-popover>b{font-size:13px}.user-device-popover>strong{font-size:13px;overflow-wrap:anywhere}.ant-tooltip .ant-tooltip-inner{padding:12px 14px}
+.user-hover-target{cursor:help}.user-hover-card{display:flex;flex-direction:column;gap:7px;min-width:190px;color:#20242a}.user-hover-card small{font-size:11px;color:#667085;line-height:1.45}.user-traffic-values{display:flex;align-items:center;gap:7px;white-space:nowrap;font-size:13px}.user-traffic-values span{color:#777;font-size:16px}.user-traffic-values b{font-weight:550}.user-device-popover{min-width:300px;max-width:390px}.user-device-popover>b{font-size:13px}.user-device-popover>strong{font-size:13px;overflow-wrap:anywhere}.ant-tooltip .ant-tooltip-inner{padding:12px 14px;background:#fff!important;color:#20242a!important;box-shadow:0 6px 24px rgba(16,24,40,.16);border:1px solid #e8edf3}.ant-tooltip .ant-tooltip-arrow:before{background:#fff!important}
 
 .user-device-entry{display:flex;flex-direction:column;gap:4px;padding:7px 0;border-bottom:1px solid #eee}.user-device-entry:last-of-type{border-bottom:0}.user-device-entry strong{font-size:12px;font-weight:600;overflow-wrap:anywhere}

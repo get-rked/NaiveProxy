@@ -59,7 +59,9 @@ export type UserMutation =
   | { action: "create"; payload: { username: string; password: string } & UserPolicy }
   | { action: "rotate"; payload: { username: string; password: string } }
   | { action: "delete"; payload: { username: string } }
-  | { action: "update"; payload: { username: string } & UserPolicy };
+  | { action: "update"; payload: { username: string } & UserPolicy }
+  | { action: "reset-traffic"; payload: { username: string } }
+  | { action: "rename"; payload: { username: string; new_username: string; password?: string } };
 export type ConnectionUpdate = { domain: string; http3: boolean };
 export type AccountUpdate = { username: string; current_password: string; new_password: string };
 
