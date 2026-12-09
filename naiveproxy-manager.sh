@@ -2123,6 +2123,7 @@ begin_panel_user_transaction() {
   snapshot_target 'panel-settings' "$SETTINGS_FILE"
   snapshot_target 'panel-users' "$USERS_FILE"
   snapshot_target 'panel-user-policy' "$USER_POLICY_FILE"
+  snapshot_target 'panel-user-usage' "$USER_USAGE_FILE"
   snapshot_target 'panel-caddyfile' "$CADDY_CONFIG"
   snapshot_target 'panel-status' "$PANEL_STATUS_FILE"
   snapshot_target 'panel-clients' "$OUTPUT_DIR"
@@ -2143,7 +2144,7 @@ begin_panel_user_transaction() {
 restore_panel_user_target() {
   local label=$1 target=$2
   case "$label:$target" in
-    "panel-settings:$SETTINGS_FILE"|"panel-users:$USERS_FILE"|"panel-user-policy:$USER_POLICY_FILE"|"panel-caddyfile:$CADDY_CONFIG"|"panel-status:$PANEL_STATUS_FILE"|"panel-clients:$OUTPUT_DIR"|"panel-manifest:$MANIFEST_FILE") ;;
+    "panel-settings:$SETTINGS_FILE"|"panel-users:$USERS_FILE"|"panel-user-policy:$USER_POLICY_FILE"|"panel-user-usage:$USER_USAGE_FILE"|"panel-caddyfile:$CADDY_CONFIG"|"panel-status:$PANEL_STATUS_FILE"|"panel-clients:$OUTPUT_DIR"|"panel-manifest:$MANIFEST_FILE") ;;
     *) return 1 ;;
   esac
   rm -rf -- "$target"
@@ -4084,7 +4085,7 @@ PY
   [[ -s "${artifacts[0]}" && -s "${artifacts[1]}" && -s "${artifacts[2]}" ]] ||
     die 'Не удалось подготовить конфигурацию пользователей.'
 
-  begin_panel_user_transaction
+  if (( TRANSACTION_ARMED != 1 )); then begin_panel_user_transaction; fi
   install_candidate_config "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
   maybe_fail 'config_committed'
   validate_panel_user_candidate
@@ -4107,6 +4108,45 @@ validate_panel_user_change_request() {
   printf '%s\t%s\n' "${PANEL_USER_REQUEST_FIELDS[0]}" "${PANEL_USER_REQUEST_FIELDS[1]}"
 }
 
+panel_user_reset_traffic() {
+  local username=$1 python_bin
+  [[ -f "$USER_USAGE_FILE" && ! -L "$USER_USAGE_FILE" ]] || die 'Файл учёта трафика не найден или небезопасен.'
+  begin_panel_user_transaction
+  python_bin=$(find_python) || die 'Для сброса трафика нужен Python 3.'
+  "$python_bin" - "$USER_USAGE_FILE" "$username" <<'PY'
+import json, os, stat, sys, tempfile
+path, username = sys.argv[1:3]
+st = os.stat(path, follow_symlinks=False)
+if not stat.S_ISREG(st.st_mode) or st.st_mode & 0o022: raise SystemExit("unsafe traffic usage file")
+fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+with os.fdopen(fd, "r", encoding="utf-8") as source: doc = json.load(source)
+users = doc.setdefault("users", {})
+if not isinstance(users, dict): raise SystemExit("invalid traffic usage document")
+entry = users.setdefault(username, {})
+if not isinstance(entry, dict): raise SystemExit("invalid user traffic record")
+for key in ("used_bytes", "uploaded_bytes", "downloaded_bytes"): entry[key] = 0
+entry["active_sessions"] = 0
+directory = os.path.dirname(path)
+tmp_fd, tmp_path = tempfile.mkstemp(prefix=".user-usage-reset-", dir=directory)
+try:
+    os.fchmod(tmp_fd, stat.S_IMODE(st.st_mode))
+    if os.geteuid() == 0: os.fchown(tmp_fd, st.st_uid, st.st_gid)
+    with os.fdopen(tmp_fd, "w", encoding="utf-8") as target:
+        json.dump(doc, target, ensure_ascii=False, separators=(",", ":")); target.write("\n"); target.flush(); os.fsync(target.fileno())
+    os.replace(tmp_path, path)
+    dir_fd = os.open(directory, os.O_RDONLY); os.fsync(dir_fd); os.close(dir_fd)
+finally:
+    if os.path.exists(tmp_path): os.unlink(tmp_path)
+PY
+  systemctl restart "$SERVICE_NAME"
+  service_is_active || die 'Прокси не запустился после сброса трафика.'
+  run_panel_user_health_checks
+  rm -f -- "$TRANSACTION_FILE"
+  printf '%s\n' 'committed' >"${CURRENT_BACKUP}/status"
+  TRANSACTION_COMMITTED=1
+  TRANSACTION_ARMED=0
+  TRANSACTION_SCOPE='full'
+}
 panel_user_change_command() {
   noninteractive_guard
   [[ -f "$SETTINGS_FILE" && ! -L "$SETTINGS_FILE" && -f "$USERS_FILE" && ! -L "$USERS_FILE" ]] ||
@@ -4115,6 +4155,7 @@ panel_user_change_command() {
   local operation=${PANEL_USER_REQUEST_FIELDS[0]}
   local username=${PANEL_USER_REQUEST_FIELDS[1]}
   local password=${PANEL_USER_REQUEST_FIELDS[2]}
+  local new_username=${PANEL_USER_REQUEST_FIELDS[3]}
   [[ "$password" == "-" ]] && password=""
   load_settings
   load_users
@@ -4139,6 +4180,45 @@ panel_user_change_command() {
     users.rotate)
       (( index >= 0 )) || die 'Пользователь не найден.'
       PASSWORDS[index]=$password
+      ;;
+    users.rename)
+      (( index >= 0 )) || die 'Пользователь не найден.'
+      local duplicate
+      for current in "${!USERNAMES[@]}"; do
+        [[ "${USERNAMES[$current]}" == "$new_username" && "$current" != "$index" ]] && die 'Пользователь с новым логином уже существует.'
+      done
+      begin_panel_user_transaction
+      USERNAMES[index]=$new_username
+      [[ -z "$password" ]] || PASSWORDS[index]=$password
+      install -d -m 0750 -o root -g "$SERVICE_GROUP" -- "$(dirname "$USER_POLICY_FILE")"
+      if [[ ! -e "$USER_POLICY_FILE" ]]; then install -m 0640 -o root -g "$SERVICE_GROUP" /dev/null "$USER_POLICY_FILE"; fi
+      "$(find_python)" - "$USER_POLICY_FILE" "$username" "$new_username" <<'PY'
+import json, os, stat, sys, tempfile
+path, old, new = sys.argv[1:4]
+st=os.stat(path,follow_symlinks=False)
+if not stat.S_ISREG(st.st_mode) or st.st_mode & 0o022: raise SystemExit("unsafe user policy file")
+with open(path,encoding="utf-8") as source: doc=json.load(source)
+users=doc.setdefault("users",{})
+if old in users:
+    if new in users: raise SystemExit("new username policy already exists")
+    users[new]=users.pop(old)
+fd,tmp=tempfile.mkstemp(prefix=".users-policy-rename-",dir=os.path.dirname(path))
+try:
+    os.fchmod(fd,stat.S_IMODE(st.st_mode))
+    if os.geteuid()==0: os.fchown(fd,st.st_uid,st.st_gid)
+    with os.fdopen(fd,"w",encoding="utf-8") as target:
+        json.dump(doc,target,ensure_ascii=False,separators=(",",":"));target.write("\n");target.flush();os.fsync(target.fileno())
+    os.replace(tmp,path)
+finally:
+    if os.path.exists(tmp): os.unlink(tmp)
+PY
+      username=$new_username
+      ;;
+    users.reset-traffic)
+      (( index >= 0 )) || die 'Пользователь не найден.'
+      panel_user_reset_traffic "$username"
+      printf '{"ok":true,"username":"%s"}\n' "$username"
+      return 0
       ;;
     *)
       die 'Операция управления пользователями не поддерживается.'
