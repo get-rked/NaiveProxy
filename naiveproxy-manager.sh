@@ -1302,13 +1302,34 @@ ensure_runtime_dir() {
   (( LOCK_ACQUIRED == 1 )) || die 'Runtime dir нельзя захватывать без глобальной блокировки.'
   [[ ! -L "$RUNTIME_DIR" ]] || die 'Runtime dir является symlink.'
   if [[ -d "$RUNTIME_DIR" ]]; then
-    [[ -f "${RUNTIME_DIR}/.owner" && ! -L "${RUNTIME_DIR}/.owner" ]] ||
-      die 'Существующий runtime dir не имеет ownership marker.'
-    grep -Fxq "$APP_ID" "${RUNTIME_DIR}/.owner" ||
-      die 'Каталог временных данных занят другим приложением.'
+    if [[ -f "${RUNTIME_DIR}/.owner" && ! -L "${RUNTIME_DIR}/.owner" ]]; then
+      grep -Fxq "$APP_ID" "${RUNTIME_DIR}/.owner" ||
+        die 'Каталог временных данных занят другим приложением.'
+    else
+      # systemd creates RuntimeDirectory before starting the bridge. Adopt
+      # that directory only when it is owned by this process, not writable
+      # by group/others, and completely empty; never claim unknown contents.
+      local runtime_owner runtime_mode runtime_entry
+      runtime_owner=$(stat -c '%u' -- "$RUNTIME_DIR") ||
+        die 'Не удалось проверить владельца runtime dir.'
+      runtime_mode=$(stat -c '%a' -- "$RUNTIME_DIR") ||
+        die 'Не удалось проверить права runtime dir.'
+      [[ "$runtime_owner" == "$(id -u)" ]] ||
+        die 'Runtime dir без ownership marker принадлежит другому пользователю.'
+      (( (8#$runtime_mode & 8#022) == 0 )) ||
+        die 'Runtime dir без ownership marker доступен для записи другим пользователям.'
+      runtime_entry=$(find "$RUNTIME_DIR" -mindepth 1 -maxdepth 1 -print -quit) ||
+        die 'Не удалось проверить содержимое runtime dir.'
+      [[ -z "$runtime_entry" ]] ||
+        die 'Runtime dir без ownership marker содержит неизвестные файлы.'
+      (set -o noclobber; printf '%s\\n' "$APP_ID" >"${RUNTIME_DIR}/.owner") ||
+        die 'Не удалось безопасно создать ownership marker runtime dir.'
+      chmod 0600 "${RUNTIME_DIR}/.owner"
+    fi
   else
     install -d -m 0700 -o root -g root -- "$RUNTIME_DIR"
-    printf '%s\n' "$APP_ID" >"${RUNTIME_DIR}/.owner"
+    (set -o noclobber; printf '%s\\n' "$APP_ID" >"${RUNTIME_DIR}/.owner") ||
+      die 'Не удалось создать ownership marker runtime dir.'
     chmod 0600 "${RUNTIME_DIR}/.owner"
   fi
   find "$RUNTIME_DIR" -mindepth 1 -maxdepth 1 ! -name '.owner' -exec rm -rf -- {} +
