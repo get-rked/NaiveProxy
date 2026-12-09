@@ -1,6 +1,6 @@
 import React,{useState} from "react";
-import {Button,Card,Collapse,DatePicker,Divider,Form,Input,InputNumber,Modal,Popconfirm,Select,Space,Table,Tag,Typography,message,Tooltip} from "antd";
-import {CopyOutlined,PlusOutlined,LinkOutlined,PauseCircleOutlined,CalendarOutlined,LockOutlined,EditOutlined,DeleteOutlined,ReloadOutlined} from "@ant-design/icons";
+import {Button,Card,Collapse,DatePicker,Divider,Form,Input,InputNumber,Modal,Popconfirm,Select,Space,Table,Tag,Typography,message,Tooltip,Popover,Progress,Switch} from "antd";
+import {CopyOutlined,PlusOutlined,LinkOutlined,CalendarOutlined,LockOutlined,EditOutlined,DeleteOutlined,ReloadOutlined,InfoCircleOutlined,SwapOutlined} from "@ant-design/icons";
 import dayjs,{Dayjs} from "dayjs";
 import type {Bundle,PanelUser,UserMutation,UserPolicy} from "../../shared/models";
 
@@ -63,28 +63,38 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks}:Props){
  const transport=bundle?.naive_link.startsWith("naive+https://")?"HTTPS / HTTP/2":"—";
  const linkFields=bundle?[{key:"naive",title:"NaiveProxy",value:bundle.naive_link,qr:bundle.naive_qr},{key:"shadowrocket",title:"Shadowrocket",value:bundle.shadowrocket_link,qr:bundle.shadowrocket_qr}]:[];
  const columns=[
-  {title:"Логин",dataIndex:"username",render:(v:string)=><Typography.Text strong>{v}</Typography.Text>},
-  {title:"Статус",render:(_:unknown,r:PanelUser)=>{
-   const expired=!!r.expires_at&&Date.now()>=new Date(r.expires_at).getTime();
-   const quota=r.traffic_limit_bytes>0&&r.used_bytes>=r.traffic_limit_bytes;
-   const label=r.disabled?"Отключён":expired?"Истёк":quota?"Лимит исчерпан":"Активен";
-   return <Tag color={r.disabled||expired||quota?"default":"success"}>{label}</Tag>;
+  {title:"Действия",key:"actions",width:200,render:(_:unknown,r:PanelUser)=><Space size={12} className="user-row-actions">
+   <Tooltip title="Ссылка и QR-код"><Button type="text" size="small" icon={<LinkOutlined/>} onClick={()=>void showLinks(r.username)}/></Tooltip>
+   <Popover trigger="click" placement="bottomLeft" content={<div className="user-info-popover">
+    <Typography.Text strong>{r.username}</Typography.Text>
+    <div><span>Статус</span><b>{r.disabled?"Отключён":r.online?"В сети":"Не в сети"}</b></div>
+    <div><span>Активные сессии</span><b>{r.active_sessions}</b></div>
+    <div><span>Последняя активность</span><b>{r.last_seen?new Date(r.last_seen).toLocaleString("ru-RU"):"Нет данных"}</b></div>
+    <Space direction="vertical" size={6} style={{width:"100%",marginTop:8}}>
+     <Button size="small" block icon={<CalendarOutlined/>} onClick={()=>{setExpiryUser(r);expiryForm.setFieldsValue({expires:r.expires_at?dayjs(r.expires_at):null})}}>Изменить срок</Button>
+     <Button size="small" block icon={<LockOutlined/>} onClick={()=>{passwordForm.setFieldsValue({username:r.username});setPasswordOpen(true)}}>Сменить пароль</Button>
+    </Space>
+   </div>}><Tooltip title="Информация о пользователе"><Button type="text" size="small" icon={<InfoCircleOutlined/>}/></Tooltip></Popover>
+   <Tooltip title={r.disabled?"Включить пользователя":"Отключить пользователя"}><Button type="text" size="small" icon={<SwapOutlined/>} onClick={()=>void updatePolicy(r,{disabled:!r.disabled})}/></Tooltip>
+   <Tooltip title="Изменить лимит и срок"><Button type="text" size="small" icon={<EditOutlined/>} onClick={()=>{setLimitUser(r);limitForm.setFieldsValue({limit:bytesToGigabytes(r.traffic_limit_bytes||0)})}}/></Tooltip>
+   <Popconfirm title={"Удалить пользователя "+r.username+"?"} onConfirm={()=>void onMutate({action:"delete",payload:{username:r.username}})}><Tooltip title="Удалить"><Button type="text" danger size="small" icon={<DeleteOutlined/>}/></Tooltip></Popconfirm>
+  </Space>},
+  {title:"Включён",key:"enabled",width:84,align:"center" as const,render:(_:unknown,r:PanelUser)=><Switch size="small" checked={!r.disabled} onChange={checked=>void updatePolicy(r,{disabled:!checked})}/>},
+  {title:"В сети",key:"online",width:92,align:"center" as const,render:(_:unknown,r:PanelUser)=><Tag className={r.online?"user-online-tag":"user-offline-tag"}>{r.online?"В сети":"Не в сети"}</Tag>},
+  {title:"Клиент",dataIndex:"username",key:"username",width:180,render:(v:string)=><Typography.Text strong className="user-client-name">{v}</Typography.Text>},
+  {title:"Трафик",key:"traffic",width:270,render:(_:unknown,r:PanelUser)=>{
+   const unlimited=!r.traffic_limit_bytes;
+   const percent=unlimited?0:Math.min(100,r.used_bytes/r.traffic_limit_bytes*100);
+   return <div className="user-traffic-cell"><span>{formatBytes(r.used_bytes)}</span><Progress percent={unlimited?100:percent} showInfo={false} size="small" strokeColor="#722ed1" trailColor="#f1edf7"/><span className="user-traffic-limit">{unlimited?"∞":formatBytes(r.traffic_limit_bytes)}</span></div>;
   }},
-  {title:"Подключение",render:(_:unknown,r:PanelUser)=><Tooltip title={r.active_sessions?"Активных сессий: "+r.active_sessions:"Нет активных сессий"}><Tag color={r.online?"success":"default"}>{r.online?"Online":"Offline"}</Tag></Tooltip>},
-  {title:"Срок действия",render:(_:unknown,r:PanelUser)=>r.expires_at?new Date(r.expires_at).toLocaleString("ru-RU"):"Без срока"},
-  {title:"Трафик",render:(_:unknown,r:PanelUser)=><Space direction="vertical" size={0}><Typography.Text>{formatBytes(r.used_bytes)} / {r.traffic_limit_bytes?formatBytes(r.traffic_limit_bytes):"∞"}</Typography.Text>{r.traffic_limit_bytes>0&&<Typography.Text type="secondary">{Math.min(100,r.used_bytes/r.traffic_limit_bytes*100).toFixed(1)}%</Typography.Text>}</Space>},
-  {title:"Действия",width:310,render:(_:unknown,r:PanelUser)=><Space wrap size={[6,6]}>
-   <Button size="small" icon={<LinkOutlined/>} onClick={()=>void showLinks(r.username)}>Ссылка</Button>
-   <Button size="small" icon={<PauseCircleOutlined/>} onClick={()=>void updatePolicy(r,{disabled:!r.disabled})}>{r.disabled?"Включить":"Отключить"}</Button>
-   <Button size="small" icon={<CalendarOutlined/>} onClick={()=>{setExpiryUser(r);expiryForm.setFieldsValue({expires:r.expires_at?dayjs(r.expires_at):null})}}>Срок</Button>
-   <Button size="small" icon={<LockOutlined/>} onClick={()=>{passwordForm.setFieldsValue({username:r.username});setPasswordOpen(true)}}>Пароль</Button>
-   <Button size="small" icon={<EditOutlined/>} onClick={()=>{setLimitUser(r);limitForm.setFieldsValue({limit:bytesToGigabytes(r.traffic_limit_bytes||0)})}}>Лимит</Button>
-   <Popconfirm title={"Удалить пользователя "+r.username+"?"} onConfirm={()=>void onMutate({action:"delete",payload:{username:r.username}})}><Button size="small" danger icon={<DeleteOutlined/>}/></Popconfirm>
-  </Space>}
+  {title:"Скорость",key:"speed",width:160,align:"center" as const,render:()=><div className="user-speed-cell">—</div>},
+  {title:"Устройства",key:"devices",width:120,align:"center" as const,render:(_:unknown,r:PanelUser)=><span className="user-device-value">{r.active_sessions} / Безлимит</span>},
+  {title:"Остаток",key:"remaining",width:110,align:"center" as const,render:(_:unknown,r:PanelUser)=><span className="user-metric-pill">{r.traffic_limit_bytes?formatBytes(Math.max(0,r.traffic_limit_bytes-r.used_bytes)):"∞"}</span>},
+  {title:"Длительность",key:"duration",width:130,align:"center" as const,render:(_:unknown,r:PanelUser)=><span className="user-metric-pill">{r.expires_at?(()=>{const ms=new Date(r.expires_at).getTime()-Date.now();if(ms<=0)return "Истёк";const days=Math.ceil(ms/86400000);return days+" дн."})():"∞"}</span>}
  ];
  return <>
   <div className="page-heading"><div><Typography.Title level={3}>Пользователи</Typography.Title><Typography.Text type="secondary">Учётные записи, активные сессии, срок действия и лимиты трафика</Typography.Text></div><Button type="primary" icon={<PlusOutlined/>} onClick={()=>setCreateOpen(true)}>Добавить пользователя</Button></div>
-  <Card><Table rowKey="username" loading={loading} dataSource={users} pagination={{pageSize:10}} columns={columns} locale={{emptyText:"Пользователей пока нет"}}/></Card>
+  <Card className="users-table-card"><Table className="users-table" rowKey="username" loading={loading} dataSource={users} pagination={{pageSize:10}} columns={columns} scroll={{x:1420}} locale={{emptyText:"Пользователей пока нет"}}/></Card>
   <Modal title="Новый пользователь" open={createOpen} onCancel={()=>setCreateOpen(false)} onOk={()=>userForm.submit()} okText="Создать">
    <Form form={userForm} layout="vertical" onFinish={createUser}>
     <Form.Item name="username" label="Логин" rules={[{required:true,pattern:/^[A-Za-z0-9._-]{1,64}$/}]}><Input/></Form.Item>
