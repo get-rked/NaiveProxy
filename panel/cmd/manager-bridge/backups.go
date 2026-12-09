@@ -134,7 +134,7 @@ func restoreBackupArchive(root,id string)error{
   if h.Typeflag!=tar.TypeReg||h.Size<0||h.Size>backupArchiveLimit{err=errors.New("archive contains an unsupported entry");break}
   if err=os.MkdirAll(filepath.Dir(dst),0700);err!=nil{break};out,e:=os.OpenFile(dst,os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600);if e!=nil{err=e;break}
   hash:=sha256.New();n,e:=io.Copy(out,io.TeeReader(tr,hash));ce:=out.Close();if e==nil{e=ce};if e!=nil{err=e;break};if n!=h.Size||manifest.Files[rel]!=hex.EncodeToString(hash.Sum(nil)){err=errors.New("archive checksum mismatch");break};seen[rel]=true
-  if err=os.Chmod(dst,os.FileMode(h.Mode)&0777);err!=nil{break};_ = os.Chown(dst,int(h.Uid),int(h.Gid))
+  if err=os.Chmod(dst,os.FileMode(h.Mode)&0777);err!=nil{break};if err=os.Chown(dst,int(h.Uid),int(h.Gid));err!=nil{break}
  }
  _=gz.Close();_=f.Close();if err!=nil{return err}
  if len(seen)!=len(manifest.Files){return errors.New("archive is incomplete")}
@@ -176,6 +176,7 @@ func restoreOneTargetFromArchive(archive,target string)error{
  gz,err:=gzip.NewReader(f);if err!=nil{return err};defer gz.Close();tr:=tar.NewReader(gz)
  parent:=filepath.Dir(target);tmp,err:=os.MkdirTemp(parent,".np-rollback-");if err!=nil{return err};defer os.RemoveAll(tmp)
  rootName:=strings.TrimPrefix(target,"/");found:=false
+ type rollbackDirectoryMetadata struct{path string;mode os.FileMode;uid,gid int};directories:=[]rollbackDirectoryMetadata{}
  for{h,e:=tr.Next();if e==io.EOF{break};if e!=nil{return e};if h.Name=="manifest.json"{continue}
   rel:=strings.TrimPrefix(h.Name,"payload/");if rel!=rootName&&!strings.HasPrefix(rel,rootName+"/"){continue}
   if h.Typeflag!=tar.TypeReg&&h.Typeflag!=tar.TypeDir{return errors.New("unsupported rollback archive entry")}
@@ -185,7 +186,7 @@ func restoreOneTargetFromArchive(archive,target string)error{
   if err=os.MkdirAll(filepath.Dir(dst),0700);err!=nil{return err}
   out,e:=os.OpenFile(dst,os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600);if e!=nil{return e};hash:=sha256.New();n,e:=io.Copy(out,io.TeeReader(tr,hash));ce:=out.Close();if e==nil{e=ce};if e!=nil{return e}
   if n!=h.Size||manifest.Files[rel]!=hex.EncodeToString(hash.Sum(nil)){return errors.New("rollback checksum mismatch")}
-  if err=os.Chmod(dst,os.FileMode(h.Mode)&0777);err!=nil{return err};_ = os.Chown(dst,int(h.Uid),int(h.Gid));found=true
+  if err=os.Chmod(dst,os.FileMode(h.Mode)&0777);err!=nil{return err};if err=os.Chown(dst,int(h.Uid),int(h.Gid));err!=nil{return err};found=true
  }
  if !found{return errors.New("rollback target missing from snapshot")}
  sort.Slice(directories,func(i,j int)bool{return len(directories[i].path)>len(directories[j].path)});for _,dir:=range directories{if err=os.Chmod(dir.path,dir.mode);err!=nil{return err};if err=os.Chown(dir.path,dir.uid,dir.gid);err!=nil{return err}}
