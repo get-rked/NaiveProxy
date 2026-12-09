@@ -985,6 +985,62 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         )[0]
         self.assertIn("CADDY_CORE_VERSION", stage_body)
         self.assertNotIn("v2.11.2", stage_body)
+        self.assertIn("caddy_has_user_accounting", stage_body)
+
+    def test_caddy_user_accounting_check_requires_both_directives(self) -> None:
+        runtime = self.temp / "runtime"
+        runtime.mkdir()
+        supports = self.temp / "caddy-supports-accounting"
+        supports.write_text(
+            "#!/usr/bin/env bash\n"
+            'if [[ "$1" == "adapt" ]]; then\n'
+            '  grep -q "policy_file" "$3" && grep -q "usage_file" "$3"\n'
+            "  exit $?\n"
+            "fi\n"
+            'if [[ "$1" == "list-modules" ]]; then echo http.handlers.forward_proxy; exit 0; fi\n'
+            "exit 1\n",
+            encoding="utf-8",
+        )
+        supports.chmod(0o700)
+        rejects = self.temp / "caddy-missing-usage"
+        rejects.write_text(
+            "#!/usr/bin/env bash\n"
+            'if [[ "$1" == "adapt" ]]; then grep -q "policy_file" "$3"; exit $?; fi\n'
+            'if [[ "$1" == "list-modules" ]]; then echo http.handlers.forward_proxy; exit 0; fi\n'
+            "exit 1\n",
+            encoding="utf-8",
+        )
+        rejects.chmod(0o700)
+        env = os.environ.copy()
+        env.update(
+            {
+                "NAIVEPROXY_MANAGER_SOURCE_ONLY": "1",
+                "NAIVEPROXY_MANAGER_TEST_MODE": "1",
+                "NAIVEPROXY_MANAGER_RUNTIME_DIR": str(runtime),
+            }
+        )
+        prefix = (
+            f"source {to_msys(SCRIPT)!r}; "
+            "RUNTIME_CLAIMED=1; "
+        )
+        good = subprocess.run(
+            [str(BASH), "-lc", prefix + f"caddy_has_user_accounting {to_msys(supports)!r}"],
+            env=env,
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+        self.assertEqual(good.returncode, 0, good.stderr)
+        bad = subprocess.run(
+            [str(BASH), "-lc", prefix + f"caddy_has_user_accounting {to_msys(rejects)!r}"],
+            env=env,
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+        self.assertNotEqual(bad.returncode, 0)
 
     def test_caddy_module_check_avoids_pipefail_sigpipe(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
