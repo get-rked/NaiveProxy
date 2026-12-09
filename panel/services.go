@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 var errManagerUnavailable = errors.New("manager bridge unavailable")
@@ -33,11 +34,37 @@ func (s panelServices) call(ctx context.Context, operation string, payload any, 
 	return s.manager.call(ctx, operation, payload, output)
 }
 
-func (s panelServices) ListUsers(ctx context.Context) ([]string, error) {
-	var result struct { Users []string `json:"users"` }
+type panelUser struct {
+	Username string `json:"username"`
+	ExpiresAt string `json:"expires_at,omitempty"`
+	TrafficLimitBytes int64 `json:"traffic_limit_bytes"`
+	UsedBytes int64 `json:"used_bytes"`
+	Disabled bool `json:"disabled"`
+	ActiveSessions int64 `json:"active_sessions"`
+	LastSeen time.Time `json:"last_seen,omitempty"`
+	Online bool `json:"online"`
+}
+
+func (s panelServices) ListUsers(ctx context.Context) ([]panelUser, error) {
+	var result struct {
+		Users []string `json:"users"`
+		Details map[string]struct {
+			ExpiresAt string `json:"expires_at"`
+			TrafficLimitBytes int64 `json:"traffic_limit_bytes"`
+			UsedBytes int64 `json:"used_bytes"`
+			Disabled bool `json:"disabled"`
+			ActiveSessions int64 `json:"active_sessions"`
+			LastSeen time.Time `json:"last_seen"`
+			Online bool `json:"online"`
+		} `json:"details"`
+	}
 	if err := s.call(ctx, "users.list", nil, &result); err != nil { return nil, err }
-	if result.Users == nil { result.Users = []string{} }
-	return result.Users, nil
+	users := make([]panelUser, 0, len(result.Users))
+	for _, username := range result.Users {
+		d := result.Details[username]
+		users = append(users, panelUser{Username:username, ExpiresAt:d.ExpiresAt, TrafficLimitBytes:d.TrafficLimitBytes, UsedBytes:d.UsedBytes, Disabled:d.Disabled, ActiveSessions:d.ActiveSessions, LastSeen:d.LastSeen, Online:d.Online})
+	}
+	return users, nil
 }
 
 func (s panelServices) UserClients(ctx context.Context, username string) (userClientBundleResponse, error) {
@@ -49,19 +76,23 @@ func (s panelServices) UserClients(ctx context.Context, username string) (userCl
 	return result, nil
 }
 
-func (s panelServices) MutateUser(ctx context.Context, operation, username string, password *string) (acceptedOperation, error) {
+func (s panelServices) MutateUser(ctx context.Context, operation, username string, password *string, expiresAt string, trafficLimit int64, disabled bool) (acceptedOperation, error) {
+	payload := map[string]any{"username": username}
 	switch operation {
 	case "users.create", "users.rotate":
 		if password == nil { return acceptedOperation{}, errors.New("password is required") }
+		payload["password"] = *password
+		if operation == "users.create" { payload["expires_at"] = expiresAt; payload["traffic_limit_bytes"] = trafficLimit; payload["disabled"] = disabled }
 	case "users.delete":
 		if password != nil { return acceptedOperation{}, errors.New("password is not accepted") }
-	default:
-		return acceptedOperation{}, errors.New("unsupported user operation")
+	case "users.update":
+		if password != nil { return acceptedOperation{}, errors.New("password is not accepted") }
+		payload["expires_at"] = expiresAt; payload["traffic_limit_bytes"] = trafficLimit; payload["disabled"] = disabled
+	default: return acceptedOperation{}, errors.New("unsupported user operation")
 	}
-	payload := map[string]string{"username": username}
-	if password != nil { payload["password"] = *password }
 	var result acceptedOperation
 	if err := s.call(ctx, operation, payload, &result); err != nil { return acceptedOperation{}, err }
+	if operation == "users.update" { return acceptedOperation{Status:"succeeded", Username:username}, nil }
 	if !panelOperationIDPattern.MatchString(result.OperationID) || result.Status != "accepted" || result.Username != username {
 		return acceptedOperation{}, errors.New("manager returned an invalid user operation")
 	}
