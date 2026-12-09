@@ -4042,6 +4042,7 @@ rollback_previous_operation_flow() {
   begin_transaction
   systemctl stop "$SERVICE_NAME" >/dev/null 2>&1 || true
   systemctl stop "$PANEL_SERVICE_NAME" >/dev/null 2>&1 || true
+  systemctl stop "$BRIDGE_SERVICE_NAME" >/dev/null 2>&1 || true
   restore_target_from_backup "$backup" 'config' "$CONFIG_DIR"
   restore_target_from_backup "$backup" 'binary' "$CADDY_BIN"
   restore_target_from_backup "$backup" 'unit' "$SERVICE_FILE"
@@ -4054,14 +4055,31 @@ rollback_previous_operation_flow() {
   restore_target_from_backup "$backup" 'panel-state' "$PANEL_STATE_DIR"
   restore_target_from_backup "$backup" 'panel-binary' "$PANEL_BIN"
   restore_target_from_backup "$backup" 'panel-unit' "$PANEL_SERVICE_FILE"
+  restore_target_from_backup "$backup" 'bridge-binary' "$BRIDGE_BIN"
+  restore_target_from_backup "$backup" 'bridge-unit' "$BRIDGE_SERVICE_FILE"
   systemctl daemon-reload
 
   local old_active old_enabled
   old_active=$(awk -F= '$1=="service_active"{print $2}' "${backup}/service.state")
   old_enabled=$(awk -F= '$1=="service_enabled"{print $2}' "${backup}/service.state")
-  local old_panel_active old_panel_enabled
+  local old_panel_active old_panel_enabled old_bridge_active old_bridge_enabled
   old_panel_active=$(awk -F= '$1=="panel_active"{print $2}' "${backup}/service.state")
   old_panel_enabled=$(awk -F= '$1=="panel_enabled"{print $2}' "${backup}/service.state")
+  old_bridge_active=$(awk -F= '$1=="bridge_active"{print $2}' "${backup}/service.state")
+  old_bridge_enabled=$(awk -F= '$1=="bridge_enabled"{print $2}' "${backup}/service.state")
+  old_bridge_active=${old_bridge_active:-0}
+  old_bridge_enabled=${old_bridge_enabled:-0}
+  if [[ "$old_bridge_enabled" == '1' && -f "$BRIDGE_SERVICE_FILE" ]]; then
+    systemctl enable "$BRIDGE_SERVICE_NAME" >/dev/null
+  else
+    systemctl disable "$BRIDGE_SERVICE_NAME" >/dev/null 2>&1 || true
+  fi
+  if [[ "$old_bridge_active" == '1' && -f "$BRIDGE_SERVICE_FILE" ]]; then
+    systemctl start "$BRIDGE_SERVICE_NAME"
+    systemctl is-active --quiet "$BRIDGE_SERVICE_NAME"
+  else
+    systemctl stop "$BRIDGE_SERVICE_NAME" >/dev/null 2>&1 || true
+  fi
   if [[ "$old_panel_enabled" == '1' && -f "$PANEL_SERVICE_FILE" ]]; then
     systemctl enable "$PANEL_SERVICE_NAME" >/dev/null
   else
