@@ -160,4 +160,28 @@ func restoreBackupArchive(root,id string)error{
 }
 func allowedBackupPath(path string)bool{for _,root:=range backupTargets{if path==root||strings.HasPrefix(path,root+string(filepath.Separator)){return true}};return false}
 func systemdState(service string)string{out,err:=exec.Command("systemctl","is-active",service).Output();if err!=nil{return strings.TrimSpace(string(out))};return strings.TrimSpace(string(out))}
-func restoreOneTargetFromArchive(archive,target string)error{return errors.New("rollback target recovery requires operator review")}
+
+func restoreOneTargetFromArchive(archive,target string)error{
+ manifest,err:=verifyBackup(archive,filepath.Base(filepath.Dir(archive)));if err!=nil{return err}
+ f,err:=os.Open(archive);if err!=nil{return err};defer f.Close()
+ gz,err:=gzip.NewReader(f);if err!=nil{return err};defer gz.Close();tr:=tar.NewReader(gz)
+ parent:=filepath.Dir(target);tmp,err:=os.MkdirTemp(parent,".np-rollback-");if err!=nil{return err};defer os.RemoveAll(tmp)
+ rootName:=strings.TrimPrefix(target,"/");found:=false
+ for{h,e:=tr.Next();if e==io.EOF{break};if e!=nil{return e};if h.Name=="manifest.json"{continue}
+  rel:=strings.TrimPrefix(h.Name,"payload/");if rel!=rootName&&!strings.HasPrefix(rel,rootName+"/"){continue}
+  if h.Typeflag!=tar.TypeReg&&h.Typeflag!=tar.TypeDir{return errors.New("unsupported rollback archive entry")}
+  dst:=filepath.Join(tmp,strings.TrimPrefix(rel,rootName));if dst==tmp{dst=filepath.Join(tmp,"root")}
+  if h.Typeflag==tar.TypeDir{if err=os.MkdirAll(dst,0700);err!=nil{return err};found=true;continue}
+  if h.Size<0||h.Size>backupArchiveLimit{return errors.New("invalid rollback file size")}
+  if err=os.MkdirAll(filepath.Dir(dst),0700);err!=nil{return err}
+  out,e:=os.OpenFile(dst,os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600);if e!=nil{return e};hash:=sha256.New();n,e:=io.Copy(out,io.TeeReader(tr,hash));ce:=out.Close();if e==nil{e=ce};if e!=nil{return e}
+  if n!=h.Size||manifest.Files[rel]!=hex.EncodeToString(hash.Sum(nil)){return errors.New("rollback checksum mismatch")}
+  if err=os.Chmod(dst,os.FileMode(h.Mode)&0777);err!=nil{return err};_ = os.Chown(dst,int(h.Uid),int(h.Gid));found=true
+ }
+ if !found{return errors.New("rollback target missing from snapshot")}
+ staged:=filepath.Join(tmp,"root");if _,err=os.Lstat(staged);err!=nil{return err}
+ old:=target+".rollback-old";_ = os.RemoveAll(old)
+ if _,err=os.Lstat(target);err==nil{if err=os.Rename(target,old);err!=nil{return err}}
+ if err=os.Rename(staged,target);err!=nil{_ = os.Rename(old,target);return err}
+ _=os.RemoveAll(old);return nil
+}
