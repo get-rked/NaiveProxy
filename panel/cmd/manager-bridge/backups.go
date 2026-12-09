@@ -110,7 +110,8 @@ func verifyBackup(path,id string)(backupManifest,error){
  st,err:=os.Lstat(path);if err!=nil{return manifest,err};if !st.Mode().IsRegular()||st.Mode()&os.ModeSymlink!=0||st.Mode().Perm()!=0600||st.Size()>backupArchiveLimit{return manifest,errors.New("unsafe archive")}
  f,err:=os.Open(path);if err!=nil{return manifest,err};defer f.Close()
  gz,err:=gzip.NewReader(f);if err!=nil{return manifest,err};defer gz.Close();tr:=tar.NewReader(gz);seen:=map[string]bool{};found:=false
- for{h,e:=tr.Next();if e==io.EOF{break};if e!=nil{return manifest,e}
+ entries:=0;var expanded int64
+ for{h,e:=tr.Next();if e==io.EOF{break};if e!=nil{return manifest,e};entries++;if entries>100001||h.Size<0||h.Size>backupArchiveLimit{return manifest,errors.New("archive entry limits exceeded")};expanded+=h.Size;if expanded>backupArchiveLimit{return manifest,errors.New("archive expanded size exceeds limit")}
   if h.Name=="manifest.json"{if found||h.Typeflag!=tar.TypeReg||h.Size>8<<20{return manifest,errors.New("invalid manifest entry")};d,e:=io.ReadAll(io.LimitReader(tr,8<<20+1));if e!=nil{return manifest,e};if e=json.Unmarshal(d,&manifest);e!=nil{return manifest,e};found=true;continue}
   clean:=filepath.Clean(filepath.FromSlash(strings.TrimPrefix(h.Name,"payload/")));if !strings.HasPrefix(h.Name,"payload/")||filepath.IsAbs(clean)||clean=="."||clean==".."||strings.HasPrefix(clean,".."+string(filepath.Separator))||seen[h.Name]{return manifest,errors.New("unsafe archive path")}
   if h.Typeflag!=tar.TypeReg&&h.Typeflag!=tar.TypeDir{return manifest,errors.New("unsupported archive entry type")}
@@ -126,10 +127,10 @@ func restoreBackupArchive(root,id string)error{
  // Verify every archived regular file against the manifest before touching live paths.
  f,err:=os.Open(archive);if err!=nil{return err};gz,err:=gzip.NewReader(f);if err!=nil{f.Close();return err};tr:=tar.NewReader(gz)
  staged,err:=os.MkdirTemp(root,".restore-");if err!=nil{gz.Close();f.Close();return err};_ = os.Chmod(staged,0700);defer os.RemoveAll(staged)
- seen:=map[string]bool{}
- for{h,e:=tr.Next();if e==io.EOF{break};if e!=nil{err=e;break};if h.Name=="manifest.json"{continue}
+ seen:=map[string]bool{};var expanded int64
+ for{h,e:=tr.Next();if e==io.EOF{break};if e!=nil{err=e;break};if h.Name=="manifest.json"{continue};expanded+=h.Size;if expanded>backupArchiveLimit{err=errors.New("archive expanded size exceeds limit");break}
   rel:=strings.TrimPrefix(h.Name,"payload/");clean:=filepath.Clean(filepath.FromSlash(rel));if clean=="."||filepath.IsAbs(clean)||strings.HasPrefix(clean,"..")||!allowedBackupPath("/"+clean){err=errors.New("archive contains an unapproved path");break}
-  dst:=filepath.Join(staged,clean);if h.Typeflag==tar.TypeDir{if err=os.MkdirAll(dst,0700);err!=nil{break};continue}
+  dst:=filepath.Join(staged,clean);if h.Typeflag==tar.TypeDir{if err=os.MkdirAll(dst,0700);err!=nil{break};_ = os.Chmod(dst,os.FileMode(h.Mode)&0777);_ = os.Chown(dst,int(h.Uid),int(h.Gid));continue}
   if h.Typeflag!=tar.TypeReg||h.Size<0||h.Size>backupArchiveLimit{err=errors.New("archive contains an unsupported entry");break}
   if err=os.MkdirAll(filepath.Dir(dst),0700);err!=nil{break};out,e:=os.OpenFile(dst,os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600);if e!=nil{err=e;break}
   hash:=sha256.New();n,e:=io.Copy(out,io.TeeReader(tr,hash));ce:=out.Close();if e==nil{e=ce};if e!=nil{err=e;break};if n!=h.Size||manifest.Files[rel]!=hex.EncodeToString(hash.Sum(nil)){err=errors.New("archive checksum mismatch");break};seen[rel]=true
@@ -144,7 +145,7 @@ func restoreBackupArchive(root,id string)error{
  states:=manifest.Services
  previous:=map[string]string{}
  for _,svc:=range services{previous[svc]=systemdState(svc)}
- for _,svc:=range services{_ = exec.Command("systemctl","stop",svc).Run()}
+ for _,svc:=range services{if previous[svc]=="active"{if e:=exec.Command("systemctl","stop",svc).Run();e!=nil{for _,restoreSvc:=range services{if previous[restoreSvc]=="active"{_ = exec.Command("systemctl","start",restoreSvc).Run()}};return fmt.Errorf("could not stop %s before restore",svc)}}}
  applied:=[]string{}
  rollbackLive:=func(){for i:=len(applied)-1;i>=0;i--{_ = restoreOneTargetFromArchive(filepath.Join(root,rollback.ID,"snapshot.tar.gz"),applied[i])};for _,svc:=range services{if previous[svc]=="active"{_ = exec.Command("systemctl","start",svc).Run()}}}
  for _,target:=range backupTargets{
@@ -158,7 +159,8 @@ func restoreBackupArchive(root,id string)error{
  if err!=nil{rollbackLive();return fmt.Errorf("restore failed and rollback was attempted: %w",err)}
  for _,target:=range applied{_ = os.RemoveAll(target+".restore-old")}
  _=exec.Command("systemctl","daemon-reload").Run()
- for _,svc:=range services{if states[svc].Enabled{_ = exec.Command("systemctl","enable",svc).Run()}else{_ = exec.Command("systemctl","disable",svc).Run()};if states[svc].Active{if e:=exec.Command("systemctl","start",svc).Run();e!=nil{rollbackLive();return fmt.Errorf("service %s failed to start; rollback was attempted",svc)}}else{_ = exec.Command("systemctl","stop",svc).Run()}}
+ if e:=exec.Command("systemctl","daemon-reload").Run();e!=nil{rollbackLive();return fmt.Errorf("systemd reload failed; rollback was attempted")}
+ for _,svc:=range services{if states[svc].Enabled{if e:=exec.Command("systemctl","enable",svc).Run();e!=nil{rollbackLive();return fmt.Errorf("could not enable %s; rollback was attempted",svc)}}else{_ = exec.Command("systemctl","disable",svc).Run()};if states[svc].Active{if e:=exec.Command("systemctl","start",svc).Run();e!=nil{rollbackLive();return fmt.Errorf("service %s failed to start; rollback was attempted",svc)};if systemdState(svc)!="active"{rollbackLive();return fmt.Errorf("service %s did not become active; rollback was attempted",svc)}}else{_ = exec.Command("systemctl","stop",svc).Run()}}
  if states["naiveproxy-manager-bridge.service"].Enabled{_ = exec.Command("systemctl","enable","naiveproxy-manager-bridge.service").Run()}else{_ = exec.Command("systemctl","disable","naiveproxy-manager-bridge.service").Run()}
  return nil
 }
@@ -175,7 +177,7 @@ func restoreOneTargetFromArchive(archive,target string)error{
  for{h,e:=tr.Next();if e==io.EOF{break};if e!=nil{return e};if h.Name=="manifest.json"{continue}
   rel:=strings.TrimPrefix(h.Name,"payload/");if rel!=rootName&&!strings.HasPrefix(rel,rootName+"/"){continue}
   if h.Typeflag!=tar.TypeReg&&h.Typeflag!=tar.TypeDir{return errors.New("unsupported rollback archive entry")}
-  dst:=filepath.Join(tmp,strings.TrimPrefix(rel,rootName));if dst==tmp{dst=filepath.Join(tmp,"root")}
+  suffix:=strings.TrimPrefix(rel,rootName);suffix=strings.TrimLeft(suffix,string(filepath.Separator));dst:=filepath.Join(tmp,"root",suffix)
   if h.Typeflag==tar.TypeDir{if err=os.MkdirAll(dst,0700);err!=nil{return err};found=true;continue}
   if h.Size<0||h.Size>backupArchiveLimit{return errors.New("invalid rollback file size")}
   if err=os.MkdirAll(filepath.Dir(dst),0700);err!=nil{return err}
