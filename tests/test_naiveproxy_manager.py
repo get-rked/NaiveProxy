@@ -1172,6 +1172,49 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("header_up X-Real-IP {remote_host}", config)
         self.assertIn(f'redir "/{basepath}/" 308', config)
 
+
+    def test_prepare_plan_artifacts_keeps_files_in_parent_shell(self) -> None:
+        runtime = self.temp / "runtime"
+        runtime.mkdir()
+        env = os.environ.copy()
+        env.update({
+            "NAIVEPROXY_MANAGER_SOURCE_ONLY": "1",
+            "NAIVEPROXY_MANAGER_TEST_MODE": "1",
+            "NAIVEPROXY_MANAGER_RUNTIME_DIR": str(runtime),
+        })
+        code = (
+            f"source {to_msys(SCRIPT)!r}; "
+            "ensure_runtime_dir() { :; }; "
+            "write_plan_json() { printf '%s\\n' '{\\"schema_version\\":1}' >\\"$1\\"; }; "
+            "write_users_file() { printf '%s\\n' 'alice\\tsecret' >\\"$1\\"; }; "
+            "render_caddyfile() { printf '%s\\n' '{' '}'; }; "
+            "prepare_plan_artifacts; "
+            "test -s \\"$PREPARED_PLAN_FILE\\" && "
+            "test -s \\"$PREPARED_USERS_FILE\\" && "
+            "test -s \\"$PREPARED_CADDY_FILE\\""
+        )
+        result = subprocess.run(
+            [str(BASH), "-lc", code],
+            env=env,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(list(runtime.glob("plan.*"))), 1)
+        self.assertEqual(len(list(runtime.glob("users.*"))), 1)
+        self.assertEqual(len(list(runtime.glob("Caddyfile.*"))), 1)
+
+    def test_plan_artifacts_are_not_created_in_process_subshells(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        self.assertNotIn("mapfile -t artifacts < <(prepare_plan_artifacts)", source)
+        helper = source.split("prepare_plan_artifacts() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("PREPARED_PLAN_FILE=$(mktemp", helper)
+        self.assertNotIn("printf '%s\\n%s\\n%s\\n'", helper)
+
     def test_panel_basepath_extraction_matches_rendered_route(self) -> None:
         basepath = "aBcdEF0123456789_aBcdEF0123456789"
         self.write_users([("alice", "Abcdefghijk1_234")])
