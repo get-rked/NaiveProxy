@@ -61,7 +61,7 @@ func listBackupFiles(root string)([]backupSummary,error){
  entries,err:=os.ReadDir(root);if err!=nil{return nil,err};out:=[]backupSummary{}
  for _,e:=range entries{
   if !e.IsDir()||!backupIDPattern.MatchString(e.Name()){continue}
-  d:=filepath.Join(root,e.Name());ds,err:=os.Lstat(d);if err!=nil||!ds.IsDir()||ds.Mode()&os.ModeSymlink!=0||ds.Mode().Perm()!=0700{continue}
+  d:=filepath.Join(root,e.Name());ds,err:=os.Lstat(d);if err!=nil||!ds.IsDir()||ds.Mode()&os.ModeSymlink!=0||ds.Mode().Perm()!=0700{continue};if os.Geteuid()==0{st,ok:=ds.Sys().(*syscall.Stat_t);if !ok||st.Uid!=0{continue}}
   p:=filepath.Join(d,"snapshot.tar.gz");fi,err:=os.Lstat(p);if err!=nil||!fi.Mode().IsRegular()||fi.Mode()&os.ModeSymlink!=0||fi.Mode().Perm()!=0600||fi.Size()>backupArchiveLimit{continue}
   if os.Geteuid()==0{stat,ok:=fi.Sys().(*syscall.Stat_t);if !ok||stat.Uid!=0{continue}}
   metadataPath:=filepath.Join(d,"metadata.json");metadataInfo,err:=os.Lstat(metadataPath);if err!=nil||!metadataInfo.Mode().IsRegular()||metadataInfo.Mode()&os.ModeSymlink!=0||metadataInfo.Mode().Perm()!=0600||metadataInfo.Size()>4096{continue}
