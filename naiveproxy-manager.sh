@@ -1797,6 +1797,8 @@ install_layout() {
     rm -f -- "$policy_tmp"
   fi
   [[ -f "$USER_POLICY_FILE" && ! -L "$USER_POLICY_FILE" ]] || die "User policy file is unsafe."
+  chown root:"$SERVICE_GROUP" "$USER_POLICY_FILE"
+  chmod 0640 "$USER_POLICY_FILE"
   install -d -m 0700 -o root -g root -- "$BACKUP_ROOT"
   install -d -m 0755 -o root -g root -- "$WEB_ROOT"
   install -d -m 0700 -o root -g root -- "$OUTPUT_DIR"
