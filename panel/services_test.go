@@ -8,7 +8,7 @@ import (
 
 func TestPanelServicesRejectUnsupportedUserMutation(t *testing.T) {
 	service := panelServices{}
-	if _, err := service.MutateUser(context.Background(), "users.promote", "alice", nil); err == nil {
+	if _, err := service.MutateUser(context.Background(), "users.promote", "alice", nil, "", 0, false); err == nil {
 		t.Fatal("unsupported user operation was accepted")
 	}
 }
@@ -29,13 +29,13 @@ func TestPanelServicesRequireManagerBridge(t *testing.T) {
 func TestPanelServicesValidateMutationContract(t *testing.T) {
 	service := panelServices{}
 	password := "Abcdefghijk1_234"
-	if _, err := service.MutateUser(context.Background(), "users.create", "alice", nil); err == nil {
+	if _, err := service.MutateUser(context.Background(), "users.create", "alice", nil, "", 0, false); err == nil {
 		t.Fatal("user creation without a password was accepted")
 	}
-	if _, err := service.MutateUser(context.Background(), "users.delete", "alice", &password); err == nil {
+	if _, err := service.MutateUser(context.Background(), "users.delete", "alice", &password, "", 0, false); err == nil {
 		t.Fatal("user deletion with a password was accepted")
 	}
-	if _, err := service.MutateUser(context.Background(), "users.rotate", "alice", nil); err == nil {
+	if _, err := service.MutateUser(context.Background(), "users.rotate", "alice", nil, "", 0, false); err == nil {
 		t.Fatal("password rotation without a password was accepted")
 	}
 }
@@ -54,7 +54,7 @@ func TestPanelServicesListUsersAndValidateClientBundle(t *testing.T) {
 	})
 	service := panelServices{manager: newManagerClient(path)}
 	users, err := service.ListUsers(context.Background())
-	if err != nil || len(users) != 1 || users[0] != "alice" {
+	if err != nil || len(users) != 1 || users[0].Username != "alice" {
 		t.Fatalf("unexpected users result: %#v, %v", users, err)
 	}
 	bundle, err := service.UserClients(context.Background(), "alice")
