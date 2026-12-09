@@ -7,6 +7,7 @@ import (
  "net/http"
  "os"
  "runtime"
+ "sort"
  "strconv"
  "strings"
  "sync"
@@ -156,8 +157,31 @@ func countProcSockets(path string)int {
  for scanner.Scan(){if first{first=false;continue};fields:=strings.Fields(scanner.Text());if len(fields)>3&&(strings.Contains(path,"udp")||fields[3]=="01"){count++}}
  return count
 }
-func primaryServerIP()string {
- interfaces,err:=net.Interfaces();if err!=nil{return ""}
- for _,iface:=range interfaces {if iface.Flags&net.FlagUp==0||iface.Flags&net.FlagLoopback!=0{continue};addresses,_:=iface.Addrs();for _,address:=range addresses {var ip net.IP;switch value:=address.(type){case *net.IPNet:ip=value.IP;case *net.IPAddr:ip=value.IP};if ip!=nil&&ip.To4()!=nil&&!ip.IsLoopback(){return ip.String()}}}
- return ""
+func primaryServerIP() string {
+ addresses,err:=net.InterfaceAddrs()
+ if err!=nil { return "" }
+ return formatServerIPAddresses(addresses)
+}
+
+func formatServerIPAddresses(addresses []net.Addr) string {
+ seen:=make(map[string]bool)
+ ipv4:=make([]string,0)
+ ipv6:=make([]string,0)
+ for _,address:=range addresses {
+  var ip net.IP
+  switch value:=address.(type) {
+  case *net.IPNet: ip=value.IP
+  case *net.IPAddr: ip=value.IP
+  default: continue
+  }
+  if ip==nil || ip.IsLoopback() || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() { continue }
+  normalized:=ip.String()
+  if seen[normalized] { continue }
+  seen[normalized]=true
+  if v4:=ip.To4();v4!=nil { ipv4=append(ipv4,v4.String()) } else if ip.To16()!=nil { ipv6=append(ipv6,ip.String()) }
+ }
+ sort.Strings(ipv4)
+ sort.Strings(ipv6)
+ result:=append(ipv4,ipv6...)
+ return strings.Join(result," · ")
 }

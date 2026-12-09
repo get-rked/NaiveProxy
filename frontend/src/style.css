@@ -79,8 +79,7 @@ html,body,#root{min-height:100%;margin:0}
 .monitor-footer-values>div{display:flex;flex-direction:column;gap:4px}
 .monitor-footer-values small{font-size:9px;color:#8c8c8c;letter-spacing:.7px}
 .monitor-footer-values b,.monitor-ip>b{font-size:16px;color:#20242a}
-.monitor-ip .ant-btn{margin-left:auto;color:#667085}
-.monitor-ip>b{display:block;margin-top:13px;letter-spacing:1px}
+.monitor-ip>b{display:block;margin-top:13px;letter-spacing:0;overflow-wrap:anywhere;line-height:1.55}
 .monitor-ok{color:#52c41a!important}.monitor-warn{color:#faad14!important}
 .monitor-updated{text-align:right;font-size:10px;color:#98a2b3;margin-top:8px}
 .monitor-loading{height:55vh;display:grid;place-items:center}
