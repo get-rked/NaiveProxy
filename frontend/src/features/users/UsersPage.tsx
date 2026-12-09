@@ -1,12 +1,26 @@
 import React,{useState} from "react";
 import {Button,Card,Collapse,DatePicker,Divider,Form,Input,InputNumber,Modal,Popconfirm,Select,Space,Table,Tag,Typography,message,Tooltip} from "antd";
-import {CopyOutlined,PlusOutlined,LinkOutlined,PauseCircleOutlined,CalendarOutlined,LockOutlined,EditOutlined,DeleteOutlined} from "@ant-design/icons";
+import {CopyOutlined,PlusOutlined,LinkOutlined,PauseCircleOutlined,CalendarOutlined,LockOutlined,EditOutlined,DeleteOutlined,ReloadOutlined} from "@ant-design/icons";
 import dayjs,{Dayjs} from "dayjs";
 import type {Bundle,PanelUser,UserMutation,UserPolicy} from "../../shared/models";
 
 type Props={users:PanelUser[];loading:boolean;onMutate:(mutation:UserMutation)=>Promise<void>;onLoadLinks:(username:string)=>Promise<Bundle>};
 type UserFormValues={username:string;password:string;expires?:Dayjs|null;limit?:number};
 const GIGABYTE=1024**3;
+const generatePassword=()=>{
+ const alphabet="ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!$%_-";
+ const limit=256-(256%alphabet.length);
+ let password="";
+ while(password.length<24){
+  const bytes=new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  for(const byte of bytes){
+   if(byte<limit)password+=alphabet[byte%alphabet.length];
+   if(password.length===24)break;
+  }
+ }
+ return password;
+};
 const gigabytesToBytes=(value?:number)=>Number.isFinite(value)&&value&&value>0?Math.round(value*GIGABYTE):0;
 const bytesToGigabytes=(value:number)=>value>0?Number((value/GIGABYTE).toFixed(2)):0;
 const formatBytes=(value:number)=>{
@@ -74,7 +88,7 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks}:Props){
   <Modal title="Новый пользователь" open={createOpen} onCancel={()=>setCreateOpen(false)} onOk={()=>userForm.submit()} okText="Создать">
    <Form form={userForm} layout="vertical" onFinish={createUser}>
     <Form.Item name="username" label="Логин" rules={[{required:true,pattern:/^[A-Za-z0-9._-]{1,64}$/}]}><Input/></Form.Item>
-    <Form.Item name="password" label="Пароль" rules={[{required:true,min:12,max:128}]}><Input.Password/></Form.Item>
+    <Form.Item name="password" label="Пароль" rules={[{required:true,min:12,max:128}]}><Space.Compact style={{width:"100%"}}><Input autoComplete="new-password"/><Button aria-label="Сгенерировать пароль" title="Сгенерировать случайный пароль" icon={<ReloadOutlined/>} onClick={()=>userForm.setFieldsValue({password:generatePassword()})}/></Space.Compact></Form.Item>
     <Form.Item name="expires" label="Действует до (необязательно)"><DatePicker showTime style={{width:"100%"}}/></Form.Item>
     <Form.Item name="limit" label="Лимит трафика, ГБ" initialValue={0} extra="0 — без ограничения; 1 ГБ = 1024 МБ"><InputNumber min={0} step={0.1} precision={2} style={{width:"100%"}}/></Form.Item>
    </Form>
