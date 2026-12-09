@@ -25,6 +25,7 @@ type operationSnapshot struct {
 	Status      string `json:"status"`
 	Username    string `json:"username,omitempty"`
 	BackupID string `json:"backup_id,omitempty"`
+	Error string `json:"error,omitempty"`
 }
 
 func (s panelServices) call(ctx context.Context, operation string, payload any, output any) error {
