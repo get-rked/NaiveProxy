@@ -46,7 +46,7 @@ export default function BackupsPage(){
   {title:"Действия",key:"actions",render:(_:unknown,row:Backup)=>(
    <Space wrap>
     <Popconfirm title="Восстановить эту копию?" description="Текущая конфигурация будет заменена. Панель может перезапуститься, а текущая сессия завершиться. Убедитесь, что выбран правильный архив." okText="Восстановить" cancelText="Отмена" onConfirm={()=>void restore(row.id)}>
-     <Button danger icon={<RollbackOutlined/>} loading={restoring===row.id} disabled={creating||deleting!==""||(restoring!==""&&restoring!==row.id)}>Восстановить</Button>
+     <Button danger size="small" icon={<RollbackOutlined/>} loading={restoring===row.id} disabled={creating||deleting!==""||(restoring!==""&&restoring!==row.id)}>Восстановить</Button>
     </Popconfirm>
     <Popconfirm title="Удалить резервную копию?" description="Архив будет безвозвратно удалён. Восстановить его после этого будет невозможно." okText="Удалить" cancelText="Отмена" okButtonProps={{danger:true}} onConfirm={()=>void remove(row.id)}>
      <Button danger size="small" icon={<DeleteOutlined/>} loading={deleting===row.id} disabled={creating||restoring!==""||(deleting!==""&&deleting!==row.id)}>Удалить</Button>
