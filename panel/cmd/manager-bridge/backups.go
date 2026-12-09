@@ -253,10 +253,11 @@ func restoreBackupArchiveAt(root,installRoot,id string)error{
   targetTemp,e:=os.MkdirTemp(filepath.Dir(target),".np-restore-");if e!=nil{err=e;break}
   stagedCopy:=filepath.Join(targetTemp,"payload")
   if e=copyStagedTarget(stagedTarget,stagedCopy);e!=nil{_ = os.RemoveAll(targetTemp);err=e;break}
-  if _,e:=os.Lstat(target);e==nil{if e=os.Rename(target,backupOld);e!=nil{_ = os.RemoveAll(targetTemp);err=e;break}}
-  if e:=os.Rename(stagedCopy,target);e!=nil{if _,x:=os.Lstat(backupOld);x==nil{_ = os.Rename(backupOld,target)};_ = os.RemoveAll(targetTemp);err=e;break}
-  _ = os.RemoveAll(targetTemp)
+  hadTarget:=false
+  if _,e:=os.Lstat(target);e==nil{if e=os.Rename(target,backupOld);e!=nil{_ = os.RemoveAll(targetTemp);err=e;break};hadTarget=true}else if !os.IsNotExist(e){_ = os.RemoveAll(targetTemp);err=e;break}
   applied=append(applied,target)
+  if e:=os.Rename(stagedCopy,target);e!=nil{if hadTarget{_ = os.Rename(backupOld,target)};_ = os.RemoveAll(targetTemp);err=e;break}
+  _ = os.RemoveAll(targetTemp)
  }
  if err!=nil{return rollbackAndReport(fmt.Errorf("restore failed: %w",err))}
  if e:=exec.Command("systemctl","daemon-reload").Run();e!=nil{return rollbackAndReport(errors.New("systemd reload failed"))}
