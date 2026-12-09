@@ -3907,7 +3907,7 @@ try:
 except Exception:
     raise SystemExit("invalid panel decoy request")
 ') || die 'Запрос настройки Decoy имеет неверный формат.'
-  mapfile -d '' -t PANEL_DECOY_REQUEST_FIELDS <<<"$parsed"
+  mapfile -d '' -t PANEL_DECOY_REQUEST_FIELDS < <(printf '%s' "$parsed")
   (( \${#PANEL_DECOY_REQUEST_FIELDS[@]} == 4 )) || die 'Запрос настройки Decoy неполон.'
 }
 panel_decoy_change_command() {
