@@ -41,11 +41,14 @@ func newAccountingStore(path string) (*accountingStore, error) {
 	var doc accountUsageDocument
 	if err := decoder.Decode(&doc); err != nil { return nil, err }
 	if err := decoder.Decode(new(any)); err != io.EOF { return nil, errors.New("traffic usage file has trailing data") }
+	resetSessions := false
 	for username, usage := range doc.Users {
 		if username == "" || usage.UsedBytes < 0 || usage.ActiveSessions < 0 { return nil, errors.New("invalid traffic usage record") }
+		if usage.ActiveSessions != 0 { resetSessions = true }
 		usage.ActiveSessions = 0
 		s.users[username] = usage
 	}
+	if resetSessions { if err := s.persistLocked(); err != nil { return nil, err } }
 	return s, nil
 }
 
