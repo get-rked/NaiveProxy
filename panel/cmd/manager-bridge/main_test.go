@@ -39,7 +39,9 @@ func TestBridgeListsOnlyValidatedUsernamesFromSanitizedSnapshot(t *testing.T) {
 	if !got.OK { t.Fatalf("users.list failed: %+v", got) }
 	data, err := json.Marshal(got.Data)
 	if err != nil { t.Fatal(err) }
-	if string(data) != `{"users":["alice","bob"]}` { t.Fatalf("unexpected user data: %s", data) }
+	var result struct { Users []string `json:"users"`; Details map[string]userDetails `json:"details"` }
+	if err := json.Unmarshal(data, &result); err != nil { t.Fatal(err) }
+	if len(result.Users) != 2 || result.Users[0] != "alice" || result.Users[1] != "bob" || len(result.Details) != 2 { t.Fatalf("unexpected user data: %s", data) }
 }
 
 func TestBridgeListsValidatedConnectionsFromSanitizedSnapshot(t *testing.T) {
@@ -132,7 +134,9 @@ cat >/dev/null
 echo '{"ok":true,"username":"alice"}'
 `
 	if err := os.WriteFile(command, []byte(script), 0700); err != nil { t.Fatal(err) }
-	b := bridge{managerCommand: command, operations: newOperationRegistry()}
+	policyFile := filepath.Join(t.TempDir(), "users-policy.json")
+	if err := os.WriteFile(policyFile, []byte(`{"users":{}}`), 0600); err != nil { t.Fatal(err) }
+	b := bridge{managerCommand: command, operations: newOperationRegistry(), policyFile:policyFile}
 	got := b.handle(request{Operation:"users.create", Payload:json.RawMessage(`{"username":"alice","password":"Abcdefghijk1_234"}`)})
 	if !got.OK { t.Fatalf("valid user create failed to start: %+v", got) }
 	data, err := json.Marshal(got.Data)
@@ -165,7 +169,9 @@ func TestBridgeSerializesUserChangesAndReportsFailedCommand(t *testing.T) {
 	if runtime.GOOS == "windows" { t.Skip("Unix process permissions required") }
 	command := filepath.Join(t.TempDir(), "manager-command")
 	if err := os.WriteFile(command, []byte("#!/bin/sh\nsleep 0.2\nexit 7\n"), 0700); err != nil { t.Fatal(err) }
-	b := bridge{managerCommand: command, operations: newOperationRegistry()}
+	policyFile := filepath.Join(t.TempDir(), "users-policy.json")
+	if err := os.WriteFile(policyFile, []byte(`{"users":{}}`), 0600); err != nil { t.Fatal(err) }
+	b := bridge{managerCommand: command, operations: newOperationRegistry(), policyFile:policyFile}
 	first := b.handle(request{Operation:"users.create", Payload:json.RawMessage(`{"username":"alice","password":"Abcdefghijk1_234"}`)})
 	if !first.OK { t.Fatalf("first operation was not accepted: %+v", first) }
 	encoded, err := json.Marshal(first.Data)
