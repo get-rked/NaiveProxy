@@ -23,6 +23,27 @@ func TestAccountingStorePersistsTrafficAndResetsLiveSessions(t *testing.T) {
 	if got := reloaded.usage("alice"); got.UsedBytes != 12345 || got.ActiveSessions != 0 { t.Fatalf("usage was not safely restored: %+v", got) }
 }
 
+func TestAccountingStorePeriodicallyFlushesIdleSessionTraffic(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "usage.json")
+	store, err := newAccountingStore(path)
+	if err != nil { t.Fatal(err) }
+	store.startFlushLoop()
+	if err := store.addBytes("alice", 100); err != nil { t.Fatal(err) }
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		body, readErr := os.ReadFile(path)
+		var doc accountUsageDocument
+		if readErr == nil && json.Unmarshal(body, &doc) == nil && doc.Users["alice"].UsedBytes == 100 { break }
+		time.Sleep(25 * time.Millisecond)
+	}
+	body, err := os.ReadFile(path)
+	if err != nil { t.Fatal(err) }
+	var doc accountUsageDocument
+	if err := json.Unmarshal(body, &doc); err != nil { t.Fatal(err) }
+	if doc.Users["alice"].UsedBytes != 100 { t.Fatalf("idle traffic was not flushed: %+v", doc.Users["alice"]) }
+	if err := store.close(); err != nil { t.Fatal(err) }
+}
+
 func TestAccountPolicyEnforcesExpiryDisableAndTrafficLimit(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "policy.json")
 	doc := accountPolicyDocument{Users:map[string]accountPolicy{
