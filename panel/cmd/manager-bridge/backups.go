@@ -87,8 +87,9 @@ func (b bridge) runBackup(opID,operation,id string){
  if err!=nil{b.updateOperation(opID,"failed");return}
  defer release()
  if operation=="backups.create"{_,err=createBackupArchiveAt(b.backupRoot,b.installRoot)}else if operation=="backups.restore"{err=restoreBackupArchiveAt(b.backupRoot,b.installRoot,id)}else{err=errors.New("unsupported backup operation")}
- if err!=nil{b.updateOperation(opID,"failed");return}
+ if err!=nil{b.updateOperation(opID,"failed");b.persistBackupOperation(opID);return}
  b.updateOperation(opID,"succeeded")
+ if err:=b.persistBackupOperation(opID);err!=nil{return}
  if operation=="backups.restore" {
   archive:=filepath.Join(b.backupRoot,id,"snapshot.tar.gz")
   manifest,verifyErr:=verifyBackup(archive,id)
@@ -306,4 +307,35 @@ func writeBackupFD(tw *tar.Writer,source *os.File,archiveName string,checksums m
  n,err:=io.Copy(tw,io.TeeReader(source,hash));if err!=nil{return err};after,statErr:=source.Stat();if statErr!=nil{return statErr}
  if n!=info.Size()||after.Size()!=info.Size()||!after.ModTime().Equal(info.ModTime()){return errors.New("source file changed during backup")}
  checksums[archiveName]=hex.EncodeToString(hash.Sum(nil));*total+=n;return nil
+}
+
+type persistedBackupOperation struct {
+ ID string `json:"id"`
+ Status string `json:"status"`
+ BackupID string `json:"backup_id"`
+ Created time.Time `json:"created_at"`
+}
+func (b bridge) persistBackupOperation(id string)error{
+ if b.operationFile==""{return errors.New("operation file is not configured")}
+ b.operations.mu.Lock();job,ok:=b.operations.jobs[id];b.operations.mu.Unlock()
+ if !ok{return errors.New("operation is missing")}
+ record:=persistedBackupOperation{ID:job.ID,Status:job.Status,BackupID:job.BackupID,Created:job.Created}
+ data,err:=json.Marshal(record);if err!=nil{return err}
+ path:=b.operationFile;if !filepath.IsAbs(path)||filepath.Clean(path)!=path{return errors.New("invalid operation file path")}
+ parent:=filepath.Dir(path);if err=os.MkdirAll(parent,0755);err!=nil{return err}
+ tmp,err:=os.CreateTemp(parent,".backup-operation-*");if err!=nil{return err};name:=tmp.Name();defer os.Remove(name)
+ if err=tmp.Chmod(0600);err==nil{_,err=tmp.Write(data)};if err==nil{err=tmp.Sync()};closeErr:=tmp.Close();if err==nil{err=closeErr};if err!=nil{return err}
+ return os.Rename(name,path)
+}
+func readLastBackupOperation(path string)(persistedBackupOperation,bool){
+ var result persistedBackupOperation
+ if path==""||!filepath.IsAbs(path)||filepath.Clean(path)!=path{return result,false}
+ fd,err:=syscall.Open(path,syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW,0);if err!=nil{return result,false}
+ file:=os.NewFile(uintptr(fd),path);if file==nil{_ = syscall.Close(fd);return result,false};defer file.Close()
+ info,err:=file.Stat();if err!=nil||!info.Mode().IsRegular()||info.Mode().Perm()!=0600{return result,false}
+ if os.Geteuid()==0{st,ok:=info.Sys().(*syscall.Stat_t);if !ok||st.Uid!=0{return result,false}}
+ decoder:=json.NewDecoder(io.LimitReader(file,4096));decoder.DisallowUnknownFields()
+ if decoder.Decode(&result)!=nil||decoder.Decode(new(any))!=io.EOF{return persistedBackupOperation{},false}
+ if !regexp.MustCompile("^[a-f0-9]{64}$").MatchString(result.ID)||result.Created.IsZero()||time.Since(result.Created)>24*time.Hour||time.Now().Before(result.Created)||(result.Status!="succeeded"&&result.Status!="failed")||!backupIDPattern.MatchString(result.BackupID)&&result.BackupID!=""{return persistedBackupOperation{},false}
+ return result,true
 }

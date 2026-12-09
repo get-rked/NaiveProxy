@@ -85,6 +85,7 @@ type bridge struct {
     backupRoot string
 	installRoot string
 	lockFile string
+	operationFile string
 	statusFile string
 	clientsDir string
 	managerCommand string
@@ -382,8 +383,9 @@ func (b bridge) operationStatus(req request) response {
 	job, ok := b.operations.jobs[payload.ID]
 	b.operations.mu.Unlock()
 	if !ok {
-		return response{Error: "operation was not found"}
-	}
+  if job,found:=readLastBackupOperation(b.operationFile);found&&job.ID==payload.ID{return response{OK:true,Data:map[string]string{"operation_id":job.ID,"status":job.Status,"backup_id":job.BackupID}}}
+  return response{Error: "operation was not found"}
+ }
 	return response{OK: true, Data: map[string]string{
 		"operation_id": job.ID,
 		"status": job.Status,
@@ -757,6 +759,7 @@ func main() {
 	managerCommand := flag.String("manager-command", "/opt/NaiveProxy/bin/naiveproxy-manager", "fixed root manager command for user changes")
 	backupRoot := flag.String("backup-root", "/opt/NaiveProxy/backups", "root-only backup storage directory")
 	installRoot := flag.String("install-root", "/opt/NaiveProxy", "NaiveProxy installation root")
+	operationFile := flag.String("operation-file", "/run/lock/naiveproxy-manager-bridge-operations.json", "persistent backup operation status")
 	lockFile := flag.String("lock-file", "/run/lock/naiveproxy-manager.lock", "manager transaction lock file")
 	flag.Parse()
 
@@ -774,7 +777,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "manager command is unavailable or unsafe")
 		os.Exit(1)
 	}
-	bridge := bridge{statusFile: *statusFile, clientsDir: *clientsDir, managerCommand: *managerCommand, operations: newOperationRegistry(), startDelay: 2 * time.Second, backupRoot: *backupRoot, installRoot: *installRoot, lockFile: *lockFile}
+	bridge := bridge{statusFile: *statusFile, clientsDir: *clientsDir, managerCommand: *managerCommand, operations: newOperationRegistry(), startDelay: 2 * time.Second, backupRoot: *backupRoot, installRoot: *installRoot, lockFile: *lockFile, operationFile: *operationFile}
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
 	go func() {

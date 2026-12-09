@@ -82,3 +82,25 @@ func TestVerifyBackupRejectsManifestWithUnknownFields(t *testing.T) {
  if err=tw.Close();err!=nil{t.Fatal(err)};if err=writer.Close();err!=nil{t.Fatal(err)};if err=out.Close();err!=nil{t.Fatal(err)};_ = gz.Close();_ = original.Close()
  if _,err=verifyBackup(tmp,summary.ID);err==nil{t.Fatal("manifest with unknown fields was accepted")}
 }
+
+package main
+
+import (
+ "path/filepath"
+ "testing"
+ "time"
+)
+
+func TestBackupOperationStatusPersistsAcrossBridgeRestart(t *testing.T) {
+ path:=filepath.Join(t.TempDir(),"operation.json")
+ registry:=newOperationRegistry()
+ job:=operationRecord{ID:"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",Status:"succeeded",BackupID:"0123456789abcdef0123456789abcdef",Created:time.Now().UTC()}
+ registry.jobs[job.ID]=job
+ b:=bridge{operations:registry,operationFile:path}
+ if err:=b.persistBackupOperation(job.ID);err!=nil{t.Fatal(err)}
+ restored,ok:=readLastBackupOperation(path)
+ if !ok||restored.ID!=job.ID||restored.Status!="succeeded"||restored.BackupID!=job.BackupID{t.Fatalf("persisted status mismatch: %+v %v",restored,ok)}
+ fresh:=bridge{operations:newOperationRegistry(),operationFile:path}
+ got:=fresh.handle(request{Operation:"operation.status",Payload:[]byte(`{"id":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}`)})
+ if !got.OK{t.Fatalf("status was not available after restart: %+v",got)}
+}
