@@ -895,6 +895,12 @@ func (b bridge) applyUserPolicy(username, operation string, policy accountPolicy
 }
 
 func (b bridge) updateUserPolicy(req request) response {
+	if b.operations == nil { return response{Error:"user policy management is unavailable"} }
+	b.operations.mu.Lock()
+	if b.operations.active { b.operations.mu.Unlock(); return response{Error:"another manager change is already running"} }
+	b.operations.active = true
+	b.operations.mu.Unlock()
+	defer func(){ b.operations.mu.Lock(); b.operations.active = false; b.operations.mu.Unlock() }()
 	var payload struct {
 		Username string `json:"username"`
 		ExpiresAt string `json:"expires_at"`
@@ -906,6 +912,11 @@ func (b bridge) updateUserPolicy(req request) response {
 		return response{Error:"invalid user policy"}
 	}
 	if payload.ExpiresAt != "" { if _, err := time.Parse(time.RFC3339, payload.ExpiresAt); err != nil { return response{Error:"invalid user expiry"} } }
+	snapshot, err := b.readSnapshot()
+	if err != nil { return response{Error:"user list is unavailable"} }
+	found := false
+	for _, username := range snapshot.Usernames { if username == payload.Username { found = true; break } }
+	if !found { return response{Error:"user was not found"} }
 	if err := b.applyUserPolicy(payload.Username, "users.update", accountPolicy{ExpiresAt:payload.ExpiresAt, TrafficLimitBytes:payload.TrafficLimitBytes, Disabled:payload.Disabled}); err != nil {
 		return response{Error:"user policy could not be saved"}
 	}
