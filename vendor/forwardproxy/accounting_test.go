@@ -52,6 +52,21 @@ func TestQuotaTrackerCapsReadsAtRemainingBytes(t *testing.T) {
 	if _, err := tracker.reserve(1); !errors.Is(err, errTrafficLimitReached) { t.Fatalf("quota was not enforced: %v", err) }
 }
 
+func TestQuotaTrackerReservesLimitAcrossConcurrentSessions(t *testing.T) {
+	store, err := newAccountingStore("")
+	if err != nil { t.Fatal(err) }
+	first := &quotaTracker{store:store, username:"alice", limit:10}
+	second := &quotaTracker{store:store, username:"alice", limit:10}
+	firstReserved, err := first.reserve(8)
+	if err != nil || firstReserved != 8 { t.Fatalf("first reservation = %d, %v", firstReserved, err) }
+	secondReserved, err := second.reserve(8)
+	if err != nil || secondReserved != 2 { t.Fatalf("second reservation = %d, %v; want 2, nil", secondReserved, err) }
+	if err := first.commit(firstReserved, firstReserved); err != nil { t.Fatal(err) }
+	if err := second.commit(secondReserved, secondReserved); err != nil { t.Fatal(err) }
+	if got := store.usage("alice").UsedBytes; got != 10 { t.Fatalf("concurrent sessions used %d bytes, want exactly 10", got) }
+	if _, err := first.reserve(1); !errors.Is(err, errTrafficLimitReached) { t.Fatalf("shared quota was not exhausted: %v", err) }
+}
+
 func TestAccountingReaderCountsBothReadAndQuotaExhaustion(t *testing.T) {
 	store, err := newAccountingStore("")
 	if err != nil { t.Fatal(err) }
