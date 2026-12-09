@@ -31,7 +31,8 @@ var backupTargets = []string{
  "/etc/systemd/system/naiveproxy-manager-bridge.service",
 }
 type backupSummary struct { ID string `json:"id"`; CreatedAt string `json:"created_at"`; Size int64 `json:"size"` }
-type backupManifest struct { Version int `json:"version"`; ID string `json:"id"`; CreatedAt time.Time `json:"created_at"`; Files map[string]string `json:"files"` }
+type backupManifest struct { Version int `json:"version"`; ID string `json:"id"`; CreatedAt time.Time `json:"created_at"`; Files map[string]string `json:"files"`; Services map[string]backupServiceState `json:"services"` }
+type backupServiceState struct { Active bool `json:"active"`; Enabled bool `json:"enabled"` }
 func secureBackupRoot(root string)error{
  if !filepath.IsAbs(root)||filepath.Clean(root)!=root{return errors.New("invalid backup root")}
  if err:=os.MkdirAll(root,0700);err!=nil{return err}
@@ -52,7 +53,7 @@ func listBackupFiles(root string)([]backupSummary,error){
   d:=filepath.Join(root,e.Name());ds,err:=os.Lstat(d);if err!=nil||!ds.IsDir()||ds.Mode()&os.ModeSymlink!=0||ds.Mode().Perm()!=0700{continue}
   p:=filepath.Join(d,"snapshot.tar.gz");fi,err:=os.Lstat(p);if err!=nil||!fi.Mode().IsRegular()||fi.Mode()&os.ModeSymlink!=0||fi.Mode().Perm()!=0600||fi.Size()>backupArchiveLimit{continue}
   if _,err:=verifyBackup(p,e.Name());err!=nil{continue}
-  out=append(out,backupSummary{ID:e.Name(),Size:fi.Size()})
+  m,_:=verifyBackup(p,e.Name());out=append(out,backupSummary{ID:e.Name(),CreatedAt:m.CreatedAt.Format(time.RFC3339),Size:fi.Size()})
  }
  sort.Slice(out,func(i,j int)bool{return out[i].ID>out[j].ID});return out,nil
 }
@@ -82,7 +83,8 @@ func createBackupArchive(root string)(backupSummary,error){
  id:=hex.EncodeToString(raw[:]);created:=time.Now().UTC()
  temp,err:=os.MkdirTemp(root,".building-");if err!=nil{return result,err};defer os.RemoveAll(temp);_ = os.Chmod(temp,0700)
  file,err:=os.OpenFile(filepath.Join(temp,"snapshot.tar.gz"),os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600);if err!=nil{return result,err}
- gz:=gzip.NewWriter(file);tw:=tar.NewWriter(gz);manifest:=backupManifest{Version:1,ID:id,CreatedAt:created,Files:map[string]string{}};var total int64
+ gz:=gzip.NewWriter(file);tw:=tar.NewWriter(gz);manifest:=backupManifest{Version:1,ID:id,CreatedAt:created,Files:map[string]string{},Services:map[string]backupServiceState{}};var total int64
+ for _,svc:=range []string{"naiveproxy-caddy.service","naiveproxy-panel.service","naiveproxy-manager-bridge.service"}{manifest.Services[svc]=backupServiceState{Active:systemdState(svc)=="active",Enabled:systemdEnabled(svc)}}
  add:=func(path string,info os.FileInfo)error{
   if info.Mode()&os.ModeSymlink!=0||!info.IsDir()&&!info.Mode().IsRegular(){return fmt.Errorf("unsupported file type: %s",path)}
   rel,err:=filepath.Rel("/",path);if err!=nil{return err};name:=filepath.ToSlash(rel)
@@ -114,7 +116,7 @@ func verifyBackup(path,id string)(backupManifest,error){
   if h.Typeflag!=tar.TypeReg&&h.Typeflag!=tar.TypeDir{return manifest,errors.New("unsupported archive entry type")}
   seen[h.Name]=true
  }
- if !found||manifest.Version!=1||manifest.ID!=id||!backupIDPattern.MatchString(id){return manifest,errors.New("manifest mismatch")}
+ if !found||manifest.Version!=1||manifest.ID!=id||!backupIDPattern.MatchString(id)||len(manifest.Files)>100000{return manifest,errors.New("manifest mismatch")}
  for name,sum:=range manifest.Files{if len(sum)!=64{ return manifest,errors.New("invalid file checksum")};if _,e:=hex.DecodeString(sum);e!=nil{return manifest,e};if filepath.IsAbs(name)||filepath.Clean(name)!=name||strings.HasPrefix(name,".."){return manifest,errors.New("invalid manifest path")}}
  return manifest,nil
 }
@@ -139,11 +141,12 @@ func restoreBackupArchive(root,id string)error{
  rollback,err:=createBackupArchive(root);if err!=nil{return fmt.Errorf("cannot create rollback snapshot: %w",err)}
  _=rollback
  services:=[]string{"naiveproxy-caddy.service","naiveproxy-panel.service"}
- states:=map[string]string{}
- for _,svc:=range services{states[svc]=systemdState(svc)}
+ states:=manifest.Services
+ previous:=map[string]string{}
+ for _,svc:=range services{previous[svc]=systemdState(svc)}
  for _,svc:=range services{_ = exec.Command("systemctl","stop",svc).Run()}
  applied:=[]string{}
- rollbackLive:=func(){for i:=len(applied)-1;i>=0;i--{_ = restoreOneTargetFromArchive(filepath.Join(root,rollback.ID,"snapshot.tar.gz"),applied[i])};for _,svc:=range services{if states[svc]=="active"{_ = exec.Command("systemctl","start",svc).Run()}}}
+ rollbackLive:=func(){for i:=len(applied)-1;i>=0;i--{_ = restoreOneTargetFromArchive(filepath.Join(root,rollback.ID,"snapshot.tar.gz"),applied[i])};for _,svc:=range services{if previous[svc]=="active"{_ = exec.Command("systemctl","start",svc).Run()}}}
  for _,target:=range backupTargets{
   if _,e:=os.Lstat(target);e!=nil&&!os.IsNotExist(e){err=e;break}
   if _,e:=os.Stat(filepath.Join(staged,strings.TrimPrefix(target,"/")));os.IsNotExist(e){continue}
@@ -155,11 +158,13 @@ func restoreBackupArchive(root,id string)error{
  if err!=nil{rollbackLive();return fmt.Errorf("restore failed and rollback was attempted: %w",err)}
  for _,target:=range applied{_ = os.RemoveAll(target+".restore-old")}
  _=exec.Command("systemctl","daemon-reload").Run()
- for _,svc:=range services{if states[svc]=="active"{if e:=exec.Command("systemctl","start",svc).Run();e!=nil{return fmt.Errorf("restored files but service %s did not start",svc)}}}
+ for _,svc:=range services{if states[svc].Enabled{_ = exec.Command("systemctl","enable",svc).Run()}else{_ = exec.Command("systemctl","disable",svc).Run()};if states[svc].Active{if e:=exec.Command("systemctl","start",svc).Run();e!=nil{rollbackLive();return fmt.Errorf("service %s failed to start; rollback was attempted",svc)}}else{_ = exec.Command("systemctl","stop",svc).Run()}}
+ if states["naiveproxy-manager-bridge.service"].Enabled{_ = exec.Command("systemctl","enable","naiveproxy-manager-bridge.service").Run()}else{_ = exec.Command("systemctl","disable","naiveproxy-manager-bridge.service").Run()}
  return nil
 }
 func allowedBackupPath(path string)bool{for _,root:=range backupTargets{if path==root||strings.HasPrefix(path,root+string(filepath.Separator)){return true}};return false}
 func systemdState(service string)string{out,err:=exec.Command("systemctl","is-active",service).Output();if err!=nil{return strings.TrimSpace(string(out))};return strings.TrimSpace(string(out))}
+func systemdEnabled(service string)bool{out,err:=exec.Command("systemctl","is-enabled",service).Output();return err==nil&&strings.TrimSpace(string(out))=="enabled"}
 
 func restoreOneTargetFromArchive(archive,target string)error{
  manifest,err:=verifyBackup(archive,filepath.Base(filepath.Dir(archive)));if err!=nil{return err}
