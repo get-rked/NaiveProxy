@@ -211,7 +211,7 @@ func restoreBackupArchiveAt(root,installRoot,id string)error{
  sort.Slice(directories,func(i,j int)bool{return len(directories[i].path)>len(directories[j].path)})
  for _,dir:=range directories{if err=os.Chmod(dir.path,dir.mode);err!=nil{return err};if err=os.Chown(dir.path,dir.uid,dir.gid);err!=nil{return err}}
  // Restore through a verified rollback snapshot; no service is stopped until extraction and validation finish.
- rollback,err:=createBackupArchive(root);if err!=nil{return fmt.Errorf("cannot create rollback snapshot: %w",err)}
+ rollback,err:=createBackupArchiveAt(root,installRoot);if err!=nil{return fmt.Errorf("cannot create rollback snapshot: %w",err)}
  _=rollback
  services:=[]string{"naiveproxy-caddy.service","naiveproxy-panel.service"}
  states:=manifest.Services
