@@ -156,20 +156,20 @@ func (s panelServices) ValidateCaddyConfig(ctx context.Context)error{
  return nil
 }
 
-type decoyConfigResponse struct {
+type panelDecoyConfig struct {
  Mode string `json:"mode"`
  Title string `json:"title"`
  Upstream string `json:"upstream"`
  Redirect string `json:"redirect"`
 }
-func (s panelServices) DecoyConfig(ctx context.Context)(decoyConfigResponse,error){
- var result decoyConfigResponse
+func (s panelServices) DecoyConfig(ctx context.Context)(panelDecoyConfig,error){
+ var result panelDecoyConfig
  if err:=s.call(ctx,"decoy.get",nil,&result);err!=nil{return result,err}
  if result.Title==""{result.Title="Welcome"}
- if result.Mode!="static"&&result.Mode!="reverse_proxy"&&result.Mode!="redirect"&&result.Mode!="respond"{return decoyConfigResponse{},errors.New("manager returned invalid decoy configuration")}
+ if result.Mode!="static"&&result.Mode!="reverse_proxy"&&result.Mode!="redirect"&&result.Mode!="respond"{return panelDecoyConfig{},errors.New("manager returned invalid decoy configuration")}
  return result,nil
 }
-func (s panelServices) UpdateDecoy(ctx context.Context,value decoyConfigResponse)(acceptedOperation,error){
+func (s panelServices) UpdateDecoy(ctx context.Context,value panelDecoyConfig)(acceptedOperation,error){
  var result acceptedOperation
  if err:=s.call(ctx,"decoy.update",value,&result);err!=nil{return acceptedOperation{},err}
  if !panelOperationIDPattern.MatchString(result.OperationID)||result.Status!="accepted"{return acceptedOperation{},errors.New("manager returned invalid decoy operation")}
