@@ -92,3 +92,31 @@ html,body,#root{min-height:100%;margin:0}
 .decoy-domain>span{display:flex;flex-direction:column;gap:3px;flex:1;min-width:0}
 .decoy-domain b{font-size:13px;color:#20242a;overflow-wrap:anywhere}
 .decoy-domain small{font-size:10px;color:#8c8c8c}
+
+/* Compact user registry styled to match the panel's light dashboard. */
+.users-table-card{overflow:hidden}
+.users-table .ant-table{font-size:13px}
+.users-table .ant-table-thead>tr>th{background:#faf9f5!important;color:#454545;font-weight:650;white-space:nowrap;border-bottom:1px solid #dedbd2!important;padding:14px 10px!important}
+.users-table .ant-table-thead>tr>th:not(:last-child)::before{background:#dedbd2!important;height:20px!important}
+.users-table .ant-table-tbody>tr>td{padding:13px 10px!important;border-bottom:1px solid #e8e4da!important;background:#fff;white-space:nowrap}
+.users-table .ant-table-tbody>tr:hover>td{background:#fcfbf8!important}
+.user-row-actions{gap:9px!important;white-space:nowrap}
+.user-row-actions .ant-btn{color:#5d5a54;padding:2px!important;width:22px;height:24px}
+.user-row-actions .ant-btn-dangerous{color:#b85a4c}
+.user-client-name{font-size:13px;color:#303030}
+.user-online-tag,.user-offline-tag{margin:0;border:0;border-radius:4px;font-size:11px;padding:2px 9px}
+.user-online-tag{background:#e8f6ec;color:#247a42}
+.user-offline-tag{background:#f1f0ed;color:#5e5b55}
+.user-traffic-cell{display:flex;align-items:center;gap:8px;min-width:240px;font-size:12px;color:#555; font-variant-numeric:tabular-nums}
+.user-traffic-cell .ant-progress{flex:1;min-width:55px;margin:0;line-height:1}
+.user-traffic-cell .ant-progress-inner{border-radius:8px}
+.user-traffic-cell .ant-progress-bg{border-radius:8px}
+.user-traffic-limit{color:#777;min-width:18px}
+.user-speed-cell{background:#f5f4f1;border-radius:5px;padding:4px 8px;color:#555;min-height:24px}
+.user-device-value{display:inline-block;background:#e6f3ff;color:#1764ad;padding:3px 8px;border-radius:3px;font-size:11px}
+.user-metric-pill{display:inline-block;background:#f7f0ff;color:#722ed1;padding:3px 8px;border-radius:4px;font-size:12px}
+.user-info-popover{min-width:210px;display:flex;flex-direction:column;gap:9px}
+.user-info-popover>div{display:flex;justify-content:space-between;gap:12px;font-size:12px}
+.user-info-popover>div span{color:#85817a}
+.user-info-popover>div b{font-weight:550;color:#34312d;text-align:right}
+@media(max-width:767px){.users-table-card{margin:0 -4px}.users-table .ant-table-thead>tr>th,.users-table .ant-table-tbody>tr>td{padding:10px 8px!important}}
