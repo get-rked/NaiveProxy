@@ -1215,6 +1215,67 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("PREPARED_PLAN_FILE=$(mktemp", helper)
         self.assertNotIn("printf '%s\\n%s\\n%s\\n'", helper)
 
+
+    def test_runtime_dir_adopts_empty_systemd_directory(self) -> None:
+        runtime = self.temp / "runtime-systemd"
+        runtime.mkdir(mode=0o750)
+        env = os.environ.copy()
+        env.update({
+            "NAIVEPROXY_MANAGER_SOURCE_ONLY": "1",
+            "NAIVEPROXY_MANAGER_TEST_MODE": "1",
+            "NAIVEPROXY_MANAGER_RUNTIME_DIR": str(runtime),
+        })
+        code = (
+            f"source {to_msys(SCRIPT)!r}; "
+            "LOCK_ACQUIRED=1; "
+            "ensure_runtime_dir; "
+            'test "$RUNTIME_CLAIMED" = 1 && '
+            'grep -Fxq "$APP_ID" "$RUNTIME_DIR/.owner"'
+        )
+        result = subprocess.run(
+            [str(BASH), "-lc", code],
+            env=env,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((runtime / ".owner").read_text(encoding="utf-8"), "naiveproxy-manager\n")
+        self.assertEqual((runtime / ".owner").stat().st_mode & 0o777, 0o600)
+
+    def test_runtime_dir_refuses_to_adopt_nonempty_unmarked_directory(self) -> None:
+        runtime = self.temp / "runtime-unmarked-nonempty"
+        runtime.mkdir(mode=0o750)
+        sentinel = runtime / "keep-me"
+        sentinel.write_text("do not delete", encoding="utf-8")
+        env = os.environ.copy()
+        env.update({
+            "NAIVEPROXY_MANAGER_SOURCE_ONLY": "1",
+            "NAIVEPROXY_MANAGER_TEST_MODE": "1",
+            "NAIVEPROXY_MANAGER_RUNTIME_DIR": str(runtime),
+        })
+        code = (
+            f"source {to_msys(SCRIPT)!r}; "
+            "LOCK_ACQUIRED=1; "
+            "ensure_runtime_dir"
+        )
+        result = subprocess.run(
+            [str(BASH), "-lc", code],
+            env=env,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("содержит неизвестные файлы", result.stderr)
+        self.assertEqual(sentinel.read_text(encoding="utf-8"), "do not delete")
+
     def test_panel_basepath_extraction_matches_rendered_route(self) -> None:
         basepath = "aBcdEF0123456789_aBcdEF0123456789"
         self.write_users([("alice", "Abcdefghijk1_234")])
