@@ -1,0 +1,221 @@
+package forwardproxy
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+var errTrafficLimitReached = errors.New("user traffic limit reached")
+
+type accountPolicy struct {
+	ExpiresAt string `json:"expires_at,omitempty"`
+	TrafficLimitBytes int64 `json:"traffic_limit_bytes,omitempty"`
+	Disabled bool `json:"disabled,omitempty"`
+}
+
+type accountPolicyDocument struct {
+	Users map[string]accountPolicy `json:"users"`
+}
+
+type accountUsage struct {
+	UsedBytes int64 `json:"used_bytes"`
+	ActiveSessions int64 `json:"active_sessions"`
+	LastSeen time.Time `json:"last_seen,omitempty"`
+}
+
+type accountUsageDocument struct {
+	Users map[string]accountUsage `json:"users"`
+}
+
+type accountingStore struct {
+	mu sync.Mutex
+	path string
+	users map[string]accountUsage
+}
+
+func newAccountingStore(path string) (*accountingStore, error) {
+	s := &accountingStore{path:path, users:make(map[string]accountUsage)}
+	if path == "" { return s, nil }
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) { return s, nil }
+	if err != nil { return nil, err }
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0022 != 0 {
+		return nil, errors.New("unsafe traffic usage file")
+	}
+	file, err := os.Open(path)
+	if err != nil { return nil, err }
+	defer file.Close()
+	decoder := json.NewDecoder(io.LimitReader(file, 4<<20))
+	var doc accountUsageDocument
+	if err := decoder.Decode(&doc); err != nil { return nil, err }
+	if err := decoder.Decode(new(any)); err != io.EOF { return nil, errors.New("traffic usage file has trailing data") }
+	for username, usage := range doc.Users {
+		if username == "" || usage.UsedBytes < 0 || usage.ActiveSessions < 0 {
+			return nil, errors.New("invalid traffic usage record")
+		}
+		usage.ActiveSessions = 0
+		s.users[username] = usage
+	}
+	return s, nil
+}
+
+func loadAccountPolicy(path, username string) (accountPolicy, error) {
+	if path == "" { return accountPolicy{}, nil }
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) { return accountPolicy{}, nil }
+	if err != nil { return accountPolicy{}, err }
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0022 != 0 {
+		return accountPolicy{}, errors.New("unsafe user policy file")
+	}
+	file, err := os.Open(path)
+	if err != nil { return accountPolicy{}, err }
+	defer file.Close()
+	decoder := json.NewDecoder(io.LimitReader(file, 1<<20))
+	var doc accountPolicyDocument
+	if err := decoder.Decode(&doc); err != nil { return accountPolicy{}, err }
+	if err := decoder.Decode(new(any)); err != io.EOF { return accountPolicy{}, errors.New("user policy file has trailing data") }
+	policy := doc.Users[username]
+	if policy.TrafficLimitBytes < 0 { return accountPolicy{}, errors.New("invalid user traffic limit") }
+	if policy.ExpiresAt != "" {
+		expires, err := time.Parse(time.RFC3339, policy.ExpiresAt)
+		if err != nil { return accountPolicy{}, errors.New("invalid user expiry") }
+		if !time.Now().Before(expires) { return accountPolicy{}, errTrafficLimitReached }
+	}
+	if policy.Disabled { return accountPolicy{}, errTrafficLimitReached }
+	return policy, nil
+}
+
+func (s *accountingStore) usage(username string) accountUsage {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.users[username]
+}
+
+func (s *accountingStore) session(username string, delta int64) error {
+	if username == "" { return nil }
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	value := s.users[username]
+	value.ActiveSessions += delta
+	if value.ActiveSessions < 0 { value.ActiveSessions = 0 }
+	if delta > 0 { value.LastSeen = time.Now().UTC() }
+	s.users[username] = value
+	return s.persistLocked()
+}
+
+func (s *accountingStore) addBytes(username string, count int64) error {
+	if username == "" || count <= 0 { return nil }
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	value := s.users[username]
+	if value.UsedBytes > int64(^uint64(0)>>1)-count { return errors.New("traffic counter overflow") }
+	value.UsedBytes += count
+	value.LastSeen = time.Now().UTC()
+	s.users[username] = value
+	return s.persistLocked()
+}
+
+func (s *accountingStore) snapshot() map[string]accountUsage {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	result := make(map[string]accountUsage, len(s.users))
+	for username, value := range s.users { result[username] = value }
+	return result
+}
+
+func (s *accountingStore) persistLocked() error {
+	if s.path == "" { return nil }
+	dir := filepath.Dir(s.path)
+	tmp, err := os.CreateTemp(dir, ".traffic-usage-*")
+	if err != nil { return err }
+	name := tmp.Name()
+	defer os.Remove(name)
+	if err := tmp.Chmod(0600); err != nil { tmp.Close(); return err }
+	doc := accountUsageDocument{Users:s.users}
+	encoder := json.NewEncoder(tmp)
+	if err := encoder.Encode(doc); err != nil { tmp.Close(); return err }
+	if err := tmp.Sync(); err != nil { tmp.Close(); return err }
+	if err := tmp.Close(); err != nil { return err }
+	if err := os.Rename(name, s.path); err != nil { return fmt.Errorf("replace traffic usage file: %w", err) }
+	return nil
+}
+
+type quotaTracker struct {
+	mu sync.Mutex
+	store *accountingStore
+	username string
+	limit int64
+	reserved int64
+}
+
+func (q *quotaTracker) reserve(requested int) (int, error) {
+	if requested <= 0 { return 0, nil }
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.limit <= 0 { q.reserved += int64(requested); return requested, nil }
+	used := q.store.usage(q.username).UsedBytes
+	remaining := q.limit - used - q.reserved
+	if remaining <= 0 { return 0, errTrafficLimitReached }
+	if int64(requested) > remaining { requested = int(remaining) }
+	q.reserved += int64(requested)
+	return requested, nil
+}
+
+func (q *quotaTracker) commit(reserved int, actual int) error {
+	q.mu.Lock()
+	q.reserved -= int64(reserved)
+	if q.reserved < 0 { q.reserved = 0 }
+	q.mu.Unlock()
+	if actual > 0 { return q.store.addBytes(q.username, int64(actual)) }
+	return nil
+}
+
+type accountingReader struct {
+	source io.Reader
+	tracker *quotaTracker
+}
+
+func (r accountingReader) Read(p []byte) (int, error) {
+	reserved, err := r.tracker.reserve(len(p))
+	if err != nil { return 0, err }
+	if reserved == 0 { return 0, nil }
+	n, readErr := r.source.Read(p[:reserved])
+	if commitErr := r.tracker.commit(reserved, n); commitErr != nil { return n, commitErr }
+	if n == 0 && readErr == nil { return 0, io.ErrNoProgress }
+	return n, readErr
+}
+
+type accountingReadCloser struct {
+	io.ReadCloser
+	tracker *quotaTracker
+}
+
+func (r accountingReadCloser) Read(p []byte) (int, error) {
+	return accountingReader{source:r.ReadCloser, tracker:r.tracker}.Read(p)
+}
+
+type accountingConn struct {
+	netConn
+	tracker *quotaTracker
+}
+
+type netConn interface {
+	io.Reader
+	io.Writer
+	Close() error
+	LocalAddr() net.Addr
+	RemoteAddr() net.Addr
+	SetDeadline(time.Time) error
+	SetReadDeadline(time.Time) error
+	SetWriteDeadline(time.Time) error
+}
+
+func (c accountingConn) Read(p []byte) (int, error) {
+	return accountingReader{source:c.netConn, tracker:c.tracker}.Read(p)
+}
