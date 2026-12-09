@@ -3859,6 +3859,7 @@ PY
 
   begin_transaction
   install_candidate_config "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
+  replace_static_site
   maybe_fail 'config_committed'
   validate_panel_user_candidate
   systemctl restart "$SERVICE_NAME"
@@ -3871,6 +3872,58 @@ PY
   maybe_fail 'client_bundle_written'
   install_manifest
   commit_transaction
+}
+
+
+parse_panel_decoy_change_request() {
+  local parsed
+  parsed=$("$(find_python)" -c '
+import json, sys, urllib.parse
+def unique_object(pairs):
+    result={}
+    for key,value in pairs:
+        if key in result: raise ValueError("duplicate key")
+        result[key]=value
+    return result
+try:
+    request=json.load(sys.stdin,object_pairs_hook=unique_object)
+    if type(request) is not dict or set(request)!={"operation","payload"} or request["operation"]!="decoy.update": raise ValueError()
+    p=request["payload"]
+    if type(p) is not dict or set(p)!={"mode","title","upstream","redirect"}: raise ValueError()
+    mode,title,upstream,redirect=(p[k] for k in ("mode","title","upstream","redirect"))
+    if any(type(x) is not str for x in (mode,title,upstream,redirect)): raise ValueError()
+    if mode not in {"static","reverse_proxy","redirect","respond"}: raise ValueError()
+    if not title: title="Welcome"
+    if not 1<=len(title)<=80 or any(c in title for c in "\r\n"): raise ValueError()
+    def valid(raw):
+        u=urllib.parse.urlsplit(raw)
+        return u.scheme=="https" and bool(u.hostname) and not u.username and not u.password and not u.fragment and not any(c.isspace() for c in raw)
+    if mode=="reverse_proxy":
+        if not valid(upstream) or redirect: raise ValueError()
+    elif mode=="redirect":
+        if not valid(redirect) or upstream: raise ValueError()
+    elif upstream or redirect: raise ValueError()
+    for value in (mode,title,upstream,redirect): sys.stdout.buffer.write(value.encode()+"\0")
+except Exception:
+    raise SystemExit("invalid panel decoy request")
+') || die 'Запрос настройки Decoy имеет неверный формат.'
+  mapfile -d '' -t PANEL_DECOY_REQUEST_FIELDS <<<"$parsed"
+  (( \${#PANEL_DECOY_REQUEST_FIELDS[@]} == 4 )) || die 'Запрос настройки Decoy неполон.'
+}
+panel_decoy_change_command() {
+  noninteractive_guard
+  [[ -f "$SETTINGS_FILE" && ! -L "$SETTINGS_FILE" && -f "$USERS_FILE" && ! -L "$USERS_FILE" ]] ||
+    die 'Управляемая конфигурация подключения не найдена.'
+  parse_panel_decoy_change_request
+  load_settings
+  load_users
+  PREVIOUS_DOMAIN=$DOMAIN
+  DECOY_MODE=\${PANEL_DECOY_REQUEST_FIELDS[0]}
+  DECOY_TITLE=\${PANEL_DECOY_REQUEST_FIELDS[1]}
+  DECOY_UPSTREAM=\${PANEL_DECOY_REQUEST_FIELDS[2]}
+  DECOY_REDIRECT=\${PANEL_DECOY_REQUEST_FIELDS[3]}
+  apply_panel_connection_state >/dev/null
+  printf '{"ok":true}\n'
 }
 
 panel_connection_change_command() {
@@ -4598,6 +4651,10 @@ main() {
     --internal-panel-connection-change)
       [[ $# == 1 ]] || die 'Команда принимает только JSON из stdin.'
       panel_connection_change_command
+      ;;
+    --internal-panel-decoy-change)
+      [[ $# == 1 ]] || die 'Команда принимает только JSON из stdin.'
+      panel_decoy_change_command
       ;;
     --internal-panel-user-change)
       [[ $# == 1 ]] || die 'Команда принимает только JSON из stdin.'
