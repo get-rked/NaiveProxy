@@ -89,6 +89,9 @@ PANEL_CREDENTIALS_FILE=''
 PREPARED_PLAN_FILE=''
 PREPARED_USERS_FILE=''
 PREPARED_CADDY_FILE=''
+PANEL_DECOY_DOMAIN=''
+PANEL_DECOY_STAGE_FILE=''
+PANEL_DECOY_ONLY=0
 
 SOURCE_ONLY="${NAIVEPROXY_MANAGER_SOURCE_ONLY:-0}"
 TEST_MODE="${NAIVEPROXY_MANAGER_TEST_MODE:-0}"
@@ -862,12 +865,12 @@ render_caddyfile() {
   local panel_basepath=${3:-}
   local python_bin
   python_bin=$(find_python) || die 'Для рендеринга Caddyfile нужен Python 3.'
-  "$python_bin" - "$plan_file" "$users_file" "$panel_basepath" "$USER_POLICY_FILE" "$USER_USAGE_FILE" <<'PY'
+  "$python_bin" - "$plan_file" "$users_file" "$panel_basepath" "$USER_POLICY_FILE" "$USER_USAGE_FILE" "$CONFIG_DIR/decoys" <<'PY'
 import json
 import re
 import sys
 
-plan_path, users_path, panel_basepath, policy_path, usage_path = sys.argv[1:6]
+plan_path, users_path, panel_basepath, policy_path, usage_path, decoys_path = sys.argv[1:7]
 if panel_basepath and not re.fullmatch(r"[A-Za-z0-9_-]{32,64}", panel_basepath):
     raise SystemExit("invalid panel base path")
 with open(plan_path, "r", encoding="utf-8") as fh:
@@ -987,6 +990,26 @@ if users:
         "        }",
         "",
     ])
+
+# Per-DNS-record HTML decoys are served from isolated read-only directories.
+from pathlib import Path
+decoy_root = Path(decoys_path)
+if decoy_root.is_dir() and not decoy_root.is_symlink():
+    for index, directory in enumerate(sorted(decoy_root.iterdir())):
+        if not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?", directory.name) or directory.is_symlink() or not directory.is_dir():
+            raise SystemExit("invalid decoy site directory")
+        page = directory / "index.html"
+        if not page.is_file() or page.is_symlink():
+            continue
+        if page.stat().st_size > 48 * 1024:
+            raise SystemExit("decoy HTML exceeds size limit")
+        lines.extend([
+            f"        @decoy_site_{index} host {directory.name}",
+            f"        handle @decoy_site_{index} {{",
+            f"            root * {q(str(directory))}",
+            "            file_server",
+            "        }",
+        ])
 
 mode = decoy["mode"]
 if mode == "static":
@@ -3840,7 +3863,9 @@ apply_panel_connection_state() {
   if [[ "$TLS_MODE" == 'existing' ]]; then
     validate_existing_certificate
   fi
-  validate_connection_dns "$PREVIOUS_DOMAIN"
+  if [[ "$PANEL_DECOY_ONLY" != '1' ]]; then
+    validate_connection_dns "$PREVIOUS_DOMAIN"
+  fi
   PANEL_BASEPATH=$("$(find_python)" - "$CADDY_CONFIG" <<'PY'
 import re
 import sys
@@ -3859,6 +3884,12 @@ PY
     die 'Не удалось подготовить новую конфигурацию подключения.'
 
   begin_transaction
+  if [[ "$PANEL_DECOY_ONLY" == '1' ]]; then
+    [[ -n "$PANEL_DECOY_DOMAIN" && -s "$PANEL_DECOY_STAGE_FILE" ]] || die 'HTML-заглушка не подготовлена.'
+    local decoy_dir="${CONFIG_DIR}/decoys/${PANEL_DECOY_DOMAIN}"
+    install -d -m 0750 -o root -g "$SERVICE_GROUP" -- "$decoy_dir"
+    install_file_atomically "$PANEL_DECOY_STAGE_FILE" "${decoy_dir}/index.html" 0640 root "$SERVICE_GROUP"
+  fi
   install_candidate_config "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
   replace_static_site
   maybe_fail 'config_committed'
@@ -3866,8 +3897,10 @@ PY
   systemctl restart "$SERVICE_NAME"
   service_is_active || die 'Служба прокси не запустилась после изменения подключения.'
   maybe_fail 'service_started'
-  apply_firewall
-  wait_for_tls_and_decoy
+  if [[ "$PANEL_DECOY_ONLY" != '1' ]]; then
+    apply_firewall
+    wait_for_tls_and_decoy
+  fi
   run_panel_user_health_checks
   replace_client_bundle "${artifacts[0]}" "${artifacts[1]}"
   maybe_fail 'client_bundle_written'
@@ -3879,37 +3912,24 @@ PY
 parse_panel_decoy_change_request() {
   local parsed
   parsed=$("$(find_python)" -c '
-import json, sys, urllib.parse
-def unique_object(pairs):
-    result={}
-    for key,value in pairs:
-        if key in result: raise ValueError("duplicate key")
-        result[key]=value
-    return result
+import base64, json, re, sys
 try:
-    request=json.load(sys.stdin,object_pairs_hook=unique_object)
+    request=json.load(sys.stdin)
     if type(request) is not dict or set(request)!={"operation","payload"} or request["operation"]!="decoy.update": raise ValueError()
     p=request["payload"]
-    if type(p) is not dict or set(p)!={"mode","title","upstream","redirect"}: raise ValueError()
-    mode,title,upstream,redirect=(p[k] for k in ("mode","title","upstream","redirect"))
-    if any(type(x) is not str for x in (mode,title,upstream,redirect)): raise ValueError()
-    if mode not in {"static","reverse_proxy","redirect","respond"}: raise ValueError()
-    if not title: title="Welcome"
-    if not 1<=len(title)<=80 or any(c in title for c in "\r\n"): raise ValueError()
-    def valid(raw):
-        u=urllib.parse.urlsplit(raw)
-        return u.scheme=="https" and bool(u.hostname) and not u.username and not u.password and not u.fragment and not any(c.isspace() for c in raw)
-    if mode=="reverse_proxy":
-        if not valid(upstream) or redirect: raise ValueError()
-    elif mode=="redirect":
-        if not valid(redirect) or upstream: raise ValueError()
-    elif upstream or redirect: raise ValueError()
-    for value in (mode,title,upstream,redirect): print(value)
+    if type(p) is not dict or set(p)!={"domain","html"}: raise ValueError()
+    domain,html=p["domain"],p["html"]
+    if type(domain) is not str or not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?",domain): raise ValueError()
+    labels=domain.split(".")
+    if len(domain)>253 or any(not x or len(x)>63 or x[0]=="-" or x[-1]=="-" for x in labels): raise ValueError()
+    if type(html) is not str or not html or len(html.encode("utf-8"))>48*1024 or chr(0) in html: raise ValueError()
+    print(domain)
+    print(base64.b64encode(html.encode("utf-8")).decode("ascii"))
 except Exception:
     raise SystemExit("invalid panel decoy request")
-') || die 'Запрос настройки Decoy имеет неверный формат.'
+') || die 'Запрос HTML-заглушки имеет неверный формат.'
   mapfile -t PANEL_DECOY_REQUEST_FIELDS <<<"$parsed"
-  (( ${#PANEL_DECOY_REQUEST_FIELDS[@]} == 4 )) || die 'Запрос настройки Decoy неполон.'
+  (( ${#PANEL_DECOY_REQUEST_FIELDS[@]} == 2 )) || die 'Запрос HTML-заглушки неполон.'
 }
 panel_decoy_change_command() {
   noninteractive_guard
@@ -3918,12 +3938,20 @@ panel_decoy_change_command() {
   parse_panel_decoy_change_request
   load_settings
   load_users
+  PANEL_DECOY_DOMAIN=${PANEL_DECOY_REQUEST_FIELDS[0]}
+  [[ "$PANEL_DECOY_DOMAIN" == "$DOMAIN" || "$PANEL_DECOY_DOMAIN" == "$PROBE_SECRET" ]] ||
+    die 'Выбранная DNS-запись не принадлежит текущему подключению.'
+  ensure_runtime_dir
+  PANEL_DECOY_STAGE_FILE=$(mktemp "${RUNTIME_DIR}/decoy-html.XXXXXX")
+  printf '%s' "${PANEL_DECOY_REQUEST_FIELDS[1]}" | base64 -d >"$PANEL_DECOY_STAGE_FILE" ||
+    die 'Не удалось декодировать HTML-заглушку.'
+  chmod 0600 "$PANEL_DECOY_STAGE_FILE"
+  PANEL_DECOY_ONLY=1
   PREVIOUS_DOMAIN=$DOMAIN
-  DECOY_MODE=${PANEL_DECOY_REQUEST_FIELDS[0]}
-  DECOY_TITLE=${PANEL_DECOY_REQUEST_FIELDS[1]}
-  DECOY_UPSTREAM=${PANEL_DECOY_REQUEST_FIELDS[2]}
-  DECOY_REDIRECT=${PANEL_DECOY_REQUEST_FIELDS[3]}
   apply_panel_connection_state >/dev/null
+  PANEL_DECOY_ONLY=0
+  rm -f -- "$PANEL_DECOY_STAGE_FILE"
+  PANEL_DECOY_STAGE_FILE=''
   printf '{"ok":true}\n'
 }
 
