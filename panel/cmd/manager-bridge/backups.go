@@ -25,7 +25,7 @@ const backupArchiveLimit int64 = 2 << 30
 var backupTargets = []string{
  "/opt/NaiveProxy/config","/opt/NaiveProxy/data","/opt/NaiveProxy/panel-data",
  "/opt/NaiveProxy/bin","/opt/NaiveProxy/www","/opt/NaiveProxy/clients",
- "/opt/NaiveProxy/logs","/usr/local/bin/get-naiveproxy",
+ "/opt/NaiveProxy/logs",
  "/etc/systemd/system/naiveproxy-caddy.service",
  "/etc/systemd/system/naiveproxy-panel.service",
  "/etc/systemd/system/naiveproxy-manager-bridge.service",
