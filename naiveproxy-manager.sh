@@ -1337,7 +1337,13 @@ ensure_runtime_dir() {
       chmod 0600 "${RUNTIME_DIR}/.owner"
     fi
   else
-    install -d -m 0700 -o root -g root -- "$RUNTIME_DIR"
+    if [[ "$TEST_MODE" == '1' ]]; then
+      # Unit tests run unprivileged; production runtime directories remain
+      # root-owned and are created with the stricter ownership below.
+      install -d -m 0700 -- "$RUNTIME_DIR"
+    else
+      install -d -m 0700 -o root -g root -- "$RUNTIME_DIR"
+    fi
     (set -o noclobber; printf '%s\n' "$APP_ID" >"${RUNTIME_DIR}/.owner") ||
       die 'Не удалось создать ownership marker runtime dir.'
     chmod 0600 "${RUNTIME_DIR}/.owner"
