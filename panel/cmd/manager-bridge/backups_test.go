@@ -121,3 +121,14 @@ func TestCheckInterruptedRestoreRefusesExistingRecoveryData(t *testing.T) {
  if err:=os.WriteFile(target+".restore-old",[]byte("previous"),0600);err!=nil{t.Fatal(err)}
  if err:=checkInterruptedRestore([]string{target});err==nil{t.Fatal("restore continued with unfinished recovery data")}
 }
+
+func TestDeleteBackupArchiveRemovesOnlyValidatedBackup(t *testing.T) {
+ source:=t.TempDir()
+ if err:=os.WriteFile(filepath.Join(source,"config.json"),[]byte("secret"),0600);err!=nil{t.Fatal(err)}
+ root:=filepath.Join(t.TempDir(),"backups")
+ if err:=os.Mkdir(root,0700);err!=nil{t.Fatal(err)}
+ summary,err:=createBackupArchiveForTargets(root,[]string{source});if err!=nil{t.Fatal(err)}
+ if err=deleteBackupArchive(root,summary.ID);err!=nil{t.Fatalf("delete backup: %v",err)}
+ if _,err=os.Lstat(filepath.Join(root,summary.ID));!os.IsNotExist(err){t.Fatalf("backup directory still exists: %v",err)}
+ if _,err=deleteBackupArchive(root,"../outside");err==nil{t.Fatal("invalid backup identifier was accepted")}
+}
