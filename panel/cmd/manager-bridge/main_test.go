@@ -272,7 +272,9 @@ func TestBridgeTimeoutSendsTerminationForManagerRollback(t *testing.T) {
 	rollbackMarker := filepath.Join(t.TempDir(), "rollback-ran")
 	script := fmt.Sprintf("#!/bin/sh\ntrap 'echo rollback > %s; exit 0' TERM\nwhile :; do sleep 1; done\n", rollbackMarker)
 	if err := os.WriteFile(command, []byte(script), 0700); err != nil { t.Fatal(err) }
-	b := bridge{managerCommand: command, operations: newOperationRegistry(), commandTimeout: 100 * time.Millisecond}
+	policyFile := filepath.Join(t.TempDir(), "users-policy.json")
+	if err := os.WriteFile(policyFile, []byte(`{"users":{}}`), 0600); err != nil { t.Fatal(err) }
+	b := bridge{managerCommand: command, operations: newOperationRegistry(), commandTimeout: 100 * time.Millisecond, policyFile:policyFile}
 	started := b.handle(request{Operation:"users.create", Payload:json.RawMessage(`{"username":"alice","password":"Abcdefghijk1_234"}`)})
 	if !started.OK { t.Fatalf("operation was not accepted: %+v", started) }
 	encoded, err := json.Marshal(started.Data)
