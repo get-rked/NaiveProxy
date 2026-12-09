@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
+ "net/http"
 	"os"
 	"path/filepath"
 	"sync"
@@ -47,6 +48,36 @@ func (u *accountUsage) UnmarshalJSON(data []byte) error {
  u.ActiveSessions=chooseInt(v.Sessions,v.OldSessions);u.LastSeen=chooseTime(v.Seen,v.OldSeen)
  u.LastRemoteIP=chooseString(v.RemoteIP,v.OldRemoteIP);u.LastUserAgent=chooseString(v.UserAgent,v.OldUserAgent)
  return nil
+}
+
+func clientIPFromRequest(r *http.Request) string {
+ peer:=parseRequestIP(r.RemoteAddr)
+ if peer!=nil {
+  if peer.IsLoopback()||peer.IsPrivate()||peer.IsLinkLocalUnicast() {
+   for _,header:=range []string{"CF-Connecting-IP","X-Real-IP","X-Forwarded-For"} {
+    if candidate:=firstValidForwardedIP(r.Header.Get(header));candidate!="" { return candidate }
+   }
+  }
+  return peer.String()
+ }
+ for _,header:=range []string{"CF-Connecting-IP","X-Real-IP","X-Forwarded-For"} {
+  if candidate:=firstValidForwardedIP(r.Header.Get(header));candidate!="" { return candidate }
+ }
+ return ""
+}
+
+func parseRequestIP(value string) net.IP {
+ value=strings.TrimSpace(value)
+ if host,_,err:=net.SplitHostPort(value);err==nil { value=host }
+ value=strings.Trim(value,"[]")
+ return net.ParseIP(value)
+}
+
+func firstValidForwardedIP(value string) string {
+ for _,candidate:=range strings.Split(value,",") {
+  if ip:=parseRequestIP(candidate);ip!=nil&&!ip.IsUnspecified()&&!ip.IsMulticast() { return ip.String() }
+ }
+ return ""
 }
 
 type accountingStore struct { mu sync.Mutex; path string; users map[string]accountUsage; reserved map[string]int64; policyLimits map[string]int64; policyKnown map[string]bool; dirtyBytes int64; lastPersist time.Time; flushStop chan struct{}; flushDone chan struct{}; flushStartOnce sync.Once; flushCloseOnce sync.Once; flushErr error }

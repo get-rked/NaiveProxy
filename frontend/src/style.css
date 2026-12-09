@@ -139,3 +139,5 @@ html,body,#root{min-height:100%;margin:0}
 .user-device-tooltip .ant-tooltip-inner{width:min(390px,calc(100vw - 32px));max-width:calc(100vw - 32px);white-space:normal;overflow-wrap:anywhere;word-break:break-word}
 .user-device-tooltip .user-device-popover{width:100%;min-width:0;max-width:100%;overflow-wrap:anywhere;word-break:break-word}
 .user-device-tooltip .user-device-popover>*{min-width:0;max-width:100%;overflow-wrap:anywhere;word-break:break-word}
+
+.monitor-ip-address{white-space:pre-line;display:block;overflow-wrap:anywhere;line-height:1.6}

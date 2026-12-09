@@ -277,8 +277,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 			if authErr == nil {
 				h.accounting.setPolicyLimit(username, policy.TrafficLimitBytes)
 				tracker = &quotaTracker{store:h.accounting, username:username, policyPath:h.PolicyFile, limit:policy.TrafficLimitBytes, policyChecked:time.Now(), cachedPolicy:policy}
-				remoteIP:=r.RemoteAddr
-   if host,_,e:=net.SplitHostPort(remoteIP);e==nil{remoteIP=host}
+				remoteIP:=clientIPFromRequest(r)
    userAgent:=r.UserAgent()
    if err := h.accounting.session(username,1,remoteIP,userAgent);err!=nil{authErr=err}else{defer h.accounting.session(username,-1,remoteIP,userAgent)}
 			}

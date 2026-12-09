@@ -2,6 +2,9 @@ package forwardproxy
 
 import (
 	"encoding/json"
+ "io"
+ "net/http"
+ "net/http/httptest"
 	"errors"
 	"os"
 	"path/filepath"
@@ -132,4 +135,26 @@ func TestAccountingStoreLoadsLegacyGoFieldNames(t *testing.T) {
  store,err:=newAccountingStore(path);if err!=nil{t.Fatal(err)}
  got:=store.usage("alice")
  if got.UsedBytes!=38600000||got.UploadedBytes!=1200||got.DownloadedBytes!=38598800||got.LastRemoteIP!="203.0.113.8"||got.LastUserAgent!="ExampleClient/1.0"{t.Fatalf("legacy counters lost: %+v",got)}
+}
+
+func TestAccountingReaderPersistsDirectionalTraffic(t *testing.T) {
+ store,err:=newAccountingStore("");if err!=nil{t.Fatal(err)}
+ tracker:=&quotaTracker{store:store,username:"alice",limit:0}
+ for _,tc:=range []struct{direction,payload string}{{"upload","client-to-proxy"},{"download","proxy-to-client"}} {
+  reader:=accountingReader{source:strings.NewReader(tc.payload),tracker:tracker,direction:tc.direction}
+  data,readErr:=io.ReadAll(reader);if readErr!=nil{t.Fatal(readErr)}
+  if string(data)!=tc.payload{t.Fatalf("%s read %q",tc.direction,data)}
+ }
+ got:=store.usage("alice")
+ if got.UploadedBytes!=int64(len("client-to-proxy"))||got.DownloadedBytes!=int64(len("proxy-to-client"))||got.UsedBytes!=int64(len("client-to-proxy")+len("proxy-to-client")){t.Fatalf("directional accounting mismatch: %+v",got)}
+}
+
+func TestClientIPFromRequestUsesRemoteAndTrustedForwardedHeaders(t *testing.T) {
+ direct:=httptest.NewRequest(http.MethodConnect,"https://proxy.example:443",nil)
+ direct.RemoteAddr="198.51.100.27:41234"
+ if got:=clientIPFromRequest(direct);got!="198.51.100.27"{t.Fatalf("direct client IP = %q",got)}
+ proxied:=httptest.NewRequest(http.MethodConnect,"https://proxy.example:443",nil)
+ proxied.RemoteAddr="127.0.0.1:41234"
+ proxied.Header.Set("X-Forwarded-For","203.0.113.9, 127.0.0.1")
+ if got:=clientIPFromRequest(proxied);got!="203.0.113.9"{t.Fatalf("forwarded client IP = %q",got)}
 }
