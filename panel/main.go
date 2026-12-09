@@ -27,6 +27,7 @@ type server struct {
 	serviceCheck func(context.Context) string
 	auth *authManager
 	manager *managerClient
+ metrics metricState
 }
 
 func main() {
