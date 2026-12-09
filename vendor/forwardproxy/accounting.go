@@ -115,16 +115,18 @@ func (s *accountingStore) persistLocked() error {
 	return nil
 }
 
-type quotaTracker struct { mu sync.Mutex; store *accountingStore; username string; policyPath string; limit int64; reserved int64; stop func(); stopOnce sync.Once }
+type quotaTracker struct { mu sync.Mutex; store *accountingStore; username string; policyPath string; limit int64; reserved int64; policyChecked time.Time; cachedPolicy accountPolicy; stop func(); stopOnce sync.Once }
 func (q *quotaTracker) abort() { if q.stop != nil { q.stopOnce.Do(q.stop) } }
 func (q *quotaTracker) reserve(requested int) (int, error) {
 	if requested <= 0 { return 0, nil }
 	q.mu.Lock(); defer q.mu.Unlock()
-	if q.policyPath != "" {
+	if q.policyPath != "" && (q.policyChecked.IsZero() || time.Since(q.policyChecked) >= time.Second) {
 		policy, policyErr := loadAccountPolicy(q.policyPath, q.username)
+		q.policyChecked = time.Now()
 		if policyErr != nil { go q.abort(); return 0, errTrafficLimitReached }
-		q.limit = policy.TrafficLimitBytes
+		q.cachedPolicy = policy
 	}
+	if q.policyPath != "" { q.limit = q.cachedPolicy.TrafficLimitBytes }
 	if q.limit <= 0 { q.reserved += int64(requested); return requested, nil }
 	remaining := q.limit - q.store.usage(q.username).UsedBytes - q.reserved
 	if remaining <= 0 { go q.abort(); return 0, errTrafficLimitReached }
