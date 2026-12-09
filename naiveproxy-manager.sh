@@ -2494,6 +2494,77 @@ validate_panel_user_candidate() {
     die 'Caddyfile не прошёл синтаксическую проверку.'
 }
 
+print_sanitized_caddy_error() {
+  local log_file=$1
+  local python_bin
+  python_bin=$(find_python) || {
+    warn 'Не удалось подготовить безопасную диагностику Caddy (Python недоступен).'
+    return 0
+  }
+  "$python_bin" - "$log_file" "$USERS_FILE" "$SETTINGS_FILE" <<'PY'
+import base64
+import json
+import re
+import sys
+
+log_path, users_path, settings_path = sys.argv[1:4]
+secrets = set()
+
+try:
+    with open(users_path, encoding="utf-8") as fh:
+        for raw in fh:
+            fields = raw.rstrip("\\r\\n").split("\\t")
+            if len(fields) >= 2:
+                username, password = fields[:2]
+                if username:
+                    secrets.add(username)
+                if password:
+                    secrets.add(password)
+                    secrets.add(base64.b64encode((username + ":" + password).encode()).decode())
+except (OSError, UnicodeError):
+    pass
+
+def collect(value, key=""):
+    if isinstance(value, dict):
+        for child_key, child in value.items():
+            collect(child, str(child_key).lower())
+    elif isinstance(value, list):
+        for child in value:
+            collect(child, key)
+    elif isinstance(value, str) and any(
+        marker in key for marker in ("password", "secret", "token", "private_key", "upstream")
+    ):
+        if value:
+            secrets.add(value)
+
+try:
+    with open(settings_path, encoding="utf-8") as fh:
+        collect(json.load(fh))
+except (OSError, ValueError, UnicodeError):
+    pass
+
+try:
+    with open(log_path, encoding="utf-8", errors="replace") as fh:
+        lines = fh.read().splitlines()
+except OSError:
+    lines = []
+
+print("[Caddy] Sanitized validation details:")
+for line in lines[-12:]:
+    if "basic_auth" in line:
+        line = re.sub(r"basic_auth\\b.*", "basic_auth [REDACTED]", line)
+    if "probe_resistance" in line:
+        line = re.sub(r"probe_resistance\\b.*", "probe_resistance [REDACTED]", line)
+    line = re.sub(r"(?<=://)[^/@\\s]+:[^/@\\s]+@", "[REDACTED]@", line)
+    for secret in sorted(secrets, key=len, reverse=True):
+        if len(secret) >= 3:
+            line = line.replace(secret, "[REDACTED]")
+    print(line[:600])
+if not lines:
+    print("[Caddy] No diagnostic text was returned.")
+PY
+}
+
 validate_live_candidate() {
   [[ -x "$CADDY_BIN" ]] || die 'Caddy binary не установлен.'
   [[ -x "$PANEL_BIN" && -f "$PANEL_AUTH_FILE" && ! -L "$PANEL_AUTH_FILE" ]] ||
@@ -2527,7 +2598,9 @@ validate_live_candidate() {
     "XDG_CONFIG_HOME=${CADDY_DATA_DIR}" \
     "$CADDY_BIN" adapt --config "$CADDY_CONFIG" --adapter caddyfile \
       --validate >/dev/null 2>"$validation_log"; then
-    die 'Caddy adapt/validate отклонил конфигурацию; stderr скрыт, чтобы не раскрыть credentials.'
+    error 'Caddy adapt/validate отклонил конфигурацию. Ниже — диагностика с удалёнными credentials:'
+    print_sanitized_caddy_error "$validation_log"
+    rm -f -- "$validation_log"
     return 1
   fi
   : >"$validation_log"
@@ -2537,7 +2610,9 @@ validate_live_candidate() {
     "XDG_CONFIG_HOME=${CADDY_DATA_DIR}" \
     "$CADDY_BIN" validate --config "$CADDY_CONFIG" --adapter caddyfile \
       >/dev/null 2>"$validation_log"; then
-    die 'Caddy validate отклонил конфигурацию; stderr скрыт, чтобы не раскрыть credentials.'
+    error 'Caddy validate отклонил конфигурацию. Ниже — диагностика с удалёнными credentials:'
+    print_sanitized_caddy_error "$validation_log"
+    rm -f -- "$validation_log"
     return 1
   fi
   rm -f -- "$validation_log"
