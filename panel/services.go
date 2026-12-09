@@ -142,10 +142,10 @@ func (s panelServices) ListBackups(ctx context.Context) ([]backupSummary,error) 
 func (s panelServices) StartBackup(ctx context.Context, operation, id string)(acceptedOperation,error){
  var result acceptedOperation
  var payload any
- if operation=="backups.restore" {payload=map[string]string{"id":id}}
+ if operation=="backups.restore" || operation=="backups.delete" {payload=map[string]string{"id":id}}
  if err:=s.call(ctx,operation,payload,&result);err!=nil{return acceptedOperation{},err}
  if !panelOperationIDPattern.MatchString(result.OperationID)||result.Status!="accepted" {return acceptedOperation{},errors.New("manager returned invalid backup operation")}
- if operation=="backups.restore"&&result.BackupID!=id{return acceptedOperation{},errors.New("manager returned mismatched backup identifier")}
+ if (operation=="backups.restore"||operation=="backups.delete")&&result.BackupID!=id{return acceptedOperation{},errors.New("manager returned mismatched backup identifier")}
  return result,nil
 }
 
