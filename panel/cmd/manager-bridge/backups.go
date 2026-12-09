@@ -147,6 +147,7 @@ func restoreBackupArchive(root,id string)error{
  states:=manifest.Services
  previous:=map[string]string{};previousEnabled:=map[string]bool{}
  for _,svc:=range services{previous[svc]=systemdState(svc);previousEnabled[svc]=systemdEnabled(svc)}
+ previousBridgeEnabled:=systemdEnabled("naiveproxy-manager-bridge.service")
  for _,svc:=range services{if previous[svc]=="active"{if e:=exec.Command("systemctl","stop",svc).Run();e!=nil{for _,restoreSvc:=range services{if previous[restoreSvc]=="active"{_ = exec.Command("systemctl","start",restoreSvc).Run()}};return fmt.Errorf("could not stop %s before restore",svc)}}}
  applied:=[]string{}
  rollbackArchive:=filepath.Join(root,rollback.ID,"snapshot.tar.gz")
@@ -154,6 +155,7 @@ func restoreBackupArchive(root,id string)error{
   failures:=[]string{}
   for i:=len(applied)-1;i>=0;i--{target:=applied[i];exists,e:=backupArchiveHasTarget(rollbackArchive,target);if e!=nil{failures=append(failures,"inspect "+target);continue};if exists{if e=restoreOneTargetFromArchive(rollbackArchive,target);e!=nil{failures=append(failures,"restore "+target)}}else if e=os.RemoveAll(target);e!=nil{failures=append(failures,"remove "+target)}}
   for _,svc:=range services{if previousEnabled[svc]{if e:=exec.Command("systemctl","enable",svc).Run();e!=nil{failures=append(failures,"enable "+svc)}}else{if e:=exec.Command("systemctl","disable",svc).Run();e!=nil{failures=append(failures,"disable "+svc)}};if previous[svc]=="active"{if e:=exec.Command("systemctl","start",svc).Run();e!=nil{failures=append(failures,"start "+svc)}}else{if e:=exec.Command("systemctl","stop",svc).Run();e!=nil{failures=append(failures,"stop "+svc)}}}
+  if previousBridgeEnabled{if e:=exec.Command("systemctl","enable","naiveproxy-manager-bridge.service").Run();e!=nil{failures=append(failures,"enable naiveproxy-manager-bridge.service")}}else{if e:=exec.Command("systemctl","disable","naiveproxy-manager-bridge.service").Run();e!=nil{failures=append(failures,"disable naiveproxy-manager-bridge.service")}}
   if e:=exec.Command("systemctl","daemon-reload").Run();e!=nil{failures=append(failures,"systemd daemon-reload")}
   if len(failures)>0{return fmt.Errorf("%s",strings.Join(failures,", "))};return nil
  }
