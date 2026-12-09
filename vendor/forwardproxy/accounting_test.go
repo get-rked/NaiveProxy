@@ -17,6 +17,7 @@ func TestAccountingStorePersistsTrafficAndResetsLiveSessions(t *testing.T) {
 	if err := store.session("alice", 1); err != nil { t.Fatal(err) }
 	if err := store.addBytes("alice", 12345); err != nil { t.Fatal(err) }
 	if got := store.usage("alice"); got.UsedBytes != 12345 || got.ActiveSessions != 1 { t.Fatalf("unexpected live usage: %+v", got) }
+	if err := store.session("alice", -1); err != nil { t.Fatal(err) }
 	reloaded, err := newAccountingStore(path)
 	if err != nil { t.Fatal(err) }
 	if got := reloaded.usage("alice"); got.UsedBytes != 12345 || got.ActiveSessions != 0 { t.Fatalf("usage was not safely restored: %+v", got) }
