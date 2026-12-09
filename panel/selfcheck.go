@@ -31,9 +31,7 @@ func (s *server) selfCheck(w http.ResponseWriter,r *http.Request){
  if !configOK{add("config","Конфигурация прокси","error","Файл настроек отсутствует, повреждён или содержит некорректные параметры");add("caddy_config","Проверка Caddyfile","skipped","Проверка пропущена: настройки прокси недоступны");add("domain","DNS домена подключения","skipped","Проверка пропущена: настройки прокси недоступны");add("probe","DNS Self-SNI","skipped","Проверка пропущена: настройки прокси недоступны");add("tls","TLS сертификаты","skipped","Проверка пропущена: настройки прокси недоступны");add("h2","HTTP/2 ALPN","skipped","Проверка пропущена: настройки прокси недоступны");add("h3","HTTP/3 UDP","skipped","Проверка пропущена: настройки прокси недоступны");writeJSON(w,http.StatusOK,map[string]any{"checked_at":now,"checks":checks});return}
  add("config","Конфигурация прокси","ok","Основные параметры прокси корректны")
  upstream:=strings.TrimSpace(cfg.Egress.Upstream)
- if upstream==""{add("upstream","Upstream","skipped","Прямое подключение без дополнительного upstream")}
- else if err:=checkUpstreamReachable(ctx,upstream);err!=nil{add("upstream","Upstream","error","Не удалось подключиться к настроенному upstream")}
- else{add("upstream","Upstream","ok","TCP-соединение с upstream установлено")}
+ if upstream=="" { add("upstream","Upstream","skipped","Прямое подключение без дополнительного upstream") } else if err:=checkUpstreamReachable(ctx,upstream);err!=nil { add("upstream","Upstream","error","Не удалось подключиться к настроенному upstream") } else { add("upstream","Upstream","ok","TCP-соединение с upstream установлено") }
  if err:=(panelServices{manager:s.manager}).ValidateCaddyConfig(ctx);err!=nil{add("caddy_config","Проверка Caddyfile","error","Caddy не принял текущую конфигурацию")}else{add("caddy_config","Проверка Caddyfile","ok","Caddyfile прошёл проверку конфигурации")}
  lookupCtx,lookupCancel:=context.WithTimeout(ctx,5*time.Second);defer lookupCancel()
  ips,dnsErr:=net.DefaultResolver.LookupIPAddr(lookupCtx,cfg.Server.Domain)
