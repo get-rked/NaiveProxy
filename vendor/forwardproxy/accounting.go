@@ -26,10 +26,10 @@ type accountUsage struct {
 }
 type accountUsageDocument struct { Users map[string]accountUsage `json:"users"` }
 
-type accountingStore struct { mu sync.Mutex; path string; users map[string]accountUsage; reserved map[string]int64; dirtyBytes int64; lastPersist time.Time }
+type accountingStore struct { mu sync.Mutex; path string; users map[string]accountUsage; reserved map[string]int64; policyLimits map[string]int64; policyKnown map[string]bool; dirtyBytes int64; lastPersist time.Time }
 
 func newAccountingStore(path string) (*accountingStore, error) {
-	s := &accountingStore{path:path, users:make(map[string]accountUsage), reserved:make(map[string]int64), lastPersist:time.Now()}
+	s := &accountingStore{path:path, users:make(map[string]accountUsage), reserved:make(map[string]int64), policyLimits:make(map[string]int64), policyKnown:make(map[string]bool), lastPersist:time.Now()}
 	if path == "" { return s, nil }
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) { return s, nil }
@@ -85,10 +85,18 @@ func (s *accountingStore) session(username string, delta int64) error {
 	s.users[username] = value
 	return s.persistLocked()
 }
+func (s *accountingStore) setPolicyLimit(username string, limit int64) {
+	s.mu.Lock()
+	s.policyLimits[username] = limit
+	s.policyKnown[username] = true
+	s.mu.Unlock()
+}
+
 func (s *accountingStore) reserve(username string, requested int, limit int64) (int, error) {
 	if requested <= 0 { return 0, nil }
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.policyKnown[username] { limit = s.policyLimits[username] } else { s.policyLimits[username] = limit; s.policyKnown[username] = true }
 	if limit > 0 {
 		used := s.users[username].UsedBytes
 		remaining := limit - used - s.reserved[username]
@@ -156,6 +164,7 @@ func (q *quotaTracker) reserve(requested int) (int, error) {
 		q.policyChecked = time.Now()
 		if policyErr != nil { go q.abort(); return 0, errTrafficLimitReached }
 		q.cachedPolicy = policy
+		q.store.setPolicyLimit(q.username, policy.TrafficLimitBytes)
 	}
 	if q.policyPath != "" { q.limit = q.cachedPolicy.TrafficLimitBytes }
 	reserved, err := q.store.reserve(q.username, requested, q.limit)
