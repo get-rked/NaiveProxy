@@ -4213,6 +4213,28 @@ try:
 finally:
     if os.path.exists(tmp): os.unlink(tmp)
 PY
+      if [[ -f "$USER_USAGE_FILE" && ! -L "$USER_USAGE_FILE" ]]; then
+        "$(find_python)" - "$USER_USAGE_FILE" "$username" "$new_username" <<'PY'
+import json, os, stat, sys, tempfile
+path, old, new = sys.argv[1:4]
+st=os.stat(path,follow_symlinks=False)
+if not stat.S_ISREG(st.st_mode) or st.st_mode & 0o022: raise SystemExit("unsafe traffic usage file")
+with open(path,encoding="utf-8") as source: doc=json.load(source)
+users=doc.setdefault("users",{})
+if old in users:
+    if new in users: raise SystemExit("new username usage already exists")
+    users[new]=users.pop(old)
+fd,tmp=tempfile.mkstemp(prefix=".user-usage-rename-",dir=os.path.dirname(path))
+try:
+    os.fchmod(fd,stat.S_IMODE(st.st_mode))
+    if os.geteuid()==0: os.fchown(fd,st.st_uid,st.st_gid)
+    with os.fdopen(fd,"w",encoding="utf-8") as target:
+        json.dump(doc,target,ensure_ascii=False,separators=(",",":"));target.write("\\n");target.flush();os.fsync(target.fileno())
+    os.replace(tmp,path)
+finally:
+    if os.path.exists(tmp): os.unlink(tmp)
+PY
+      fi
       ;;
     users.reset-traffic)
       (( index >= 0 )) || die 'Пользователь не найден.'
