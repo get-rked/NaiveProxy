@@ -116,3 +116,10 @@ func (s panelServices) StartBackup(ctx context.Context, operation, id string)(ac
  if operation=="backups.restore"&&result.BackupID!=id{return acceptedOperation{},errors.New("manager returned mismatched backup identifier")}
  return result,nil
 }
+
+func (s panelServices) ValidateCaddyConfig(ctx context.Context)error{
+ var result map[string]string
+ if err:=s.call(ctx,"diagnostics.caddy.validate",nil,&result);err!=nil{return err}
+ if result["status"]!="valid"{return errors.New("Caddy configuration is invalid")}
+ return nil
+}

@@ -8,7 +8,6 @@ import (
  "net"
  "net/http"
  "os"
- "os/exec"
  "strconv"
  "strings"
  "time"
@@ -29,7 +28,7 @@ func (s *server) selfCheck(w http.ResponseWriter,r *http.Request){
  configOK:=err==nil&&json.Unmarshal(data,&cfg)==nil&&validDNSName(cfg.Server.Domain)&&cfg.Server.ListenPort>0&&cfg.Server.ListenPort<=65535
  if !configOK{add("config","Конфигурация прокси","error","Файл настроек отсутствует, повреждён или содержит некорректные параметры");add("caddy_config","Проверка Caddyfile","skipped","Проверка пропущена: настройки прокси недоступны");add("domain","DNS домена подключения","skipped","Проверка пропущена: настройки прокси недоступны");add("probe","DNS Self-SNI","skipped","Проверка пропущена: настройки прокси недоступны");add("tls","TLS сертификаты","skipped","Проверка пропущена: настройки прокси недоступны");add("h2","HTTP/2 ALPN","skipped","Проверка пропущена: настройки прокси недоступны");add("h3","HTTP/3 UDP","skipped","Проверка пропущена: настройки прокси недоступны");writeJSON(w,http.StatusOK,map[string]any{"checked_at":now,"checks":checks});return}
  add("config","Конфигурация прокси","ok","Основные параметры прокси корректны")
- if err:=validateCaddyConfig(ctx);err!=nil{add("caddy_config","Проверка Caddyfile","error","Caddy не принял текущую конфигурацию")}else{add("caddy_config","Проверка Caddyfile","ok","Caddyfile прошёл проверку конфигурации")}
+ if err:=(panelServices{manager:s.manager}).ValidateCaddyConfig(ctx);err!=nil{add("caddy_config","Проверка Caddyfile","error","Caddy не принял текущую конфигурацию")}else{add("caddy_config","Проверка Caddyfile","ok","Caddyfile прошёл проверку конфигурации")}
  lookupCtx,lookupCancel:=context.WithTimeout(ctx,5*time.Second);defer lookupCancel()
  ips,dnsErr:=net.DefaultResolver.LookupIPAddr(lookupCtx,cfg.Server.Domain)
  if dnsErr!=nil||len(ips)==0{add("domain","DNS домена подключения","error","Домен не разрешается в IP")}else{add("domain","DNS домена подключения","ok",strings.Join(ipStrings(ips),", "))}
@@ -46,7 +45,6 @@ func (s *server) selfCheck(w http.ResponseWriter,r *http.Request){
  writeJSON(w,http.StatusOK,map[string]any{"checked_at":now,"checks":checks,"tls":map[string]any{"connection":primary,"probe":probeTLS}})
 }
 func systemdUnitState(parent context.Context,unit string)string{ctx,cancel:=context.WithTimeout(parent,3*time.Second);defer cancel();out,err:=exec.CommandContext(ctx,"systemctl","is-active",unit).Output();if err!=nil{v:=strings.TrimSpace(string(out));if v!=""{return v};if ctx.Err()!=nil{return "unknown"};return "inactive"};return strings.TrimSpace(string(out))}
-func validateCaddyConfig(parent context.Context)error{ctx,cancel:=context.WithTimeout(parent,5*time.Second);defer cancel();return exec.CommandContext(ctx,"/opt/NaiveProxy/bin/caddy","validate","--config","/opt/NaiveProxy/config/Caddyfile","--adapter","caddyfile").Run()}
 func checkHTTP2ALPN(parent context.Context,domain string,port int)error{ctx,cancel:=context.WithTimeout(parent,5*time.Second);defer cancel();d:=net.Dialer{Timeout:4*time.Second};conn,err:=d.DialContext(ctx,"tcp",net.JoinHostPort(domain,strconv.Itoa(port)));if err!=nil{return err};defer conn.Close();tc:=tls.Client(conn,&tls.Config{ServerName:domain,MinVersion:tls.VersionTLS12,NextProtos:[]string{"h2"}});if err=tc.HandshakeContext(ctx);err!=nil{return err};if tc.ConnectionState().NegotiatedProtocol!="h2"{return fmt.Errorf("HTTP/2 ALPN was not negotiated")};return nil}
 func udpPortListening(parent context.Context,port int)bool{ctx,cancel:=context.WithTimeout(parent,3*time.Second);defer cancel();out,err:=exec.CommandContext(ctx,"ss","-H","-lun").Output();if err!=nil{return false};needle:=":"+strconv.Itoa(port);for _,line:=range strings.Split(string(out),"\n"){fields:=strings.Fields(line);if len(fields)>0&&strings.HasSuffix(fields[len(fields)-2],needle){return true}};return false}
 func ipStrings(addresses []net.IPAddr)[]string{out:=make([]string,0,len(addresses));for _,a:=range addresses{out=append(out,a.IP.String())};return out}
