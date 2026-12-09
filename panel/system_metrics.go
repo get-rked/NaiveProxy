@@ -95,7 +95,7 @@ func readMemoryMetrics(out *systemMetrics) {
 func countProcSockets(path string)int {
  f,err:=os.Open(path);if err!=nil{return 0};defer f.Close()
  count:=0;scanner:=bufio.NewScanner(f);first:=true
- for scanner.Scan(){if first{first=false;continue};fields:=strings.Fields(scanner.Text());if len(fields)>3&&fields[3]=="01"{count++}}
+ for scanner.Scan(){if first{first=false;continue};fields:=strings.Fields(scanner.Text());if len(fields)>3&&(strings.Contains(path,"udp")||fields[3]=="01"){count++}}
  return count
 }
 func primaryServerIP()string {
