@@ -20,6 +20,7 @@ func (s *server) routes() http.Handler {
  // Hashed Vite assets are public so the React login route can load before authentication.
  mux.Handle("GET /assets/", http.StripPrefix("/assets/", http.FileServer(http.FS(distAssets))))
  mux.Handle("GET /api/status", s.auth.require(http.HandlerFunc(s.status)))
+ mux.Handle("GET /api/system/metrics", s.auth.require(http.HandlerFunc(s.systemMetrics)))
  mux.Handle("GET /api/manager/health", s.auth.require(http.HandlerFunc(s.managerHealth)))
  mux.Handle("GET /api/users", s.auth.require(http.HandlerFunc(s.users)))
  mux.Handle("GET /api/users/{username}/clients", s.auth.require(http.HandlerFunc(s.userClientBundle)))
