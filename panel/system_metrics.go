@@ -182,7 +182,7 @@ func primaryServerIP() string {
   results<-lookup{value:normalizePublicIP(strings.TrimSpace(string(body)))}
  }(endpoint)}
  public:=make([]string,0,2);for range endpoints{if result:=<-results;result.value!=""{public=append(public,result.value)}}
- if len(public)>0{return strings.Join(public,"\\n")}
+ if len(public)>0{return strings.Join(public,"\n")}
  addresses,_:=net.InterfaceAddrs()
  for _,target:=range []struct{network,address string}{{"udp4","1.1.1.1:53"},{"udp6","[2606:4700:4700::1111]:53"}} {
   if ip:=routeSourceIP(target.network,target.address);ip!=nil { addresses=append(addresses,&net.IPAddr{IP:ip}) }
@@ -208,5 +208,5 @@ func formatServerIPAddresses(addresses []net.Addr) string {
   normalized:=ip.String();if seen[normalized]{continue};seen[normalized]=true
   if v4:=ip.To4();v4!=nil{ipv4=append(ipv4,v4.String())}else if ip.To16()!=nil{ipv6=append(ipv6,ip.String())}
  }
- sort.Strings(ipv4);sort.Strings(ipv6);return strings.Join(append(ipv4,ipv6...),"\\n")
+ sort.Strings(ipv4);sort.Strings(ipv6);return strings.Join(append(ipv4,ipv6...),"\n")
 }

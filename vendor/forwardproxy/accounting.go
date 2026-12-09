@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
  "net/http"
+ "strings"
 	"os"
 	"path/filepath"
 	"sync"

@@ -13,7 +13,7 @@ func TestFormatServerIPAddressesIncludesIPv4AndIPv6(t *testing.T) {
   &net.IPNet{IP:net.ParseIP("fe80::1"),Mask:net.CIDRMask(64,128)},
  }
  got:=formatServerIPAddresses(addresses)
- want:="203.0.113.10 · 2001:db8::10"
+ want:="203.0.113.10\n2001:db8::10"
  if got!=want { t.Fatalf("formatServerIPAddresses() = %q, want %q",got,want) }
 }
 
