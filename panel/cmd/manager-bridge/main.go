@@ -142,7 +142,9 @@ func (b bridge) handle(req request) response {
         if len(req.Payload)!=0 && string(req.Payload)!="null" { return response{Error:"operation does not accept a payload"} }; return b.listBackups()
     case "backups.create":
         if len(req.Payload)!=0 && string(req.Payload)!="null" { return response{Error:"operation does not accept a payload"} }; return b.startBackup(req,"backups.create","")
-    case "backups.restore":
+    case "backups.delete":
+        var payload struct { ID string `json:"id"` }; d:=json.NewDecoder(bytes.NewReader(req.Payload)); d.DisallowUnknownFields(); if d.Decode(&payload)!=nil||d.Decode(new(any))!=io.EOF||!backupIDPattern.MatchString(payload.ID){return response{Error:"invalid backup identifier"}}; return b.startBackup(req,"backups.delete",payload.ID)
+	case "backups.restore":
         var payload struct { ID string `json:"id"` }; d:=json.NewDecoder(bytes.NewReader(req.Payload)); d.DisallowUnknownFields(); if d.Decode(&payload)!=nil||d.Decode(new(any))!=io.EOF||!backupIDPattern.MatchString(payload.ID){return response{Error:"invalid backup identifier"}}; return b.startBackup(req,"backups.restore",payload.ID)
 	case "operation.status":
 		return b.operationStatus(req)
