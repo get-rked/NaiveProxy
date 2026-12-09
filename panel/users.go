@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"time"
 )
 
 func (s *server) users(w http.ResponseWriter, r *http.Request) {
@@ -53,11 +54,18 @@ func (s *server) rotateUser(w http.ResponseWriter, r *http.Request) {
 	s.mutateUser(w, r, "users.rotate", true)
 }
 
+func (s *server) updateUser(w http.ResponseWriter, r *http.Request) {
+	s.mutateUser(w, r, "users.update", false)
+}
+
 func (s *server) mutateUser(w http.ResponseWriter, r *http.Request, operation string, passwordRequired bool) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	var input struct {
-		Username string
-		Password *string
+		Username string `json:"username"`
+		Password *string `json:"password,omitempty"`
+		ExpiresAt string `json:"expires_at,omitempty"`
+		TrafficLimitBytes int64 `json:"traffic_limit_bytes,omitempty"`
+		Disabled bool `json:"disabled,omitempty"`
 	}
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
@@ -77,9 +85,22 @@ func (s *server) mutateUser(w http.ResponseWriter, r *http.Request, operation st
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "password is not accepted for this operation"})
 		return
 	}
-	result, err := (panelServices{manager: s.manager}).MutateUser(r.Context(), operation, input.Username, input.Password)
+	if input.TrafficLimitBytes < 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error":"invalid traffic limit"}); return
+	}
+	if input.ExpiresAt != "" {
+		if _, err := time.Parse(time.RFC3339, input.ExpiresAt); err != nil { writeJSON(w, http.StatusBadRequest, map[string]string{"error":"invalid expiry"}); return }
+	}
+	if operation == "users.delete" && (input.ExpiresAt != "" || input.TrafficLimitBytes != 0 || input.Disabled) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error":"delete accepts only a username"}); return
+	}
+	result, err := (panelServices{manager: s.manager}).MutateUser(r.Context(), operation, input.Username, input.Password, input.ExpiresAt, input.TrafficLimitBytes, input.Disabled)
 	if err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "user change could not be started"})
+		return
+	}
+	if operation == "users.update" {
+		writeJSON(w, http.StatusOK, map[string]string{"status":"updated", "username":input.Username})
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]string{
