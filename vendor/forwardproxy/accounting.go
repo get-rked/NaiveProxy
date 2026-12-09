@@ -54,7 +54,7 @@ func newAccountingStore(path string) (*accountingStore, error) {
 func loadAccountPolicy(path, username string) (accountPolicy, error) {
 	if path == "" { return accountPolicy{}, nil }
 	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) { return accountPolicy{}, nil }
+	if errors.Is(err, os.ErrNotExist) { return accountPolicy{}, errors.New("user policy file is missing") }
 	if err != nil { return accountPolicy{}, err }
 	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0022 != 0 { return accountPolicy{}, errors.New("unsafe user policy file") }
 	file, err := os.Open(path); if err != nil { return accountPolicy{}, err }; defer file.Close()
