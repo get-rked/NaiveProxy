@@ -126,20 +126,17 @@ func createBackupArchiveForTargets(root string,targets []string)(backupSummary,e
  file,err:=os.OpenFile(filepath.Join(temp,"snapshot.tar.gz"),os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600);if err!=nil{return result,err}
  gz:=gzip.NewWriter(file);tw:=tar.NewWriter(gz);manifest:=backupManifest{Version:1,ID:id,CreatedAt:created,Files:map[string]string{},Services:map[string]backupServiceState{}};var total int64
  for _,svc:=range []string{"naiveproxy-caddy.service","naiveproxy-panel.service","naiveproxy-manager-bridge.service"}{manifest.Services[svc]=backupServiceState{Active:systemdState(svc)=="active",Enabled:systemdEnabled(svc)}}
- add:=func(path string,info os.FileInfo)error{
-  if info.Mode()&os.ModeSymlink!=0||!info.IsDir()&&!info.Mode().IsRegular(){return fmt.Errorf("unsupported file type: %s",path)}
-  rel,err:=filepath.Rel("/",path);if err!=nil{return err};name:=filepath.ToSlash(rel)
-  h,err:=tar.FileInfoHeader(info,"");if err!=nil{return err};h.Name="payload/"+name
-  if info.IsDir(){h.Name+="/";h.Typeflag=tar.TypeDir;h.Size=0;return tw.WriteHeader(h)}
-  if info.Size()<0||total+info.Size()>backupArchiveLimit{return errors.New("backup exceeds maximum size")}
-  in,err:=os.Open(path);if err!=nil{return err};defer in.Close()
-  sum:=sha256.New();h.Size=info.Size()
-  if err=tw.WriteHeader(h);err!=nil{return err};n,err:=io.Copy(tw,io.TeeReader(in,sum));if err!=nil{return err};if n!=info.Size(){return errors.New("source file changed during backup")}
-  manifest.Files[name]=hex.EncodeToString(sum.Sum(nil));total+=n;return nil
+ var walkTotal int64
+ for _,target:=range targets{
+  source,openErr:=openBackupTarget(target)
+  if os.IsNotExist(openErr){continue}
+  if openErr!=nil{_ = tw.Close();_ = gz.Close();_ = file.Close();return result,fmt.Errorf("unsafe backup source %s: %w",target,openErr)}
+  rel:=strings.TrimPrefix(filepath.Clean(target),string(filepath.Separator))
+  walkErr:=writeBackupFD(tw,source,filepath.ToSlash(rel),manifest.Files,&walkTotal)
+  _=source.Close()
+  if walkErr!=nil{_ = tw.Close();_ = gz.Close();_ = file.Close();return result,walkErr}
  }
- var walk func(string)error
- walk=func(path string)error{info,err:=os.Lstat(path);if os.IsNotExist(err){return nil};if err!=nil{return err};if err=add(path,info);err!=nil{return err};if info.IsDir(){children,err:=os.ReadDir(path);if err!=nil{return err};for _,child:=range children{if err:=walk(filepath.Join(path,child.Name()));err!=nil{return err}}};return nil}
- for _,target:=range targets{if err:=walk(target);err!=nil{_ = tw.Close();_ = gz.Close();_ = file.Close();return result,err}}
+ total=walkTotal
  data,err:=json.Marshal(manifest);if err==nil{err=tw.WriteHeader(&tar.Header{Name:"manifest.json",Mode:0600,Size:int64(len(data)),ModTime:created})};if err==nil{_,err=tw.Write(data)}
  if e:=tw.Close();err==nil{err=e};if e:=gz.Close();err==nil{err=e};if e:=file.Close();err==nil{err=e};if err!=nil{return result,err}
  final:=filepath.Join(root,id);if err=os.Rename(temp,final);err!=nil{return result,err};if err=os.Chmod(final,0700);err!=nil{return result,err}
@@ -219,7 +216,7 @@ func restoreBackupArchiveAt(root,installRoot,id string)error{
   if len(failures)>0{return fmt.Errorf("%s",strings.Join(failures,", "))};return nil
  }
  rollbackAndReport:=func(cause error)error{if rollbackErr:=rollbackLive();rollbackErr!=nil{return fmt.Errorf("%w; rollback also failed: %v",cause,rollbackErr)};return cause}
- for _,target:=range backupTargets{
+ for _,target:=range targets{
   if _,e:=os.Lstat(target);e!=nil&&!os.IsNotExist(e){err=e;break}
   stagedTarget:=filepath.Join(staged,strings.TrimPrefix(target,"/"))
   if _,e:=os.Lstat(stagedTarget);os.IsNotExist(e){
@@ -276,4 +273,36 @@ func backupArchiveHasTarget(archive,target string)(bool,error){
  gz,err:=gzip.NewReader(f);if err!=nil{return false,err};defer gz.Close();tr:=tar.NewReader(gz)
  name:=strings.TrimPrefix(target,"/")
  for{h,e:=tr.Next();if e==io.EOF{return false,nil};if e!=nil{return false,e};if h.Name=="manifest.json"{continue};rel:=strings.TrimPrefix(h.Name,"payload/");if rel==name||strings.HasPrefix(rel,name+"/"){return true,nil}}
+}
+
+func openBackupTarget(path string)(*os.File,error){
+ if !filepath.IsAbs(path)||filepath.Clean(path)!=path{return nil,errors.New("backup target must be a clean absolute path")}
+ fd,err:=syscall.Open("/",syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_CLOEXEC,0);if err!=nil{return nil,err}
+ parts:=strings.Split(strings.TrimPrefix(path,"/"),string(filepath.Separator))
+ for i,part:=range parts{
+  if part==""||part=="."||part==".."{_ = syscall.Close(fd);return nil,errors.New("invalid backup target component")}
+  flags:=syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW|syscall.O_NONBLOCK
+  if i<len(parts)-1{flags|=syscall.O_DIRECTORY}
+  next,e:=syscall.Openat(fd,part,flags,0);_ = syscall.Close(fd);if e!=nil{return nil,e};fd=next
+ }
+ f:=os.NewFile(uintptr(fd),path);if f==nil{_ = syscall.Close(fd);return nil,errors.New("backup target could not be opened")};return f,nil
+}
+func writeBackupFD(tw *tar.Writer,source *os.File,archiveName string,checksums map[string]string,total *int64)error{
+ info,err:=source.Stat();if err!=nil{return err}
+ if info.Mode()&os.ModeSymlink!=0{return errors.New("symlink encountered in backup source")}
+ header,err:=tar.FileInfoHeader(info,"");if err!=nil{return err};header.Name="payload/"+archiveName
+ if info.IsDir(){
+  header.Name+="/";header.Typeflag=tar.TypeDir;header.Size=0;if err=tw.WriteHeader(header);err!=nil{return err}
+  children,err:=source.ReadDir(-1);if err!=nil{return err}
+  for _,child:=range children{flags:=syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW|syscall.O_NONBLOCK;childFD,e:=syscall.Openat(int(source.Fd()),child.Name(),flags,0);if e!=nil{return fmt.Errorf("cannot safely open backup entry %s: %w",child.Name(),e)}
+   childFile:=os.NewFile(uintptr(childFD),child.Name());if childFile==nil{_ = syscall.Close(childFD);return errors.New("backup entry could not be opened")}
+   e=writeBackupFD(tw,childFile,archiveName+"/"+child.Name(),checksums,total);_ = childFile.Close();if e!=nil{return e}
+  };return nil
+ }
+ if !info.Mode().IsRegular(){return fmt.Errorf("unsupported file type in backup source: %s",archiveName)}
+ if info.Size()<0||*total+info.Size()>backupArchiveLimit{return errors.New("backup exceeds maximum size")}
+ hash:=sha256.New();header.Size=info.Size();if err=tw.WriteHeader(header);err!=nil{return err}
+ n,err:=io.Copy(tw,io.TeeReader(source,hash));if err!=nil{return err};after,statErr:=source.Stat();if statErr!=nil{return statErr}
+ if n!=info.Size()||after.Size()!=info.Size()||!after.ModTime().Equal(info.ModTime()){return errors.New("source file changed during backup")}
+ checksums[archiveName]=hex.EncodeToString(hash.Sum(nil));*total+=n;return nil
 }
