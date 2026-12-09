@@ -1965,7 +1965,8 @@ RestrictSUIDSGID=true
 LockPersonality=true
 MemoryDenyWriteExecute=true
 ProtectProc=invisible
-ProcSubset=pid
+# System metrics require /proc/stat, /proc/meminfo, /proc/uptime and /proc/net.
+ProcSubset=all
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 
