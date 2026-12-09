@@ -238,6 +238,7 @@ func (b bridge) runConnectionChange(id string, encoded []byte) {
 	}
 	command.WaitDelay = 90 * time.Second
 	command.Stdin = bytes.NewReader(encoded)
+	command.Stderr = os.Stderr // Preserve the manager diagnostic in the bridge service journal.
 	output, err := command.Output()
 	succeeded := err == nil && ctx.Err() == nil
 	if succeeded {
