@@ -85,6 +85,9 @@ PREPARED_BRIDGE_CANDIDATE=''
 PANEL_AUTH_CANDIDATE=''
 PANEL_BASEPATH=''
 PANEL_CREDENTIALS_FILE=''
+PREPARED_PLAN_FILE=''
+PREPARED_USERS_FILE=''
+PREPARED_CADDY_FILE=''
 
 SOURCE_ONLY="${NAIVEPROXY_MANAGER_SOURCE_ONLY:-0}"
 TEST_MODE="${NAIVEPROXY_MANAGER_TEST_MODE:-0}"
@@ -3080,15 +3083,13 @@ PY
 
 prepare_plan_artifacts() {
   ensure_runtime_dir
-  local plan_file users_file caddy_file
-  plan_file=$(mktemp "${RUNTIME_DIR}/plan.XXXXXX")
-  users_file=$(mktemp "${RUNTIME_DIR}/users.XXXXXX")
-  caddy_file=$(mktemp "${RUNTIME_DIR}/Caddyfile.XXXXXX")
-  write_plan_json "$plan_file"
-  write_users_file "$users_file"
-  render_caddyfile "$plan_file" "$users_file" "$PANEL_BASEPATH" >"$caddy_file"
-  chmod 0600 "$plan_file" "$users_file" "$caddy_file"
-  printf '%s\n%s\n%s\n' "$plan_file" "$users_file" "$caddy_file"
+  PREPARED_PLAN_FILE=$(mktemp "${RUNTIME_DIR}/plan.XXXXXX")
+  PREPARED_USERS_FILE=$(mktemp "${RUNTIME_DIR}/users.XXXXXX")
+  PREPARED_CADDY_FILE=$(mktemp "${RUNTIME_DIR}/Caddyfile.XXXXXX")
+  write_plan_json "$PREPARED_PLAN_FILE"
+  write_users_file "$PREPARED_USERS_FILE"
+  render_caddyfile "$PREPARED_PLAN_FILE" "$PREPARED_USERS_FILE" "$PANEL_BASEPATH" >"$PREPARED_CADDY_FILE"
+  chmod 0600 "$PREPARED_PLAN_FILE" "$PREPARED_USERS_FILE" "$PREPARED_CADDY_FILE"
 }
 
 apply_installation() {
@@ -3659,8 +3660,10 @@ run_install_flow() {
   prepare_panel_auth_candidate
 
   local -a artifacts=()
-  mapfile -t artifacts < <(prepare_plan_artifacts)
-  (( ${#artifacts[@]} == 3 )) || die 'Не удалось подготовить plan artifacts.'
+  prepare_plan_artifacts
+  artifacts=("$PREPARED_PLAN_FILE" "$PREPARED_USERS_FILE" "$PREPARED_CADDY_FILE")
+  [[ -s "${artifacts[0]}" && -s "${artifacts[1]}" && -s "${artifacts[2]}" ]] ||
+    die 'Не удалось подготовить plan artifacts.'
   apply_installation "$candidate_binary" "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
 }
 
@@ -3718,8 +3721,10 @@ apply_state_change() {
   if [[ -x "$PANEL_BIN" && -x "$BRIDGE_BIN" ]]; then stage_installed_panel_binary; else prepare_panel_binary; fi
   prepare_panel_auth_candidate
   local -a artifacts=()
-  mapfile -t artifacts < <(prepare_plan_artifacts)
-  (( ${#artifacts[@]} == 3 )) || die 'Не удалось подготовить plan artifacts.'
+  prepare_plan_artifacts
+  artifacts=("$PREPARED_PLAN_FILE" "$PREPARED_USERS_FILE" "$PREPARED_CADDY_FILE")
+  [[ -s "${artifacts[0]}" && -s "${artifacts[1]}" && -s "${artifacts[2]}" ]] ||
+    die 'Не удалось подготовить plan artifacts.'
   apply_installation "$candidate_binary" "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
 }
 
@@ -3805,8 +3810,10 @@ print(match.group(1))
 PY
 )
   local -a artifacts=()
-  mapfile -t artifacts < <(prepare_plan_artifacts)
-  (( ${#artifacts[@]} == 3 )) || die 'Не удалось подготовить новую конфигурацию подключения.'
+  prepare_plan_artifacts
+  artifacts=("$PREPARED_PLAN_FILE" "$PREPARED_USERS_FILE" "$PREPARED_CADDY_FILE")
+  [[ -s "${artifacts[0]}" && -s "${artifacts[1]}" && -s "${artifacts[2]}" ]] ||
+    die 'Не удалось подготовить новую конфигурацию подключения.'
 
   begin_transaction
   install_candidate_config "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
@@ -3910,8 +3917,10 @@ print(match.group(1))
 PY
 )
   local -a artifacts=()
-  mapfile -t artifacts < <(prepare_plan_artifacts)
-  (( ${#artifacts[@]} == 3 )) || die 'Не удалось подготовить конфигурацию пользователей.'
+  prepare_plan_artifacts
+  artifacts=("$PREPARED_PLAN_FILE" "$PREPARED_USERS_FILE" "$PREPARED_CADDY_FILE")
+  [[ -s "${artifacts[0]}" && -s "${artifacts[1]}" && -s "${artifacts[2]}" ]] ||
+    die 'Не удалось подготовить конфигурацию пользователей.'
 
   begin_panel_user_transaction
   install_candidate_config "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
@@ -4332,8 +4341,10 @@ apply_noninteractive_loaded_plan() {
   prepare_panel_binary
   prepare_panel_auth_candidate
   local -a artifacts=()
-  mapfile -t artifacts < <(prepare_plan_artifacts)
-  (( ${#artifacts[@]} == 3 )) || die 'Не удалось подготовить plan artifacts.'
+  prepare_plan_artifacts
+  artifacts=("$PREPARED_PLAN_FILE" "$PREPARED_USERS_FILE" "$PREPARED_CADDY_FILE")
+  [[ -s "${artifacts[0]}" && -s "${artifacts[1]}" && -s "${artifacts[2]}" ]] ||
+    die 'Не удалось подготовить plan artifacts.'
   apply_installation "$candidate_binary" "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
 }
 
