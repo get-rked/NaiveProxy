@@ -354,6 +354,7 @@ func (b bridge) runUserChange(id, username, operation string, policy accountPoli
 	}
 	command.WaitDelay = 90 * time.Second
 	command.Stdin = bytes.NewReader(encoded)
+	command.Stderr = os.Stderr // Preserve manager diagnostics in the bridge service journal.
 	output, err := command.Output()
 	succeeded := err == nil && ctx.Err() == nil
 	if succeeded {
