@@ -941,6 +941,41 @@ if panel_basepath:
         "        }",
         "",
     ])
+# Per-DNS-record HTML decoys are served from isolated read-only directories.
+from pathlib import Path
+decoy_root = Path(decoys_path)
+decoy_dirs = {}
+if decoy_root.is_dir() and not decoy_root.is_symlink():
+    for directory in decoy_root.iterdir():
+        if not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?", directory.name) or directory.is_symlink() or not directory.is_dir():
+            raise SystemExit("invalid decoy site directory")
+        decoy_dirs[directory.name] = directory
+if staged_domain and staged_html:
+    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?", staged_domain):
+        raise SystemExit("invalid staged decoy domain")
+    decoy_dirs[staged_domain] = decoy_root / staged_domain
+for index, (domain, directory) in enumerate(sorted(decoy_dirs.items())):
+    page = directory / "index.html"
+    if directory.exists() and (directory.is_symlink() or not directory.is_dir()):
+        raise SystemExit("invalid decoy site directory")
+    if page.exists() and (page.is_symlink() or not page.is_file()):
+        raise SystemExit("invalid decoy HTML file")
+    if page.exists() and page.stat().st_size > 48 * 1024:
+        raise SystemExit("decoy HTML exceeds size limit")
+    if not page.exists() and not (staged_domain == domain and staged_html):
+        continue
+    lines.extend([
+        f"        @decoy_site_{index} {{",
+        f"            host {domain}",
+        "            not method CONNECT",
+        "        }",
+        f"        handle @decoy_site_{index} {{",
+        f"            root * {q(str(directory))}",
+        "            file_server",
+        "        }",
+    ])
+
+
 if users:
     lines.append("        forward_proxy {")
     lines.append(f"            policy_file {q(policy_path)}")
@@ -991,36 +1026,6 @@ if users:
         "",
     ])
 
-# Per-DNS-record HTML decoys are served from isolated read-only directories.
-from pathlib import Path
-decoy_root = Path(decoys_path)
-decoy_dirs = {}
-if decoy_root.is_dir() and not decoy_root.is_symlink():
-    for directory in decoy_root.iterdir():
-        if not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?", directory.name) or directory.is_symlink() or not directory.is_dir():
-            raise SystemExit("invalid decoy site directory")
-        decoy_dirs[directory.name] = directory
-if staged_domain and staged_html:
-    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?", staged_domain):
-        raise SystemExit("invalid staged decoy domain")
-    decoy_dirs[staged_domain] = decoy_root / staged_domain
-for index, (domain, directory) in enumerate(sorted(decoy_dirs.items())):
-    page = directory / "index.html"
-    if directory.exists() and (directory.is_symlink() or not directory.is_dir()):
-        raise SystemExit("invalid decoy site directory")
-    if page.exists() and (page.is_symlink() or not page.is_file()):
-        raise SystemExit("invalid decoy HTML file")
-    if page.exists() and page.stat().st_size > 48 * 1024:
-        raise SystemExit("decoy HTML exceeds size limit")
-    if not page.exists() and not (staged_domain == domain and staged_html):
-        continue
-    lines.extend([
-        f"        @decoy_site_{index} host {domain}",
-        f"        handle @decoy_site_{index} {{",
-        f"            root * {q(str(directory))}",
-        "            file_server",
-        "        }",
-    ])
 
 mode = decoy["mode"]
 if mode == "static":

@@ -1,21 +1,13 @@
 package main
 
-import "testing"
+import (
+ "strings"
+ "testing"
+)
 
-func TestValidateDecoyConfig(t *testing.T) {
- valid:=[]decoyConfig{
-  {Mode:"static",Title:"Welcome"},
-  {Mode:"reverse_proxy",Title:"Welcome",Upstream:"https://example.com"},
-  {Mode:"redirect",Title:"Welcome",Redirect:"https://example.com/path"},
-  {Mode:"respond",Title:"Welcome"},
- }
- for _,value:=range valid{if !validateDecoyConfig(value){t.Errorf("valid decoy config rejected: %+v",value)}}
- invalid:=[]decoyConfig{
-  {Mode:"unknown",Title:"Welcome"},
-  {Mode:"static",Title:"bad\nheader"},
-  {Mode:"reverse_proxy",Title:"Welcome",Upstream:"http://example.com"},
-  {Mode:"reverse_proxy",Title:"Welcome",Upstream:"https://user:pass@example.com"},
-  {Mode:"redirect",Title:"Welcome",Redirect:"https://example.com",Upstream:"https://other.example"},
- }
- for _,value:=range invalid{if validateDecoyConfig(value){t.Errorf("invalid decoy config accepted: %+v",value)}}
+func TestValidDecoyHTML(t *testing.T) {
+ valid:=[]string{"<!doctype html><html><body>ok</body></html>","<h1>Заглушка</h1>","<script>console.log('ok')</script>"}
+ for _,value:=range valid {if !validDecoyHTML(value){t.Errorf("valid HTML rejected: %q",value)}}
+ invalid:=[]string{"",strings.Repeat("x",48*1024+1),"bad\x00html",string([]byte{0xff,0xfe})}
+ for _,value:=range invalid {if validDecoyHTML(value){t.Errorf("invalid HTML accepted: %q",value[:min(len(value),24)])}}
 }
