@@ -168,6 +168,7 @@ func verifyBackup(path,id string)(backupManifest,error){
   seen[h.Name]=true
   if h.Typeflag==tar.TypeReg {hash:=sha256.New();n,e:=io.Copy(hash,tr);if e!=nil{return manifest,e};if n!=h.Size{return manifest,errors.New("truncated archive entry")};actualFiles[filepath.ToSlash(clean)]=hex.EncodeToString(hash.Sum(nil))}
  }
+ if _,err:=io.Copy(io.Discard,gz);err!=nil{return manifest,err}
  if !found||manifest.Version!=1||manifest.ID!=id||!backupIDPattern.MatchString(id)||manifest.CreatedAt.IsZero()||len(manifest.Files)>100000||len(manifest.Services)!=3||manifest.Files==nil{return manifest,errors.New("manifest mismatch")}
  for _,service:=range []string{"naiveproxy-caddy.service","naiveproxy-panel.service","naiveproxy-manager-bridge.service"}{if _,ok:=manifest.Services[service];!ok{return manifest,errors.New("manifest service state is incomplete")}}
  if len(actualFiles)!=len(manifest.Files){return manifest,errors.New("archive file inventory does not match manifest")}
