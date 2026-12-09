@@ -280,7 +280,12 @@ func (b bridge) startUserChange(req request) response {
 	if err := validateManagerCommand(b.managerCommand); err != nil {
 		return response{Error: "user management is unavailable"}
 	}
-	encoded, err := json.Marshal(req)
+	managerPayload := map[string]string{"username":payload.Username}
+	if payload.Password != nil { managerPayload["password"] = *payload.Password }
+	managerRaw, err := json.Marshal(managerPayload)
+	if err != nil { return response{Error:"invalid user change request"} }
+	managerRequest := request{Operation:req.Operation, Payload:managerRaw}
+	encoded, err := json.Marshal(managerRequest)
 	if err != nil || len(encoded) > maxMessageSize {
 		return response{Error: "invalid user change request"}
 	}
