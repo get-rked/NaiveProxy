@@ -201,19 +201,19 @@ func restoreBackupArchiveAt(root,installRoot,id string)error{
  // Verify every archived regular file against the manifest before touching live paths.
  f,err:=openBackupArchive(archive);if err!=nil{return err};gz,err:=gzip.NewReader(f);if err!=nil{f.Close();return err};tr:=tar.NewReader(gz)
  staged,err:=os.MkdirTemp(root,".restore-");if err!=nil{gz.Close();f.Close();return err};_ = os.Chmod(staged,0700);defer os.RemoveAll(staged)
- seen:=map[string]bool{};var expanded int64;type directoryMetadata struct{path string;mode os.FileMode;uid,gid int};directories:=[]directoryMetadata{}
+ seen:=map[string]bool{};var expanded int64;type directoryMetadata struct{path string;mode os.FileMode;uid,gid int;modTime time.Time};directories:=[]directoryMetadata{}
  for{h,e:=tr.Next();if e==io.EOF{break};if e!=nil{err=e;break};if h.Name=="manifest.json"{continue};expanded+=h.Size;if expanded>backupArchiveLimit{err=errors.New("archive expanded size exceeds limit");break}
   rel:=strings.TrimPrefix(h.Name,"payload/");clean:=filepath.Clean(filepath.FromSlash(rel));if clean=="."||filepath.IsAbs(clean)||strings.HasPrefix(clean,"..")||!allowedBackupPathForTargets("/"+clean,targets){err=errors.New("archive contains an unapproved path");break}
-  dst:=filepath.Join(staged,clean);if h.Typeflag==tar.TypeDir{if err=os.MkdirAll(dst,0700);err!=nil{break};directories=append(directories,directoryMetadata{path:dst,mode:os.FileMode(h.Mode)&0777,uid:int(h.Uid),gid:int(h.Gid)});continue}
+  dst:=filepath.Join(staged,clean);if h.Typeflag==tar.TypeDir{if err=os.MkdirAll(dst,0700);err!=nil{break};directories=append(directories,directoryMetadata{path:dst,mode:os.FileMode(h.Mode)&0777,uid:int(h.Uid),gid:int(h.Gid),modTime:h.ModTime});continue}
   if h.Typeflag!=tar.TypeReg||h.Size<0||h.Size>backupArchiveLimit{err=errors.New("archive contains an unsupported entry");break}
   if err=os.MkdirAll(filepath.Dir(dst),0700);err!=nil{break};out,e:=os.OpenFile(dst,os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600);if e!=nil{err=e;break}
   hash:=sha256.New();n,e:=io.Copy(out,io.TeeReader(tr,hash));ce:=out.Close();if e==nil{e=ce};if e!=nil{err=e;break};if n!=h.Size||manifest.Files[rel]!=hex.EncodeToString(hash.Sum(nil)){err=errors.New("archive checksum mismatch");break};seen[rel]=true
-  if err=os.Chmod(dst,os.FileMode(h.Mode)&0777);err!=nil{break};if err=os.Chown(dst,int(h.Uid),int(h.Gid));err!=nil{break}
+  if err=os.Chmod(dst,os.FileMode(h.Mode)&0777);err!=nil{break};if err=os.Chtimes(dst,h.ModTime,h.ModTime);err!=nil{break};if err=os.Chown(dst,int(h.Uid),int(h.Gid));err!=nil{break}
  }
  _=gz.Close();_=f.Close();if err!=nil{return err}
  if len(seen)!=len(manifest.Files){return errors.New("archive is incomplete")}
  sort.Slice(directories,func(i,j int)bool{return len(directories[i].path)>len(directories[j].path)})
- for _,dir:=range directories{if err=os.Chmod(dir.path,dir.mode);err!=nil{return err};if err=os.Chown(dir.path,dir.uid,dir.gid);err!=nil{return err}}
+ for _,dir:=range directories{if err=os.Chmod(dir.path,dir.mode);err!=nil{return err};if err=os.Chtimes(dir.path,dir.modTime,dir.modTime);err!=nil{return err};if err=os.Chown(dir.path,dir.uid,dir.gid);err!=nil{return err}}
  // Restore through a verified rollback snapshot; no service is stopped until extraction and validation finish.
  rollback,err:=createBackupArchiveAt(root,installRoot);if err!=nil{return fmt.Errorf("cannot create rollback snapshot: %w",err)}
  _=rollback
@@ -279,20 +279,20 @@ func restoreOneTargetFromArchive(archive,target string)error{
  gz,err:=gzip.NewReader(f);if err!=nil{return err};defer gz.Close();tr:=tar.NewReader(gz)
  parent:=filepath.Dir(target);tmp,err:=os.MkdirTemp(parent,".np-rollback-");if err!=nil{return err};defer os.RemoveAll(tmp)
  rootName:=strings.TrimPrefix(target,"/");found:=false
- type rollbackDirectoryMetadata struct{path string;mode os.FileMode;uid,gid int};directories:=[]rollbackDirectoryMetadata{}
+ type rollbackDirectoryMetadata struct{path string;mode os.FileMode;uid,gid int;modTime time.Time};directories:=[]rollbackDirectoryMetadata{}
  for{h,e:=tr.Next();if e==io.EOF{break};if e!=nil{return e};if h.Name=="manifest.json"{continue}
   rel:=strings.TrimPrefix(h.Name,"payload/");if rel!=rootName&&!strings.HasPrefix(rel,rootName+"/"){continue}
   if h.Typeflag!=tar.TypeReg&&h.Typeflag!=tar.TypeDir{return errors.New("unsupported rollback archive entry")}
   suffix:=strings.TrimPrefix(rel,rootName);suffix=strings.TrimLeft(suffix,string(filepath.Separator));dst:=filepath.Join(tmp,"root",suffix)
-  if h.Typeflag==tar.TypeDir{if err=os.MkdirAll(dst,0700);err!=nil{return err};directories=append(directories,rollbackDirectoryMetadata{path:dst,mode:os.FileMode(h.Mode)&0777,uid:int(h.Uid),gid:int(h.Gid)});found=true;continue}
+  if h.Typeflag==tar.TypeDir{if err=os.MkdirAll(dst,0700);err!=nil{return err};directories=append(directories,rollbackDirectoryMetadata{path:dst,mode:os.FileMode(h.Mode)&0777,uid:int(h.Uid),gid:int(h.Gid),modTime:h.ModTime});found=true;continue}
   if h.Size<0||h.Size>backupArchiveLimit{return errors.New("invalid rollback file size")}
   if err=os.MkdirAll(filepath.Dir(dst),0700);err!=nil{return err}
   out,e:=os.OpenFile(dst,os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600);if e!=nil{return e};hash:=sha256.New();n,e:=io.Copy(out,io.TeeReader(tr,hash));ce:=out.Close();if e==nil{e=ce};if e!=nil{return e}
   if n!=h.Size||manifest.Files[rel]!=hex.EncodeToString(hash.Sum(nil)){return errors.New("rollback checksum mismatch")}
-  if err=os.Chmod(dst,os.FileMode(h.Mode)&0777);err!=nil{return err};if err=os.Chown(dst,int(h.Uid),int(h.Gid));err!=nil{return err};found=true
+  if err=os.Chmod(dst,os.FileMode(h.Mode)&0777);err!=nil{return err};if err=os.Chtimes(dst,h.ModTime,h.ModTime);err!=nil{return err};if err=os.Chown(dst,int(h.Uid),int(h.Gid));err!=nil{return err};found=true
  }
  if !found{return errors.New("rollback target missing from snapshot")}
- sort.Slice(directories,func(i,j int)bool{return len(directories[i].path)>len(directories[j].path)});for _,dir:=range directories{if err=os.Chmod(dir.path,dir.mode);err!=nil{return err};if err=os.Chown(dir.path,dir.uid,dir.gid);err!=nil{return err}}
+ sort.Slice(directories,func(i,j int)bool{return len(directories[i].path)>len(directories[j].path)});for _,dir:=range directories{if err=os.Chmod(dir.path,dir.mode);err!=nil{return err};if err=os.Chtimes(dir.path,dir.modTime,dir.modTime);err!=nil{return err};if err=os.Chown(dir.path,dir.uid,dir.gid);err!=nil{return err}}
  staged:=filepath.Join(tmp,"root");if _,err=os.Lstat(staged);err!=nil{return err}
  old:=target+".rollback-old";_ = os.RemoveAll(old)
  if _,err=os.Lstat(target);err==nil{if err=os.Rename(target,old);err!=nil{return err}}
@@ -391,8 +391,8 @@ func copyStagedTarget(source,target string)error{
   for _,entry:=range entries{if err=copyStagedTarget(filepath.Join(source,entry.Name()),filepath.Join(target,entry.Name()));err!=nil{return err}}
   stat,ok:=info.Sys().(*syscall.Stat_t);if !ok{return errors.New("staged directory metadata is unavailable")}
   if err=os.Chmod(target,info.Mode().Perm());err!=nil{return err}
-  if err=os.Chown(target,int(stat.Uid),int(stat.Gid));err!=nil{return err}
-  return os.Chtimes(target,info.ModTime(),info.ModTime())
+  if err=os.Chtimes(target,info.ModTime(),info.ModTime());err!=nil{return err}
+  return os.Chown(target,int(stat.Uid),int(stat.Gid))
  }
  if !info.Mode().IsRegular(){return errors.New("staged restore contains an unsupported file type")}
  fd,err:=syscall.Open(source,syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW,0);if err!=nil{return err}
@@ -403,8 +403,8 @@ func copyStagedTarget(source,target string)error{
  copied,copyErr:=io.Copy(output,input);if copyErr==nil&&copied!=info.Size(){copyErr=errors.New("staged file copy was incomplete")}
  if copyErr==nil{copyErr=output.Sync()};closeErr:=output.Close();if copyErr==nil{copyErr=closeErr};if copyErr!=nil{return copyErr}
  stat,ok:=info.Sys().(*syscall.Stat_t);if !ok{return errors.New("staged file metadata is unavailable")}
- if err=os.Chmod(target,info.Mode().Perm());err!=nil{return err};if err=os.Chown(target,int(stat.Uid),int(stat.Gid));err!=nil{return err}
- return os.Chtimes(target,info.ModTime(),info.ModTime())
+ if err=os.Chmod(target,info.Mode().Perm());err!=nil{return err};if err=os.Chtimes(target,info.ModTime(),info.ModTime());err!=nil{return err}
+ return os.Chown(target,int(stat.Uid),int(stat.Gid))
 }
 
 func checkInterruptedRestore(targets []string)error{
