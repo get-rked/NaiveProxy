@@ -72,6 +72,7 @@ type operationRecord struct {
 	Status string
 	Username string
 	BackupID string
+	Error string
 	Created time.Time
 }
 
@@ -326,11 +327,11 @@ func (b bridge) runUserChange(id, username, operation string, policy accountPoli
 	if b.startDelay > 0 { time.Sleep(b.startDelay) }
 	b.updateOperation(id, "running")
 	previousPolicy, hadPreviousPolicy, policyErr := b.readUserPolicy(username)
-	if policyErr != nil { b.updateOperation(id, "failed"); return }
+	if policyErr != nil { b.updateOperationFailure(id, "user policy file could not be read"); return }
 	if operation == "users.create" {
-		if err := b.applyUserPolicy(username, operation, policy); err != nil { b.updateOperation(id, "failed"); return }
+		if err := b.applyUserPolicy(username, operation, policy); err != nil { b.updateOperationFailure(id, "user policy file could not be updated"); return }
 	} else if operation == "users.delete" {
-		if err := b.applyUserPolicy(username, "users.update", accountPolicy{Disabled:true}); err != nil { b.updateOperation(id, "failed"); return }
+		if err := b.applyUserPolicy(username, "users.update", accountPolicy{Disabled:true}); err != nil { b.updateOperationFailure(id, "user policy file could not be updated"); return }
 	}
 	timeout := b.commandTimeout
 	if timeout <= 0 {
@@ -370,10 +371,31 @@ func (b bridge) runUserChange(id, username, operation string, policy accountPoli
 	if !succeeded && (operation == "users.create" || operation == "users.delete") {
 		if hadPreviousPolicy { _ = b.applyUserPolicy(username, "users.update", previousPolicy) } else { _ = b.applyUserPolicy(username, "users.delete", accountPolicy{}) }
 	}
-	if succeeded { b.updateOperation(id, "succeeded") } else { b.updateOperation(id, "failed") }
+	if succeeded {
+		b.updateOperation(id, "succeeded")
+	} else {
+		failure := "manager command failed; inspect the manager bridge journal"
+		if ctx.Err() != nil {
+			failure = "manager command timed out"
+		} else if err != nil {
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) {
+				failure = fmt.Sprintf("manager command exited with code %d; inspect the manager bridge journal", exitErr.ExitCode())
+			}
+		}
+		b.updateOperationFailure(id, failure)
+	}
 }
 
 func (b bridge) updateOperation(id, status string) {
+	b.setOperationResult(id, status, "")
+}
+
+func (b bridge) updateOperationFailure(id, message string) {
+	b.setOperationResult(id, "failed", message)
+}
+
+func (b bridge) setOperationResult(id, status, message string) {
 	b.operations.mu.Lock()
 	defer b.operations.mu.Unlock()
 	job, ok := b.operations.jobs[id]
@@ -381,6 +403,7 @@ func (b bridge) updateOperation(id, status string) {
 		return
 	}
 	job.Status = status
+	job.Error = message
 	b.operations.jobs[id] = job
 	if status == "succeeded" || status == "failed" {
 		b.operations.active = false
@@ -410,7 +433,8 @@ func (b bridge) operationStatus(req request) response {
 		"operation_id": job.ID,
 		"status": job.Status,
 		"username": job.Username,
-        "backup_id": job.BackupID,
+		"backup_id": job.BackupID,
+		"error": job.Error,
 	}}
 }
 
