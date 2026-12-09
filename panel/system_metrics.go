@@ -5,6 +5,7 @@ import (
  "context"
  "net"
  "net/http"
+ "io"
  "os"
  "runtime"
  "sort"
@@ -37,6 +38,8 @@ type metricState struct {
  initialized bool
  latest systemMetrics
  history []metricSample
+ serverIP string
+ serverIPChecked time.Time
 }
 type systemMetrics struct {
  CPUPercent float64 `json:"cpu_percent"`
@@ -96,7 +99,17 @@ func (s *server) sampleSystemMetrics() {
  }
  result.TCPConnections=countProcSockets("/proc/net/tcp")+countProcSockets("/proc/net/tcp6")
  result.UDPConnections=countProcSockets("/proc/net/udp")+countProcSockets("/proc/net/udp6")
- result.ServerIP=primaryServerIP()
+ s.metrics.mu.Lock()
+ cachedIP, checkedIP := s.metrics.serverIP, s.metrics.serverIPChecked
+ s.metrics.mu.Unlock()
+ if checkedIP.IsZero() || now.Sub(checkedIP) >= 5*time.Minute {
+  discovered := primaryServerIP()
+  s.metrics.mu.Lock()
+  s.metrics.serverIP, s.metrics.serverIPChecked = discovered, now
+  cachedIP = discovered
+  s.metrics.mu.Unlock()
+ }
+ result.ServerIP=cachedIP
  sample:=metricSample{SampledAt:result.SampledAt,CPUPercent:result.CPUPercent,RXBytesPerSecond:result.RXBytesPerSecond,TXBytesPerSecond:result.TXBytesPerSecond,TCPConnections:result.TCPConnections,UDPConnections:result.UDPConnections,MemoryPercent:metricPercent(result.MemoryUsed,result.MemoryTotal),SwapPercent:metricPercent(result.SwapUsed,result.SwapTotal),DiskPercent:metricPercent(result.DiskUsed,result.DiskTotal)}
  s.metrics.mu.Lock()
  s.metrics.history=trimMetricHistory(s.metrics.history,sample)
@@ -158,30 +171,33 @@ func countProcSockets(path string)int {
  return count
 }
 func primaryServerIP() string {
- addresses,err:=net.InterfaceAddrs()
- if err!=nil { return "" }
- return formatServerIPAddresses(addresses)
+ type lookup struct { value string }
+ endpoints:=[]string{"https://api.ipify.org","https://api6.ipify.org"}
+ results:=make(chan lookup,len(endpoints));client:=&http.Client{Timeout:1800*time.Millisecond}
+ for _,endpoint:=range endpoints { go func(url string) {
+  req,err:=http.NewRequest(http.MethodGet,url,nil);if err!=nil{results<-lookup{};return}
+  resp,err:=client.Do(req);if err!=nil{results<-lookup{};return};defer resp.Body.Close()
+  if resp.StatusCode!=http.StatusOK{results<-lookup{};return}
+  body,err:=io.ReadAll(io.LimitReader(resp.Body,128));if err!=nil{results<-lookup{};return}
+  results<-lookup{value:normalizePublicIP(strings.TrimSpace(string(body)))}
+ }(endpoint)}
+ public:=make([]string,0,2);for range endpoints{if result:=<-results;result.value!=""{public=append(public,result.value)}}
+ if len(public)>0{return strings.Join(public," · ")}
+ addresses,err:=net.InterfaceAddrs();if err!=nil{return ""};return formatServerIPAddresses(addresses)
 }
-
+func normalizePublicIP(value string) string {
+ ip:=net.ParseIP(strings.TrimSpace(value))
+ if ip==nil||!ip.IsGlobalUnicast()||ip.IsPrivate()||ip.IsLoopback()||ip.IsUnspecified()||ip.IsMulticast()||ip.IsLinkLocalUnicast()||ip.IsLinkLocalMulticast(){return ""}
+ return ip.String()
+}
 func formatServerIPAddresses(addresses []net.Addr) string {
- seen:=make(map[string]bool)
- ipv4:=make([]string,0)
- ipv6:=make([]string,0)
+ seen:=make(map[string]bool);ipv4:=make([]string,0);ipv6:=make([]string,0)
  for _,address:=range addresses {
   var ip net.IP
-  switch value:=address.(type) {
-  case *net.IPNet: ip=value.IP
-  case *net.IPAddr: ip=value.IP
-  default: continue
-  }
-  if ip==nil || ip.IsLoopback() || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() { continue }
-  normalized:=ip.String()
-  if seen[normalized] { continue }
-  seen[normalized]=true
-  if v4:=ip.To4();v4!=nil { ipv4=append(ipv4,v4.String()) } else if ip.To16()!=nil { ipv6=append(ipv6,ip.String()) }
+  switch value:=address.(type){case *net.IPNet:ip=value.IP;case *net.IPAddr:ip=value.IP;default:continue}
+  if ip==nil||ip.IsLoopback()||ip.IsUnspecified()||ip.IsMulticast()||ip.IsLinkLocalUnicast()||ip.IsLinkLocalMulticast(){continue}
+  normalized:=ip.String();if seen[normalized]{continue};seen[normalized]=true
+  if v4:=ip.To4();v4!=nil{ipv4=append(ipv4,v4.String())}else if ip.To16()!=nil{ipv6=append(ipv6,ip.String())}
  }
- sort.Strings(ipv4)
- sort.Strings(ipv6)
- result:=append(ipv4,ipv6...)
- return strings.Join(result," · ")
+ sort.Strings(ipv4);sort.Strings(ipv6);return strings.Join(append(ipv4,ipv6...)," · ")
 }
