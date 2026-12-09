@@ -197,6 +197,7 @@ func restoreBackupArchiveAt(root,installRoot,id string)error{
  dir:=filepath.Join(root,id);dirInfo,dirErr:=os.Lstat(dir);if dirErr!=nil{return dirErr};if !dirInfo.IsDir()||dirInfo.Mode()&os.ModeSymlink!=0||dirInfo.Mode().Perm()!=0700{return errors.New("unsafe backup directory")};if os.Geteuid()==0{st,ok:=dirInfo.Sys().(*syscall.Stat_t);if !ok||st.Uid!=0{return errors.New("backup directory must be root-owned")}}
  archive:=filepath.Join(dir,"snapshot.tar.gz");manifest,err:=verifyBackup(archive,id);if err!=nil{return err}
  targets:=backupTargetsForInstallRoot(installRoot)
+ if err:=checkInterruptedRestore(targets);err!=nil{return err}
  // Verify every archived regular file against the manifest before touching live paths.
  f,err:=openBackupArchive(archive);if err!=nil{return err};gz,err:=gzip.NewReader(f);if err!=nil{f.Close();return err};tr:=tar.NewReader(gz)
  staged,err:=os.MkdirTemp(root,".restore-");if err!=nil{gz.Close();f.Close();return err};_ = os.Chmod(staged,0700);defer os.RemoveAll(staged)
@@ -243,14 +244,15 @@ func restoreBackupArchiveAt(root,installRoot,id string)error{
  for _,target:=range targets{
   if _,e:=os.Lstat(target);e!=nil&&!os.IsNotExist(e){err=e;break}
   stagedTarget:=filepath.Join(staged,strings.TrimPrefix(target,"/"))
+  backupOld:=target+".restore-old"
+  if _,oldErr:=os.Lstat(backupOld);oldErr==nil{err=errors.New("unfinished restore recovery data exists");break}else if oldErr!=nil&&!os.IsNotExist(oldErr){err=oldErr;break}
   if _,e:=os.Lstat(stagedTarget);os.IsNotExist(e){
-   if _,liveErr:=os.Lstat(target);liveErr==nil{if e=os.RemoveAll(target);e!=nil{err=e;break};applied=append(applied,target)}else if liveErr!=nil&&!os.IsNotExist(liveErr){err=liveErr;break}
+   if _,liveErr:=os.Lstat(target);liveErr==nil{if e=os.Rename(target,backupOld);e!=nil{err=e;break};applied=append(applied,target)}else if liveErr!=nil&&!os.IsNotExist(liveErr){err=liveErr;break}
    continue
   }else if e!=nil{err=e;break}
   targetTemp,e:=os.MkdirTemp(filepath.Dir(target),".np-restore-");if e!=nil{err=e;break}
   stagedCopy:=filepath.Join(targetTemp,"payload")
   if e=copyStagedTarget(stagedTarget,stagedCopy);e!=nil{_ = os.RemoveAll(targetTemp);err=e;break}
-  backupOld:=target+".restore-old";_ = os.RemoveAll(backupOld)
   if _,e:=os.Lstat(target);e==nil{if e=os.Rename(target,backupOld);e!=nil{_ = os.RemoveAll(targetTemp);err=e;break}}
   if e:=os.Rename(stagedCopy,target);e!=nil{if _,x:=os.Lstat(backupOld);x==nil{_ = os.Rename(backupOld,target)};_ = os.RemoveAll(targetTemp);err=e;break}
   _ = os.RemoveAll(targetTemp)
@@ -402,4 +404,12 @@ func copyStagedTarget(source,target string)error{
  stat,ok:=info.Sys().(*syscall.Stat_t);if !ok{return errors.New("staged file metadata is unavailable")}
  if err=os.Chmod(target,info.Mode().Perm());err!=nil{return err};if err=os.Chown(target,int(stat.Uid),int(stat.Gid));err!=nil{return err}
  return os.Chtimes(target,info.ModTime(),info.ModTime())
+}
+
+func checkInterruptedRestore(targets []string)error{
+ for _,target:=range targets{
+  old:=target+".restore-old"
+  if _,err:=os.Lstat(old);err==nil{return fmt.Errorf("unfinished restore recovery data exists for %s; do not start another restore",filepath.Base(target))}else if !os.IsNotExist(err){return err}
+ }
+ return nil
 }
