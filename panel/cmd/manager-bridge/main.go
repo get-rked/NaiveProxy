@@ -83,6 +83,7 @@ type operationRegistry struct {
 
 type bridge struct {
     backupRoot string
+	lockFile string
 	statusFile string
 	clientsDir string
 	managerCommand string
@@ -754,6 +755,7 @@ func main() {
 	group := flag.String("group", "naiveproxy-panel", "panel access group")
 	managerCommand := flag.String("manager-command", "/opt/NaiveProxy/bin/naiveproxy-manager", "fixed root manager command for user changes")
 	backupRoot := flag.String("backup-root", "/opt/NaiveProxy/backups", "root-only backup storage directory")
+	lockFile := flag.String("lock-file", "/run/lock/naiveproxy-manager.lock", "manager transaction lock file")
 	flag.Parse()
 
 	listener, err := prepareSocket(*socket, *group)
@@ -770,7 +772,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "manager command is unavailable or unsafe")
 		os.Exit(1)
 	}
-	bridge := bridge{statusFile: *statusFile, clientsDir: *clientsDir, managerCommand: *managerCommand, operations: newOperationRegistry(), startDelay: 2 * time.Second, backupRoot: *backupRoot}
+	bridge := bridge{statusFile: *statusFile, clientsDir: *clientsDir, managerCommand: *managerCommand, operations: newOperationRegistry(), startDelay: 2 * time.Second, backupRoot: *backupRoot, lockFile: *lockFile}
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
 	go func() {

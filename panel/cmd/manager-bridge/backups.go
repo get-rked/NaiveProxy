@@ -75,12 +75,35 @@ func (b bridge) startBackup(_ request,operation,id string)response{
  return response{OK:true,Data:map[string]string{"operation_id":opID,"status":"accepted","backup_id":id}}
 }
 func (b bridge) runBackup(opID,operation,id string){
- b.updateOperation(opID,"running");var err error
+ b.updateOperation(opID,"running")
+ release,err:=acquireManagerLock(b.lockFile)
+ if err!=nil{b.updateOperation(opID,"failed");return}
+ defer release()
  if operation=="backups.create"{_,err=createBackupArchive(b.backupRoot)}else if operation=="backups.restore"{err=restoreBackupArchive(b.backupRoot,id)}else{err=errors.New("unsupported backup operation")}
  if err!=nil{b.updateOperation(opID,"failed");return}
  b.updateOperation(opID,"succeeded")
- // Allow the panel to observe the terminal state before restarting the replaced bridge binary.
- if operation=="backups.restore" { time.AfterFunc(8*time.Second,func(){_ = exec.Command("systemctl","restart","naiveproxy-manager-bridge.service").Run()}) }
+ if operation=="backups.restore" {
+  archive:=filepath.Join(b.backupRoot,id,"snapshot.tar.gz")
+  manifest,verifyErr:=verifyBackup(archive,id)
+  if verifyErr==nil {
+   time.AfterFunc(8*time.Second,func(){
+    if manifest.Services["naiveproxy-manager-bridge.service"].Active {
+     _=exec.Command("systemctl","restart","naiveproxy-manager-bridge.service").Run()
+    } else {
+     _=exec.Command("systemctl","stop","naiveproxy-manager-bridge.service").Run()
+    }
+   })
+  }
+ }
+}
+func acquireManagerLock(path string)(func(),error){
+ if path==""{path="/run/lock/naiveproxy-manager.lock"}
+ if !filepath.IsAbs(path)||filepath.Clean(path)!=path{return nil,errors.New("invalid manager lock path")}
+ if err:=os.MkdirAll(filepath.Dir(path),0755);err!=nil{return nil,err}
+ if st,err:=os.Lstat(path);err==nil&&(st.Mode()&os.ModeSymlink!=0||!st.Mode().IsRegular()){return nil,errors.New("unsafe manager lock file")}else if err!=nil&&!os.IsNotExist(err){return nil,err}
+ file,err:=os.OpenFile(path,os.O_CREATE|os.O_RDWR,0600);if err!=nil{return nil,err}
+ if err=syscall.Flock(int(file.Fd()),syscall.LOCK_EX|syscall.LOCK_NB);err!=nil{file.Close();return nil,errors.New("another manager operation is running")}
+ return func(){_ = syscall.Flock(int(file.Fd()),syscall.LOCK_UN);_ = file.Close()},nil
 }
 func createBackupArchive(root string)(backupSummary,error){
  if os.Geteuid()!=0{return backupSummary{},errors.New("root privileges required")}
