@@ -73,5 +73,9 @@ export type SystemMetrics = {
  cpu_percent:number; memory_used:number; memory_total:number; swap_used:number; swap_total:number;
  disk_used:number; disk_total:number; rx_bytes_per_second:number; tx_bytes_per_second:number;
  tcp_connections:number; udp_connections:number; uptime_seconds:number; panel_memory:number;
- panel_goroutines:number; server_ip:string; sampled_at:string;
+ panel_goroutines:number; server_ip:string; sampled_at:string; history:SystemMetricSample[];
+};
+export type SystemMetricSample = {
+ sampled_at:string; cpu_percent:number; rx_bytes_per_second:number; tx_bytes_per_second:number;
+ tcp_connections:number; udp_connections:number; memory_percent:number; swap_percent:number; disk_percent:number;
 };

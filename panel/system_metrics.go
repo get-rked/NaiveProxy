@@ -2,6 +2,7 @@ package main
 
 import (
  "bufio"
+ "context"
  "net"
  "net/http"
  "os"
@@ -13,8 +14,29 @@ import (
  "time"
 )
 
+const metricSampleInterval = 3 * time.Second
+const metricHistoryWindow = 5 * time.Minute
+
 type metricCounters struct { total uint64; idle uint64; rx uint64; tx uint64 }
-type metricState struct { mu sync.Mutex; previous metricCounters; sampled time.Time; initialized bool }
+type metricSample struct {
+ SampledAt time.Time `json:"sampled_at"`
+ CPUPercent float64 `json:"cpu_percent"`
+ RXBytesPerSecond float64 `json:"rx_bytes_per_second"`
+ TXBytesPerSecond float64 `json:"tx_bytes_per_second"`
+ TCPConnections int `json:"tcp_connections"`
+ UDPConnections int `json:"udp_connections"`
+ MemoryPercent float64 `json:"memory_percent"`
+ SwapPercent float64 `json:"swap_percent"`
+ DiskPercent float64 `json:"disk_percent"`
+}
+type metricState struct {
+ mu sync.Mutex
+ previous metricCounters
+ sampled time.Time
+ initialized bool
+ latest systemMetrics
+ history []metricSample
+}
 type systemMetrics struct {
  CPUPercent float64 `json:"cpu_percent"`
  MemoryUsed uint64 `json:"memory_used"`
@@ -32,15 +54,24 @@ type systemMetrics struct {
  PanelGoroutines int `json:"panel_goroutines"`
  ServerIP string `json:"server_ip"`
  SampledAt time.Time `json:"sampled_at"`
+ History []metricSample `json:"history"`
 }
 
-func (s *server) systemMetrics(w http.ResponseWriter, r *http.Request) {
- result:=systemMetrics{SampledAt:time.Now().UTC(),PanelGoroutines:runtime.NumGoroutine()}
+func (s *server) runMetricsSampler(ctx context.Context) {
+ s.sampleSystemMetrics()
+ ticker:=time.NewTicker(metricSampleInterval)
+ defer ticker.Stop()
+ for { select { case <-ctx.Done(): return; case <-ticker.C: s.sampleSystemMetrics() } }
+}
+
+func (s *server) sampleSystemMetrics() {
+ now:=time.Now().UTC()
+ result:=systemMetrics{SampledAt:now,PanelGoroutines:runtime.NumGoroutine()}
  var mem runtime.MemStats;runtime.ReadMemStats(&mem);result.PanelMemory=mem.Alloc
  counters:=readMetricCounters()
  s.metrics.mu.Lock()
  if s.metrics.initialized {
-  elapsed:=time.Since(s.metrics.sampled).Seconds()
+  elapsed:=now.Sub(s.metrics.sampled).Seconds()
   if elapsed>0 {
    if counters.total>s.metrics.previous.total {
     total:=counters.total-s.metrics.previous.total
@@ -51,7 +82,7 @@ func (s *server) systemMetrics(w http.ResponseWriter, r *http.Request) {
    if counters.tx>=s.metrics.previous.tx { result.TXBytesPerSecond=float64(counters.tx-s.metrics.previous.tx)/elapsed }
   }
  }
- s.metrics.previous=counters;s.metrics.sampled=time.Now();s.metrics.initialized=true
+ s.metrics.previous=counters;s.metrics.sampled=now;s.metrics.initialized=true
  s.metrics.mu.Unlock()
  readMemoryMetrics(&result)
  var fs syscall.Statfs_t
@@ -65,6 +96,28 @@ func (s *server) systemMetrics(w http.ResponseWriter, r *http.Request) {
  result.TCPConnections=countProcSockets("/proc/net/tcp")+countProcSockets("/proc/net/tcp6")
  result.UDPConnections=countProcSockets("/proc/net/udp")+countProcSockets("/proc/net/udp6")
  result.ServerIP=primaryServerIP()
+ sample:=metricSample{SampledAt:result.SampledAt,CPUPercent:result.CPUPercent,RXBytesPerSecond:result.RXBytesPerSecond,TXBytesPerSecond:result.TXBytesPerSecond,TCPConnections:result.TCPConnections,UDPConnections:result.UDPConnections,MemoryPercent:metricPercent(result.MemoryUsed,result.MemoryTotal),SwapPercent:metricPercent(result.SwapUsed,result.SwapTotal),DiskPercent:metricPercent(result.DiskUsed,result.DiskTotal)}
+ s.metrics.mu.Lock()
+ s.metrics.history=append(s.metrics.history,sample)
+ cutoff:=now.Add(-metricHistoryWindow)
+ first:=0
+ for first<len(s.metrics.history)&&s.metrics.history[first].SampledAt.Before(cutoff){first++}
+ if first>0 { s.metrics.history=append([]metricSample(nil),s.metrics.history[first:]...) }
+ s.metrics.latest=result
+ s.metrics.mu.Unlock()
+}
+
+func metricPercent(used,total uint64)float64 { if total==0{return 0};return float64(used)*100/float64(total) }
+
+func (s *server) systemMetrics(w http.ResponseWriter, r *http.Request) {
+ s.metrics.mu.Lock()
+ result:=s.metrics.latest
+ result.History=append([]metricSample(nil),s.metrics.history...)
+ s.metrics.mu.Unlock()
+ if result.SampledAt.IsZero() {
+  s.sampleSystemMetrics()
+  s.metrics.mu.Lock();result=s.metrics.latest;result.History=append([]metricSample(nil),s.metrics.history...);s.metrics.mu.Unlock()
+ }
  w.Header().Set("Cache-Control","no-store")
  writeJSON(w,http.StatusOK,result)
 }
