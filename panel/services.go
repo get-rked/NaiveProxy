@@ -40,6 +40,9 @@ type panelUser struct {
 	ExpiresAt string `json:"expires_at,omitempty"`
 	TrafficLimitBytes int64 `json:"traffic_limit_bytes"`
 	UsedBytes int64 `json:"used_bytes"`
+	UploadedBytes int64 `json:"uploaded_bytes"`
+	DownloadedBytes int64 `json:"downloaded_bytes"`
+	Devices []struct { RemoteIP string `json:"remote_ip"`; UserAgent string `json:"user_agent"`; LastSeen time.Time `json:"last_seen"` } `json:"devices,omitempty"`
 	Disabled bool `json:"disabled"`
 	ActiveSessions int64 `json:"active_sessions"`
 	LastSeen time.Time `json:"last_seen,omitempty"`
