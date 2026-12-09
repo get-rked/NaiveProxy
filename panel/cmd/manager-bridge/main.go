@@ -121,6 +121,9 @@ func (b bridge) handle(req request) response {
 		return response{OK: true, Data: map[string]any{"users": snapshot.Usernames, "details": details}}
 	case "users.clients":
 		return b.userClientBundle(req)
+	case "decoy.get":
+        if len(req.Payload)!=0&&string(req.Payload)!="null"{return response{Error:"operation does not accept a payload"}};cfg,err:=b.readDecoyConfig();if err!=nil{return response{Error:"decoy configuration is unavailable"}};return response{OK:true,Data:cfg}
+    case "decoy.update": return b.startDecoyChange(req)
 	case "connections.list":
 		if len(req.Payload) != 0 && string(req.Payload) != "null" {
 			return response{Error: "operation does not accept a payload"}
