@@ -124,3 +124,12 @@ func TestAccountingStorePersistsCanonicalSnakeCaseFields(t *testing.T) {
  for _,key:=range []string{"used_bytes","uploaded_bytes","downloaded_bytes","last_remote_ip","last_user_agent","last_seen"}{if _,ok:=user[key];!ok{t.Errorf("missing canonical field %q in %s",key,raw)}}
  if string(user["uploaded_bytes"])!="120"||string(user["downloaded_bytes"])!="340"{t.Fatalf("direction counters missing: %s",raw)}
 }
+
+func TestAccountingStoreLoadsLegacyGoFieldNames(t *testing.T) {
+ path:=filepath.Join(t.TempDir(),"usage.json")
+ legacy:=`{"users":{"alice":{"UsedBytes":38600000,"UploadedBytes":1200,"DownloadedBytes":38598800,"ActiveSessions":1,"LastRemoteIP":"203.0.113.8","LastUserAgent":"ExampleClient/1.0"}}}`
+ if err:=os.WriteFile(path,[]byte(legacy),0600);err!=nil{t.Fatal(err)}
+ store,err:=newAccountingStore(path);if err!=nil{t.Fatal(err)}
+ got:=store.usage("alice")
+ if got.UsedBytes!=38600000||got.UploadedBytes!=1200||got.DownloadedBytes!=38598800||got.LastRemoteIP!="203.0.113.8"||got.LastUserAgent!="ExampleClient/1.0"{t.Fatalf("legacy counters lost: %+v",got)}
+}
