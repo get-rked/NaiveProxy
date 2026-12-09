@@ -1890,7 +1890,6 @@ EOF
 
 render_bridge_service_unit() {
   local target=$1
-  local inaccessible_paths=""
   cat <<EOF >"$target"
 [Unit]
 Description=NaiveProxy privileged management bridge
@@ -1914,7 +1913,6 @@ PrivateDevices=true
 ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths=${CONFIG_DIR} ${STATE_DIR} ${BACKUP_ROOT} ${OUTPUT_DIR} ${RUNTIME_DIR} ${PANEL_STATE_DIR} /run/lock /etc/systemd/system
-InaccessiblePaths=${inaccessible_paths}
 NoNewPrivileges=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
