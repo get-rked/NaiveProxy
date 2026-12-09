@@ -121,10 +121,16 @@ func (Handler) CaddyModule() caddy.ModuleInfo {
 }
 
 // Provision ensures that h is set up properly before use.
+func (h *Handler) Cleanup() error {
+	if h.accounting != nil { return h.accounting.close() }
+	return nil
+}
+
 func (h *Handler) Provision(ctx caddy.Context) error {
 	h.logger = ctx.Logger(h)
 	store, err := newAccountingStore(h.UsageFile)
 	if err != nil { return fmt.Errorf("load user traffic accounting: %w", err) }
+	store.startFlushLoop()
 	h.accounting = store
 
 	if h.DialTimeout <= 0 {
