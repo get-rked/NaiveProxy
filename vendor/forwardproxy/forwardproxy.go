@@ -269,6 +269,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 			usage := h.accounting.usage(username)
 			if policy.TrafficLimitBytes > 0 && usage.UsedBytes >= policy.TrafficLimitBytes { authErr = errTrafficLimitReached }
 			if authErr == nil {
+				h.accounting.setPolicyLimit(username, policy.TrafficLimitBytes)
 				tracker = &quotaTracker{store:h.accounting, username:username, policyPath:h.PolicyFile, limit:policy.TrafficLimitBytes, policyChecked:time.Now(), cachedPolicy:policy}
 				if err := h.accounting.session(username, 1); err != nil { authErr = err } else { defer h.accounting.session(username, -1) }
 			}
