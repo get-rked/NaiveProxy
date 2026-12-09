@@ -86,3 +86,9 @@ html,body,#root{min-height:100%;margin:0}
 .monitor-loading{height:55vh;display:grid;place-items:center}
 @media(max-width:1100px){.monitor-panel-head{flex-direction:column}.monitor-legend{font-size:9px}.monitor-footer .ant-card-body{grid-template-columns:1fr 1fr}.monitor-ip{grid-column:1/-1;border-top:1px solid #e6e1d7;padding:14px 0 0;margin-top:14px}}
 @media(max-width:640px){.monitor-footer .ant-card-body{grid-template-columns:1fr}.monitor-footer-section{border-right:0;border-bottom:1px solid #e6e1d7;padding:12px 0}.monitor-footer-section:first-child{padding-top:0}.monitor-ip{grid-column:auto;border-top:0;margin-top:0}.monitor-stats{grid-template-columns:1fr;gap:10px}.monitor-stats>div{padding:0;border:0}.monitor-network-chart{height:140px}.monitor-panel-head{gap:8px}}
+
+.decoy-domain{display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid #eee9df;border-radius:8px;background:#fffefa}
+.decoy-domain>.anticon{color:#8a7654;font-size:15px}
+.decoy-domain>span{display:flex;flex-direction:column;gap:3px;flex:1;min-width:0}
+.decoy-domain b{font-size:13px;color:#454239;overflow-wrap:anywhere}
+.decoy-domain small{font-size:10px;color:#999487}
