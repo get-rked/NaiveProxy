@@ -28,6 +28,7 @@ func (s *server) routes() http.Handler {
  mux.Handle("POST /api/users/create", s.auth.require(s.auth.csrf(http.HandlerFunc(s.createUser))))
  mux.Handle("POST /api/users/delete", s.auth.require(s.auth.csrf(http.HandlerFunc(s.deleteUser))))
  mux.Handle("POST /api/users/rotate", s.auth.require(s.auth.csrf(http.HandlerFunc(s.rotateUser))))
+ mux.Handle("POST /api/users/update", s.auth.require(s.auth.csrf(http.HandlerFunc(s.updateUser))))
  mux.Handle("GET /api/operations/{id}", s.auth.require(http.HandlerFunc(s.operationStatus)))
  mux.Handle("GET /api/backups", s.auth.require(http.HandlerFunc(s.listBackups)))
  mux.Handle("POST /api/backups/create", s.auth.require(s.auth.csrf(http.HandlerFunc(s.createBackup))))
