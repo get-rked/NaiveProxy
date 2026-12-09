@@ -226,10 +226,16 @@ func restoreBackupArchiveAt(root,installRoot,id string)error{
  rollbackArchive:=filepath.Join(root,rollback.ID,"snapshot.tar.gz")
  rollbackLive:=func()error{
   failures:=[]string{}
+  for _,svc:=range services{if e:=exec.Command("systemctl","stop",svc).Run();e!=nil{failures=append(failures,"stop before rollback "+svc)}}
   for i:=len(applied)-1;i>=0;i--{target:=applied[i];exists,e:=backupArchiveHasTarget(rollbackArchive,target);if e!=nil{failures=append(failures,"inspect "+target);continue};if exists{if e=restoreOneTargetFromArchive(rollbackArchive,target);e!=nil{failures=append(failures,"restore "+target)}}else if e=os.RemoveAll(target);e!=nil{failures=append(failures,"remove "+target)}}
-  for _,svc:=range services{if previousEnabled[svc]{if e:=exec.Command("systemctl","enable",svc).Run();e!=nil{failures=append(failures,"enable "+svc)}}else{if e:=exec.Command("systemctl","disable",svc).Run();e!=nil{failures=append(failures,"disable "+svc)}};if previous[svc]=="active"{if e:=exec.Command("systemctl","start",svc).Run();e!=nil{failures=append(failures,"start "+svc)}}else{if e:=exec.Command("systemctl","stop",svc).Run();e!=nil{failures=append(failures,"stop "+svc)}}}
-  if previousBridgeEnabled{if e:=exec.Command("systemctl","enable","naiveproxy-manager-bridge.service").Run();e!=nil{failures=append(failures,"enable naiveproxy-manager-bridge.service")}}else{if e:=exec.Command("systemctl","disable","naiveproxy-manager-bridge.service").Run();e!=nil{failures=append(failures,"disable naiveproxy-manager-bridge.service")}}
   if e:=exec.Command("systemctl","daemon-reload").Run();e!=nil{failures=append(failures,"systemd daemon-reload")}
+  if e:=exec.Command(filepath.Join(installRoot,"bin","caddy"),"validate","--config",filepath.Join(installRoot,"config","Caddyfile"),"--adapter","caddyfile").Run();e!=nil{failures=append(failures,"validate rollback Caddy configuration")}
+  for _,svc:=range services{
+   if previousEnabled[svc]{if e:=exec.Command("systemctl","enable",svc).Run();e!=nil{failures=append(failures,"enable "+svc)}}else{if e:=exec.Command("systemctl","disable",svc).Run();e!=nil{failures=append(failures,"disable "+svc)}}
+   if previous[svc]=="active"{if e:=exec.Command("systemctl","start",svc).Run();e!=nil{failures=append(failures,"start "+svc)}else if systemdState(svc)!="active"{failures=append(failures,"verify active "+svc)}}else{if e:=exec.Command("systemctl","stop",svc).Run();e!=nil{failures=append(failures,"stop "+svc)}}
+  }
+  if previous["naiveproxy-panel.service"]=="active"{if e:=waitForPanelHealth();e!=nil{failures=append(failures,"verify panel health after rollback")}}
+  if previousBridgeEnabled{if e:=exec.Command("systemctl","enable","naiveproxy-manager-bridge.service").Run();e!=nil{failures=append(failures,"enable naiveproxy-manager-bridge.service")}}else{if e:=exec.Command("systemctl","disable","naiveproxy-manager-bridge.service").Run();e!=nil{failures=append(failures,"disable naiveproxy-manager-bridge.service")}}
   if len(failures)>0{return fmt.Errorf("%s",strings.Join(failures,", "))};return nil
  }
  rollbackAndReport:=func(cause error)error{if rollbackErr:=rollbackLive();rollbackErr!=nil{return fmt.Errorf("%w; rollback also failed: %v",cause,rollbackErr)};return cause}
