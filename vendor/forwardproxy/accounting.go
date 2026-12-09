@@ -159,6 +159,7 @@ func (s *accountingStore) commitDirection(username string,reserved,actual int,di
 	value := s.users[username]
 	if value.UsedBytes > int64(^uint64(0)>>1)-int64(actual) { return errors.New("traffic counter overflow") }
 	value.UsedBytes += int64(actual)
+	if direction == "upload" { value.UploadedBytes += int64(actual) } else if direction == "download" { value.DownloadedBytes += int64(actual) }
 	value.LastSeen = time.Now().UTC()
 	s.users[username] = value
 	s.dirtyBytes += int64(actual)
