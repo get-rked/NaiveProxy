@@ -216,8 +216,11 @@ func TestBridgeSerializesUserChangesAndReportsFailedCommand(t *testing.T) {
 		if value["status"] == "failed" {
 			b.operations.mu.Lock()
 			active := b.operations.active
+			job := b.operations.jobs[accepted.ID]
 			b.operations.mu.Unlock()
 			if active { t.Fatal("failed operation left mutation lock active") }
+			if job.Error == "" { t.Fatal("failed operation did not retain a safe failure reason") }
+			if value["error"] != job.Error { t.Fatalf("operation status omitted failure reason: %+v", value) }
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
