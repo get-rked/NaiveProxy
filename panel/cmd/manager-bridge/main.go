@@ -133,7 +133,7 @@ func (b bridge) handle(req request) response {
 			return response{Error: "connection metadata is unavailable"}
 		}
 		return response{OK: true, Data: map[string][]connectionSnapshot{"connections": snapshot.Connections}}
-	case "users.create", "users.delete", "users.rotate":
+	case "users.create", "users.delete", "users.rotate", "users.rename", "users.reset-traffic":
 		return b.startUserChange(req)
 	case "users.update":
 		return b.updateUserPolicy(req)
@@ -158,6 +158,7 @@ func (b bridge) handle(req request) response {
 
 type userChangePayload struct {
 	Username string `json:"username"`
+	NewUsername string `json:"new_username,omitempty"`
 	Password *string `json:"password,omitempty"`
 	ExpiresAt string `json:"expires_at,omitempty"`
 	TrafficLimitBytes int64 `json:"traffic_limit_bytes,omitempty"`
@@ -278,17 +279,23 @@ func (b bridge) startUserChange(req request) response {
 	if !usernamePattern.MatchString(payload.Username) {
 		return response{Error: "invalid username"}
 	}
-	if req.Operation == "users.delete" {
-		if payload.Password != nil || payload.ExpiresAt != "" || payload.TrafficLimitBytes != 0 || payload.Disabled { return response{Error: "delete operation accepts only a username"} }
-	} else if req.Operation == "users.create" || req.Operation == "users.rotate" {
-		if payload.Password == nil || !passwordPattern.MatchString(*payload.Password) || payload.TrafficLimitBytes < 0 { return response{Error: "invalid password or traffic limit"} }
-		if payload.ExpiresAt != "" { if _, err := time.Parse(time.RFC3339, payload.ExpiresAt); err != nil { return response{Error: "invalid user expiry"} } }
-	} else { return response{Error:"unsupported user operation"} }
+	switch req.Operation {
+	case "users.delete", "users.reset-traffic":
+		if payload.Password != nil || payload.NewUsername != "" || payload.ExpiresAt != "" || payload.TrafficLimitBytes != 0 || payload.Disabled { return response{Error:"operation accepts only a username"} }
+	case "users.create", "users.rotate":
+		if payload.Password == nil || !passwordPattern.MatchString(*payload.Password) || payload.TrafficLimitBytes < 0 || payload.NewUsername != "" { return response{Error:"invalid password or traffic limit"} }
+		if payload.ExpiresAt != "" { if _, err := time.Parse(time.RFC3339, payload.ExpiresAt); err != nil { return response{Error:"invalid user expiry"} } }
+	case "users.rename":
+		if !usernamePattern.MatchString(payload.NewUsername) || payload.NewUsername == payload.Username || payload.ExpiresAt != "" || payload.TrafficLimitBytes != 0 || payload.Disabled { return response{Error:"invalid username change"} }
+		if payload.Password != nil && !passwordPattern.MatchString(*payload.Password) { return response{Error:"invalid password"} }
+	default: return response{Error:"unsupported user operation"}
+	}
 	if err := validateManagerCommand(b.managerCommand); err != nil {
 		return response{Error: "user management is unavailable"}
 	}
 	managerPayload := map[string]string{"username":payload.Username}
 	if payload.Password != nil { managerPayload["password"] = *payload.Password }
+	if req.Operation == "users.rename" { managerPayload["new_username"] = payload.NewUsername }
 	managerRaw, err := json.Marshal(managerPayload)
 	if err != nil { return response{Error:"invalid user change request"} }
 	managerRequest := request{Operation:req.Operation, Payload:managerRaw}
