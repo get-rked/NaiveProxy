@@ -21,7 +21,7 @@ const navigation=[
 export default function AppShell(props:Props){
  const [active,setActive]=useState(location.hash.slice(1)||"overview");
  useEffect(()=>{const onHashChange=()=>setActive(location.hash.slice(1)||"overview");window.addEventListener("hashchange",onHashChange);return()=>window.removeEventListener("hashchange",onHashChange)},[]);
- const current=navigation.flatMap(item=>[item,...(item.children||[])]).find(item=>item.key===active)?.label||"Обзор";
+ const current=navigation.flatMap((item:any)=>[item,...(item.children||[])]).find(item=>item.key===active)?.label||"Обзор";
  return <ConfigProvider csp={{nonce:document.querySelector<HTMLMetaElement>('meta[name="csp-nonce"]')?.content||""}} theme={{algorithm:theme.defaultAlgorithm}}>
  {props.holder}<Layout className="shell"><Sider theme="light" breakpoint="lg" collapsedWidth="0"><div className="brand"><span className="brand-icon"><ApiOutlined/></span><span>NaiveProxy<br/><small>MANAGER</small></span></div><Menu mode="inline" selectedKeys={[active]} defaultOpenKeys={["domain-group"]} items={navigation} onClick={({key})=>{setActive(key);location.hash=key}}/><div className="sider-bottom"><Tag color="success">API подключено</Tag><span>Администрирование</span></div></Sider><Layout><Header className="topbar"><Typography.Text strong>{current}</Typography.Text><Space><Button icon={<LogoutOutlined/>} onClick={props.onLogout}>Выйти</Button></Space></Header><Content className="content">
  {active==="overview"&&<OverviewPage status={props.status} users={props.users.map(user=>user.username)} connections={props.connections} onRefresh={props.onRefresh}/>}
