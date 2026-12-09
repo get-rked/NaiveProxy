@@ -1994,6 +1994,8 @@ RestartSec=2s
 TimeoutStopSec=90s
 KillMode=control-group
 RuntimeDirectory=naiveproxy-manager naiveproxy-manager-panel
+# Keep manager staging files alive while systemd restarts the bridge during installation.
+RuntimeDirectoryPreserve=restart
 RuntimeDirectoryMode=0750
 UMask=0007
 PrivateTmp=true
