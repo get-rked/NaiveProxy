@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 )
 
@@ -29,6 +30,16 @@ func (s *server) updateConnection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	input.Domain = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(input.Domain)), ".")
+	data, readErr := os.ReadFile(s.statusFile)
+	var current settings
+	if readErr != nil || json.Unmarshal(data, &current) != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "connection settings are unavailable"})
+		return
+	}
+	if !strings.EqualFold(input.Domain, current.Server.Domain) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "DNS domain changes are only available through CLI"})
+		return
+	}
 	if input.HTTP3 == nil || len(input.Domain) < 4 || !strings.Contains(input.Domain, ".") || !validDNSName(input.Domain) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid domain"})
 		return
