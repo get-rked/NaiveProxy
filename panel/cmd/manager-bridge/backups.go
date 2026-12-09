@@ -76,8 +76,11 @@ func (b bridge) runBackup(opID,operation,id string){
  if err!=nil{b.updateOperation(opID,"failed")}else{b.updateOperation(opID,"succeeded")}
 }
 func createBackupArchive(root string)(backupSummary,error){
+ if os.Geteuid()!=0{return backupSummary{},errors.New("root privileges required")}
+ return createBackupArchiveForTargets(root,backupTargets)
+}
+func createBackupArchiveForTargets(root string,targets []string)(backupSummary,error){
  var result backupSummary
- if os.Geteuid()!=0{return result,errors.New("root privileges required")}
  if err:=secureBackupRoot(root);err!=nil{return result,err}
  var raw [16]byte;if _,err:=rand.Read(raw[:]);err!=nil{return result,err}
  id:=hex.EncodeToString(raw[:]);created:=time.Now().UTC()
@@ -98,7 +101,7 @@ func createBackupArchive(root string)(backupSummary,error){
  }
  var walk func(string)error
  walk=func(path string)error{info,err:=os.Lstat(path);if os.IsNotExist(err){return nil};if err!=nil{return err};if err=add(path,info);err!=nil{return err};if info.IsDir(){children,err:=os.ReadDir(path);if err!=nil{return err};for _,child:=range children{if err:=walk(filepath.Join(path,child.Name()));err!=nil{return err}}};return nil}
- for _,target:=range backupTargets{if err:=walk(target);err!=nil{_ = tw.Close();_ = gz.Close();_ = file.Close();return result,err}}
+ for _,target:=range targets{if err:=walk(target);err!=nil{_ = tw.Close();_ = gz.Close();_ = file.Close();return result,err}}
  data,err:=json.Marshal(manifest);if err==nil{err=tw.WriteHeader(&tar.Header{Name:"manifest.json",Mode:0600,Size:int64(len(data)),ModTime:created})};if err==nil{_,err=tw.Write(data)}
  if e:=tw.Close();err==nil{err=e};if e:=gz.Close();err==nil{err=e};if e:=file.Close();err==nil{err=e};if err!=nil{return result,err}
  final:=filepath.Join(root,id);if err=os.Rename(temp,final);err!=nil{return result,err};if err=os.Chmod(final,0700);err!=nil{return result,err}

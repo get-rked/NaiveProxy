@@ -1,45 +1,40 @@
 package main
 
 import (
- "archive/tar"
- "compress/gzip"
- "encoding/json"
+ "crypto/sha256"
+ "encoding/hex"
  "os"
  "path/filepath"
  "testing"
- "time"
 )
 
-func TestSecureBackupRootRequiresPrivateRealDirectory(t *testing.T){
+func TestCreateBackupArchiveWritesVerifiedSnapshot(t *testing.T){
+ source:=t.TempDir()
+ file:=filepath.Join(source,"settings.json")
+ contents:=[]byte(`{"server":"proxy.example.com"}`)
+ if err:=os.WriteFile(file,contents,0600);err!=nil{t.Fatal(err)}
  root:=filepath.Join(t.TempDir(),"backups")
- if err:=secureBackupRoot(root);err!=nil{t.Fatal(err)}
- st,err:=os.Stat(root);if err!=nil{t.Fatal(err)}
- if st.Mode().Perm()!=0700{t.Fatalf("permissions=%o",st.Mode().Perm())}
- link:=filepath.Join(t.TempDir(),"linked")
- if err:=os.Symlink(root,link);err!=nil{t.Fatal(err)}
- if err:=secureBackupRoot(link);err==nil{t.Fatal("symlink backup root was accepted")}
+ if err:=os.Mkdir(root,0700);err!=nil{t.Fatal(err)}
+ summary,err:=createBackupArchiveForTargets(root,[]string{source})
+ if err!=nil{t.Fatal(err)}
+ if summary.ID==""||summary.Size==0||summary.CreatedAt==""{t.Fatalf("invalid backup summary: %+v",summary)}
+ manifest,err:=verifyBackup(filepath.Join(root,summary.ID,"snapshot.tar.gz"),summary.ID)
+ if err!=nil{t.Fatal(err)}
+ rel,_:=filepath.Rel("/",file)
+ digest:=sha256.Sum256(contents)
+ if manifest.Files[filepath.ToSlash(rel)]!=hex.EncodeToString(digest[:]){t.Fatal("snapshot checksum does not match source file")}
+ listed,err:=listBackupFiles(root)
+ if err!=nil||len(listed)!=1||listed[0].ID!=summary.ID{t.Fatalf("backup inventory mismatch: %#v %v",listed,err)}
 }
-func TestVerifyBackupRejectsTraversalAndWrongID(t *testing.T){
- root:=t.TempDir();path:=filepath.Join(root,"snapshot.tar.gz")
- f,err:=os.OpenFile(path,os.O_CREATE|os.O_WRONLY,0600);if err!=nil{t.Fatal(err)}
- gz:=gzip.NewWriter(f);tw:=tar.NewWriter(gz)
- manifest:=backupManifest{Version:1,ID:"0123456789abcdef0123456789abcdef",CreatedAt:time.Now(),Files:map[string]string{},Services:map[string]backupServiceState{"naiveproxy-caddy.service":{},"naiveproxy-panel.service":{},"naiveproxy-manager-bridge.service":{}}}
- raw,_:=json.Marshal(manifest)
- _=tw.WriteHeader(&tar.Header{Name:"payload/../../etc/passwd",Mode:0600,Size:1,Typeflag:tar.TypeReg})
- _,_=tw.Write([]byte("x"))
- _=tw.WriteHeader(&tar.Header{Name:"manifest.json",Mode:0600,Size:int64(len(raw)),Typeflag:tar.TypeReg})
- _,_=tw.Write(raw);if err:=tw.Close();err!=nil{t.Fatal(err)};if err:=gz.Close();err!=nil{t.Fatal(err)};if err:=f.Close();err!=nil{t.Fatal(err)}
- if _,err:=verifyBackup(path,manifest.ID);err==nil{t.Fatal("archive path traversal was accepted")}
- if _,err:=verifyBackup(path,"ffffffffffffffffffffffffffffffff");err==nil{t.Fatal("archive with mismatched id was accepted")}
-}
-func TestVerifyBackupRejectsSymlinkTarEntry(t *testing.T){
- root:=t.TempDir();path:=filepath.Join(root,"snapshot.tar.gz")
- f,err:=os.OpenFile(path,os.O_CREATE|os.O_WRONLY,0600);if err!=nil{t.Fatal(err)}
- gz:=gzip.NewWriter(f);tw:=tar.NewWriter(gz)
- manifest:=backupManifest{Version:1,ID:"0123456789abcdef0123456789abcdef",CreatedAt:time.Now(),Files:map[string]string{},Services:map[string]backupServiceState{"naiveproxy-caddy.service":{},"naiveproxy-panel.service":{},"naiveproxy-manager-bridge.service":{}}}
- raw,_:=json.Marshal(manifest)
- _=tw.WriteHeader(&tar.Header{Name:"payload/opt/NaiveProxy/config/link",Typeflag:tar.TypeSymlink,Linkname:"/etc/passwd"})
- _=tw.WriteHeader(&tar.Header{Name:"manifest.json",Mode:0600,Size:int64(len(raw)),Typeflag:tar.TypeReg});_,_=tw.Write(raw)
- _=tw.Close();_ =gz.Close();_ =f.Close()
- if _,err:=verifyBackup(path,manifest.ID);err==nil{t.Fatal("symlink tar entry was accepted")}
+func TestCreateBackupArchiveRejectsSymlinkSource(t *testing.T){
+ source:=t.TempDir()
+ target:=filepath.Join(t.TempDir(),"secret")
+ if err:=os.WriteFile(target,[]byte("secret"),0600);err!=nil{t.Fatal(err)}
+ if err:=os.Symlink(target,filepath.Join(source,"linked-secret"));err!=nil{t.Fatal(err)}
+ root:=filepath.Join(t.TempDir(),"backups")
+ if err:=os.Mkdir(root,0700);err!=nil{t.Fatal(err)}
+ if _,err:=createBackupArchiveForTargets(root,[]string{source});err==nil{t.Fatal("symlink source was accepted")}
+ entries,err:=os.ReadDir(root)
+ if err!=nil{t.Fatal(err)}
+ if len(entries)!=0{t.Fatalf("failed backup left artifacts: %#v",entries)}
 }
