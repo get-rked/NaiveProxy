@@ -1,6 +1,6 @@
 import React,{useState} from "react";
 import {Button,Card,Collapse,DatePicker,Divider,Form,Input,InputNumber,Modal,Popconfirm,Select,Space,Table,Tag,Typography,message,Tooltip,Popover,Progress,Switch} from "antd";
-import {CopyOutlined,PlusOutlined,LinkOutlined,CalendarOutlined,LockOutlined,EditOutlined,DeleteOutlined,ReloadOutlined,InfoCircleOutlined} from "@ant-design/icons";
+import {CopyOutlined,PlusOutlined,LinkOutlined,EditOutlined,DeleteOutlined,ReloadOutlined,InfoCircleOutlined} from "@ant-design/icons";
 import dayjs,{Dayjs} from "dayjs";
 import type {Bundle,PanelUser,UserMutation,UserPolicy} from "../../shared/models";
 
@@ -75,10 +75,7 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks}:Props){
     <div><span>Статус</span><b>{r.disabled?"Отключён":r.online?"В сети":"Не в сети"}</b></div>
     <div><span>Активные сессии</span><b>{r.active_sessions}</b></div>
     <div><span>Последняя активность</span><b>{r.last_seen?new Date(r.last_seen).toLocaleString("ru-RU"):"Нет данных"}</b></div>
-    <Space direction="vertical" size={6} style={{width:"100%",marginTop:8}}>
-     <Button size="small" block icon={<CalendarOutlined/>} onClick={()=>{setExpiryUser(r);expiryForm.setFieldsValue({expires:r.expires_at?dayjs(r.expires_at):null})}}>Изменить срок</Button>
-     <Button size="small" block icon={<LockOutlined/>} onClick={()=>{passwordForm.setFieldsValue({username:r.username});setPasswordOpen(true)}}>Сменить пароль</Button>
-    </Space>
+
    </div>}><Tooltip title="Информация о пользователе"><Button type="text" size="small" icon={<InfoCircleOutlined/>}/></Tooltip></Popover>
    <Popconfirm title={"Сбросить счётчик трафика пользователя "+r.username+"?"} description="Отправленный и полученный трафик будут обнулены." onConfirm={()=>void onMutate({action:"reset-traffic",payload:{username:r.username}})}><Tooltip title="Сбросить трафик"><Button type="text" size="small" icon={<ReloadOutlined/>}/></Tooltip></Popconfirm>
    <Tooltip title="Изменить"><Button type="text" size="small" icon={<EditOutlined/>} onClick={()=>{setEditUser(r);editForm.setFieldsValue({username:r.username,password:"",expires:r.expires_at?dayjs(r.expires_at):null,limit:bytesToGigabytes(r.traffic_limit_bytes||0)})}}/></Tooltip>
