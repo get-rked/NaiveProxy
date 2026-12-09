@@ -6,6 +6,9 @@ import type {Bundle,PanelUser,UserMutation,UserPolicy} from "../../shared/models
 
 type Props={users:PanelUser[];loading:boolean;onMutate:(mutation:UserMutation)=>Promise<void>;onLoadLinks:(username:string)=>Promise<Bundle>};
 type UserFormValues={username:string;password:string;expires?:Dayjs|null;limit?:number};
+const GIGABYTE=1024**3;
+const gigabytesToBytes=(value?:number)=>Number.isFinite(value)&&value&&value>0?Math.round(value*GIGABYTE):0;
+const bytesToGigabytes=(value:number)=>value>0?Number((value/GIGABYTE).toFixed(2)):0;
 const formatBytes=(value:number)=>{
  if(!Number.isFinite(value)||value<=0)return "0 B";
  const units=["B","KB","MB","GB","TB"];let amount=value,index=0;
@@ -23,7 +26,7 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks}:Props){
  const [userForm]=Form.useForm(),[passwordForm]=Form.useForm(),[expiryForm]=Form.useForm(),[limitForm]=Form.useForm();
  async function createUser(v:UserFormValues){
   try{
-   await onMutate({action:"create",payload:{username:v.username,password:v.password,expires_at:v.expires?.toISOString()||"",traffic_limit_bytes:v.limit||0,disabled:false}});
+   await onMutate({action:"create",payload:{username:v.username,password:v.password,expires_at:v.expires?.toISOString()||"",traffic_limit_bytes:gigabytesToBytes(v.limit),disabled:false}});
    setCreateOpen(false);userForm.resetFields();
   }catch{}
  }
@@ -61,7 +64,7 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks}:Props){
    <Button size="small" icon={<PauseCircleOutlined/>} onClick={()=>void updatePolicy(r,{disabled:!r.disabled})}>{r.disabled?"Включить":"Отключить"}</Button>
    <Button size="small" icon={<CalendarOutlined/>} onClick={()=>{setExpiryUser(r);expiryForm.setFieldsValue({expires:r.expires_at?dayjs(r.expires_at):null})}}>Срок</Button>
    <Button size="small" icon={<LockOutlined/>} onClick={()=>{passwordForm.setFieldsValue({username:r.username});setPasswordOpen(true)}}>Пароль</Button>
-   <Button size="small" icon={<EditOutlined/>} onClick={()=>{setLimitUser(r);limitForm.setFieldsValue({limit:r.traffic_limit_bytes||0})}}>Лимит</Button>
+   <Button size="small" icon={<EditOutlined/>} onClick={()=>{setLimitUser(r);limitForm.setFieldsValue({limit:bytesToGigabytes(r.traffic_limit_bytes||0)})}}>Лимит</Button>
    <Popconfirm title={"Удалить пользователя "+r.username+"?"} onConfirm={()=>void onMutate({action:"delete",payload:{username:r.username}})}><Button size="small" danger icon={<DeleteOutlined/>}/></Popconfirm>
   </Space>}
  ];
@@ -73,7 +76,7 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks}:Props){
     <Form.Item name="username" label="Логин" rules={[{required:true,pattern:/^[A-Za-z0-9._-]{1,64}$/}]}><Input/></Form.Item>
     <Form.Item name="password" label="Пароль" rules={[{required:true,min:12,max:128}]}><Input.Password/></Form.Item>
     <Form.Item name="expires" label="Действует до (необязательно)"><DatePicker showTime style={{width:"100%"}}/></Form.Item>
-    <Form.Item name="limit" label="Лимит трафика, байт" initialValue={0} extra="0 — без ограничения"><InputNumber min={0} precision={0} style={{width:"100%"}}/></Form.Item>
+    <Form.Item name="limit" label="Лимит трафика, ГБ" initialValue={0} extra="0 — без ограничения; 1 ГБ = 1024 МБ"><InputNumber min={0} step={0.1} precision={2} style={{width:"100%"}}/></Form.Item>
    </Form>
   </Modal>
   <Modal title="Сменить пароль" open={passwordOpen} onCancel={()=>setPasswordOpen(false)} onOk={()=>passwordForm.submit()} okText="Сохранить">
@@ -88,8 +91,8 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks}:Props){
    </Form>
   </Modal>
   <Modal title={"Лимит трафика — "+(limitUser?.username||"")} open={!!limitUser} onCancel={()=>setLimitUser(undefined)} onOk={()=>limitForm.submit()} okText="Сохранить">
-   <Form form={limitForm} layout="vertical" onFinish={async v=>{if(limitUser){await updatePolicy(limitUser,{traffic_limit_bytes:v.limit||0});setLimitUser(undefined)}}}>
-    <Form.Item name="limit" label="Лимит трафика, байт" extra="0 — без ограничения"><InputNumber min={0} precision={0} style={{width:"100%"}}/></Form.Item>
+   <Form form={limitForm} layout="vertical" onFinish={async v=>{if(limitUser){await updatePolicy(limitUser,{traffic_limit_bytes:gigabytesToBytes(v.limit)});setLimitUser(undefined)}}}>
+    <Form.Item name="limit" label="Лимит трафика, ГБ" extra="0 — без ограничения; 1 ГБ = 1024 МБ"><InputNumber min={0} step={0.1} precision={2} style={{width:"100%"}}/></Form.Item>
    </Form>
   </Modal>
   <Modal className="connection-links-modal" title={"Ссылки подключения — "+linkUser} open={!!linkUser} onCancel={()=>{setLinkUser("");setBundle(undefined)}} footer={null} width={500} destroyOnClose>
