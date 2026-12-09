@@ -108,13 +108,14 @@ func (s *accountingStore) persistLocked() error {
 	return os.Rename(name, s.path)
 }
 
-type quotaTracker struct { mu sync.Mutex; store *accountingStore; username string; limit int64; reserved int64 }
+type quotaTracker struct { mu sync.Mutex; store *accountingStore; username string; limit int64; reserved int64; stop func(); stopOnce sync.Once }
+func (q *quotaTracker) abort() { if q.stop != nil { q.stopOnce.Do(q.stop) } }
 func (q *quotaTracker) reserve(requested int) (int, error) {
 	if requested <= 0 { return 0, nil }
 	q.mu.Lock(); defer q.mu.Unlock()
 	if q.limit <= 0 { q.reserved += int64(requested); return requested, nil }
 	remaining := q.limit - q.store.usage(q.username).UsedBytes - q.reserved
-	if remaining <= 0 { return 0, errTrafficLimitReached }
+	if remaining <= 0 { go q.abort(); return 0, errTrafficLimitReached }
 	if int64(requested) > remaining { requested = int(remaining) }
 	q.reserved += int64(requested); return requested, nil
 }
