@@ -1023,7 +1023,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         )
         prefix = (
             f"source {to_msys(SCRIPT)!r}; "
-            "RUNTIME_CLAIMED=1; "
+            "LOCK_ACQUIRED=1; ensure_runtime_dir; "
         )
         good = subprocess.run(
             [str(BASH), "-lc", prefix + f"caddy_has_user_accounting {to_msys(supports)!r}"],
