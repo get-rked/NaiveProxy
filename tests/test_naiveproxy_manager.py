@@ -1216,6 +1216,55 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertNotIn("printf '%s\\n%s\\n%s\\n'", helper)
 
 
+    def test_cleanup_all_does_not_remove_parent_runtime_from_subshell(self) -> None:
+        runtime = self.temp / "runtime-subshell-cleanup"
+        env = os.environ.copy()
+        env.update({
+            "NAIVEPROXY_MANAGER_SOURCE_ONLY": "1",
+            "NAIVEPROXY_MANAGER_TEST_MODE": "1",
+            "NAIVEPROXY_MANAGER_RUNTIME_DIR": str(runtime),
+        })
+        code = (
+            f"source {to_msys(SCRIPT)!r}; "
+            "LOCK_ACQUIRED=1; ensure_runtime_dir; "
+            "( cleanup_all ); "
+            '[[ -d "$RUNTIME_DIR" && -f "$RUNTIME_DIR/.owner" ]]'
+        )
+        result = subprocess.run(
+            [str(BASH), "-lc", code],
+            env=env,
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_runtime_dir_revalidates_stale_claim(self) -> None:
+        runtime = self.temp / "runtime-stale-claim"
+        env = os.environ.copy()
+        env.update({
+            "NAIVEPROXY_MANAGER_SOURCE_ONLY": "1",
+            "NAIVEPROXY_MANAGER_TEST_MODE": "1",
+            "NAIVEPROXY_MANAGER_RUNTIME_DIR": str(runtime),
+        })
+        code = (
+            f"source {to_msys(SCRIPT)!r}; "
+            "LOCK_ACQUIRED=1; ensure_runtime_dir; "
+            'rm -rf -- "$RUNTIME_DIR"; '
+            "ensure_runtime_dir; "
+            '[[ -d "$RUNTIME_DIR" && -f "$RUNTIME_DIR/.owner" ]]'
+        )
+        result = subprocess.run(
+            [str(BASH), "-lc", code],
+            env=env,
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_runtime_dir_adopts_empty_systemd_directory(self) -> None:
         runtime = self.temp / "runtime-systemd"
         runtime.mkdir(mode=0o750)
