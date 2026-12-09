@@ -1196,7 +1196,9 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6", unit)
         self.assertIn("IPAddressDeny=any", unit)
         self.assertIn("IPAddressAllow=localhost", unit)
-        self.assertIn("CapabilityBoundingSet=CAP_CHOWN", unit)
+        self.assertIn("CapabilityBoundingSet=CAP_CHOWN CAP_DAC_READ_SEARCH", unit)
+        self.assertIn("SupplementaryGroups=${SERVICE_GROUP}", unit)
+        self.assertIn("InaccessiblePaths=/etc/shadow /etc/gshadow /etc/ssh", unit)
         self.assertIn("TimeoutStopSec=90s", unit)
         self.assertIn("KillMode=control-group", unit)
         caddy_unit = source.split("render_service_unit() {", 1)[1].split("\n}", 1)[0]
