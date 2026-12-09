@@ -15,6 +15,7 @@ SCRIPT_DIR=$(dirname -- "$SCRIPT_PATH")
 
 readonly APP_NAME='NaiveProxy Manager'
 readonly APP_ID='naiveproxy-manager'
+readonly MANAGER_PID=$BASHPID
 readonly APP_VERSION='0.0.0'
 
 # Forwardproxy source is maintained in this repository; the commit below identifies its upstream origin.
@@ -1418,7 +1419,7 @@ swap_file_is_active() {
 cleanup_all() {
   # EXIT traps may run in command-substitution subshells. Only the owning
   # manager process may remove shared runtime/build directories.
-  [[ "${BASHPID:-$}" == "$" ]] || return 0
+  [[ "${BASHPID:-0}" == "$MANAGER_PID" ]] || return 0
   local original_status=$?
   local failed=0
   local had_errexit=0
