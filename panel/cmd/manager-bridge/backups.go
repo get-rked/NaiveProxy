@@ -81,7 +81,7 @@ func listBackupFiles(root string)([]backupSummary,error){
 }
 func (b bridge) startBackup(_ request,operation,id string)response{
  if b.operations==nil||b.backupRoot==""||os.Geteuid()!=0{return response{Error:"backup service is unavailable"}}
- if operation=="backups.restore"&&!backupIDPattern.MatchString(id){return response{Error:"invalid backup identifier"}}
+ if (operation=="backups.restore"||operation=="backups.delete")&&!backupIDPattern.MatchString(id){return response{Error:"invalid backup identifier"}}
  var token [32]byte;if _,err:=rand.Read(token[:]);err!=nil{return response{Error:"backup service is unavailable"}}
  opID:=hex.EncodeToString(token[:]);now:=time.Now()
  b.operations.mu.Lock()
@@ -97,7 +97,7 @@ func (b bridge) runBackup(opID,operation,id string){
  release,err:=acquireManagerLock(b.lockFile)
  if err!=nil{b.updateOperation(opID,"failed");return}
  defer release()
- if operation=="backups.create"{_,err=createBackupArchiveAt(b.backupRoot,b.installRoot)}else if operation=="backups.restore"{err=restoreBackupArchiveAt(b.backupRoot,b.installRoot,id)}else{err=errors.New("unsupported backup operation")}
+ if operation=="backups.create"{_,err=createBackupArchiveAt(b.backupRoot,b.installRoot)}else if operation=="backups.restore"{err=restoreBackupArchiveAt(b.backupRoot,b.installRoot,id)}else if operation=="backups.delete"{err=deleteBackupArchive(b.backupRoot,id)}else{err=errors.New("unsupported backup operation")}
  if err!=nil{b.updateOperation(opID,"failed");b.persistBackupOperation(opID);return}
  b.updateOperation(opID,"succeeded")
  if err:=b.persistBackupOperation(opID);err!=nil{return}
@@ -413,4 +413,19 @@ func checkInterruptedRestore(targets []string)error{
   if _,err:=os.Lstat(old);err==nil{return fmt.Errorf("unfinished restore recovery data exists for %s; do not start another restore",filepath.Base(target))}else if !os.IsNotExist(err){return err}
  }
  return nil
+}
+
+func deleteBackupArchive(root,id string)error{
+ if !backupIDPattern.MatchString(id){return errors.New("invalid backup identifier")}
+ if err:=secureBackupRoot(root);err!=nil{return err}
+ dir:=filepath.Join(root,id)
+ info,err:=os.Lstat(dir);if err!=nil{return err}
+ if !info.IsDir()||info.Mode()&os.ModeSymlink!=0||info.Mode().Perm()!=0700{return errors.New("unsafe backup directory")}
+ if os.Geteuid()==0{st,ok:=info.Sys().(*syscall.Stat_t);if !ok||st.Uid!=0{return errors.New("backup directory must be root-owned")}}
+ archive:=filepath.Join(dir,"snapshot.tar.gz")
+ file,err:=openBackupArchive(archive);if err!=nil{return err};_ = file.Close()
+ metadata:=filepath.Join(dir,"metadata.json")
+ st,err:=os.Lstat(metadata);if err!=nil||!st.Mode().IsRegular()||st.Mode()&os.ModeSymlink!=0||st.Mode().Perm()!=0600{return errors.New("unsafe backup metadata")}
+ if os.Geteuid()==0{owner,ok:=st.Sys().(*syscall.Stat_t);if !ok||owner.Uid!=0{return errors.New("backup metadata must be root-owned")}}
+ return os.RemoveAll(dir)
 }
