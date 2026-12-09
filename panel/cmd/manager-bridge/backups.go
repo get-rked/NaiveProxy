@@ -127,10 +127,10 @@ func restoreBackupArchive(root,id string)error{
  // Verify every archived regular file against the manifest before touching live paths.
  f,err:=os.Open(archive);if err!=nil{return err};gz,err:=gzip.NewReader(f);if err!=nil{f.Close();return err};tr:=tar.NewReader(gz)
  staged,err:=os.MkdirTemp(root,".restore-");if err!=nil{gz.Close();f.Close();return err};_ = os.Chmod(staged,0700);defer os.RemoveAll(staged)
- seen:=map[string]bool{};var expanded int64
+ seen:=map[string]bool{};var expanded int64;type directoryMetadata struct{path string;mode os.FileMode;uid,gid int};directories:=[]directoryMetadata{}
  for{h,e:=tr.Next();if e==io.EOF{break};if e!=nil{err=e;break};if h.Name=="manifest.json"{continue};expanded+=h.Size;if expanded>backupArchiveLimit{err=errors.New("archive expanded size exceeds limit");break}
   rel:=strings.TrimPrefix(h.Name,"payload/");clean:=filepath.Clean(filepath.FromSlash(rel));if clean=="."||filepath.IsAbs(clean)||strings.HasPrefix(clean,"..")||!allowedBackupPath("/"+clean){err=errors.New("archive contains an unapproved path");break}
-  dst:=filepath.Join(staged,clean);if h.Typeflag==tar.TypeDir{if err=os.MkdirAll(dst,0700);err!=nil{break};_ = os.Chmod(dst,os.FileMode(h.Mode)&0777);_ = os.Chown(dst,int(h.Uid),int(h.Gid));continue}
+  dst:=filepath.Join(staged,clean);if h.Typeflag==tar.TypeDir{if err=os.MkdirAll(dst,0700);err!=nil{break};directories=append(directories,directoryMetadata{path:dst,mode:os.FileMode(h.Mode)&0777,uid:int(h.Uid),gid:int(h.Gid)});continue}
   if h.Typeflag!=tar.TypeReg||h.Size<0||h.Size>backupArchiveLimit{err=errors.New("archive contains an unsupported entry");break}
   if err=os.MkdirAll(filepath.Dir(dst),0700);err!=nil{break};out,e:=os.OpenFile(dst,os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600);if e!=nil{err=e;break}
   hash:=sha256.New();n,e:=io.Copy(out,io.TeeReader(tr,hash));ce:=out.Close();if e==nil{e=ce};if e!=nil{err=e;break};if n!=h.Size||manifest.Files[rel]!=hex.EncodeToString(hash.Sum(nil)){err=errors.New("archive checksum mismatch");break};seen[rel]=true
@@ -138,6 +138,8 @@ func restoreBackupArchive(root,id string)error{
  }
  _=gz.Close();_=f.Close();if err!=nil{return err}
  if len(seen)!=len(manifest.Files){return errors.New("archive is incomplete")}
+ sort.Slice(directories,func(i,j int)bool{return len(directories[i].path)>len(directories[j].path)})
+ for _,dir:=range directories{if err=os.Chmod(dir.path,dir.mode);err!=nil{return err};if err=os.Chown(dir.path,dir.uid,dir.gid);err!=nil{return err}}
  // Restore through a verified rollback snapshot; no service is stopped until extraction and validation finish.
  rollback,err:=createBackupArchive(root);if err!=nil{return fmt.Errorf("cannot create rollback snapshot: %w",err)}
  _=rollback
