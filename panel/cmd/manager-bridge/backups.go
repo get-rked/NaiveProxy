@@ -39,6 +39,12 @@ type backupManifest struct { Version int `json:"version"`; ID string `json:"id"`
 type backupServiceState struct { Active bool `json:"active"`; Enabled bool `json:"enabled"` }
 func secureBackupRoot(root string)error{
  if !filepath.IsAbs(root)||filepath.Clean(root)!=root{return errors.New("invalid backup root")}
+ for current:=root;;current=filepath.Dir(current){
+  info,err:=os.Lstat(current)
+  if err==nil {if info.Mode()&os.ModeSymlink!=0{return errors.New("backup path contains a symlink")};if current!=root&&!info.IsDir(){return errors.New("backup parent is not a directory")};if info.Mode().Perm()&0022!=0&&info.Mode()&os.ModeSticky==0{return errors.New("backup parent is writable by other users")}}
+  if err!=nil&&!os.IsNotExist(err){return err}
+  if current==string(filepath.Separator){break}
+ }
  if err:=os.MkdirAll(root,0700);err!=nil{return err}
  st,err:=os.Lstat(root);if err!=nil{return err}
  if !st.IsDir()||st.Mode()&os.ModeSymlink!=0||st.Mode().Perm()!=0700{return errors.New("unsafe backup root")}
@@ -138,16 +144,24 @@ func createBackupArchiveForTargets(root string,targets []string)(backupSummary,e
  st,err:=os.Stat(filepath.Join(final,"snapshot.tar.gz"));if err!=nil{return result,err}
  return backupSummary{ID:id,CreatedAt:created.Format(time.RFC3339),Size:st.Size()},nil
 }
+func openBackupArchive(path string)(*os.File,error){
+ fd,err:=syscall.Open(path,syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW,0);if err!=nil{return nil,err}
+ file:=os.NewFile(uintptr(fd),path);if file==nil{_ = syscall.Close(fd);return nil,errors.New("archive could not be opened")}
+ st,err:=file.Stat();if err!=nil{file.Close();return nil,err}
+ if !st.Mode().IsRegular()||st.Mode().Perm()!=0600||st.Size()>backupArchiveLimit{file.Close();return nil,errors.New("unsafe archive")}
+ if os.Geteuid()==0{stat,ok:=st.Sys().(*syscall.Stat_t);if !ok||stat.Uid!=0{file.Close();return nil,errors.New("archive must be root-owned")}}
+ return file,nil
+}
 func verifyBackup(path,id string)(backupManifest,error){
  var manifest backupManifest
- st,err:=os.Lstat(path);if err!=nil{return manifest,err};if !st.Mode().IsRegular()||st.Mode()&os.ModeSymlink!=0||st.Mode().Perm()!=0600||st.Size()>backupArchiveLimit{return manifest,errors.New("unsafe archive")}
- f,err:=os.Open(path);if err!=nil{return manifest,err};defer f.Close()
- gz,err:=gzip.NewReader(f);if err!=nil{return manifest,err};defer gz.Close();tr:=tar.NewReader(gz);seen:=map[string]bool{};found:=false
+ f,err:=openBackupArchive(path);if err!=nil{return manifest,err};defer f.Close()
+ gz,err:=gzip.NewReader(f);if err!=nil{return manifest,err};defer gz.Close();tr:=tar.NewReader(gz);seen:=map[string]bool{};seenPaths:=map[string]bool{};found:=false
  entries:=0;var expanded int64
  actualFiles:=map[string]string{}
  for{h,e:=tr.Next();if e==io.EOF{break};if e!=nil{return manifest,e};entries++;if entries>100001||h.Size<0||h.Size>backupArchiveLimit{return manifest,errors.New("archive entry limits exceeded")};expanded+=h.Size;if expanded>backupArchiveLimit{return manifest,errors.New("archive expanded size exceeds limit")}
   if h.Name=="manifest.json"{if found||h.Typeflag!=tar.TypeReg||h.Size>8<<20{return manifest,errors.New("invalid manifest entry")};d,e:=io.ReadAll(io.LimitReader(tr,8<<20+1));if e!=nil{return manifest,e};if e=json.Unmarshal(d,&manifest);e!=nil{return manifest,e};found=true;continue}
-  clean:=filepath.Clean(filepath.FromSlash(strings.TrimPrefix(h.Name,"payload/")));if !strings.HasPrefix(h.Name,"payload/")||filepath.IsAbs(clean)||clean=="."||clean==".."||strings.HasPrefix(clean,".."+string(filepath.Separator))||seen[h.Name]{return manifest,errors.New("unsafe archive path")}
+  clean:=filepath.Clean(filepath.FromSlash(strings.TrimPrefix(h.Name,"payload/")));if !strings.HasPrefix(h.Name,"payload/")||filepath.IsAbs(clean)||clean=="."||clean==".."||strings.HasPrefix(clean,".."+string(filepath.Separator))||seen[h.Name]||seenPaths[filepath.ToSlash(clean)]{return manifest,errors.New("unsafe archive path")}
+  seenPaths[filepath.ToSlash(clean)]=true
   if h.Typeflag!=tar.TypeReg&&h.Typeflag!=tar.TypeDir{return manifest,errors.New("unsupported archive entry type")}
   seen[h.Name]=true
   if h.Typeflag==tar.TypeReg {hash:=sha256.New();n,e:=io.Copy(hash,tr);if e!=nil{return manifest,e};if n!=h.Size{return manifest,errors.New("truncated archive entry")};actualFiles[filepath.ToSlash(clean)]=hex.EncodeToString(hash.Sum(nil))}
@@ -160,10 +174,11 @@ func verifyBackup(path,id string)(backupManifest,error){
 }
 func restoreBackupArchive(root,id string)error{
  if os.Geteuid()!=0{return errors.New("root privileges required")};if !backupIDPattern.MatchString(id){return errors.New("invalid backup identifier")};if err:=secureBackupRoot(root);err!=nil{return err}
- archive:=filepath.Join(root,id,"snapshot.tar.gz");manifest,err:=verifyBackup(archive,id);if err!=nil{return err}
+ dir:=filepath.Join(root,id);dirInfo,dirErr:=os.Lstat(dir);if dirErr!=nil{return dirErr};if !dirInfo.IsDir()||dirInfo.Mode()&os.ModeSymlink!=0||dirInfo.Mode().Perm()!=0700{return errors.New("unsafe backup directory")};if os.Geteuid()==0{st,ok:=dirInfo.Sys().(*syscall.Stat_t);if !ok||st.Uid!=0{return errors.New("backup directory must be root-owned")}}
+ archive:=filepath.Join(dir,"snapshot.tar.gz");manifest,err:=verifyBackup(archive,id);if err!=nil{return err}
  targets:=backupTargetsForRoot(root)
  // Verify every archived regular file against the manifest before touching live paths.
- f,err:=os.Open(archive);if err!=nil{return err};gz,err:=gzip.NewReader(f);if err!=nil{f.Close();return err};tr:=tar.NewReader(gz)
+ f,err:=openBackupArchive(archive);if err!=nil{return err};gz,err:=gzip.NewReader(f);if err!=nil{f.Close();return err};tr:=tar.NewReader(gz)
  staged,err:=os.MkdirTemp(root,".restore-");if err!=nil{gz.Close();f.Close();return err};_ = os.Chmod(staged,0700);defer os.RemoveAll(staged)
  seen:=map[string]bool{};var expanded int64;type directoryMetadata struct{path string;mode os.FileMode;uid,gid int};directories:=[]directoryMetadata{}
  for{h,e:=tr.Next();if e==io.EOF{break};if e!=nil{err=e;break};if h.Name=="manifest.json"{continue};expanded+=h.Size;if expanded>backupArchiveLimit{err=errors.New("archive expanded size exceeds limit");break}
@@ -221,7 +236,7 @@ func systemdEnabled(service string)bool{out,err:=exec.Command("systemctl","is-en
 
 func restoreOneTargetFromArchive(archive,target string)error{
  manifest,err:=verifyBackup(archive,filepath.Base(filepath.Dir(archive)));if err!=nil{return err}
- f,err:=os.Open(archive);if err!=nil{return err};defer f.Close()
+ f,err:=openBackupArchive(archive);if err!=nil{return err};defer f.Close()
  gz,err:=gzip.NewReader(f);if err!=nil{return err};defer gz.Close();tr:=tar.NewReader(gz)
  parent:=filepath.Dir(target);tmp,err:=os.MkdirTemp(parent,".np-rollback-");if err!=nil{return err};defer os.RemoveAll(tmp)
  rootName:=strings.TrimPrefix(target,"/");found:=false
@@ -247,7 +262,7 @@ func restoreOneTargetFromArchive(archive,target string)error{
 }
 
 func backupArchiveHasTarget(archive,target string)(bool,error){
- f,err:=os.Open(archive);if err!=nil{return false,err};defer f.Close()
+ f,err:=openBackupArchive(archive);if err!=nil{return false,err};defer f.Close()
  gz,err:=gzip.NewReader(f);if err!=nil{return false,err};defer gz.Close();tr:=tar.NewReader(gz)
  name:=strings.TrimPrefix(target,"/")
  for{h,e:=tr.Next();if e==io.EOF{return false,nil};if e!=nil{return false,e};if h.Name=="manifest.json"{continue};rel:=strings.TrimPrefix(h.Name,"payload/");if rel==name||strings.HasPrefix(rel,name+"/"){return true,nil}}
