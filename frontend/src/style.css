@@ -122,3 +122,5 @@ html,body,#root{min-height:100%;margin:0}
 @media(max-width:767px){.users-table-card{margin:0 -4px}.users-table .ant-table-thead>tr>th,.users-table .ant-table-tbody>tr>td{padding:10px 8px!important}}
 
 .user-hover-target{cursor:help}.user-hover-card{display:flex;flex-direction:column;gap:7px;min-width:190px;color:#333}.user-hover-card small{font-size:11px;color:#777;line-height:1.45}.user-traffic-values{display:flex;align-items:center;gap:7px;white-space:nowrap;font-size:13px}.user-traffic-values span{color:#777;font-size:16px}.user-traffic-values b{font-weight:550}.user-device-popover{min-width:300px;max-width:390px}.user-device-popover>b{font-size:13px}.user-device-popover>strong{font-size:13px;overflow-wrap:anywhere}.ant-tooltip .ant-tooltip-inner{padding:12px 14px}
+
+.user-device-entry{display:flex;flex-direction:column;gap:4px;padding:7px 0;border-bottom:1px solid #eee}.user-device-entry:last-of-type{border-bottom:0}.user-device-entry strong{font-size:12px;font-weight:600;overflow-wrap:anywhere}
