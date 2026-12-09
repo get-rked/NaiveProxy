@@ -128,7 +128,7 @@ func (b bridge) handle(req request) response {
 	case "connection.update":
 		return b.startConnectionChange(req)
 	case "diagnostics.caddy.validate":
-        if len(req.Payload)!=0 && string(req.Payload)!="null" {return response{Error:"operation does not accept a payload"}}; if err:=validateCaddyConfig();err!=nil{return response{Error:"Caddy configuration validation failed"}};return response{OK:true,Data:map[string]string{"status":"valid"}}
+        if len(req.Payload)!=0 && string(req.Payload)!="null" {return response{Error:"operation does not accept a payload"}}; if err:=validateCaddyConfig(b.backupRoot);err!=nil{return response{Error:"Caddy configuration validation failed"}};return response{OK:true,Data:map[string]string{"status":"valid"}}
 	case "backups.list":
         if len(req.Payload)!=0 && string(req.Payload)!="null" { return response{Error:"operation does not accept a payload"} }; return b.listBackups()
     case "backups.create":

@@ -33,8 +33,8 @@ func (s *server) selfCheck(w http.ResponseWriter,r *http.Request){
  lookupCtx,lookupCancel:=context.WithTimeout(ctx,5*time.Second);defer lookupCancel()
  ips,dnsErr:=net.DefaultResolver.LookupIPAddr(lookupCtx,cfg.Server.Domain)
  if dnsErr!=nil||len(ips)==0{add("domain","DNS домена подключения","error","Домен не разрешается в IP")}else{add("domain","DNS домена подключения","ok",strings.Join(ipStrings(ips),", "))}
- probe:=""
- if configured,listErr:=(panelServices{manager:s.manager}).ListConnections(ctx);listErr==nil&&len(configured)>0{probe=strings.TrimSpace(configured[0].ProbeDomain)}
+ probe:=strings.TrimSpace(cfg.Privacy.ProbeSecret)
+ if configured,listErr:=(panelServices{manager:s.manager}).ListConnections(ctx);listErr==nil&&len(configured)>0&&strings.TrimSpace(configured[0].ProbeDomain)!=""{probe=strings.TrimSpace(configured[0].ProbeDomain)}
  if !validDNSName(probe)||strings.EqualFold(probe,cfg.Server.Domain){add("probe","DNS Self-SNI","error","Домен Probe Resistance не задан или некорректен")}else{probeIPs,probeErr:=net.DefaultResolver.LookupIPAddr(lookupCtx,probe);if probeErr!=nil||len(probeIPs)==0{add("probe","DNS Self-SNI","error","Домен Self-SNI не разрешается в IP")}else{add("probe","DNS Self-SNI","ok",strings.Join(ipStrings(probeIPs),", "))}}
  tlsCtx,tlsCancel:=context.WithTimeout(ctx,12*time.Second);defer tlsCancel()
  primary:=inspectConnectionTLS(tlsCtx,cfg.Server.Domain,cfg.Server.ListenPort)
@@ -48,5 +48,5 @@ func (s *server) selfCheck(w http.ResponseWriter,r *http.Request){
 }
 func systemdUnitState(parent context.Context,unit string)string{ctx,cancel:=context.WithTimeout(parent,3*time.Second);defer cancel();out,err:=exec.CommandContext(ctx,"systemctl","is-active",unit).Output();if err!=nil{v:=strings.TrimSpace(string(out));if v!=""{return v};if ctx.Err()!=nil{return "unknown"};return "inactive"};return strings.TrimSpace(string(out))}
 func checkHTTP2ALPN(parent context.Context,domain string,port int)error{ctx,cancel:=context.WithTimeout(parent,5*time.Second);defer cancel();d:=net.Dialer{Timeout:4*time.Second};conn,err:=d.DialContext(ctx,"tcp",net.JoinHostPort(domain,strconv.Itoa(port)));if err!=nil{return err};defer conn.Close();tc:=tls.Client(conn,&tls.Config{ServerName:domain,MinVersion:tls.VersionTLS12,NextProtos:[]string{"h2"}});if err=tc.HandshakeContext(ctx);err!=nil{return err};if tc.ConnectionState().NegotiatedProtocol!="h2"{return fmt.Errorf("HTTP/2 ALPN was not negotiated")};return nil}
-func udpPortListening(parent context.Context,port int)bool{ctx,cancel:=context.WithTimeout(parent,3*time.Second);defer cancel();out,err:=exec.CommandContext(ctx,"ss","-H","-lun").Output();if err!=nil{return false};needle:=":"+strconv.Itoa(port);for _,line:=range strings.Split(string(out),"\n"){fields:=strings.Fields(line);if len(fields)>0&&strings.HasSuffix(fields[len(fields)-2],needle){return true}};return false}
+func udpPortListening(parent context.Context,port int)bool{ctx,cancel:=context.WithTimeout(parent,3*time.Second);defer cancel();out,err:=exec.CommandContext(ctx,"ss","-H","-lun").Output();if err!=nil{return false};needle:=":"+strconv.Itoa(port);for _,line:=range strings.Split(string(out),"\n"){fields:=strings.Fields(line);if len(fields)>=5&&strings.HasSuffix(fields[len(fields)-2],needle){return true}};return false}
 func ipStrings(addresses []net.IPAddr)[]string{out:=make([]string,0,len(addresses));for _,a:=range addresses{out=append(out,a.IP.String())};return out}

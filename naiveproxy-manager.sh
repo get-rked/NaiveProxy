@@ -1894,7 +1894,7 @@ render_bridge_service_unit() {
 [Unit]
 Description=NaiveProxy privileged management bridge
 After=network.target
-RequiresMountsFor=${PANEL_STATUS_FILE}
+RequiresMountsFor=${PANEL_STATUS_FILE} ${BACKUP_ROOT}
 
 [Service]
 Type=simple
