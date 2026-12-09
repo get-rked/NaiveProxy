@@ -9,6 +9,7 @@ import (
  "os"
  "path/filepath"
  "testing"
+ "time"
 )
 
 func TestCreateBackupArchiveWritesVerifiedSnapshot(t *testing.T){
@@ -83,13 +84,6 @@ func TestVerifyBackupRejectsManifestWithUnknownFields(t *testing.T) {
  if _,err=verifyBackup(tmp,summary.ID);err==nil{t.Fatal("manifest with unknown fields was accepted")}
 }
 
-package main
-
-import (
- "path/filepath"
- "testing"
- "time"
-)
 
 func TestBackupOperationStatusPersistsAcrossBridgeRestart(t *testing.T) {
  path:=filepath.Join(t.TempDir(),"operation.json")
