@@ -108,6 +108,20 @@ func (s panelServices) MutateUser(ctx context.Context, operation, username strin
 	return result, nil
 }
 
+func (s panelServices) RenameUser(ctx context.Context, username, newUsername string, password *string) (acceptedOperation, error) {
+ payload:=map[string]any{"username":username,"new_username":newUsername};if password!=nil{payload["password"]=*password}
+ var result acceptedOperation
+ if err:=s.call(ctx,"users.rename",payload,&result);err!=nil{return acceptedOperation{},err}
+ if !panelOperationIDPattern.MatchString(result.OperationID)||result.Status!="accepted"||result.Username!=username{return acceptedOperation{},errors.New("manager returned invalid rename operation")}
+ return result,nil
+}
+func (s panelServices) ResetUserTraffic(ctx context.Context, username string) (acceptedOperation,error) {
+ var result acceptedOperation
+ if err:=s.call(ctx,"users.reset-traffic",map[string]string{"username":username},&result);err!=nil{return acceptedOperation{},err}
+ if !panelOperationIDPattern.MatchString(result.OperationID)||result.Status!="accepted"||result.Username!=username{return acceptedOperation{},errors.New("manager returned invalid traffic reset operation")}
+ return result,nil
+}
+
 func (s panelServices) OperationStatus(ctx context.Context, id string) (operationSnapshot, error) {
 	var result operationSnapshot
 	if err := s.call(ctx, "operation.status", map[string]string{"id": id}, &result); err != nil { return operationSnapshot{}, err }

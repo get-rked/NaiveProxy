@@ -111,6 +111,19 @@ func (s *server) mutateUser(w http.ResponseWriter, r *http.Request, operation st
 	if flusher, ok := w.(http.Flusher); ok { flusher.Flush() }
 }
 
+func (s *server) renameUser(w http.ResponseWriter,r *http.Request) {
+ r.Body=http.MaxBytesReader(w,r.Body,4096);var input struct{Username string `json:"username"`;NewUsername string `json:"new_username"`;Password *string `json:"password,omitempty"`};d:=json.NewDecoder(r.Body);d.DisallowUnknownFields()
+ if d.Decode(&input)!=nil||d.Decode(new(any))!=io.EOF||!panelUsernamePattern.MatchString(input.Username)||!panelUsernamePattern.MatchString(input.NewUsername)||input.Username==input.NewUsername||(input.Password!=nil&&!panelPasswordPattern.MatchString(*input.Password)){writeJSON(w,http.StatusBadRequest,map[string]string{"error":"invalid user rename request"});return}
+ result,err:=(panelServices{manager:s.manager}).RenameUser(r.Context(),input.Username,input.NewUsername,input.Password);if err!=nil{writeJSON(w,http.StatusServiceUnavailable,map[string]string{"error":"user rename could not be started"});return}
+ writeJSON(w,http.StatusAccepted,map[string]string{"status":result.Status,"operation_id":result.OperationID,"username":result.Username});if f,ok:=w.(http.Flusher);ok{f.Flush()}
+}
+func (s *server) resetUserTraffic(w http.ResponseWriter,r *http.Request) {
+ r.Body=http.MaxBytesReader(w,r.Body,2048);var input struct{Username string `json:"username"`};d:=json.NewDecoder(r.Body);d.DisallowUnknownFields()
+ if d.Decode(&input)!=nil||d.Decode(new(any))!=io.EOF||!panelUsernamePattern.MatchString(input.Username){writeJSON(w,http.StatusBadRequest,map[string]string{"error":"invalid traffic reset request"});return}
+ result,err:=(panelServices{manager:s.manager}).ResetUserTraffic(r.Context(),input.Username);if err!=nil{writeJSON(w,http.StatusServiceUnavailable,map[string]string{"error":"traffic reset could not be started"});return}
+ writeJSON(w,http.StatusAccepted,map[string]string{"status":result.Status,"operation_id":result.OperationID,"username":result.Username});if f,ok:=w.(http.Flusher);ok{f.Flush()}
+}
+
 func (s *server) operationStatus(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if !panelOperationIDPattern.MatchString(id) {
