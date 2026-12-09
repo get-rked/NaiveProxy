@@ -16,7 +16,7 @@ import (
 type selfCheckItem struct { Key string `json:"key"`; Label string `json:"label"`; Status string `json:"status"`; Detail string `json:"detail"`; CheckedAt string `json:"checked_at"` }
 
 func (s *server) selfCheck(w http.ResponseWriter,r *http.Request){
- ctx,cancel:=context.WithTimeout(r.Context(),30*time.Second);defer cancel()
+ ctx,cancel:=context.WithTimeout(r.Context(),45*time.Second);defer cancel()
  now:=time.Now().UTC().Format(time.RFC3339);checks:=make([]selfCheckItem,0,14)
  add:=func(key,label,status,detail string){checks=append(checks,selfCheckItem{Key:key,Label:label,Status:status,Detail:detail,CheckedAt:now})}
  if err:=(panelServices{manager:s.manager}).Health(ctx);err!=nil{add("manager","Manager Bridge","error","Нет связи с Manager Bridge")}else{add("manager","Manager Bridge","ok","Соединение с Manager Bridge установлено")}
@@ -40,7 +40,8 @@ func (s *server) selfCheck(w http.ResponseWriter,r *http.Request){
  probeTLS:=connectionDiagnostics{Status:"invalid_target",Domain:probe,Error:"Домен Probe Resistance не задан или некорректен"}
  if validDNSName(probe)&&!strings.EqualFold(probe,cfg.Server.Domain){probeTLS=inspectConnectionTLS(tlsCtx,probe,cfg.Server.ListenPort)}
  if primary.TLSValid&&probeTLS.TLSValid{add("tls","TLS сертификаты","ok","Сертификаты обоих доменов действительны")}else{add("tls","TLS сертификаты","error","Домен подключения: "+primary.Status+"; Self-SNI: "+probeTLS.Status)}
- if err:=checkHTTP2ALPN(tlsCtx,cfg.Server.Domain,cfg.Server.ListenPort);err!=nil{add("h2","HTTP/2 ALPN","error","Сервер не подтвердил протокол h2")}else{add("h2","HTTP/2 ALPN","ok","TLS согласовал протокол h2")}
+ h2Ctx,h2Cancel:=context.WithTimeout(ctx,5*time.Second);defer h2Cancel()
+ if err:=checkHTTP2ALPN(h2Ctx,cfg.Server.Domain,cfg.Server.ListenPort);err!=nil{add("h2","HTTP/2 ALPN","error","Сервер не подтвердил протокол h2")}else{add("h2","HTTP/2 ALPN","ok","TLS согласовал протокол h2")}
  if cfg.Server.HTTP3{if udpPortListening(ctx,cfg.Server.ListenPort){add("h3","HTTP/3 UDP","ok","Обнаружен UDP listener на порту "+strconv.Itoa(cfg.Server.ListenPort))}else{add("h3","HTTP/3 UDP","warning","UDP listener не обнаружен на порту "+strconv.Itoa(cfg.Server.ListenPort))}}else{add("h3","HTTP/3 UDP","skipped","HTTP/3 отключён в настройках")}
  writeJSON(w,http.StatusOK,map[string]any{"checked_at":now,"checks":checks,"tls":map[string]any{"connection":primary,"probe":probeTLS}})
 }
