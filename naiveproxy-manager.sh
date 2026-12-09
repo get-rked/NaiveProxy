@@ -1417,10 +1417,10 @@ swap_file_is_active() {
 }
 
 cleanup_all() {
+  local original_status=$?
   # EXIT traps may run in command-substitution subshells. Only the owning
   # manager process may remove shared runtime/build directories.
   [[ "${BASHPID:-0}" == "$MANAGER_PID" ]] || return 0
-  local original_status=$?
   local failed=0
   local had_errexit=0
   [[ $- == *e* ]] && had_errexit=1
