@@ -2165,6 +2165,7 @@ rollback_panel_user_transaction() {
   restore_panel_user_target 'panel-settings' "$SETTINGS_FILE" || failed=1
   restore_panel_user_target 'panel-users' "$USERS_FILE" || failed=1
   restore_panel_user_target 'panel-user-policy' "$USER_POLICY_FILE" || failed=1
+  restore_panel_user_target 'panel-user-usage' "$USER_USAGE_FILE" || failed=1
   restore_panel_user_target 'panel-caddyfile' "$CADDY_CONFIG" || failed=1
   restore_panel_user_target 'panel-status' "$PANEL_STATUS_FILE" || failed=1
   restore_panel_user_target 'panel-clients' "$OUTPUT_DIR" || failed=1
@@ -4110,8 +4111,9 @@ validate_panel_user_change_request() {
 
 panel_user_reset_traffic() {
   local username=$1 python_bin
-  [[ -f "$USER_USAGE_FILE" && ! -L "$USER_USAGE_FILE" ]] || die 'Файл учёта трафика не найден или небезопасен.'
+  [[ ! -L "$USER_USAGE_FILE" ]] || die 'Файл учёта трафика небезопасен.'
   begin_panel_user_transaction
+  if [[ ! -e "$USER_USAGE_FILE" ]]; then install -m 0640 -o root -g "$SERVICE_GROUP" /dev/null "$USER_USAGE_FILE"; printf '{"users":{}}\\n' >"$USER_USAGE_FILE"; elif [[ ! -f "$USER_USAGE_FILE" ]]; then die 'Файл учёта трафика небезопасен.'; fi
   python_bin=$(find_python) || die 'Для сброса трафика нужен Python 3.'
   "$python_bin" - "$USER_USAGE_FILE" "$username" <<'PY'
 import json, os, stat, sys, tempfile
@@ -4183,7 +4185,6 @@ panel_user_change_command() {
       ;;
     users.rename)
       (( index >= 0 )) || die 'Пользователь не найден.'
-      local duplicate
       for current in "${!USERNAMES[@]}"; do
         [[ "${USERNAMES[$current]}" == "$new_username" && "$current" != "$index" ]] && die 'Пользователь с новым логином уже существует.'
       done
@@ -4212,7 +4213,6 @@ try:
 finally:
     if os.path.exists(tmp): os.unlink(tmp)
 PY
-      username=$new_username
       ;;
     users.reset-traffic)
       (( index >= 0 )) || die 'Пользователь не найден.'
