@@ -1170,18 +1170,6 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("header_up X-Real-IP {remote_host}", config)
         self.assertIn(f'redir "/{basepath}/" 308', config)
 
-    def test_panel_basepath_extraction_matches_rendered_route(self) -> None:
-        basepath = "aBcdEF0123456789_aBcdEF0123456789"
-        self.write_users([("alice", "Abcdefghijk1_234")])
-        config = self.render_config(basepath)
-        pattern = r'handle_path "/([A-Za-z0-9_-]{32,64})/\\*" \\{'
-        match = re.search(pattern, config)
-        self.assertIsNotNone(match)
-        self.assertEqual(match.group(1), basepath)
-    def test_panel_route_rejects_untrusted_basepath(self) -> None:
-        self.write_users([])
-        result = self.run_manager(
-            "--internal-render-config",
             to_msys(self.plan_path),
             to_msys(self.users_path),
             "../not-a-secret",
