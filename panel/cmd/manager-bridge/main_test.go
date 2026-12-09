@@ -44,6 +44,27 @@ func TestBridgeListsOnlyValidatedUsernamesFromSanitizedSnapshot(t *testing.T) {
 	if len(result.Users) != 2 || result.Users[0] != "alice" || result.Users[1] != "bob" || len(result.Details) != 2 { t.Fatalf("unexpected user data: %s", data) }
 }
 
+func TestBridgeUpdatesUserPolicyAndReportsLiveUsage(t *testing.T) {
+	statusPath := writeStatus(t, `{"usernames":["alice"]}`)
+	tmp := t.TempDir()
+	policyPath := filepath.Join(tmp, "users-policy.json")
+	usagePath := filepath.Join(tmp, "usage.json")
+	if err := os.WriteFile(policyPath, []byte(`{"users":{}}`), 0600); err != nil { t.Fatal(err) }
+	if err := os.WriteFile(usagePath, []byte(`{"users":{"alice":{"used_bytes":4096,"active_sessions":2}}}`), 0600); err != nil { t.Fatal(err) }
+	b := bridge{statusFile:statusPath, policyFile:policyPath, usageFile:usagePath, operations:newOperationRegistry()}
+	updated := b.handle(request{Operation:"users.update", Payload:json.RawMessage(`{"username":"alice","expires_at":"2030-01-01T00:00:00Z","traffic_limit_bytes":8192,"disabled":false}`)})
+	if !updated.OK { t.Fatalf("user policy update failed: %+v", updated) }
+	listed := b.handle(request{Operation:"users.list"})
+	if !listed.OK { t.Fatalf("user list failed: %+v", listed) }
+	encoded, err := json.Marshal(listed.Data); if err != nil { t.Fatal(err) }
+	var result struct { Details map[string]userDetails `json:"details"` }
+	if err := json.Unmarshal(encoded, &result); err != nil { t.Fatal(err) }
+	detail := result.Details["alice"]
+	if detail.TrafficLimitBytes != 8192 || detail.UsedBytes != 4096 || detail.ActiveSessions != 2 || !detail.Online || detail.ExpiresAt != "2030-01-01T00:00:00Z" {
+		t.Fatalf("unexpected persisted user details: %+v", detail)
+	}
+}
+
 func TestBridgeListsValidatedConnectionsFromSanitizedSnapshot(t *testing.T) {
 	statusPath := filepath.Join(t.TempDir(), "panel-status.json")
 	status := `{"usernames":["alice"],"connections":[{"id":"primary","name":"Main","domain":"proxy.example.com","port":443,"protocols":["http2","http3"]}]}`
