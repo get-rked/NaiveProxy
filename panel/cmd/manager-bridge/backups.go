@@ -236,6 +236,7 @@ func restoreBackupArchiveAt(root,installRoot,id string)error{
   }
   if previous["naiveproxy-panel.service"]=="active"{if e:=waitForPanelHealth();e!=nil{failures=append(failures,"verify panel health after rollback")}}
   if previousBridgeEnabled{if e:=exec.Command("systemctl","enable","naiveproxy-manager-bridge.service").Run();e!=nil{failures=append(failures,"enable naiveproxy-manager-bridge.service")}}else{if e:=exec.Command("systemctl","disable","naiveproxy-manager-bridge.service").Run();e!=nil{failures=append(failures,"disable naiveproxy-manager-bridge.service")}}
+  if len(failures)==0{for _,target:=range applied{_ = os.RemoveAll(target+".restore-old")}}
   if len(failures)>0{return fmt.Errorf("%s",strings.Join(failures,", "))};return nil
  }
  rollbackAndReport:=func(cause error)error{if rollbackErr:=rollbackLive();rollbackErr!=nil{return fmt.Errorf("%w; rollback also failed: %v",cause,rollbackErr)};return cause}
@@ -385,8 +386,9 @@ func copyStagedTarget(source,target string)error{
   if err=os.Mkdir(target,0700);err!=nil{return err}
   entries,err:=os.ReadDir(source);if err!=nil{return err}
   for _,entry:=range entries{if err=copyStagedTarget(filepath.Join(source,entry.Name()),filepath.Join(target,entry.Name()));err!=nil{return err}}
+  stat,ok:=info.Sys().(*syscall.Stat_t);if !ok{return errors.New("staged directory metadata is unavailable")}
   if err=os.Chmod(target,info.Mode().Perm());err!=nil{return err}
-  if err=os.Chown(target,int(info.Sys().(*syscall.Stat_t).Uid),int(info.Sys().(*syscall.Stat_t).Gid));err!=nil{return err}
+  if err=os.Chown(target,int(stat.Uid),int(stat.Gid));err!=nil{return err}
   return os.Chtimes(target,info.ModTime(),info.ModTime())
  }
  if !info.Mode().IsRegular(){return errors.New("staged restore contains an unsupported file type")}
