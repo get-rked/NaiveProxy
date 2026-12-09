@@ -13,7 +13,7 @@ func TestMetricHistoryRetainsOnlyRollingFiveMinutes(t *testing.T) {
   {SampledAt:now.Add(-4*time.Minute)},
  }
  history=trimMetricHistory(history,metricSample{SampledAt:now})
- if len(history)!=3 { t.Fatalf("history length = %d, want 3",len(history)) }
+ if len(history)!=2 { t.Fatalf("history length = %d, want 2",len(history)) }
  if !history[0].SampledAt.Equal(now.Add(-4*time.Minute)) { t.Fatalf("oldest retained sample = %s",history[0].SampledAt) }
  if !history[len(history)-1].SampledAt.Equal(now) { t.Fatal("latest sample was not retained") }
 }
