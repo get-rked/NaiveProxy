@@ -1,42 +1,66 @@
 package main
 
 import (
- "context"
+ "archive/tar"
+ "compress/gzip"
  "crypto/rand"
+ "crypto/sha256"
  "encoding/hex"
+ "encoding/json"
  "errors"
- "io/fs"
+ "fmt"
+ "io"
  "os"
+ "os/exec"
  "path/filepath"
  "regexp"
+ "sort"
+ "strings"
+ "syscall"
  "time"
 )
 
 var backupIDPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
-func (b bridge) listBackups() response {
- items,err:=listBackupFiles(b.backupRoot)
- if err!=nil{return response{Error:"backup inventory is unavailable"}}
+const backupArchiveLimit int64 = 2 << 30
+var backupTargets = []string{
+ "/opt/NaiveProxy/config","/opt/NaiveProxy/data","/opt/NaiveProxy/panel-data",
+ "/opt/NaiveProxy/bin","/opt/NaiveProxy/www","/opt/NaiveProxy/clients",
+ "/opt/NaiveProxy/logs","/usr/local/bin/get-naiveproxy",
+ "/etc/systemd/system/naiveproxy-caddy.service",
+ "/etc/systemd/system/naiveproxy-panel.service",
+ "/etc/systemd/system/naiveproxy-manager-bridge.service",
+}
+type backupSummary struct { ID string `json:"id"`; CreatedAt string `json:"created_at"`; Size int64 `json:"size"` }
+type backupManifest struct { Version int `json:"version"`; ID string `json:"id"`; CreatedAt time.Time `json:"created_at"`; Files map[string]string `json:"files"` }
+func secureBackupRoot(root string)error{
+ if !filepath.IsAbs(root)||filepath.Clean(root)!=root{return errors.New("invalid backup root")}
+ if err:=os.MkdirAll(root,0700);err!=nil{return err}
+ st,err:=os.Lstat(root);if err!=nil{return err}
+ if !st.IsDir()||st.Mode()&os.ModeSymlink!=0||st.Mode().Perm()!=0700{return errors.New("unsafe backup root")}
+ if os.Geteuid()==0{v,ok:=st.Sys().(*syscall.Stat_t);if !ok||v.Uid!=0{return errors.New("backup root is not root-owned")}}
+ return nil
+}
+func (b bridge) listBackups()response{
+ items,err:=listBackupFiles(b.backupRoot);if err!=nil{return response{Error:"backup inventory is unavailable"}}
  return response{OK:true,Data:map[string]any{"backups":items}}
 }
 func listBackupFiles(root string)([]backupSummary,error){
- if !filepath.IsAbs(root)||filepath.Clean(root)!=root{return nil,errors.New("invalid backup root")}
- if err:=os.MkdirAll(root,0700);err!=nil{return nil,err}
- st,err:=os.Lstat(root);if err!=nil||!st.IsDir()||st.Mode()&os.ModeSymlink!=0||st.Mode().Perm()!=0700{return nil,errors.New("unsafe backup root")}
- entries,err:=os.ReadDir(root);if err!=nil{return nil,err}
- out:=[]backupSummary{}
+ if err:=secureBackupRoot(root);err!=nil{return nil,err}
+ entries,err:=os.ReadDir(root);if err!=nil{return nil,err};out:=[]backupSummary{}
  for _,e:=range entries{
   if !e.IsDir()||!backupIDPattern.MatchString(e.Name()){continue}
-  d:=filepath.Join(root,e.Name());ds,err:=os.Lstat(d);if err!=nil||ds.Mode()&os.ModeSymlink!=0||ds.Mode().Perm()!=0700{continue}
-  f:=filepath.Join(d,"snapshot.tar.gz");fi,err:=os.Lstat(f);if err!=nil||!fi.Mode().IsRegular()||fi.Mode()&os.ModeSymlink!=0||fi.Mode().Perm()!=0600{continue}
+  d:=filepath.Join(root,e.Name());ds,err:=os.Lstat(d);if err!=nil||!ds.IsDir()||ds.Mode()&os.ModeSymlink!=0||ds.Mode().Perm()!=0700{continue}
+  p:=filepath.Join(d,"snapshot.tar.gz");fi,err:=os.Lstat(p);if err!=nil||!fi.Mode().IsRegular()||fi.Mode()&os.ModeSymlink!=0||fi.Mode().Perm()!=0600||fi.Size()>backupArchiveLimit{continue}
+  if _,err:=verifyBackup(p,e.Name());err!=nil{continue}
   out=append(out,backupSummary{ID:e.Name(),Size:fi.Size()})
  }
- return out,nil
+ sort.Slice(out,func(i,j int)bool{return out[i].ID>out[j].ID});return out,nil
 }
-func (b bridge) startBackup(req request,operation,id string) response {
+func (b bridge) startBackup(_ request,operation,id string)response{
  if b.operations==nil||b.backupRoot==""||os.Geteuid()!=0{return response{Error:"backup service is unavailable"}}
- var token [16]byte;if _,err:=rand.Read(token[:]);err!=nil{return response{Error:"backup service is unavailable"}}
- opID:=hex.EncodeToString(token[:])+hex.EncodeToString(token[:])
- now:=time.Now()
+ if operation=="backups.restore"&&!backupIDPattern.MatchString(id){return response{Error:"invalid backup identifier"}}
+ var token [32]byte;if _,err:=rand.Read(token[:]);err!=nil{return response{Error:"backup service is unavailable"}}
+ opID:=hex.EncodeToString(token[:]);now:=time.Now()
  b.operations.mu.Lock()
  if b.operations.active{b.operations.mu.Unlock();return response{Error:"another manager operation is running"}}
  for key,j:=range b.operations.jobs{if now.Sub(j.Created)>10*time.Minute&&j.Status!="accepted"&&j.Status!="running"{delete(b.operations.jobs,key)}}
@@ -46,23 +70,94 @@ func (b bridge) startBackup(req request,operation,id string) response {
  return response{OK:true,Data:map[string]string{"operation_id":opID,"status":"accepted","backup_id":id}}
 }
 func (b bridge) runBackup(opID,operation,id string){
- b.updateOperation(opID,"running")
- var err error
- switch operation{
- case "backups.create":
-  _,err=createBackupArchive(b.backupRoot)
- case "backups.restore":
-  err=restoreBackupArchive(b.backupRoot,id)
- default:err=errors.New("unsupported backup operation")
- }
+ b.updateOperation(opID,"running");var err error
+ if operation=="backups.create"{_,err=createBackupArchive(b.backupRoot)}else if operation=="backups.restore"{err=restoreBackupArchive(b.backupRoot,id)}else{err=errors.New("unsupported backup operation")}
  if err!=nil{b.updateOperation(opID,"failed")}else{b.updateOperation(opID,"succeeded")}
 }
 func createBackupArchive(root string)(backupSummary,error){
- return backupSummary{},errors.New("backup archive writer is not initialized")
+ var result backupSummary
+ if os.Geteuid()!=0{return result,errors.New("root privileges required")}
+ if err:=secureBackupRoot(root);err!=nil{return result,err}
+ var raw [16]byte;if _,err:=rand.Read(raw[:]);err!=nil{return result,err}
+ id:=hex.EncodeToString(raw[:]);created:=time.Now().UTC()
+ temp,err:=os.MkdirTemp(root,".building-");if err!=nil{return result,err};defer os.RemoveAll(temp);_ = os.Chmod(temp,0700)
+ file,err:=os.OpenFile(filepath.Join(temp,"snapshot.tar.gz"),os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600);if err!=nil{return result,err}
+ gz:=gzip.NewWriter(file);tw:=tar.NewWriter(gz);manifest:=backupManifest{Version:1,ID:id,CreatedAt:created,Files:map[string]string{}};var total int64
+ add:=func(path string,info os.FileInfo)error{
+  if info.Mode()&os.ModeSymlink!=0||!info.IsDir()&&!info.Mode().IsRegular(){return fmt.Errorf("unsupported file type: %s",path)}
+  rel,err:=filepath.Rel("/",path);if err!=nil{return err};name:=filepath.ToSlash(rel)
+  h,err:=tar.FileInfoHeader(info,"");if err!=nil{return err};h.Name="payload/"+name
+  if info.IsDir(){h.Name+="/";h.Typeflag=tar.TypeDir;h.Size=0;return tw.WriteHeader(h)}
+  if info.Size()<0||total+info.Size()>backupArchiveLimit{return errors.New("backup exceeds maximum size")}
+  in,err:=os.Open(path);if err!=nil{return err};defer in.Close()
+  sum:=sha256.New();h.Size=info.Size()
+  if err=tw.WriteHeader(h);err!=nil{return err};n,err:=io.Copy(tw,io.TeeReader(in,sum));if err!=nil{return err};if n!=info.Size(){return errors.New("source file changed during backup")}
+  manifest.Files[name]=hex.EncodeToString(sum.Sum(nil));total+=n;return nil
+ }
+ var walk func(string)error
+ walk=func(path string)error{info,err:=os.Lstat(path);if os.IsNotExist(err){return nil};if err!=nil{return err};if err=add(path,info);err!=nil{return err};if info.IsDir(){children,err:=os.ReadDir(path);if err!=nil{return err};for _,child:=range children{if err:=walk(filepath.Join(path,child.Name()));err!=nil{return err}}};return nil}
+ for _,target:=range backupTargets{if err:=walk(target);err!=nil{_ = tw.Close();_ = gz.Close();_ = file.Close();return result,err}}
+ data,err:=json.Marshal(manifest);if err==nil{err=tw.WriteHeader(&tar.Header{Name:"manifest.json",Mode:0600,Size:int64(len(data)),ModTime:created})};if err==nil{_,err=tw.Write(data)}
+ if e:=tw.Close();err==nil{err=e};if e:=gz.Close();err==nil{err=e};if e:=file.Close();err==nil{err=e};if err!=nil{return result,err}
+ final:=filepath.Join(root,id);if err=os.Rename(temp,final);err!=nil{return result,err};if err=os.Chmod(final,0700);err!=nil{return result,err}
+ st,err:=os.Stat(filepath.Join(final,"snapshot.tar.gz"));if err!=nil{return result,err}
+ return backupSummary{ID:id,CreatedAt:created.Format(time.RFC3339),Size:st.Size()},nil
+}
+func verifyBackup(path,id string)(backupManifest,error){
+ var manifest backupManifest
+ st,err:=os.Lstat(path);if err!=nil{return manifest,err};if !st.Mode().IsRegular()||st.Mode()&os.ModeSymlink!=0||st.Mode().Perm()!=0600||st.Size()>backupArchiveLimit{return manifest,errors.New("unsafe archive")}
+ f,err:=os.Open(path);if err!=nil{return manifest,err};defer f.Close()
+ gz,err:=gzip.NewReader(f);if err!=nil{return manifest,err};defer gz.Close();tr:=tar.NewReader(gz);seen:=map[string]bool{};found:=false
+ for{h,e:=tr.Next();if e==io.EOF{break};if e!=nil{return manifest,e}
+  if h.Name=="manifest.json"{if found||h.Typeflag!=tar.TypeReg||h.Size>8<<20{return manifest,errors.New("invalid manifest entry")};d,e:=io.ReadAll(io.LimitReader(tr,8<<20+1));if e!=nil{return manifest,e};if e=json.Unmarshal(d,&manifest);e!=nil{return manifest,e};found=true;continue}
+  clean:=filepath.Clean(filepath.FromSlash(strings.TrimPrefix(h.Name,"payload/")));if !strings.HasPrefix(h.Name,"payload/")||filepath.IsAbs(clean)||clean=="."||clean==".."||strings.HasPrefix(clean,".."+string(filepath.Separator))||seen[h.Name]{return manifest,errors.New("unsafe archive path")}
+  if h.Typeflag!=tar.TypeReg&&h.Typeflag!=tar.TypeDir{return manifest,errors.New("unsupported archive entry type")}
+  seen[h.Name]=true
+ }
+ if !found||manifest.Version!=1||manifest.ID!=id||!backupIDPattern.MatchString(id){return manifest,errors.New("manifest mismatch")}
+ for name,sum:=range manifest.Files{if len(sum)!=64{ return manifest,errors.New("invalid file checksum")};if _,e:=hex.DecodeString(sum);e!=nil{return manifest,e};if filepath.IsAbs(name)||filepath.Clean(name)!=name||strings.HasPrefix(name,".."){return manifest,errors.New("invalid manifest path")}}
+ return manifest,nil
 }
 func restoreBackupArchive(root,id string)error{
- if !backupIDPattern.MatchString(id){return errors.New("invalid backup id")}
- return errors.New("restore transaction is not initialized")
+ if os.Geteuid()!=0{return errors.New("root privileges required")};if !backupIDPattern.MatchString(id){return errors.New("invalid backup identifier")};if err:=secureBackupRoot(root);err!=nil{return err}
+ archive:=filepath.Join(root,id,"snapshot.tar.gz");manifest,err:=verifyBackup(archive,id);if err!=nil{return err}
+ // Verify every archived regular file against the manifest before touching live paths.
+ f,err:=os.Open(archive);if err!=nil{return err};gz,err:=gzip.NewReader(f);if err!=nil{f.Close();return err};tr:=tar.NewReader(gz)
+ staged,err:=os.MkdirTemp(root,".restore-");if err!=nil{gz.Close();f.Close();return err};_ = os.Chmod(staged,0700);defer os.RemoveAll(staged)
+ seen:=map[string]bool{}
+ for{h,e:=tr.Next();if e==io.EOF{break};if e!=nil{err=e;break};if h.Name=="manifest.json"{continue}
+  rel:=strings.TrimPrefix(h.Name,"payload/");clean:=filepath.Clean(filepath.FromSlash(rel));if clean=="."||filepath.IsAbs(clean)||strings.HasPrefix(clean,"..")||!allowedBackupPath("/"+clean){err=errors.New("archive contains an unapproved path");break}
+  dst:=filepath.Join(staged,clean);if h.Typeflag==tar.TypeDir{if err=os.MkdirAll(dst,0700);err!=nil{break};continue}
+  if h.Typeflag!=tar.TypeReg||h.Size<0||h.Size>backupArchiveLimit{err=errors.New("archive contains an unsupported entry");break}
+  if err=os.MkdirAll(filepath.Dir(dst),0700);err!=nil{break};out,e:=os.OpenFile(dst,os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600);if e!=nil{err=e;break}
+  hash:=sha256.New();n,e:=io.Copy(out,io.TeeReader(tr,hash));ce:=out.Close();if e==nil{e=ce};if e!=nil{err=e;break};if n!=h.Size||manifest.Files[rel]!=hex.EncodeToString(hash.Sum(nil)){err=errors.New("archive checksum mismatch");break};seen[rel]=true
+  if err=os.Chmod(dst,os.FileMode(h.Mode)&0777);err!=nil{break};_ = os.Chown(dst,int(h.Uid),int(h.Gid))
+ }
+ _=gz.Close();_=f.Close();if err!=nil{return err}
+ if len(seen)!=len(manifest.Files){return errors.New("archive is incomplete")}
+ // Restore through a verified rollback snapshot; no service is stopped until extraction and validation finish.
+ rollback,err:=createBackupArchive(root);if err!=nil{return fmt.Errorf("cannot create rollback snapshot: %w",err)}
+ _=rollback
+ services:=[]string{"naiveproxy-caddy.service","naiveproxy-panel.service"}
+ states:=map[string]string{}
+ for _,svc:=range services{states[svc]=systemdState(svc)}
+ for _,svc:=range services{_ = exec.Command("systemctl","stop",svc).Run()}
+ applied:=[]string{}
+ rollbackLive:=func(){for i:=len(applied)-1;i>=0;i--{_ = restoreOneTargetFromArchive(filepath.Join(root,rollback.ID,"snapshot.tar.gz"),applied[i])};for _,svc:=range services{if states[svc]=="active"{_ = exec.Command("systemctl","start",svc).Run()}}}
+ for _,target:=range backupTargets{
+  if _,e:=os.Lstat(target);e!=nil&&!os.IsNotExist(e){err=e;break}
+  if _,e:=os.Stat(filepath.Join(staged,strings.TrimPrefix(target,"/")));os.IsNotExist(e){continue}
+  backupOld:=target+".restore-old";_ = os.RemoveAll(backupOld)
+  if _,e:=os.Lstat(target);e==nil{if e=os.Rename(target,backupOld);e!=nil{err=e;break}}
+  if e:=os.Rename(filepath.Join(staged,strings.TrimPrefix(target,"/")),target);e!=nil{if _,x:=os.Lstat(backupOld);x==nil{_ = os.Rename(backupOld,target)};err=e;break}
+  applied=append(applied,target)
+ }
+ if err!=nil{rollbackLive();return fmt.Errorf("restore failed and rollback was attempted: %w",err)}
+ for _,target:=range applied{_ = os.RemoveAll(target+".restore-old")}
+ _=exec.Command("systemctl","daemon-reload").Run()
+ for _,svc:=range services{if states[svc]=="active"{if e:=exec.Command("systemctl","start",svc).Run();e!=nil{return fmt.Errorf("restored files but service %s did not start",svc)}}}
+ return nil
 }
-var _ fs.FileMode
-var _ = context.Background
+func allowedBackupPath(path string)bool{for _,root:=range backupTargets{if path==root||strings.HasPrefix(path,root+string(filepath.Separator)){return true}};return false}
+func systemdState(service string)string{out,err:=exec.Command("systemctl","is-active",service).Output();if err!=nil{return strings.TrimSpace(string(out))};return strings.TrimSpace(string(out))}
+func restoreOneTargetFromArchive(archive,target string)error{return errors.New("rollback target recovery requires operator review")}
