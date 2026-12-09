@@ -1,0 +1,105 @@
+package main
+
+import (
+ "bufio"
+ "net"
+ "net/http"
+ "os"
+ "runtime"
+ "strconv"
+ "strings"
+ "sync"
+ "syscall"
+ "time"
+)
+
+type metricCounters struct { total uint64; idle uint64; rx uint64; tx uint64 }
+type metricState struct { mu sync.Mutex; previous metricCounters; sampled time.Time; initialized bool }
+type systemMetrics struct {
+ CPUPercent float64 `json:"cpu_percent"`
+ MemoryUsed uint64 `json:"memory_used"`
+ MemoryTotal uint64 `json:"memory_total"`
+ SwapUsed uint64 `json:"swap_used"`
+ SwapTotal uint64 `json:"swap_total"`
+ DiskUsed uint64 `json:"disk_used"`
+ DiskTotal uint64 `json:"disk_total"`
+ RXBytesPerSecond float64 `json:"rx_bytes_per_second"`
+ TXBytesPerSecond float64 `json:"tx_bytes_per_second"`
+ TCPConnections int `json:"tcp_connections"`
+ UDPConnections int `json:"udp_connections"`
+ UptimeSeconds uint64 `json:"uptime_seconds"`
+ PanelMemory uint64 `json:"panel_memory"`
+ PanelGoroutines int `json:"panel_goroutines"`
+ ServerIP string `json:"server_ip"`
+ SampledAt time.Time `json:"sampled_at"`
+}
+
+func (s *server) systemMetrics(w http.ResponseWriter, r *http.Request) {
+ result:=systemMetrics{SampledAt:time.Now().UTC(),PanelGoroutines:runtime.NumGoroutine()}
+ var mem runtime.MemStats;runtime.ReadMemStats(&mem);result.PanelMemory=mem.Alloc
+ counters:=readMetricCounters()
+ s.metrics.mu.Lock()
+ if s.metrics.initialized {
+  elapsed:=time.Since(s.metrics.sampled).Seconds()
+  if elapsed>0 {
+   if counters.total>s.metrics.previous.total {
+    total:=counters.total-s.metrics.previous.total
+    idle:=counters.idle-s.metrics.previous.idle
+    if idle<=total { result.CPUPercent=float64(total-idle)*100/float64(total) }
+   }
+   if counters.rx>=s.metrics.previous.rx { result.RXBytesPerSecond=float64(counters.rx-s.metrics.previous.rx)/elapsed }
+   if counters.tx>=s.metrics.previous.tx { result.TXBytesPerSecond=float64(counters.tx-s.metrics.previous.tx)/elapsed }
+  }
+ }
+ s.metrics.previous=counters;s.metrics.sampled=time.Now();s.metrics.initialized=true
+ s.metrics.mu.Unlock()
+ readMemoryMetrics(&result)
+ var fs syscall.Statfs_t
+ if err:=syscall.Statfs("/",&fs);err==nil {
+  result.DiskTotal=fs.Blocks*uint64(fs.Bsize)
+  result.DiskUsed=(fs.Blocks-fs.Bfree)*uint64(fs.Bsize)
+ }
+ if data,err:=os.ReadFile("/proc/uptime");err==nil {
+  fields:=strings.Fields(string(data));if len(fields)>0 { if seconds,e:=strconv.ParseFloat(fields[0],64);e==nil&&seconds>0 {result.UptimeSeconds=uint64(seconds)} }
+ }
+ result.TCPConnections=countProcSockets("/proc/net/tcp")+countProcSockets("/proc/net/tcp6")
+ result.UDPConnections=countProcSockets("/proc/net/udp")+countProcSockets("/proc/net/udp6")
+ result.ServerIP=primaryServerIP()
+ w.Header().Set("Cache-Control","no-store")
+ writeJSON(w,http.StatusOK,result)
+}
+
+func readMetricCounters() metricCounters {
+ var out metricCounters
+ if f,err:=os.Open("/proc/stat");err==nil {
+  scanner:=bufio.NewScanner(f)
+  if scanner.Scan() { fields:=strings.Fields(scanner.Text());for i:=1;i<len(fields);i++ {v,e:=strconv.ParseUint(fields[i],10,64);if e==nil {out.total+=v;if i==4 {out.idle+=v};if i==5 {out.idle+=v}}} }
+  f.Close()
+ }
+ if f,err:=os.Open("/proc/net/dev");err==nil {
+  scanner:=bufio.NewScanner(f);for scanner.Scan(){line:=strings.TrimSpace(scanner.Text());if !strings.Contains(line,":"){continue};parts:=strings.SplitN(line,":",2);if strings.TrimSpace(parts[0])=="lo"{continue};values:=strings.Fields(parts[1]);if len(values)>=9 {rx,_:=strconv.ParseUint(values[0],10,64);tx,_:=strconv.ParseUint(values[8],10,64);out.rx+=rx;out.tx+=tx}}
+  f.Close()
+ }
+ return out
+}
+func readMemoryMetrics(out *systemMetrics) {
+ values:=map[string]uint64{}
+ if f,err:=os.Open("/proc/meminfo");err==nil {
+  scanner:=bufio.NewScanner(f);for scanner.Scan(){fields:=strings.Fields(scanner.Text());if len(fields)>=2 {v,e:=strconv.ParseUint(fields[1],10,64);if e==nil {values[strings.TrimSuffix(fields[0],":")]=v*1024}}};f.Close()
+ }
+ out.MemoryTotal=values["MemTotal"]
+ available:=values["MemAvailable"];if available==0 {available=values["MemFree"]}
+ if out.MemoryTotal>=available {out.MemoryUsed=out.MemoryTotal-available}
+ out.SwapTotal=values["SwapTotal"];if out.SwapTotal>=values["SwapFree"] {out.SwapUsed=out.SwapTotal-values["SwapFree"]}
+}
+func countProcSockets(path string)int {
+ f,err:=os.Open(path);if err!=nil{return 0};defer f.Close()
+ count:=0;scanner:=bufio.NewScanner(f);first:=true
+ for scanner.Scan(){if first{first=false;continue};fields:=strings.Fields(scanner.Text());if len(fields)>3&&fields[3]=="01"{count++}}
+ return count
+}
+func primaryServerIP()string {
+ interfaces,err:=net.Interfaces();if err!=nil{return ""}
+ for _,iface:=range interfaces {if iface.Flags&net.FlagUp==0||iface.Flags&net.FlagLoopback!=0{continue};addresses,_:=iface.Addrs();for _,address:=range addresses {var ip net.IP;switch value:=address.(type){case *net.IPNet:ip=value.IP;case *net.IPAddr:ip=value.IP};if ip!=nil&&ip.To4()!=nil&&!ip.IsLoopback(){return ip.String()}}}
+ return ""
+}
