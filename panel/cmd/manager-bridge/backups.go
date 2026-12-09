@@ -22,14 +22,18 @@ import (
 
 var backupIDPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
 const backupArchiveLimit int64 = 2 << 30
-var backupTargets = []string{
- "/opt/NaiveProxy/config","/opt/NaiveProxy/data","/opt/NaiveProxy/panel-data",
- "/opt/NaiveProxy/bin","/opt/NaiveProxy/www","/opt/NaiveProxy/clients",
- "/opt/NaiveProxy/logs",
- "/etc/systemd/system/naiveproxy-caddy.service",
- "/etc/systemd/system/naiveproxy-panel.service",
- "/etc/systemd/system/naiveproxy-manager-bridge.service",
+func backupTargetsForRoot(root string) []string {
+ installRoot:=filepath.Dir(filepath.Clean(root))
+ return []string{
+  filepath.Join(installRoot,"config"),filepath.Join(installRoot,"data"),filepath.Join(installRoot,"panel-data"),
+  filepath.Join(installRoot,"bin"),filepath.Join(installRoot,"www"),filepath.Join(installRoot,"clients"),
+  filepath.Join(installRoot,"logs"),
+  "/etc/systemd/system/naiveproxy-caddy.service",
+  "/etc/systemd/system/naiveproxy-panel.service",
+  "/etc/systemd/system/naiveproxy-manager-bridge.service",
+ }
 }
+var backupTargets = backupTargetsForRoot("/opt/NaiveProxy/backups")
 type backupSummary struct { ID string `json:"id"`; CreatedAt string `json:"created_at"`; Size int64 `json:"size"` }
 type backupManifest struct { Version int `json:"version"`; ID string `json:"id"`; CreatedAt time.Time `json:"created_at"`; Files map[string]string `json:"files"`; Services map[string]backupServiceState `json:"services"` }
 type backupServiceState struct { Active bool `json:"active"`; Enabled bool `json:"enabled"` }
@@ -38,8 +42,7 @@ func secureBackupRoot(root string)error{
  if err:=os.MkdirAll(root,0700);err!=nil{return err}
  st,err:=os.Lstat(root);if err!=nil{return err}
  if !st.IsDir()||st.Mode()&os.ModeSymlink!=0||st.Mode().Perm()!=0700{return errors.New("unsafe backup root")}
- stat,ok:=st.Sys().(*syscall.Stat_t);if !ok||stat.Uid!=0{return errors.New("backup root must be owned by root")}
- if os.Geteuid()==0{v,ok:=st.Sys().(*syscall.Stat_t);if !ok||v.Uid!=0{return errors.New("backup root is not root-owned")}}
+ if os.Geteuid()==0{stat,ok:=st.Sys().(*syscall.Stat_t);if !ok||stat.Uid!=0{return errors.New("backup root must be owned by root")}}
  return nil
 }
 func (b bridge) listBackups()response{
@@ -53,7 +56,7 @@ func listBackupFiles(root string)([]backupSummary,error){
   if !e.IsDir()||!backupIDPattern.MatchString(e.Name()){continue}
   d:=filepath.Join(root,e.Name());ds,err:=os.Lstat(d);if err!=nil||!ds.IsDir()||ds.Mode()&os.ModeSymlink!=0||ds.Mode().Perm()!=0700{continue}
   p:=filepath.Join(d,"snapshot.tar.gz");fi,err:=os.Lstat(p);if err!=nil||!fi.Mode().IsRegular()||fi.Mode()&os.ModeSymlink!=0||fi.Mode().Perm()!=0600||fi.Size()>backupArchiveLimit{continue}
-  stat,ok:=fi.Sys().(*syscall.Stat_t);if !ok||stat.Uid!=0{continue}
+  if os.Geteuid()==0{stat,ok:=fi.Sys().(*syscall.Stat_t);if !ok||stat.Uid!=0{continue}}
   m,err:=verifyBackup(p,e.Name());if err!=nil{continue};out=append(out,backupSummary{ID:e.Name(),CreatedAt:m.CreatedAt.Format(time.RFC3339),Size:fi.Size()})
  }
  sort.Slice(out,func(i,j int)bool{return out[i].ID>out[j].ID});return out,nil
@@ -81,7 +84,7 @@ func (b bridge) runBackup(opID,operation,id string){
 }
 func createBackupArchive(root string)(backupSummary,error){
  if os.Geteuid()!=0{return backupSummary{},errors.New("root privileges required")}
- return createBackupArchiveForTargets(root,backupTargets)
+ return createBackupArchiveForTargets(root,backupTargetsForRoot(root))
 }
 func createBackupArchiveForTargets(root string,targets []string)(backupSummary,error){
  var result backupSummary
@@ -135,12 +138,13 @@ func verifyBackup(path,id string)(backupManifest,error){
 func restoreBackupArchive(root,id string)error{
  if os.Geteuid()!=0{return errors.New("root privileges required")};if !backupIDPattern.MatchString(id){return errors.New("invalid backup identifier")};if err:=secureBackupRoot(root);err!=nil{return err}
  archive:=filepath.Join(root,id,"snapshot.tar.gz");manifest,err:=verifyBackup(archive,id);if err!=nil{return err}
+ targets:=backupTargetsForRoot(root)
  // Verify every archived regular file against the manifest before touching live paths.
  f,err:=os.Open(archive);if err!=nil{return err};gz,err:=gzip.NewReader(f);if err!=nil{f.Close();return err};tr:=tar.NewReader(gz)
  staged,err:=os.MkdirTemp(root,".restore-");if err!=nil{gz.Close();f.Close();return err};_ = os.Chmod(staged,0700);defer os.RemoveAll(staged)
  seen:=map[string]bool{};var expanded int64;type directoryMetadata struct{path string;mode os.FileMode;uid,gid int};directories:=[]directoryMetadata{}
  for{h,e:=tr.Next();if e==io.EOF{break};if e!=nil{err=e;break};if h.Name=="manifest.json"{continue};expanded+=h.Size;if expanded>backupArchiveLimit{err=errors.New("archive expanded size exceeds limit");break}
-  rel:=strings.TrimPrefix(h.Name,"payload/");clean:=filepath.Clean(filepath.FromSlash(rel));if clean=="."||filepath.IsAbs(clean)||strings.HasPrefix(clean,"..")||!allowedBackupPath("/"+clean){err=errors.New("archive contains an unapproved path");break}
+  rel:=strings.TrimPrefix(h.Name,"payload/");clean:=filepath.Clean(filepath.FromSlash(rel));if clean=="."||filepath.IsAbs(clean)||strings.HasPrefix(clean,"..")||!allowedBackupPathForTargets("/"+clean,targets){err=errors.New("archive contains an unapproved path");break}
   dst:=filepath.Join(staged,clean);if h.Typeflag==tar.TypeDir{if err=os.MkdirAll(dst,0700);err!=nil{break};directories=append(directories,directoryMetadata{path:dst,mode:os.FileMode(h.Mode)&0777,uid:int(h.Uid),gid:int(h.Gid)});continue}
   if h.Typeflag!=tar.TypeReg||h.Size<0||h.Size>backupArchiveLimit{err=errors.New("archive contains an unsupported entry");break}
   if err=os.MkdirAll(filepath.Dir(dst),0700);err!=nil{break};out,e:=os.OpenFile(dst,os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600);if e!=nil{err=e;break}
@@ -181,13 +185,14 @@ func restoreBackupArchive(root,id string)error{
  }
  if err!=nil{return rollbackAndReport(fmt.Errorf("restore failed: %w",err))}
  if e:=exec.Command("systemctl","daemon-reload").Run();e!=nil{return rollbackAndReport(errors.New("systemd reload failed"))}
- if e:=exec.Command("/opt/NaiveProxy/bin/caddy","validate","--config","/opt/NaiveProxy/config/Caddyfile","--adapter","caddyfile").Run();e!=nil{return rollbackAndReport(errors.New("restored Caddy configuration failed validation"))}
+ if e:=exec.Command(filepath.Join(filepath.Dir(root),"bin","caddy"),"validate","--config",filepath.Join(filepath.Dir(root),"config","Caddyfile"),"--adapter","caddyfile").Run();e!=nil{return rollbackAndReport(errors.New("restored Caddy configuration failed validation"))}
  for _,svc:=range services{if states[svc].Enabled{if e:=exec.Command("systemctl","enable",svc).Run();e!=nil{return rollbackAndReport(fmt.Errorf("could not enable %s",svc))}}else{if e:=exec.Command("systemctl","disable",svc).Run();e!=nil{return rollbackAndReport(fmt.Errorf("could not disable %s",svc))}};if states[svc].Active{if e:=exec.Command("systemctl","start",svc).Run();e!=nil{return rollbackAndReport(fmt.Errorf("service %s failed to start",svc))};if systemdState(svc)!="active"{return rollbackAndReport(fmt.Errorf("service %s did not become active",svc))}}else{_ = exec.Command("systemctl","stop",svc).Run()}}
  if states["naiveproxy-manager-bridge.service"].Enabled{if e:=exec.Command("systemctl","enable","naiveproxy-manager-bridge.service").Run();e!=nil{return rollbackAndReport(errors.New("could not restore Manager Bridge enabled state"))}}else{if e:=exec.Command("systemctl","disable","naiveproxy-manager-bridge.service").Run();e!=nil{return rollbackAndReport(errors.New("could not restore Manager Bridge enabled state"))}}
  for _,target:=range applied{_ = os.RemoveAll(target+".restore-old")}
  return nil
 }
-func allowedBackupPath(path string)bool{for _,root:=range backupTargets{if path==root||strings.HasPrefix(path,root+string(filepath.Separator)){return true}};return false}
+func allowedBackupPath(path string)bool{return allowedBackupPathForTargets(path,backupTargets)}
+func allowedBackupPathForTargets(path string,targets []string)bool{for _,root:=range targets{if path==root||strings.HasPrefix(path,root+string(filepath.Separator)){return true}};return false}
 func systemdState(service string)string{out,err:=exec.Command("systemctl","is-active",service).Output();if err!=nil{return strings.TrimSpace(string(out))};return strings.TrimSpace(string(out))}
 func systemdEnabled(service string)bool{out,err:=exec.Command("systemctl","is-enabled",service).Output();return err==nil&&strings.TrimSpace(string(out))=="enabled"}
 
