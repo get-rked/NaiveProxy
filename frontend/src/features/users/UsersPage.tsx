@@ -88,7 +88,7 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks}:Props){
    return <div className="user-traffic-cell"><span>{formatBytes(r.used_bytes)}</span><Progress percent={unlimited?100:percent} showInfo={false} size="small" strokeColor="#722ed1" trailColor="#f1edf7"/><span className="user-traffic-limit">{unlimited?"∞":formatBytes(r.traffic_limit_bytes)}</span></div>;
   }},
   {title:"Скорость",key:"speed",width:160,align:"center" as const,render:()=><div className="user-speed-cell">—</div>},
-  {title:"Устройства",key:"devices",width:120,align:"center" as const,render:(_:unknown,r:PanelUser)=><span className="user-device-value">{r.active_sessions} / Безлимит</span>},
+  {title:"Устройства",key:"devices",width:120,align:"center" as const,render:(_:unknown,r:PanelUser)=><Tooltip title="Показывается число активных сессий; отдельный счётчик уникальных устройств пока не предоставляется API"><span className="user-device-value">{r.active_sessions} / Безлимит</span></Tooltip>},
   {title:"Остаток",key:"remaining",width:110,align:"center" as const,render:(_:unknown,r:PanelUser)=><span className="user-metric-pill">{r.traffic_limit_bytes?formatBytes(Math.max(0,r.traffic_limit_bytes-r.used_bytes)):"∞"}</span>},
   {title:"Длительность",key:"duration",width:130,align:"center" as const,render:(_:unknown,r:PanelUser)=><span className="user-metric-pill">{r.expires_at?(()=>{const ms=new Date(r.expires_at).getTime()-Date.now();if(ms<=0)return "Истёк";const days=Math.ceil(ms/86400000);return days+" дн."})():"∞"}</span>}
  ];
