@@ -3,6 +3,7 @@ import {ApiError, $} from "./api";
 type OperationSnapshot = {
   operation_id: string;
   status: "accepted" | "running" | "succeeded" | "failed" | string;
+  error?: string;
 };
 
 const transientStatusCodes = new Set([502, 503, 504]);
@@ -24,7 +25,7 @@ export async function waitForOperation(operationID: string): Promise<void> {
       continue;
     }
     if (snapshot.status === "succeeded") return;
-    if (snapshot.status === "failed") throw new Error("Операция завершилась с ошибкой");
+    if (snapshot.status === "failed") throw new Error(snapshot.error || "Операция завершилась с ошибкой");
   }
   if (lastTransientError) {
     throw new Error("Панель временно недоступна во время операции. Обновите страницу и проверьте состояние операции.");
