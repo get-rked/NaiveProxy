@@ -3903,7 +3903,7 @@ try:
     elif mode=="redirect":
         if not valid(redirect) or upstream: raise ValueError()
     elif upstream or redirect: raise ValueError()
-    for value in (mode,title,upstream,redirect): sys.stdout.buffer.write(value.encode()+"\0")
+    for value in (mode,title,upstream,redirect): sys.stdout.buffer.write(value.encode()+b"\0")
 except Exception:
     raise SystemExit("invalid panel decoy request")
 ') || die 'Запрос настройки Decoy имеет неверный формат.'
