@@ -49,7 +49,7 @@ func (b bridge) readDecoyConfig()(decoyConfig,error){
  st,err:=f.Stat();if err!=nil{return result,err};if !st.Mode().IsRegular()||st.Mode().Perm()!=0600{return result,errors.New("unsafe settings file")}
  if os.Geteuid()==0{owner,ok:=st.Sys().(*syscall.Stat_t);if !ok||owner.Uid!=0{return result,errors.New("settings must be root-owned")}}
  var doc struct{Decoy decoyConfig `json:"decoy"`}
- d:=json.NewDecoder(io.LimitReader(f,1<<20));d.DisallowUnknownFields()
+ d:=json.NewDecoder(io.LimitReader(f,1<<20))
  if err=d.Decode(&doc);err!=nil{return result,err}
  if err=d.Decode(new(any));err!=io.EOF{return result,errors.New("settings contain trailing data")}
  result=doc.Decoy;if result.Title==""{result.Title="Welcome"}
