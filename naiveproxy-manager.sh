@@ -916,7 +916,7 @@ if privacy.get("exclude_activity_error_log", True):
 lines.extend([
     "}",
     "",
-    f":443, {server['domain']} {{",
+    f":443, {', '.join([server['domain']] + ([privacy['probe_secret']] if privacy.get('probe_secret') else []))} {{",
     "    encode zstd gzip",
 ])
 if tls["mode"] == "existing":
@@ -1598,6 +1598,10 @@ validate_existing_certificate() {
     die 'Сертификат истёк или истечёт менее чем через 24 часа.'
   openssl x509 -in "$SOURCE_CERT_PATH" -checkhost "$DOMAIN" -noout >/dev/null 2>&1 ||
     die "Сертификат не содержит SAN для ${DOMAIN}."
+  if [[ -n "$PROBE_SECRET" ]]; then
+    openssl x509 -in "$SOURCE_CERT_PATH" -checkhost "$PROBE_SECRET" -noout >/dev/null 2>&1 ||
+      die "Сертификат не содержит SAN для ${PROBE_SECRET}."
+  fi
 
   local cert_pub key_pub
   cert_pub=$(mktemp "${RUNTIME_DIR}/cert-pub.XXXXXX")
@@ -2843,6 +2847,19 @@ report_acme_rate_limit() {
   die "Let's Encrypt ограничил выпуск сертификата для домена (HTTP 429: превышен лимит сертификатов). Дождитесь снятия ограничения; подробности: journalctl -u naiveproxy-caddy.service."
 }
 
+wait_for_decoy_domain_tls() {
+  local domain=$1 attempt code
+  for ((attempt = 1; attempt <= 90; attempt++)); do
+    code=$(curl -sS -o /dev/null -w '%{http_code}' \
+      --resolve "${domain}:443:127.0.0.1" \
+      --connect-timeout 3 --max-time 8 \
+      "https://${domain}/" 2>/dev/null || true)
+    if [[ "$code" =~ ^[234][0-9][0-9]$ ]]; then return 0; fi
+    sleep 2
+  done
+  die "TLS/HTML-заглушка для ${domain} не стала доступна за 180 секунд."
+}
+
 wait_for_tls_and_decoy() {
   local attempt code
   for ((attempt = 1; attempt <= 90; attempt++)); do
@@ -3916,6 +3933,12 @@ PY
   if [[ "$PANEL_DECOY_ONLY" != '1' ]]; then
     apply_firewall
     wait_for_tls_and_decoy
+  elif [[ "$PANEL_DECOY_DOMAIN" == "$PROBE_SECRET" ]]; then
+    if [[ "$TLS_MODE" == 'existing' ]]; then
+      openssl x509 -in "$SOURCE_CERT_PATH" -checkhost "$PANEL_DECOY_DOMAIN" -noout >/dev/null 2>&1 ||
+        die "Сертификат не содержит SAN для ${PANEL_DECOY_DOMAIN}."
+    fi
+    wait_for_decoy_domain_tls "$PANEL_DECOY_DOMAIN"
   fi
   run_panel_user_health_checks
   replace_client_bundle "${artifacts[0]}" "${artifacts[1]}"
