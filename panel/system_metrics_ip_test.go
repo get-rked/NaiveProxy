@@ -25,3 +25,9 @@ func TestFormatServerIPAddressesReturnsEmptyWithoutUsableAddresses(t *testing.T)
  }
  if got:=formatServerIPAddresses(addresses);got!="" { t.Fatalf("got %q, want empty",got) }
 }
+
+func TestNormalizePublicIP(t *testing.T) {
+ for _,value:=range []string{"192.168.1.10","10.0.0.1","127.0.0.1","fe80::1","not-an-ip"}{if got:=normalizePublicIP(value);got!=""{t.Errorf("normalizePublicIP(%q)=%q",value,got)}}
+ if got:=normalizePublicIP("8.8.8.8");got!="8.8.8.8"{t.Fatalf("IPv4=%q",got)}
+ if got:=normalizePublicIP("2001:4860:4860::8888");got!="2001:4860:4860::8888"{t.Fatalf("IPv6=%q",got)}
+}
