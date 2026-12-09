@@ -1998,6 +1998,7 @@ begin_panel_user_transaction() {
   printf 'service_active=%s\n' "$SERVICE_WAS_ACTIVE" >"${CURRENT_BACKUP}/service.state"
   snapshot_target 'panel-settings' "$SETTINGS_FILE"
   snapshot_target 'panel-users' "$USERS_FILE"
+  snapshot_target 'panel-user-policy' "$USER_POLICY_FILE"
   snapshot_target 'panel-caddyfile' "$CADDY_CONFIG"
   snapshot_target 'panel-status' "$PANEL_STATUS_FILE"
   snapshot_target 'panel-clients' "$OUTPUT_DIR"
@@ -2018,7 +2019,7 @@ begin_panel_user_transaction() {
 restore_panel_user_target() {
   local label=$1 target=$2
   case "$label:$target" in
-    "panel-settings:$SETTINGS_FILE"|"panel-users:$USERS_FILE"|"panel-caddyfile:$CADDY_CONFIG"|"panel-status:$PANEL_STATUS_FILE"|"panel-clients:$OUTPUT_DIR"|"panel-manifest:$MANIFEST_FILE") ;;
+    "panel-settings:$SETTINGS_FILE"|"panel-users:$USERS_FILE"|"panel-user-policy:$USER_POLICY_FILE"|"panel-caddyfile:$CADDY_CONFIG"|"panel-status:$PANEL_STATUS_FILE"|"panel-clients:$OUTPUT_DIR"|"panel-manifest:$MANIFEST_FILE") ;;
     *) return 1 ;;
   esac
   rm -rf -- "$target"
@@ -2038,6 +2039,7 @@ rollback_panel_user_transaction() {
   service_is_active && failed=1
   restore_panel_user_target 'panel-settings' "$SETTINGS_FILE" || failed=1
   restore_panel_user_target 'panel-users' "$USERS_FILE" || failed=1
+  restore_panel_user_target 'panel-user-policy' "$USER_POLICY_FILE" || failed=1
   restore_panel_user_target 'panel-caddyfile' "$CADDY_CONFIG" || failed=1
   restore_panel_user_target 'panel-status' "$PANEL_STATUS_FILE" || failed=1
   restore_panel_user_target 'panel-clients' "$OUTPUT_DIR" || failed=1
