@@ -323,10 +323,15 @@ func (b bridge) startUserChange(req request) response {
 }
 
 func (b bridge) runUserChange(id, username, operation string, policy accountPolicy, encoded []byte) {
-	if b.startDelay > 0 {
-		time.Sleep(b.startDelay)
-	}
+	if b.startDelay > 0 { time.Sleep(b.startDelay) }
 	b.updateOperation(id, "running")
+	previousPolicy, hadPreviousPolicy, policyErr := b.readUserPolicy(username)
+	if policyErr != nil { b.updateOperation(id, "failed"); return }
+	if operation == "users.create" {
+		if err := b.applyUserPolicy(username, operation, policy); err != nil { b.updateOperation(id, "failed"); return }
+	} else if operation == "users.delete" {
+		if err := b.applyUserPolicy(username, "users.update", accountPolicy{Disabled:true}); err != nil { b.updateOperation(id, "failed"); return }
+	}
 	timeout := b.commandTimeout
 	if timeout <= 0 {
 		timeout = managerCommandTimeout
@@ -359,8 +364,11 @@ func (b bridge) runUserChange(id, username, operation string, policy accountPoli
 		succeeded = resultDecoder.Decode(&result) == nil &&
 			resultDecoder.Decode(new(any)) == io.EOF && result.OK && result.Username == username
 	}
-	if succeeded {
+	if succeeded && operation == "users.delete" {
 		if err := b.applyUserPolicy(username, operation, policy); err != nil { succeeded = false }
+	}
+	if !succeeded && (operation == "users.create" || operation == "users.delete") {
+		if hadPreviousPolicy { _ = b.applyUserPolicy(username, "users.update", previousPolicy) } else { _ = b.applyUserPolicy(username, "users.delete", accountPolicy{}) }
 	}
 	if succeeded { b.updateOperation(id, "succeeded") } else { b.updateOperation(id, "failed") }
 }
@@ -875,6 +883,14 @@ func (b bridge) userDetails(usernames []string) (map[string]userDetails, error) 
 		result[username] = d
 	}
 	return result, nil
+}
+
+func (b bridge) readUserPolicy(username string) (accountPolicy, bool, error) {
+	if b.policyFile == "" { return accountPolicy{}, false, errors.New("user policy storage is not configured") }
+	doc := accountPolicyDocument{Users:map[string]accountPolicy{}}
+	if err := readJSONFile(b.policyFile, 1<<20, &doc); err != nil { return accountPolicy{}, false, err }
+	policy, ok := doc.Users[username]
+	return policy, ok, nil
 }
 
 func (b bridge) applyUserPolicy(username, operation string, policy accountPolicy) error {
