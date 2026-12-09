@@ -2513,7 +2513,7 @@ secrets = set()
 try:
     with open(users_path, encoding="utf-8") as fh:
         for raw in fh:
-            fields = raw.rstrip("\\r\\n").split("\\t")
+            fields = raw.rstrip("\r\n").split("\t")
             if len(fields) >= 2:
                 username, password = fields[:2]
                 if username:
@@ -2552,10 +2552,10 @@ except OSError:
 print("[Caddy] Sanitized validation details:")
 for line in lines[-12:]:
     if "basic_auth" in line:
-        line = re.sub(r"basic_auth\\b.*", "basic_auth [REDACTED]", line)
+        line = re.sub(r"basic_auth\b.*", "basic_auth [REDACTED]", line)
     if "probe_resistance" in line:
-        line = re.sub(r"probe_resistance\\b.*", "probe_resistance [REDACTED]", line)
-    line = re.sub(r"(?<=://)[^/@\\s]+:[^/@\\s]+@", "[REDACTED]@", line)
+        line = re.sub(r"probe_resistance\b.*", "probe_resistance [REDACTED]", line)
+    line = re.sub(r"(?<=://)[^/@\s]+:[^/@\s]+@", "[REDACTED]@", line)
     for secret in sorted(secrets, key=len, reverse=True):
         if len(secret) >= 3:
             line = line.replace(secret, "[REDACTED]")
