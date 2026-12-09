@@ -26,10 +26,10 @@ type accountUsage struct {
 }
 type accountUsageDocument struct { Users map[string]accountUsage `json:"users"` }
 
-type accountingStore struct { mu sync.Mutex; path string; users map[string]accountUsage }
+type accountingStore struct { mu sync.Mutex; path string; users map[string]accountUsage; dirtyBytes int64; lastPersist time.Time }
 
 func newAccountingStore(path string) (*accountingStore, error) {
-	s := &accountingStore{path:path, users:make(map[string]accountUsage)}
+	s := &accountingStore{path:path, users:make(map[string]accountUsage), lastPersist:time.Now()}
 	if path == "" { return s, nil }
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) { return s, nil }
@@ -91,7 +91,9 @@ func (s *accountingStore) addBytes(username string, count int64) error {
 	value := s.users[username]
 	if value.UsedBytes > int64(^uint64(0)>>1)-count { return errors.New("traffic counter overflow") }
 	value.UsedBytes += count; value.LastSeen = time.Now().UTC(); s.users[username] = value
-	return s.persistLocked()
+	s.dirtyBytes += count
+	if s.dirtyBytes >= 16<<20 || time.Since(s.lastPersist) >= time.Second { return s.persistLocked() }
+	return nil
 }
 func (s *accountingStore) snapshot() map[string]accountUsage {
 	s.mu.Lock(); defer s.mu.Unlock()
@@ -107,7 +109,10 @@ func (s *accountingStore) persistLocked() error {
 	if err := json.NewEncoder(tmp).Encode(accountUsageDocument{Users:s.users}); err != nil { tmp.Close(); return err }
 	if err := tmp.Sync(); err != nil { tmp.Close(); return err }
 	if err := tmp.Close(); err != nil { return err }
-	return os.Rename(name, s.path)
+	if err := os.Rename(name, s.path); err != nil { return err }
+	s.dirtyBytes = 0
+	s.lastPersist = time.Now()
+	return nil
 }
 
 type quotaTracker struct { mu sync.Mutex; store *accountingStore; username string; policyPath string; limit int64; reserved int64; stop func(); stopOnce sync.Once }
