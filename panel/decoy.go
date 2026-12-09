@@ -34,7 +34,7 @@ func (s *server) decoyConfig(w http.ResponseWriter,r *http.Request){
  writeJSON(w,http.StatusOK,value)
 }
 func (s *server) updateDecoy(w http.ResponseWriter,r *http.Request){
- r.Body=http.MaxBytesReader(w,r.Body,60*1024)
+ r.Body=http.MaxBytesReader(w,r.Body,110*1024)
  var input panelDecoyConfig
  d:=json.NewDecoder(r.Body);d.DisallowUnknownFields()
  if d.Decode(&input)!=nil||d.Decode(new(any))!=io.EOF{writeJSON(w,http.StatusBadRequest,map[string]string{"error":"invalid decoy configuration"});return}

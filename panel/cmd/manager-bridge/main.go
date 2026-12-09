@@ -27,7 +27,7 @@ import (
 	"time"
 )
 
-const maxMessageSize = 64 * 1024
+const maxMessageSize = 128 * 1024
 const maxConcurrentBridgeConnections = 32
 const managerCommandTimeout = 300 * time.Second
 
