@@ -40,13 +40,25 @@ export type ConnectionTLSDetails = {
 };
 export type ConnectionDiagnostics = { connection: ConnectionTLSDetails; probe: ConnectionTLSDetails };
 export type AcceptedOperation = { operation_id: string; status: "accepted"; username?: string };
+export type PanelUser = {
+  username: string;
+  expires_at?: string;
+  traffic_limit_bytes: number;
+  used_bytes: number;
+  disabled: boolean;
+  active_sessions: number;
+  last_seen?: string;
+  online: boolean;
+};
+export type UserPolicy = { expires_at: string; traffic_limit_bytes: number; disabled: boolean };
 export type UserMutation =
-  | { action: "create"; payload: { username: string; password: string } }
+  | { action: "create"; payload: { username: string; password: string } & UserPolicy }
   | { action: "rotate"; payload: { username: string; password: string } }
-  | { action: "delete"; payload: { username: string } };
+  | { action: "delete"; payload: { username: string } }
+  | { action: "update"; payload: { username: string } & UserPolicy };
 export type ConnectionUpdate = { domain: string; http3: boolean };
 export type AccountUpdate = { username: string; current_password: string; new_password: string };
 
-export type UsersResponse = { users: string[] };
+export type UsersResponse = { users: PanelUser[] };
 export type ConnectionsResponse = { connections: Conn[] };
 export type LoginResponse = { csrf_token: string; username: string };
