@@ -158,7 +158,7 @@ echo '{"ok":true,"username":"alice"}'
 	policyFile := filepath.Join(t.TempDir(), "users-policy.json")
 	if err := os.WriteFile(policyFile, []byte(`{"users":{}}`), 0600); err != nil { t.Fatal(err) }
 	b := bridge{managerCommand: command, operations: newOperationRegistry(), policyFile:policyFile}
-	got := b.handle(request{Operation:"users.create", Payload:json.RawMessage(`{"username":"alice","password":"Abcdefghijk1_234"}`)})
+	got := b.handle(request{Operation:"users.create", Payload:json.RawMessage(`{"username":"alice","password":"Abcdefghijk1_234","expires_at":"2030-01-01T00:00:00Z","traffic_limit_bytes":1024}`)})
 	if !got.OK { t.Fatalf("valid user create failed to start: %+v", got) }
 	data, err := json.Marshal(got.Data)
 	if err != nil { t.Fatal(err) }
@@ -183,6 +183,10 @@ echo '{"ok":true,"username":"alice"}'
 	var status map[string]string
 	if err := json.Unmarshal(statusData, &status); err != nil { t.Fatal(err) }
 	if status["status"] != "succeeded" { t.Fatalf("user operation did not succeed: %+v", status) }
+	policy, exists, err := b.readUserPolicy("alice")
+	if err != nil || !exists || policy.TrafficLimitBytes != 1024 || policy.ExpiresAt != "2030-01-01T00:00:00Z" {
+		t.Fatalf("user policy was not persisted: %+v, exists=%v, err=%v", policy, exists, err)
+	}
 	if err := validateManagerCommand(command); err != nil { t.Fatalf("safe manager command rejected: %v", err) }
 }
 
