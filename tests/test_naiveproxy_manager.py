@@ -1187,7 +1187,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("Group=${PANEL_GROUP}", unit)
         self.assertIn("RuntimeDirectoryMode=0750", unit)
         self.assertIn("ReadWritePaths=${INSTALL_ROOT}", unit)
-        self.assertIn("ReadWritePaths=${INSTALL_ROOT}", unit)
+        self.assertIn("/etc/systemd/system", unit)
         self.assertIn("${STATE_DIR}", unit)
         self.assertIn("${BACKUP_ROOT}", unit)
         self.assertIn("/etc/systemd/system", unit)
