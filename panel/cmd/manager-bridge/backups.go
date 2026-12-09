@@ -64,7 +64,16 @@ func listBackupFiles(root string)([]backupSummary,error){
   d:=filepath.Join(root,e.Name());ds,err:=os.Lstat(d);if err!=nil||!ds.IsDir()||ds.Mode()&os.ModeSymlink!=0||ds.Mode().Perm()!=0700{continue}
   p:=filepath.Join(d,"snapshot.tar.gz");fi,err:=os.Lstat(p);if err!=nil||!fi.Mode().IsRegular()||fi.Mode()&os.ModeSymlink!=0||fi.Mode().Perm()!=0600||fi.Size()>backupArchiveLimit{continue}
   if os.Geteuid()==0{stat,ok:=fi.Sys().(*syscall.Stat_t);if !ok||stat.Uid!=0{continue}}
-  m,err:=verifyBackup(p,e.Name());if err!=nil{continue};out=append(out,backupSummary{ID:e.Name(),CreatedAt:m.CreatedAt.Format(time.RFC3339),Size:fi.Size()})
+  metadataPath:=filepath.Join(d,"metadata.json");metadataInfo,err:=os.Lstat(metadataPath);if err!=nil||!metadataInfo.Mode().IsRegular()||metadataInfo.Mode()&os.ModeSymlink!=0||metadataInfo.Mode().Perm()!=0600||metadataInfo.Size()>4096{continue}
+  if os.Geteuid()==0{stat,ok:=metadataInfo.Sys().(*syscall.Stat_t);if !ok||stat.Uid!=0{continue}}
+  metadataFD,err:=syscall.Open(metadataPath,syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW,0);if err!=nil{continue}
+  metadataFile:=os.NewFile(uintptr(metadataFD),metadataPath);if metadataFile==nil{_ = syscall.Close(metadataFD);continue}
+  decoder:=json.NewDecoder(io.LimitReader(metadataFile,4096));decoder.DisallowUnknownFields();var summary backupSummary
+  decodeErr:=decoder.Decode(&summary);if decodeErr==nil{decodeErr=decoder.Decode(new(any));if decodeErr==io.EOF{decodeErr=nil}}
+  _=metadataFile.Close()
+  if decodeErr!=nil||summary.ID!=e.Name()||summary.Size!=fi.Size(){continue}
+  if _,err:=time.Parse(time.RFC3339,summary.CreatedAt);err!=nil{continue}
+  out=append(out,summary)
  }
  sort.Slice(out,func(i,j int)bool{return out[i].ID>out[j].ID});return out,nil
 }
@@ -140,8 +149,12 @@ func createBackupArchiveForTargets(root string,targets []string)(backupSummary,e
  data,err:=json.Marshal(manifest);if err==nil{err=tw.WriteHeader(&tar.Header{Name:"manifest.json",Mode:0600,Size:int64(len(data)),ModTime:created})};if err==nil{_,err=tw.Write(data)}
  if e:=tw.Close();err==nil{err=e};if e:=gz.Close();err==nil{err=e};if e:=file.Close();err==nil{err=e};if err!=nil{return result,err}
  final:=filepath.Join(root,id);if err=os.Rename(temp,final);err!=nil{return result,err};if err=os.Chmod(final,0700);err!=nil{return result,err}
- st,err:=os.Stat(filepath.Join(final,"snapshot.tar.gz"));if err!=nil{return result,err}
- return backupSummary{ID:id,CreatedAt:created.Format(time.RFC3339),Size:st.Size()},nil
+ st,err:=os.Stat(filepath.Join(final,"snapshot.tar.gz"));if err!=nil{_ = os.RemoveAll(final);return result,err}
+ summary:=backupSummary{ID:id,CreatedAt:created.Format(time.RFC3339),Size:st.Size()}
+ metadata,err:=json.Marshal(summary);if err!=nil{_ = os.RemoveAll(final);return result,err}
+ meta,err:=os.OpenFile(filepath.Join(final,"metadata.json"),os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600);if err!=nil{_ = os.RemoveAll(final);return result,err}
+ if _,err=meta.Write(metadata);err==nil{err=meta.Sync()};closeErr:=meta.Close();if err==nil{err=closeErr};if err!=nil{_ = os.RemoveAll(final);return result,err}
+ return summary,nil
 }
 func openBackupArchive(path string)(*os.File,error){
  fd,err:=syscall.Open(path,syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW,0);if err!=nil{return nil,err}

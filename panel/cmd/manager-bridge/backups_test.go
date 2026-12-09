@@ -51,14 +51,15 @@ func TestVerifyBackupRejectsSymlinkArchive(t *testing.T) {
  if err:=os.Symlink(archive,link);err!=nil{t.Fatal(err)}
  if _,err:=verifyBackup(link,summary.ID);err==nil{t.Fatal("symlink archive was accepted")}
 }
-func TestListBackupsSkipsCorruptArchive(t *testing.T) {
+func TestListBackupsDefersFullIntegrityCheckUntilRestore(t *testing.T) {
  source:=t.TempDir();if err:=os.WriteFile(filepath.Join(source,"x"),[]byte("x"),0600);err!=nil{t.Fatal(err)}
  root:=filepath.Join(t.TempDir(),"backups");if err:=os.Mkdir(root,0700);err!=nil{t.Fatal(err)}
  summary,err:=createBackupArchiveForTargets(root,[]string{source});if err!=nil{t.Fatal(err)}
  archive:=filepath.Join(root,summary.ID,"snapshot.tar.gz");data,err:=os.ReadFile(archive);if err!=nil{t.Fatal(err)}
  data[len(data)-1]^=0xff;if err=os.WriteFile(archive,data,0600);err!=nil{t.Fatal(err)}
  listed,err:=listBackupFiles(root);if err!=nil{t.Fatal(err)}
- if len(listed)!=0{t.Fatalf("corrupt backup remained visible: %#v",listed)}
+ if len(listed)!=1||listed[0].ID!=summary.ID{t.Fatalf("metadata inventory was not listed: %#v",listed)}
+ if _,err:=verifyBackup(archive,summary.ID);err==nil{t.Fatal("corrupt archive passed restore integrity validation")}
 }
 func TestManagerBackupLockIsExclusive(t *testing.T) {
  path:=filepath.Join(t.TempDir(),"manager.lock")
