@@ -644,7 +644,17 @@ func serveHijack(w http.ResponseWriter, targetConn net.Conn, tracker *quotaTrack
 	// snippet borrowed from `proxy` plugin
 	if n := brw.Reader.Buffered(); n > 0 {
 		rbuf, _ := brw.Peek(n)
-		_, _ = targetConn.Write(rbuf)
+		if tracker != nil {
+			reserved, reserveErr := tracker.reserve(len(rbuf))
+			if reserveErr != nil || reserved != len(rbuf) {
+				if reserved > 0 { _ = tracker.commit(reserved, 0) }
+				_ = targetConn.Close()
+				return caddyhttp.Error(http.StatusForbidden, errTrafficLimitReached)
+			}
+			written, writeErr := targetConn.Write(rbuf)
+			if commitErr := tracker.commit(reserved, written); commitErr != nil { return commitErr }
+			if writeErr != nil { return writeErr }
+		} else if _, err := targetConn.Write(rbuf); err != nil { return err }
 	}
 	err = brw.Flush()
 	if err != nil {
