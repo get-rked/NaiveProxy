@@ -28,6 +28,7 @@ var allowedManagerOperations = map[string]bool{
 	"users.create": true,
 	"users.delete": true,
 	"users.rotate": true,
+	"users.update": true,
 	"operation.status": true,
 	"diagnostics.caddy.validate": true,
 	"backups.list": true,
