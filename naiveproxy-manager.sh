@@ -4016,45 +4016,40 @@ parse_panel_user_change_request() {
   local parsed
   # shellcheck disable=SC2016
   parsed=$("$(find_python)" -c '
-import json
-import re
-import sys
-
+import json, re, sys
 def unique_object(pairs):
     result = {}
     for key, value in pairs:
-        if key in result:
-            raise ValueError("duplicate key")
+        if key in result: raise ValueError("duplicate key")
         result[key] = value
     return result
-
 try:
     request = json.load(sys.stdin, object_pairs_hook=unique_object)
-    if type(request) is not dict or set(request) != {"operation", "payload"}:
-        raise ValueError("invalid request")
-    operation = request["operation"]
-    payload = request["payload"]
-    if operation not in {"users.create", "users.delete", "users.rotate"} or type(payload) is not dict:
-        raise ValueError("invalid operation")
-    expected = {"username", "password"} if operation in {"users.create", "users.rotate"} else {"username"}
-    if set(payload) != expected or any(type(value) is not str for value in payload.values()):
-        raise ValueError("invalid payload")
-    username = payload["username"]
-    if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", username):
-        raise ValueError("invalid username")
-    password = payload.get("password", "")
-    if operation in {"users.create", "users.rotate"} and not re.fullmatch(r"[A-Za-z0-9._~!$()*+,=@%/-]{12,128}", password):
-        raise ValueError("invalid password")
-    print(operation)
-    print(username)
-    print(password if password else "-")
+    if type(request) is not dict or set(request) != {"operation", "payload"}: raise ValueError("invalid request")
+    operation, payload = request["operation"], request["payload"]
+    if type(payload) is not dict: raise ValueError("invalid payload")
+    if operation in {"users.create", "users.rotate"}:
+        if set(payload) != {"username", "password"}: raise ValueError("invalid payload")
+        username, password, new_username = payload["username"], payload["password"], "-"
+    elif operation == "users.delete" or operation == "users.reset-traffic":
+        if set(payload) != {"username"}: raise ValueError("invalid payload")
+        username, password, new_username = payload["username"], "-", "-"
+    elif operation == "users.rename":
+        if not {"username", "new_username"}.issubset(payload) or set(payload) - {"username", "new_username", "password"}: raise ValueError("invalid payload")
+        username, new_username, password = payload["username"], payload["new_username"], payload.get("password", "")
+    else: raise ValueError("invalid operation")
+    if not isinstance(username, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", username): raise ValueError("invalid username")
+    if operation == "users.rename" and (not isinstance(new_username, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", new_username)): raise ValueError("invalid new username")
+    if operation in {"users.create", "users.rotate"} or (operation == "users.rename" and password):
+        if not isinstance(password, str) or not re.fullmatch(r"[A-Za-z0-9._~!$()*+,=@%/-]{12,128}", password): raise ValueError("invalid password")
+    if not password: password = "-"
+    print(operation); print(username); print(password); print(new_username)
 except Exception:
     raise SystemExit("invalid panel user request")
 ') || die 'Запрос управления пользователями имеет неверный формат.'
   mapfile -t PANEL_USER_REQUEST_FIELDS <<<"$parsed"
-  (( ${#PANEL_USER_REQUEST_FIELDS[@]} == 3 )) || die 'Запрос управления пользователями неполон.'
+  (( ${#PANEL_USER_REQUEST_FIELDS[@]} == 4 )) || die 'Запрос управления пользователями неполон.'
 }
-
 run_panel_user_health_checks() {
   info 'Проверяю Caddy, маршрут панели, HTTP/2 и доступность прокси.'
   wait_for_service
