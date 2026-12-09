@@ -846,10 +846,16 @@ type userDetails struct {
 }
 
 func readJSONFile(path string, limit int64, output any) error {
-	info, err := os.Lstat(path)
+	if path == "" { return nil }
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0)
 	if err != nil { if errors.Is(err, os.ErrNotExist) { return nil }; return err }
-	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0022 != 0 { return errors.New("unsafe metadata file") }
-	file, err := os.Open(path); if err != nil { return err }; defer file.Close()
+	file := os.NewFile(uintptr(fd), path)
+	if file == nil { _ = syscall.Close(fd); return errors.New("metadata file could not be opened safely") }
+	defer file.Close()
+	var stat syscall.Stat_t
+	if err := syscall.Fstat(fd, &stat); err != nil || stat.Mode&syscall.S_IFMT != syscall.S_IFREG || stat.Mode&0022 != 0 {
+		return errors.New("unsafe metadata file")
+	}
 	decoder := json.NewDecoder(io.LimitReader(file, limit))
 	if err := decoder.Decode(output); err != nil { return err }
 	if err := decoder.Decode(new(any)); err != io.EOF { return errors.New("metadata has trailing data") }
