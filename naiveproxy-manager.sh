@@ -71,6 +71,8 @@ BUILD_ROOT="${NAIVEPROXY_MANAGER_BUILD_ROOT:-${INSTALL_ROOT}/.build}"
 SETTINGS_FILE="${CONFIG_DIR}/settings.json"
 USERS_FILE="${CONFIG_DIR}/users.tsv"
 PANEL_STATUS_FILE="${PANEL_STATE_DIR}/panel-status.json"
+USER_POLICY_FILE="${CONFIG_DIR}/users-policy.json"
+USER_USAGE_FILE="${CADDY_DATA_DIR}/user-usage.json"
 CADDY_CONFIG="${CONFIG_DIR}/Caddyfile"
 MANIFEST_FILE="${CONFIG_DIR}/manifest.json"
 MANAGED_CERT="${CONFIG_DIR}/tls/fullchain.pem"
@@ -829,12 +831,12 @@ render_caddyfile() {
   local panel_basepath=${3:-}
   local python_bin
   python_bin=$(find_python) || die 'Для рендеринга Caddyfile нужен Python 3.'
-  "$python_bin" - "$plan_file" "$users_file" "$panel_basepath" <<'PY'
+  "$python_bin" - "$plan_file" "$users_file" "$panel_basepath" "$USER_POLICY_FILE" "$USER_USAGE_FILE" <<'PY'
 import json
 import re
 import sys
 
-plan_path, users_path, panel_basepath = sys.argv[1:4]
+plan_path, users_path, panel_basepath, policy_path, usage_path = sys.argv[1:6]
 if panel_basepath and not re.fullmatch(r"[A-Za-z0-9_-]{32,64}", panel_basepath):
     raise SystemExit("invalid panel base path")
 with open(plan_path, "r", encoding="utf-8") as fh:
@@ -907,6 +909,8 @@ if panel_basepath:
     ])
 if users:
     lines.append("        forward_proxy {")
+    lines.append(f"            policy_file {q(policy_path)}")
+    lines.append(f"            usage_file {q(usage_path)}")
     for username, password in users:
         lines.append(f"            basic_auth {q(username)} {q(password)}")
     if privacy["hide_ip"]:
@@ -1784,6 +1788,15 @@ install_layout() {
   chmod 0711 "$CONFIG_DIR"
   install -d -m 0750 -o root -g "$SERVICE_GROUP" -- "$STATE_DIR"
   install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_GROUP" -- "$CADDY_DATA_DIR" "$LOG_DIR"
+  [[ ! -L "$USER_POLICY_FILE" ]] || die "User policy file is a symlink."
+  if [[ ! -e "$USER_POLICY_FILE" ]]; then
+    local policy_tmp
+    policy_tmp=$(mktemp "${STATE_DIR}/.user-policy.XXXXXX")
+    printf '{"users":{}}\n' >"$policy_tmp"
+    install -m 0640 -o root -g "$SERVICE_GROUP" -- "$policy_tmp" "$USER_POLICY_FILE"
+    rm -f -- "$policy_tmp"
+  fi
+  [[ -f "$USER_POLICY_FILE" && ! -L "$USER_POLICY_FILE" ]] || die "User policy file is unsafe."
   install -d -m 0700 -o root -g root -- "$BACKUP_ROOT"
   install -d -m 0755 -o root -g root -- "$WEB_ROOT"
   install -d -m 0700 -o root -g root -- "$OUTPUT_DIR"
