@@ -26,10 +26,10 @@ type accountUsage struct {
 }
 type accountUsageDocument struct { Users map[string]accountUsage `json:"users"` }
 
-type accountingStore struct { mu sync.Mutex; path string; users map[string]accountUsage; dirtyBytes int64; lastPersist time.Time }
+type accountingStore struct { mu sync.Mutex; path string; users map[string]accountUsage; reserved map[string]int64; dirtyBytes int64; lastPersist time.Time }
 
 func newAccountingStore(path string) (*accountingStore, error) {
-	s := &accountingStore{path:path, users:make(map[string]accountUsage), lastPersist:time.Now()}
+	s := &accountingStore{path:path, users:make(map[string]accountUsage), reserved:make(map[string]int64), lastPersist:time.Now()}
 	if path == "" { return s, nil }
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) { return s, nil }
@@ -85,6 +85,36 @@ func (s *accountingStore) session(username string, delta int64) error {
 	s.users[username] = value
 	return s.persistLocked()
 }
+func (s *accountingStore) reserve(username string, requested int, limit int64) (int, error) {
+	if requested <= 0 { return 0, nil }
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if limit > 0 {
+		used := s.users[username].UsedBytes
+		remaining := limit - used - s.reserved[username]
+		if remaining <= 0 { return 0, errTrafficLimitReached }
+		if int64(requested) > remaining { requested = int(remaining) }
+	}
+	s.reserved[username] += int64(requested)
+	return requested, nil
+}
+
+func (s *accountingStore) commit(username string, reserved, actual int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reserved[username] -= int64(reserved)
+	if s.reserved[username] < 0 { s.reserved[username] = 0 }
+	if actual <= 0 { return nil }
+	value := s.users[username]
+	if value.UsedBytes > int64(^uint64(0)>>1)-int64(actual) { return errors.New("traffic counter overflow") }
+	value.UsedBytes += int64(actual)
+	value.LastSeen = time.Now().UTC()
+	s.users[username] = value
+	s.dirtyBytes += int64(actual)
+	if s.dirtyBytes >= 16<<20 || time.Since(s.lastPersist) >= time.Second { return s.persistLocked() }
+	return nil
+}
+
 func (s *accountingStore) addBytes(username string, count int64) error {
 	if username == "" || count <= 0 { return nil }
 	s.mu.Lock(); defer s.mu.Unlock()
@@ -115,11 +145,12 @@ func (s *accountingStore) persistLocked() error {
 	return nil
 }
 
-type quotaTracker struct { mu sync.Mutex; store *accountingStore; username string; policyPath string; limit int64; reserved int64; policyChecked time.Time; cachedPolicy accountPolicy; stop func(); stopOnce sync.Once }
+type quotaTracker struct { mu sync.Mutex; store *accountingStore; username string; policyPath string; limit int64; policyChecked time.Time; cachedPolicy accountPolicy; stop func(); stopOnce sync.Once }
 func (q *quotaTracker) abort() { if q.stop != nil { q.stopOnce.Do(q.stop) } }
 func (q *quotaTracker) reserve(requested int) (int, error) {
 	if requested <= 0 { return 0, nil }
-	q.mu.Lock(); defer q.mu.Unlock()
+	q.mu.Lock()
+	defer q.mu.Unlock()
 	if q.policyPath != "" && (q.policyChecked.IsZero() || time.Since(q.policyChecked) >= time.Second) {
 		policy, policyErr := loadAccountPolicy(q.policyPath, q.username)
 		q.policyChecked = time.Now()
@@ -127,15 +158,14 @@ func (q *quotaTracker) reserve(requested int) (int, error) {
 		q.cachedPolicy = policy
 	}
 	if q.policyPath != "" { q.limit = q.cachedPolicy.TrafficLimitBytes }
-	if q.limit <= 0 { q.reserved += int64(requested); return requested, nil }
-	remaining := q.limit - q.store.usage(q.username).UsedBytes - q.reserved
-	if remaining <= 0 { go q.abort(); return 0, errTrafficLimitReached }
-	if int64(requested) > remaining { requested = int(remaining) }
-	q.reserved += int64(requested); return requested, nil
+	reserved, err := q.store.reserve(q.username, requested, q.limit)
+	if errors.Is(err, errTrafficLimitReached) { go q.abort() }
+	return reserved, err
 }
 func (q *quotaTracker) commit(reserved, actual int) error {
-	q.mu.Lock(); q.reserved -= int64(reserved); if q.reserved < 0 { q.reserved = 0 }; q.mu.Unlock()
-	if actual > 0 { return q.store.addBytes(q.username, int64(actual)) }; return nil
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.store.commit(q.username, reserved, actual)
 }
 type accountingReader struct { source io.Reader; tracker *quotaTracker }
 func (r accountingReader) Read(p []byte) (int, error) {
