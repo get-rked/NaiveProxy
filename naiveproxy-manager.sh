@@ -1322,13 +1322,13 @@ ensure_runtime_dir() {
         die 'Не удалось проверить содержимое runtime dir.'
       [[ -z "$runtime_entry" ]] ||
         die 'Runtime dir без ownership marker содержит неизвестные файлы.'
-      (set -o noclobber; printf '%s\\n' "$APP_ID" >"${RUNTIME_DIR}/.owner") ||
+      (set -o noclobber; printf '%s\n' "$APP_ID" >"${RUNTIME_DIR}/.owner") ||
         die 'Не удалось безопасно создать ownership marker runtime dir.'
       chmod 0600 "${RUNTIME_DIR}/.owner"
     fi
   else
     install -d -m 0700 -o root -g root -- "$RUNTIME_DIR"
-    (set -o noclobber; printf '%s\\n' "$APP_ID" >"${RUNTIME_DIR}/.owner") ||
+    (set -o noclobber; printf '%s\n' "$APP_ID" >"${RUNTIME_DIR}/.owner") ||
       die 'Не удалось создать ownership marker runtime dir.'
     chmod 0600 "${RUNTIME_DIR}/.owner"
   fi
