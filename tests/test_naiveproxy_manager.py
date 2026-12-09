@@ -366,6 +366,29 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("root * \"/opt/NaiveProxy/www\"", config)
         self.assertIn("file_server", config)
 
+    def test_custom_html_decoy_is_routed_by_dns_name(self) -> None:
+        config_root = self.temp / "managed-config"
+        site_root = config_root / "decoys" / "proxy.example.com"
+        site_root.mkdir(parents=True)
+        (site_root / "index.html").write_text(
+            "<!doctype html><h1>Custom decoy</h1>", encoding="utf-8"
+        )
+        result = self.run_manager(
+            "--internal-render-config",
+            to_msys(self.plan_path),
+            to_msys(self.users_path),
+            extra_env={"NAIVEPROXY_MANAGER_CONFIG_DIR": str(config_root)},
+        )
+        config = result.stdout
+        self.assertIn("@decoy_site_0", config)
+        self.assertIn("host proxy.example.com", config)
+        self.assertIn("not method CONNECT", config)
+        self.assertIn(
+            f'root * "{config_root / "decoys" / "proxy.example.com"}"',
+            config,
+        )
+        self.assertLess(config.index("@decoy_site_0"), config.index("forward_proxy {"))
+
     def test_h2_only_config_disables_h3(self) -> None:
         self.write_plan(base_plan(server__http3=False))
         config = self.render_config()
