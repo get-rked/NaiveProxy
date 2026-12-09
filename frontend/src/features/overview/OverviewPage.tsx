@@ -1,12 +1,12 @@
-import React,{useEffect,useMemo,useState} from "react";
+import React,{useEffect,useState} from "react";
 import {Button,Card,Col,Row,Space,Spin,Typography} from "antd";
 import {ReloadOutlined,DashboardOutlined,DatabaseOutlined,SwapOutlined,HddOutlined,ArrowUpOutlined,ArrowDownOutlined,EyeInvisibleOutlined,EyeOutlined,GlobalOutlined,ClockCircleOutlined,ApiOutlined} from "@ant-design/icons";
 import {$} from "../../shared/api";
 import type {SystemMetrics,Status} from "../../shared/models";
 
 type Props={status?:Status;users:string[];connections:unknown[];onRefresh:()=>void};
-type Sample={cpu:number;rx:number;tx:number;tcp:number;udp:number};
-const empty:Sample={cpu:0,rx:0,tx:0,tcp:0,udp:0};
+type Sample={cpu:number;rx:number;tx:number;tcp:number;udp:number;memory:number;swap:number;disk:number};
+const empty:Sample={cpu:0,rx:0,tx:0,tcp:0,udp:0,memory:0,swap:0,disk:0};
 const bytes=(value:number)=>{if(!Number.isFinite(value)||value<=0)return "0 B";const units=["B","KB","MB","GB","TB"];let n=value,i=0;while(n>=1024&&i<units.length-1){n/=1024;i++}return n.toFixed(i===0?0:2)+" "+units[i]};
 const rate=(value:number)=>bytes(value)+"/s";
 const percent=(used:number,total:number)=>total>0?Math.min(100,used/total*100):0;
@@ -21,11 +21,11 @@ function MetricCard({title,value,unit,detail,average,peak,icon,history}:{title:s
 }
 export default function OverviewPage({status,onRefresh}:Props){
  const [metrics,setMetrics]=useState<SystemMetrics>(),[history,setHistory]=useState<Sample[]>([]),[loading,setLoading]=useState(true),[showIP,setShowIP]=useState(false);
- useEffect(()=>{let alive=true;const load=async()=>{try{const next=await $<SystemMetrics>("api/system/metrics");if(!alive)return;setMetrics(next);setHistory(prev=>[...prev,{cpu:next.cpu_percent,rx:next.rx_bytes_per_second,tx:next.tx_bytes_per_second,tcp:next.tcp_connections,udp:next.udp_connections}].slice(-48))}catch{}finally{if(alive)setLoading(false)}};void load();const timer=window.setInterval(()=>void load(),3000);return()=>{alive=false;window.clearInterval(timer)}},[]);
+ useEffect(()=>{let alive=true;const load=async()=>{try{const next=await $<SystemMetrics>("api/system/metrics");if(!alive)return;setMetrics(next);setHistory(prev=>[...prev,{cpu:next.cpu_percent,rx:next.rx_bytes_per_second,tx:next.tx_bytes_per_second,tcp:next.tcp_connections,udp:next.udp_connections,memory:percent(next.memory_used,next.memory_total),swap:percent(next.swap_used,next.swap_total),disk:percent(next.disk_used,next.disk_total)}].slice(-48))}catch{}finally{if(alive)setLoading(false)}};void load();const timer=window.setInterval(()=>void load(),3000);return()=>{alive=false;window.clearInterval(timer)}},[]);
  const samples=history.length?history:[empty];
  const avg=(key:"cpu"|"rx"|"tx"|"tcp"|"udp")=>samples.reduce((sum,item)=>sum+item[key],0)/samples.length;
  const peak=(key:"cpu"|"rx"|"tx"|"tcp"|"udp")=>Math.max(...samples.map(item=>item[key]));
- const cpu=samples.map(x=>x.cpu),rx=samples.map(x=>x.rx),tx=samples.map(x=>x.tx),tcp=samples.map(x=>x.tcp),udp=samples.map(x=>x.udp);
+ const cpu=samples.map(x=>x.cpu),memoryHistory=samples.map(x=>x.memory),swapHistory=samples.map(x=>x.swap),diskHistory=samples.map(x=>x.disk),rx=samples.map(x=>x.rx),tx=samples.map(x=>x.tx),tcp=samples.map(x=>x.tcp),udp=samples.map(x=>x.udp);
  const totalConnections=(metrics?.tcp_connections||0)+(metrics?.udp_connections||0);
  const memoryPct=percent(metrics?.memory_used||0,metrics?.memory_total||0),swapPct=percent(metrics?.swap_used||0,metrics?.swap_total||0),diskPct=percent(metrics?.disk_used||0,metrics?.disk_total||0);
  const ip=metrics?.server_ip||"Не определён";
@@ -33,15 +33,15 @@ export default function OverviewPage({status,onRefresh}:Props){
  {loading&&!metrics?<div className="monitor-loading"><Spin/></div>:<>
  <Row gutter={[12,12]}>
  <Col xs={24} sm={12} xl={6}><MetricCard title="ЦП" value={(metrics?.cpu_percent||0).toFixed(1)} unit="%" detail="Общая загрузка процессора" average={avg("cpu").toFixed(1)+"%"} peak={peak("cpu").toFixed(1)+"%"} icon={<DashboardOutlined/>} history={cpu}/></Col>
- <Col xs={24} sm={12} xl={6}><MetricCard title="ПАМЯТЬ" value={memoryPct.toFixed(1)} unit="%" detail={bytes(metrics?.memory_used||0)+" / "+bytes(metrics?.memory_total||0)} average={memoryPct.toFixed(1)+"%"} peak={memoryPct.toFixed(1)+"%"} icon={<DatabaseOutlined/>} history={history.map(()=>memoryPct)}/></Col>
- <Col xs={24} sm={12} xl={6}><MetricCard title="ПОДКАЧКА" value={swapPct.toFixed(1)} unit="%" detail={bytes(metrics?.swap_used||0)+" / "+bytes(metrics?.swap_total||0)} average={swapPct.toFixed(1)+"%"} peak={swapPct.toFixed(1)+"%"} icon={<SwapOutlined/>} history={history.map(()=>swapPct)}/></Col>
- <Col xs={24} sm={12} xl={6}><MetricCard title="ДИСК" value={diskPct.toFixed(1)} unit="%" detail={bytes(metrics?.disk_used||0)+" / "+bytes(metrics?.disk_total||0)} average={diskPct.toFixed(1)+"%"} peak={diskPct.toFixed(1)+"%"} icon={<HddOutlined/>} history={history.map(()=>diskPct)}/></Col>
+ <Col xs={24} sm={12} xl={6}><MetricCard title="ПАМЯТЬ" value={memoryPct.toFixed(1)} unit="%" detail={bytes(metrics?.memory_used||0)+" / "+bytes(metrics?.memory_total||0)} average={memoryPct.toFixed(1)+"%"} peak={memoryPct.toFixed(1)+"%"} icon={<DatabaseOutlined/>} history={memoryHistory}/></Col>
+ <Col xs={24} sm={12} xl={6}><MetricCard title="ПОДКАЧКА" value={swapPct.toFixed(1)} unit="%" detail={bytes(metrics?.swap_used||0)+" / "+bytes(metrics?.swap_total||0)} average={swapPct.toFixed(1)+"%"} peak={swapPct.toFixed(1)+"%"} icon={<SwapOutlined/>} history={swapHistory}/></Col>
+ <Col xs={24} sm={12} xl={6}><MetricCard title="ДИСК" value={diskPct.toFixed(1)} unit="%" detail={bytes(metrics?.disk_used||0)+" / "+bytes(metrics?.disk_total||0)} average={diskPct.toFixed(1)+"%"} peak={diskPct.toFixed(1)+"%"} icon={<HddOutlined/>} history={diskHistory}/></Col>
  </Row>
  <Row gutter={[12,12]} className="overview-row">
  <Col xs={24} xl={16}><Card className="monitor-panel" bordered><div className="monitor-panel-head"><div><div className="monitor-label">ОБЩАЯ СКОРОСТЬ ПЕРЕДАЧИ ТРАФИКА</div><div className="monitor-subtitle">Суммарный сетевой трафик всех интерфейсов · обновление каждые 3 секунды</div></div><Space size={18}><span className="monitor-legend"><ArrowUpOutlined/> Загрузка <b>{rate(metrics?.rx_bytes_per_second||0)}</b></span><span className="monitor-legend muted"><ArrowDownOutlined/> Скачивание <b>{rate(metrics?.tx_bytes_per_second||0)}</b></span></Space></div><div className="monitor-network-chart"><Spark values={rx} secondary={tx}/></div><div className="monitor-stats"><div><span>ОТПРАВЛЕНО С МОМЕНТА ЗАПУСКА</span><b>{rate(avg("rx"))}</b></div><div><span>ПОЛУЧЕНО С МОМЕНТА ЗАПУСКА</span><b>{rate(avg("tx"))}</b></div><div><span>СРЕДНЯЯ СКОРОСТЬ</span><b>↑ {rate(avg("rx"))} / ↓ {rate(avg("tx"))}</b></div></div></Card></Col>
  <Col xs={24} xl={8}><Card className="monitor-panel monitor-connections" bordered><div className="monitor-label">КОЛИЧЕСТВО СОЕДИНЕНИЙ</div><div className="monitor-connection-total">{totalConnections} <small>открытых TCP/UDP сокетов</small></div><div className="monitor-protocols"><span>━ TCP <b>{metrics?.tcp_connections||0}</b></span><span>━ UDP <b>{metrics?.udp_connections||0}</b></span></div><div className="monitor-connection-chart"><Spark values={tcp} secondary={udp}/></div></Card></Col>
  </Row>
- <Card className="monitor-footer" bordered><div className="monitor-footer-section"><div className="monitor-label"><ClockCircleOutlined/> ВРЕМЯ РАБОТЫ</div><div className="monitor-footer-values"><div><small>СИСТЕМА</small><b>{duration(metrics?.uptime_seconds||0)}</b></div><div><small>ПАНЕЛЬ</small><b>{duration(Math.floor((Date.now()-(metrics?.sampled_at?new Date(metrics.sampled_at).getTime():Date.now()))/1000))}</b></div></div></div><div className="monitor-footer-section"><div className="monitor-label"><ApiOutlined/> ПАНЕЛЬ</div><div className="monitor-footer-values"><div><small>ПАМЯТЬ ПРОЦЕССА</small><b>{bytes(metrics?.panel_memory||0)}</b></div><div><small>ПОТОКИ</small><b>{metrics?.panel_goroutines??0}</b></div><div><small>СЛУЖБА</small><b className={status?.service==="active"?"monitor-ok":"monitor-warn"}>{status?.service||"unknown"}</b></div></div></div><div className="monitor-footer-section monitor-ip"><div className="monitor-label"><GlobalOutlined/> IP-АДРЕС СЕРВЕРА <Button type="text" size="small" icon={showIP?<EyeInvisibleOutlined/>:<EyeOutlined/>} onClick={()=>setShowIP(v=>!v)}/></div><b>{showIP?ip:"••• ••• ••• •••"}</b></div></Card>
+ <Card className="monitor-footer" bordered><div className="monitor-footer-section"><div className="monitor-label"><ClockCircleOutlined/> ВРЕМЯ РАБОТЫ</div><div className="monitor-footer-values"><div><small>СИСТЕМА</small><b>{duration(metrics?.uptime_seconds||0)}</b></div></div></div><div className="monitor-footer-section"><div className="monitor-label"><ApiOutlined/> ПАНЕЛЬ</div><div className="monitor-footer-values"><div><small>ПАМЯТЬ ПРОЦЕССА</small><b>{bytes(metrics?.panel_memory||0)}</b></div><div><small>ПОТОКИ</small><b>{metrics?.panel_goroutines??0}</b></div><div><small>СЛУЖБА</small><b className={status?.service==="active"?"monitor-ok":"monitor-warn"}>{status?.service||"unknown"}</b></div></div></div><div className="monitor-footer-section monitor-ip"><div className="monitor-label"><GlobalOutlined/> IP-АДРЕС СЕРВЕРА <Button type="text" size="small" icon={showIP?<EyeInvisibleOutlined/>:<EyeOutlined/>} onClick={()=>setShowIP(v=>!v)}/></div><b>{showIP?ip:"••• ••• ••• •••"}</b></div></Card>
  <div className="monitor-updated">Последний замер: {metrics?.sampled_at?new Date(metrics.sampled_at).toLocaleTimeString("ru-RU"):"—"}</div>
  </>}
  </>;
