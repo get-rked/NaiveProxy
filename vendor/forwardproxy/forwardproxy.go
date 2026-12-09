@@ -277,7 +277,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 			if authErr == nil {
 				h.accounting.setPolicyLimit(username, policy.TrafficLimitBytes)
 				tracker = &quotaTracker{store:h.accounting, username:username, policyPath:h.PolicyFile, limit:policy.TrafficLimitBytes, policyChecked:time.Now(), cachedPolicy:policy}
-				if err := h.accounting.session(username, 1); err != nil { authErr = err } else { defer h.accounting.session(username, -1) }
+				remoteIP:=r.RemoteAddr
+   if host,_,e:=net.SplitHostPort(remoteIP);e==nil{remoteIP=host}
+   userAgent:=r.UserAgent()
+   if err := h.accounting.session(username,1,remoteIP,userAgent);err!=nil{authErr=err}else{defer h.accounting.session(username,-1,remoteIP,userAgent)}
 			}
 		}
 	}
@@ -396,7 +399,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 	r.RequestURI = ""
 
 	removeHopByHop(r.Header)
-	if tracker != nil && r.Body != nil { r.Body = accountingReadCloser{ReadCloser:r.Body, tracker:tracker} }
+	if tracker != nil && r.Body != nil { r.Body = accountingReadCloser{ReadCloser:r.Body, tracker:tracker, direction:"upload"} }
 
 	if !h.HideIP {
 		r.Header.Add("Forwarded", "for=\""+r.RemoteAddr+"\"")
@@ -461,7 +464,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 
 	if response != nil {
 		defer response.Body.Close()
-		if tracker != nil { response.Body = accountingReadCloser{ReadCloser:response.Body, tracker:tracker} }
+		if tracker != nil { response.Body = accountingReadCloser{ReadCloser:response.Body, tracker:tracker, direction:"download"} }
 	}
 	if err != nil {
 		if _, ok := err.(caddyhttp.HandlerError); ok {
@@ -659,7 +662,7 @@ func serveHijack(w http.ResponseWriter, targetConn net.Conn, tracker *quotaTrack
 				return caddyhttp.Error(http.StatusForbidden, errTrafficLimitReached)
 			}
 			written, writeErr := targetConn.Write(rbuf)
-			if commitErr := tracker.commit(reserved, written); commitErr != nil { return commitErr }
+			if commitErr := tracker.commitDirection(reserved, written, "upload"); commitErr != nil { return commitErr }
 			if writeErr != nil { return writeErr }
 		} else if _, err := targetConn.Write(rbuf); err != nil { return err }
 	}
@@ -680,8 +683,8 @@ func dualStreamAccounted(target net.Conn, clientReader io.ReadCloser, clientWrit
 			_ = originalReader.Close()
 			if closer, ok := originalWriter.(io.Closer); ok { _ = closer.Close() }
 		}
-		target = accountingConn{Conn:target, tracker:tracker}
-		if conn, ok := clientReader.(net.Conn); ok { clientReader = accountingReadCloser{ReadCloser:conn, tracker:tracker} } else { clientReader = accountingReadCloser{ReadCloser:clientReader, tracker:tracker} }
+		target = accountingConn{Conn:target, tracker:tracker, direction:"download"}
+		if conn, ok := clientReader.(net.Conn); ok { clientReader = accountingReadCloser{ReadCloser:conn, tracker:tracker, direction:"upload"} } else { clientReader = accountingReadCloser{ReadCloser:clientReader, tracker:tracker, direction:"upload"} }
 		if conn, ok := clientWriter.(net.Conn); ok { clientWriter = accountingConn{Conn:conn, tracker:tracker} }
 	}
 	return dualStream(target, clientReader, clientWriter, padding)

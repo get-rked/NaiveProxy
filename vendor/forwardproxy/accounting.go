@@ -19,10 +19,14 @@ type accountPolicy struct {
 	Disabled bool `json:"disabled,omitempty"`
 }
 type accountPolicyDocument struct { Users map[string]accountPolicy `json:"users"` }
+type clientDevice struct { RemoteIP string `json:"remote_ip,omitempty"`; UserAgent string `json:"user_agent,omitempty"`; LastSeen time.Time `json:"last_seen,omitempty"` }
 type accountUsage struct {
-	UsedBytes int64 `json:"used_bytes"`
-	ActiveSessions int64 `json:"active_sessions"`
-	LastSeen time.Time `json:"last_seen,omitempty"`
+ UsedBytes int64 `json:"used_bytes"`
+ UploadedBytes int64 `json:"uploaded_bytes"`
+ DownloadedBytes int64 `json:"downloaded_bytes"`
+ ActiveSessions int64 `json:"active_sessions"`
+ LastSeen time.Time `json:"last_seen,omitempty"`
+ Devices []clientDevice `json:"devices,omitempty"`
 }
 type accountUsageDocument struct { Users map[string]accountUsage `json:"users"` }
 
@@ -109,12 +113,17 @@ func (s *accountingStore) close() error {
 func (s *accountingStore) usage(username string) accountUsage {
 	s.mu.Lock(); defer s.mu.Unlock(); return s.users[username]
 }
-func (s *accountingStore) session(username string, delta int64) error {
+func (s *accountingStore) session(username string, delta int64, remoteIP, userAgent string) error {
 	if username == "" { return nil }
 	s.mu.Lock(); defer s.mu.Unlock()
 	value := s.users[username]; value.ActiveSessions += delta
 	if value.ActiveSessions < 0 { value.ActiveSessions = 0 }
-	if delta > 0 { value.LastSeen = time.Now().UTC() }
+	if delta > 0 {
+ now:=time.Now().UTC();value.LastSeen=now
+ if remoteIP!="" { found:=false;for i:=range value.Devices {if value.Devices[i].RemoteIP==remoteIP&&value.Devices[i].UserAgent==userAgent {value.Devices[i].LastSeen=now;found=true;break}}
+ if !found {value.Devices=append(value.Devices,clientDevice{RemoteIP:remoteIP,UserAgent:userAgent,LastSeen:now})}
+ if len(value.Devices)>10 {value.Devices=append([]clientDevice(nil),value.Devices[len(value.Devices)-10:]...)}}
+ }
 	s.users[username] = value
 	return s.persistLocked()
 }
@@ -140,7 +149,8 @@ func (s *accountingStore) reserve(username string, requested int, limit int64) (
 	return requested, nil
 }
 
-func (s *accountingStore) commit(username string, reserved, actual int) error {
+func (s *accountingStore) commit(username string, reserved, actual int) error { return s.commitDirection(username,reserved,actual,"") }
+func (s *accountingStore) commitDirection(username string,reserved,actual int,direction string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.reserved[username] -= int64(reserved)
@@ -204,22 +214,19 @@ func (q *quotaTracker) reserve(requested int) (int, error) {
 	if errors.Is(err, errTrafficLimitReached) { go q.abort() }
 	return reserved, err
 }
-func (q *quotaTracker) commit(reserved, actual int) error {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	return q.store.commit(q.username, reserved, actual)
-}
-type accountingReader struct { source io.Reader; tracker *quotaTracker }
+func (q *quotaTracker) commit(reserved,actual int)error{return q.commitDirection(reserved,actual,"")}
+func (q *quotaTracker) commitDirection(reserved,actual int,direction string)error{q.mu.Lock();defer q.mu.Unlock();return q.store.commitDirection(q.username,reserved,actual,direction)}
+type accountingReader struct { source io.Reader; tracker *quotaTracker; direction string }
 func (r accountingReader) Read(p []byte) (int, error) {
 	reserved, err := r.tracker.reserve(len(p)); if err != nil { return 0, err }; if reserved == 0 { return 0, nil }
 	n, readErr := r.source.Read(p[:reserved])
-	if commitErr := r.tracker.commit(reserved, n); commitErr != nil { return n, commitErr }
+	if commitErr := r.tracker.commitDirection(reserved, n, r.direction); commitErr != nil { return n, commitErr }
 	if n == 0 && readErr == nil { return 0, io.ErrNoProgress }; return n, readErr
 }
-type accountingReadCloser struct { io.ReadCloser; tracker *quotaTracker }
-func (r accountingReadCloser) Read(p []byte) (int, error) { return accountingReader{source:r.ReadCloser, tracker:r.tracker}.Read(p) }
-type accountingConn struct { net.Conn; tracker *quotaTracker }
-func (c accountingConn) Read(p []byte) (int, error) { return accountingReader{source:c.Conn, tracker:c.tracker}.Read(p) }
+type accountingReadCloser struct { io.ReadCloser; tracker *quotaTracker; direction string }
+func (r accountingReadCloser) Read(p []byte) (int, error) { return accountingReader{source:r.ReadCloser, tracker:r.tracker, direction:r.direction}.Read(p) }
+type accountingConn struct { net.Conn; tracker *quotaTracker; direction string }
+func (c accountingConn) Read(p []byte) (int, error) { return accountingReader{source:c.Conn, tracker:c.tracker, direction:c.direction}.Read(p) }
 func (c accountingConn) CloseWrite() error {
 	if half, ok := c.Conn.(interface{ CloseWrite() error }); ok { return half.CloseWrite() }
 	return nil
