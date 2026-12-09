@@ -3,7 +3,6 @@ package forwardproxy
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"os"
