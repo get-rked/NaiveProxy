@@ -26,7 +26,7 @@ type accountUsage struct {
 }
 type accountUsageDocument struct { Users map[string]accountUsage `json:"users"` }
 
-type accountingStore struct { mu sync.Mutex; path string; users map[string]accountUsage; reserved map[string]int64; policyLimits map[string]int64; policyKnown map[string]bool; dirtyBytes int64; lastPersist time.Time }
+type accountingStore struct { mu sync.Mutex; path string; users map[string]accountUsage; reserved map[string]int64; policyLimits map[string]int64; policyKnown map[string]bool; dirtyBytes int64; lastPersist time.Time; flushStop chan struct{}; flushDone chan struct{}; flushStartOnce sync.Once; flushCloseOnce sync.Once; flushErr error }
 
 func newAccountingStore(path string) (*accountingStore, error) {
 	s := &accountingStore{path:path, users:make(map[string]accountUsage), reserved:make(map[string]int64), policyLimits:make(map[string]int64), policyKnown:make(map[string]bool), lastPersist:time.Now()}
@@ -71,6 +71,39 @@ func loadAccountPolicy(path, username string) (accountPolicy, error) {
 	}
 	if policy.Disabled { return accountPolicy{}, errTrafficLimitReached }
 	return policy, nil
+}
+
+func (s *accountingStore) startFlushLoop() {
+	s.flushStartOnce.Do(func() {
+		s.flushStop = make(chan struct{})
+		s.flushDone = make(chan struct{})
+		go func() {
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+			defer close(s.flushDone)
+			flush := func() {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				if s.dirtyBytes == 0 { return }
+				if err := s.persistLocked(); err != nil { s.flushErr = err } else { s.flushErr = nil }
+			}
+			for {
+				select {
+				case <-ticker.C: flush()
+				case <-s.flushStop: flush(); return
+				}
+			}
+		}()
+	})
+}
+
+func (s *accountingStore) close() error {
+	if s.flushStop == nil { return nil }
+	s.flushCloseOnce.Do(func(){ close(s.flushStop) })
+	<-s.flushDone
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.flushErr
 }
 
 func (s *accountingStore) usage(username string) accountUsage {
@@ -140,7 +173,7 @@ func (s *accountingStore) snapshot() map[string]accountUsage {
 	return result
 }
 func (s *accountingStore) persistLocked() error {
-	if s.path == "" { return nil }
+	if s.path == "" { s.dirtyBytes = 0; s.lastPersist = time.Now(); return nil }
 	tmp, err := os.CreateTemp(filepath.Dir(s.path), ".traffic-usage-*"); if err != nil { return err }
 	name := tmp.Name(); defer os.Remove(name)
 	if err := tmp.Chmod(0600); err != nil { tmp.Close(); return err }
