@@ -1185,13 +1185,13 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         code = (
             f"source {to_msys(SCRIPT)!r}; "
             "ensure_runtime_dir() { :; }; "
-            "write_plan_json() { printf '%s\\n' '{\\"schema_version\\":1}' >\\"$1\\"; }; "
-            "write_users_file() { printf '%s\\n' 'alice\\tsecret' >\\"$1\\"; }; "
+            "write_plan_json() { printf '%s\\n' plan >$1; }; "
+            "write_users_file() { printf '%s\\n' users >$1; }; "
             "render_caddyfile() { printf '%s\\n' '{' '}'; }; "
             "prepare_plan_artifacts; "
-            "test -s \\"$PREPARED_PLAN_FILE\\" && "
-            "test -s \\"$PREPARED_USERS_FILE\\" && "
-            "test -s \\"$PREPARED_CADDY_FILE\\""
+            "test -s $PREPARED_PLAN_FILE && "
+            "test -s $PREPARED_USERS_FILE && "
+            "test -s $PREPARED_CADDY_FILE"
         )
         result = subprocess.run(
             [str(BASH), "-lc", code],
