@@ -29,6 +29,25 @@ type accountUsage struct {
  LastUserAgent string `json:"last_user_agent,omitempty"`
 }
 type accountUsageDocument struct { Users map[string]accountUsage `json:"users"` }
+func (u *accountUsage) UnmarshalJSON(data []byte) error {
+ var v struct {
+  Used *int64 `json:"used_bytes"`; OldUsed *int64 `json:"UsedBytes"`
+  Uploaded *int64 `json:"uploaded_bytes"`; OldUploaded *int64 `json:"UploadedBytes"`
+  Downloaded *int64 `json:"downloaded_bytes"`; OldDownloaded *int64 `json:"DownloadedBytes"`
+  Sessions *int64 `json:"active_sessions"`; OldSessions *int64 `json:"ActiveSessions"`
+  Seen *time.Time `json:"last_seen"`; OldSeen *time.Time `json:"LastSeen"`
+  RemoteIP *string `json:"last_remote_ip"`; OldRemoteIP *string `json:"LastRemoteIP"`
+  UserAgent *string `json:"last_user_agent"`; OldUserAgent *string `json:"LastUserAgent"`
+ }
+ if err:=json.Unmarshal(data,&v);err!=nil{return err}
+ chooseInt:=func(a,b *int64)int64{if a!=nil{return *a};if b!=nil{return *b};return 0}
+ chooseString:=func(a,b *string)string{if a!=nil{return *a};if b!=nil{return *b};return ""}
+ chooseTime:=func(a,b *time.Time)time.Time{if a!=nil{return *a};if b!=nil{return *b};return time.Time{}}
+ u.UsedBytes=chooseInt(v.Used,v.OldUsed);u.UploadedBytes=chooseInt(v.Uploaded,v.OldUploaded);u.DownloadedBytes=chooseInt(v.Downloaded,v.OldDownloaded)
+ u.ActiveSessions=chooseInt(v.Sessions,v.OldSessions);u.LastSeen=chooseTime(v.Seen,v.OldSeen)
+ u.LastRemoteIP=chooseString(v.RemoteIP,v.OldRemoteIP);u.LastUserAgent=chooseString(v.UserAgent,v.OldUserAgent)
+ return nil
+}
 
 type accountingStore struct { mu sync.Mutex; path string; users map[string]accountUsage; reserved map[string]int64; policyLimits map[string]int64; policyKnown map[string]bool; dirtyBytes int64; lastPersist time.Time; flushStop chan struct{}; flushDone chan struct{}; flushStartOnce sync.Once; flushCloseOnce sync.Once; flushErr error }
 
