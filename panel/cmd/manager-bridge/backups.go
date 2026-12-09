@@ -125,7 +125,7 @@ func createBackupArchiveForTargets(root string,targets []string)(backupSummary,e
  id:=hex.EncodeToString(raw[:]);created:=time.Now().UTC()
  temp,err:=os.MkdirTemp(root,".building-");if err!=nil{return result,err};defer os.RemoveAll(temp);_ = os.Chmod(temp,0700)
  file,err:=os.OpenFile(filepath.Join(temp,"snapshot.tar.gz"),os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600);if err!=nil{return result,err}
- gz:=gzip.NewWriter(file);tw:=tar.NewWriter(gz);manifest:=backupManifest{Version:1,ID:id,CreatedAt:created,Files:map[string]string{},Services:map[string]backupServiceState{}};var total int64
+ gz:=gzip.NewWriter(file);tw:=tar.NewWriter(gz);manifest:=backupManifest{Version:1,ID:id,CreatedAt:created,Files:map[string]string{},Services:map[string]backupServiceState{}}
  for _,svc:=range []string{"naiveproxy-caddy.service","naiveproxy-panel.service","naiveproxy-manager-bridge.service"}{manifest.Services[svc]=backupServiceState{Active:systemdState(svc)=="active",Enabled:systemdEnabled(svc)}}
  var walkTotal int64
  for _,target:=range targets{
@@ -137,7 +137,6 @@ func createBackupArchiveForTargets(root string,targets []string)(backupSummary,e
   _=source.Close()
   if walkErr!=nil{_ = tw.Close();_ = gz.Close();_ = file.Close();return result,walkErr}
  }
- total=walkTotal
  data,err:=json.Marshal(manifest);if err==nil{err=tw.WriteHeader(&tar.Header{Name:"manifest.json",Mode:0600,Size:int64(len(data)),ModTime:created})};if err==nil{_,err=tw.Write(data)}
  if e:=tw.Close();err==nil{err=e};if e:=gz.Close();err==nil{err=e};if e:=file.Close();err==nil{err=e};if err!=nil{return result,err}
  final:=filepath.Join(root,id);if err=os.Rename(temp,final);err!=nil{return result,err};if err=os.Chmod(final,0700);err!=nil{return result,err}
