@@ -657,6 +657,12 @@ func serveHijack(w http.ResponseWriter, targetConn net.Conn, tracker *quotaTrack
 
 func dualStreamAccounted(target net.Conn, clientReader io.ReadCloser, clientWriter io.Writer, padding bool, tracker *quotaTracker) error {
 	if tracker != nil {
+		originalTarget, originalReader, originalWriter := target, clientReader, clientWriter
+		tracker.stop = func() {
+			_ = originalTarget.Close()
+			_ = originalReader.Close()
+			if closer, ok := originalWriter.(io.Closer); ok { _ = closer.Close() }
+		}
 		target = accountingConn{Conn:target, tracker:tracker}
 		if conn, ok := clientReader.(net.Conn); ok { clientReader = accountingReadCloser{ReadCloser:conn, tracker:tracker} } else { clientReader = accountingReadCloser{ReadCloser:clientReader, tracker:tracker} }
 		if conn, ok := clientWriter.(net.Conn); ok { clientWriter = accountingConn{Conn:conn, tracker:tracker} }
