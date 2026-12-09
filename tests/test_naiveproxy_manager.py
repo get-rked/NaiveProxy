@@ -1005,7 +1005,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         rejects = self.temp / "caddy-missing-usage"
         rejects.write_text(
             "#!/usr/bin/env bash\n"
-            'if [[ "$1" == "adapt" ]]; then grep -q "policy_file" "$3"; exit $?; fi\n'
+            'if [[ "$1" == "adapt" ]]; then grep -q "usage_file" "$3" && exit 1; exit 0; fi\n'
             'if [[ "$1" == "list-modules" ]]; then echo http.handlers.forward_proxy; exit 0; fi\n'
             "exit 1\n",
             encoding="utf-8",
