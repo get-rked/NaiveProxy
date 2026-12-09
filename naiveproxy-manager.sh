@@ -4113,7 +4113,7 @@ panel_user_reset_traffic() {
   local username=$1 python_bin
   [[ ! -L "$USER_USAGE_FILE" ]] || die 'Файл учёта трафика небезопасен.'
   begin_panel_user_transaction
-  if [[ ! -e "$USER_USAGE_FILE" ]]; then install -m 0640 -o root -g "$SERVICE_GROUP" /dev/null "$USER_USAGE_FILE"; printf '{"users":{}}\\n' >"$USER_USAGE_FILE"; elif [[ ! -f "$USER_USAGE_FILE" ]]; then die 'Файл учёта трафика небезопасен.'; fi
+  if [[ ! -e "$USER_USAGE_FILE" ]]; then install -m 0640 -o root -g "$SERVICE_GROUP" /dev/null "$USER_USAGE_FILE"; printf '%s\n' '{"users":{}}' >"$USER_USAGE_FILE"; elif [[ ! -f "$USER_USAGE_FILE" ]]; then die 'Файл учёта трафика небезопасен.'; fi
   python_bin=$(find_python) || die 'Для сброса трафика нужен Python 3.'
   "$python_bin" - "$USER_USAGE_FILE" "$username" <<'PY'
 import json, os, stat, sys, tempfile
