@@ -117,7 +117,7 @@ func verifyBackup(path,id string)(backupManifest,error){
   if h.Typeflag!=tar.TypeReg&&h.Typeflag!=tar.TypeDir{return manifest,errors.New("unsupported archive entry type")}
   seen[h.Name]=true
  }
- if !found||manifest.Version!=1||manifest.ID!=id||!backupIDPattern.MatchString(id)||len(manifest.Files)>100000{return manifest,errors.New("manifest mismatch")}
+ if !found||manifest.Version!=1||manifest.ID!=id||!backupIDPattern.MatchString(id)||len(manifest.Files)>100000||len(manifest.Services)!=3||manifest.Files==nil{return manifest,errors.New("manifest mismatch")}
  for name,sum:=range manifest.Files{if len(sum)!=64{ return manifest,errors.New("invalid file checksum")};if _,e:=hex.DecodeString(sum);e!=nil{return manifest,e};if filepath.IsAbs(name)||filepath.Clean(name)!=name||strings.HasPrefix(name,".."){return manifest,errors.New("invalid manifest path")}}
  return manifest,nil
 }
