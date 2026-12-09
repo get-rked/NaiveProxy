@@ -25,7 +25,8 @@ type accountUsage struct {
  DownloadedBytes int64 `json:"downloaded_bytes"`
  ActiveSessions int64 `json:"active_sessions"`
  LastSeen time.Time `json:"last_seen,omitempty"`
- Devices []clientDevice `json:"devices,omitempty"`
+ LastRemoteIP string `json:"last_remote_ip,omitempty"`
+ LastUserAgent string `json:"last_user_agent,omitempty"`
 }
 type accountUsageDocument struct { Users map[string]accountUsage `json:"users"` }
 
