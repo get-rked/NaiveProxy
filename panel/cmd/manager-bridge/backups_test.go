@@ -115,3 +115,9 @@ func TestCopyStagedTargetRejectsSymlinks(t *testing.T) {
  if err:=os.Symlink("/etc/passwd",filepath.Join(source,"link"));err!=nil{t.Fatal(err)}
  if err:=copyStagedTarget(source,target);err==nil{t.Fatal("symlink was copied during restore")}
 }
+
+func TestCheckInterruptedRestoreRefusesExistingRecoveryData(t *testing.T) {
+ target:=filepath.Join(t.TempDir(),"managed")
+ if err:=os.WriteFile(target+".restore-old",[]byte("previous"),0600);err!=nil{t.Fatal(err)}
+ if err:=checkInterruptedRestore([]string{target});err==nil{t.Fatal("restore continued with unfinished recovery data")}
+}
