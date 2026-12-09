@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import io
 import json
 import os
@@ -1183,7 +1184,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
             line for line in apply.splitlines() if "match = re.search" in line
         )
         pattern = re.search(r"re.search\((r'.*?')", pattern_line).group(1)
-        match = re.search(eval(pattern), config)
+        match = re.search(ast.literal_eval(pattern), config)
         self.assertIsNotNone(match)
         self.assertEqual(match.group(1), basepath)
 
