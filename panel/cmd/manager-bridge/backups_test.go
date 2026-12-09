@@ -1,7 +1,10 @@
 package main
 
 import (
+ "archive/tar"
+ "compress/gzip"
  "crypto/sha256"
+ "io"
  "encoding/hex"
  "os"
  "path/filepath"
@@ -62,4 +65,20 @@ func TestManagerBackupLockIsExclusive(t *testing.T) {
  if _,err:=acquireManagerLock(path);err==nil{t.Fatal("second transaction lock was acquired")}
  release()
  release2,err:=acquireManagerLock(path);if err!=nil{t.Fatalf("lock was not released: %v",err)};release2()
+}
+
+func TestVerifyBackupRejectsManifestWithUnknownFields(t *testing.T) {
+ source:=t.TempDir();if err:=os.WriteFile(filepath.Join(source,"x"),[]byte("x"),0600);err!=nil{t.Fatal(err)}
+ root:=filepath.Join(t.TempDir(),"backups");if err:=os.Mkdir(root,0700);err!=nil{t.Fatal(err)}
+ summary,err:=createBackupArchiveForTargets(root,[]string{source});if err!=nil{t.Fatal(err)}
+ archive:=filepath.Join(root,summary.ID,"snapshot.tar.gz")
+ original,err:=os.Open(archive);if err!=nil{t.Fatal(err)};gz,err:=gzip.NewReader(original);if err!=nil{t.Fatal(err)}
+ tmp:=filepath.Join(root,"rewritten.tar.gz");out,err:=os.OpenFile(tmp,os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600);if err!=nil{t.Fatal(err)}
+ writer:=gzip.NewWriter(out);tw:=tar.NewWriter(writer);tr:=tar.NewReader(gz)
+ for {h,e:=tr.Next();if e==io.EOF{break};if e!=nil{t.Fatal(e)};data,e:=io.ReadAll(tr);if e!=nil{t.Fatal(e)}
+  if h.Name=="manifest.json"{data=append(data[:len(data)-1],[]byte(`,"unexpected":true}`)...);h.Size=int64(len(data))}
+  if e=tw.WriteHeader(h);e!=nil{t.Fatal(e)};if len(data)>0{if _,e=tw.Write(data);e!=nil{t.Fatal(e)}}
+ }
+ if err=tw.Close();err!=nil{t.Fatal(err)};if err=writer.Close();err!=nil{t.Fatal(err)};if err=out.Close();err!=nil{t.Fatal(err)};_ = gz.Close();_ = original.Close()
+ if _,err=verifyBackup(tmp,summary.ID);err==nil{t.Fatal("manifest with unknown fields was accepted")}
 }

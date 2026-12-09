@@ -1,6 +1,7 @@
 package main
 
 import (
+ "bytes"
  "archive/tar"
  "compress/gzip"
  "crypto/rand"
@@ -160,14 +161,17 @@ func verifyBackup(path,id string)(backupManifest,error){
  entries:=0;var expanded int64
  actualFiles:=map[string]string{}
  for{h,e:=tr.Next();if e==io.EOF{break};if e!=nil{return manifest,e};entries++;if entries>100001||h.Size<0||h.Size>backupArchiveLimit{return manifest,errors.New("archive entry limits exceeded")};expanded+=h.Size;if expanded>backupArchiveLimit{return manifest,errors.New("archive expanded size exceeds limit")}
-  if h.Name=="manifest.json"{if found||h.Typeflag!=tar.TypeReg||h.Size>8<<20{return manifest,errors.New("invalid manifest entry")};d,e:=io.ReadAll(io.LimitReader(tr,8<<20+1));if e!=nil{return manifest,e};if e=json.Unmarshal(d,&manifest);e!=nil{return manifest,e};found=true;continue}
+  if h.Name=="manifest.json"{if found||h.Typeflag!=tar.TypeReg||h.Size>8<<20{return manifest,errors.New("invalid manifest entry")};data,e:=io.ReadAll(io.LimitReader(tr,8<<20+1));if e!=nil{return manifest,e}
+   decoder:=json.NewDecoder(bytes.NewReader(data));decoder.DisallowUnknownFields()
+   if e=decoder.Decode(&manifest);e!=nil{return manifest,e};if decoder.Decode(new(any))!=io.EOF{return manifest,errors.New("manifest contains trailing data")}
+   found=true;continue}
   clean:=filepath.Clean(filepath.FromSlash(strings.TrimPrefix(h.Name,"payload/")));if !strings.HasPrefix(h.Name,"payload/")||filepath.IsAbs(clean)||clean=="."||clean==".."||strings.HasPrefix(clean,".."+string(filepath.Separator))||seen[h.Name]||seenPaths[filepath.ToSlash(clean)]{return manifest,errors.New("unsafe archive path")}
   seenPaths[filepath.ToSlash(clean)]=true
   if h.Typeflag!=tar.TypeReg&&h.Typeflag!=tar.TypeDir{return manifest,errors.New("unsupported archive entry type")}
   seen[h.Name]=true
   if h.Typeflag==tar.TypeReg {hash:=sha256.New();n,e:=io.Copy(hash,tr);if e!=nil{return manifest,e};if n!=h.Size{return manifest,errors.New("truncated archive entry")};actualFiles[filepath.ToSlash(clean)]=hex.EncodeToString(hash.Sum(nil))}
  }
- if !found||manifest.Version!=1||manifest.ID!=id||!backupIDPattern.MatchString(id)||len(manifest.Files)>100000||len(manifest.Services)!=3||manifest.Files==nil{return manifest,errors.New("manifest mismatch")}
+ if !found||manifest.Version!=1||manifest.ID!=id||!backupIDPattern.MatchString(id)||manifest.CreatedAt.IsZero()||len(manifest.Files)>100000||len(manifest.Services)!=3||manifest.Files==nil{return manifest,errors.New("manifest mismatch")}
  for _,service:=range []string{"naiveproxy-caddy.service","naiveproxy-panel.service","naiveproxy-manager-bridge.service"}{if _,ok:=manifest.Services[service];!ok{return manifest,errors.New("manifest service state is incomplete")}}
  if len(actualFiles)!=len(manifest.Files){return manifest,errors.New("archive file inventory does not match manifest")}
  for name,sum:=range manifest.Files{if len(sum)!=64{ return manifest,errors.New("invalid file checksum")};if _,e:=hex.DecodeString(sum);e!=nil{return manifest,e};if filepath.IsAbs(name)||filepath.Clean(name)!=name||strings.HasPrefix(name,".."){return manifest,errors.New("invalid manifest path")};if actualFiles[name]!=sum{return manifest,errors.New("archive file checksum mismatch")}}
