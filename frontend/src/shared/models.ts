@@ -45,6 +45,9 @@ export type PanelUser = {
   expires_at?: string;
   traffic_limit_bytes: number;
   used_bytes: number;
+  uploaded_bytes?: number;
+  downloaded_bytes?: number;
+  devices?: {remote_ip?:string;user_agent?:string;last_seen?:string}[];
   disabled: boolean;
   active_sessions: number;
   last_seen?: string;
