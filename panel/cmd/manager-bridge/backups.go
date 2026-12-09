@@ -75,7 +75,7 @@ func listBackupFiles(root string)([]backupSummary,error){
   if _,err:=time.Parse(time.RFC3339,summary.CreatedAt);err!=nil{continue}
   out=append(out,summary)
  }
- sort.Slice(out,func(i,j int)bool{return out[i].ID>out[j].ID});return out,nil
+ sort.Slice(out,func(i,j int)bool{return out[i].CreatedAt>out[j].CreatedAt});return out,nil
 }
 func (b bridge) startBackup(_ request,operation,id string)response{
  if b.operations==nil||b.backupRoot==""||os.Geteuid()!=0{return response{Error:"backup service is unavailable"}}
