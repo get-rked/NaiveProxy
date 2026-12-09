@@ -1216,6 +1216,24 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertNotIn("printf '%s\\n%s\\n%s\\n'", helper)
 
 
+    def test_cleanup_all_preserves_manager_exit_status(self) -> None:
+        env = os.environ.copy()
+        env["NAIVEPROXY_MANAGER_SOURCE_ONLY"] = "1"
+        code = (
+            f"source {to_msys(SCRIPT)!r}; "
+            "trap cleanup_all EXIT; "
+            "exit 23"
+        )
+        result = subprocess.run(
+            [str(BASH), "-lc", code],
+            env=env,
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 23, result.stderr)
+
     def test_cleanup_all_does_not_remove_parent_runtime_from_subshell(self) -> None:
         runtime = self.temp / "runtime-subshell-cleanup"
         env = os.environ.copy()
