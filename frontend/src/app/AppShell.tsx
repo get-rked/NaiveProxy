@@ -27,7 +27,7 @@ export default function AppShell(props:Props){
  {active==="users"&&<UsersPage users={props.users} loading={props.loading} onMutate={props.onMutateUser} onLoadLinks={props.onLoadUserLinks}/>}
  {active==="connections"&&<ConnectionsPage status={props.status} connections={props.connections} diagnostic={props.diagnostic} onCheckTLS={props.onCheckTLS} onUpdateConnection={props.onUpdateConnection}/>}
  {active==="backups"&&<BackupsPage/>}
- {active==="diagnostics"&&<DiagnosticsPage status={props.status} connections={props.connections} diagnostic={props.diagnostic} onCheckTLS={props.onCheckTLS}/> }
+ {active==="diagnostics"&&<DiagnosticsPage diagnostic={props.diagnostic} onCheckTLS={props.onCheckTLS}/> }
  {active==="settings"&&<SettingsPage onSave={props.onSaveAccount}/>}
  </Content></Layout></Layout></ConfigProvider>;
 }
