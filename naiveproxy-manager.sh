@@ -4192,7 +4192,7 @@ panel_user_change_command() {
       USERNAMES[index]=$new_username
       [[ -z "$password" ]] || PASSWORDS[index]=$password
       install -d -m 0750 -o root -g "$SERVICE_GROUP" -- "$(dirname "$USER_POLICY_FILE")"
-      if [[ ! -e "$USER_POLICY_FILE" ]]; then install -m 0640 -o root -g "$SERVICE_GROUP" /dev/null "$USER_POLICY_FILE"; fi
+      if [[ ! -e "$USER_POLICY_FILE" ]]; then install -m 0640 -o root -g "$SERVICE_GROUP" /dev/null "$USER_POLICY_FILE"; printf '%s\n' '{"users":{}}' >"$USER_POLICY_FILE"; fi
       "$(find_python)" - "$USER_POLICY_FILE" "$username" "$new_username" <<'PY'
 import json, os, stat, sys, tempfile
 path, old, new = sys.argv[1:4]
