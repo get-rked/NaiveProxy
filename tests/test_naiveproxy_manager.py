@@ -1170,6 +1170,10 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("header_up X-Real-IP {remote_host}", config)
         self.assertIn(f'redir "/{basepath}/" 308', config)
 
+    def test_panel_route_rejects_untrusted_basepath(self) -> None:
+        self.write_users([])
+        result = self.run_manager(
+            "--internal-render-config",
             to_msys(self.plan_path),
             to_msys(self.users_path),
             "../not-a-secret",
