@@ -865,6 +865,7 @@ func readJSONFile(path string, limit int64, output any) error {
 func (b bridge) userDetails(usernames []string) (map[string]userDetails, error) {
 	policies := accountPolicyDocument{Users:map[string]accountPolicy{}}
 	usage := accountUsageDocument{Users:map[string]accountUsage{}}
+	if b.policyFile != "" { if _, err := os.Lstat(b.policyFile); err != nil { return nil, err } }
 	if err := readJSONFile(b.policyFile, 1<<20, &policies); err != nil { return nil, err }
 	if err := readJSONFile(b.usageFile, 4<<20, &usage); err != nil { return nil, err }
 	result := make(map[string]userDetails, len(usernames))
