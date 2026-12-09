@@ -47,7 +47,8 @@ export type PanelUser = {
   used_bytes: number;
   uploaded_bytes?: number;
   downloaded_bytes?: number;
-  devices?: {remote_ip?:string;user_agent?:string;last_seen?:string}[];
+  last_remote_ip?: string;
+  last_user_agent?: string;
   disabled: boolean;
   active_sessions: number;
   last_seen?: string;

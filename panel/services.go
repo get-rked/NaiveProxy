@@ -42,7 +42,8 @@ type panelUser struct {
 	UsedBytes int64 `json:"used_bytes"`
 	UploadedBytes int64 `json:"uploaded_bytes"`
 	DownloadedBytes int64 `json:"downloaded_bytes"`
-	Devices []struct { RemoteIP string `json:"remote_ip"`; UserAgent string `json:"user_agent"`; LastSeen time.Time `json:"last_seen"` } `json:"devices,omitempty"`
+	LastRemoteIP string `json:"last_remote_ip,omitempty"`
+	LastUserAgent string `json:"last_user_agent,omitempty"`
 	Disabled bool `json:"disabled"`
 	ActiveSessions int64 `json:"active_sessions"`
 	LastSeen time.Time `json:"last_seen,omitempty"`
@@ -58,7 +59,8 @@ func (s panelServices) ListUsers(ctx context.Context) ([]panelUser, error) {
 			UsedBytes int64 `json:"used_bytes"`
             UploadedBytes int64 `json:"uploaded_bytes"`
             DownloadedBytes int64 `json:"downloaded_bytes"`
-            Devices []struct { RemoteIP string `json:"remote_ip"`; UserAgent string `json:"user_agent"`; LastSeen time.Time `json:"last_seen"` } `json:"devices"`
+            LastRemoteIP string `json:"last_remote_ip"`
+            LastUserAgent string `json:"last_user_agent"`
 			Disabled bool `json:"disabled"`
 			ActiveSessions int64 `json:"active_sessions"`
 			LastSeen time.Time `json:"last_seen"`
@@ -69,7 +71,7 @@ func (s panelServices) ListUsers(ctx context.Context) ([]panelUser, error) {
 	users := make([]panelUser, 0, len(result.Users))
 	for _, username := range result.Users {
 		d := result.Details[username]
-		users = append(users, panelUser{Username:username, ExpiresAt:d.ExpiresAt, TrafficLimitBytes:d.TrafficLimitBytes, UsedBytes:d.UsedBytes, UploadedBytes:d.UploadedBytes, DownloadedBytes:d.DownloadedBytes, Devices:d.Devices, Disabled:d.Disabled, ActiveSessions:d.ActiveSessions, LastSeen:d.LastSeen, Online:d.Online})
+		users = append(users, panelUser{Username:username, ExpiresAt:d.ExpiresAt, TrafficLimitBytes:d.TrafficLimitBytes, UsedBytes:d.UsedBytes, UploadedBytes:d.UploadedBytes, DownloadedBytes:d.DownloadedBytes, LastRemoteIP:d.LastRemoteIP, LastUserAgent:d.LastUserAgent, Disabled:d.Disabled, ActiveSessions:d.ActiveSessions, LastSeen:d.LastSeen, Online:d.Online})
 	}
 	return users, nil
 }

@@ -19,7 +19,6 @@ type accountPolicy struct {
 	Disabled bool `json:"disabled,omitempty"`
 }
 type accountPolicyDocument struct { Users map[string]accountPolicy `json:"users"` }
-type clientDevice struct { RemoteIP string `json:"remote_ip,omitempty"`; UserAgent string `json:"user_agent,omitempty"`; LastSeen time.Time `json:"last_seen,omitempty"` }
 type accountUsage struct {
  UsedBytes int64 `json:"used_bytes"`
  UploadedBytes int64 `json:"uploaded_bytes"`
@@ -119,11 +118,10 @@ func (s *accountingStore) session(username string, delta int64, remoteIP, userAg
 	value := s.users[username]; value.ActiveSessions += delta
 	if value.ActiveSessions < 0 { value.ActiveSessions = 0 }
 	if delta > 0 {
- now:=time.Now().UTC();value.LastSeen=now
- if remoteIP!="" { found:=false;for i:=range value.Devices {if value.Devices[i].RemoteIP==remoteIP&&value.Devices[i].UserAgent==userAgent {value.Devices[i].LastSeen=now;found=true;break}}
- if !found {value.Devices=append(value.Devices,clientDevice{RemoteIP:remoteIP,UserAgent:userAgent,LastSeen:now})}
- if len(value.Devices)>10 {value.Devices=append([]clientDevice(nil),value.Devices[len(value.Devices)-10:]...)}}
- }
+		value.LastSeen = time.Now().UTC()
+		value.LastRemoteIP = remoteIP
+		value.LastUserAgent = userAgent
+	}
 	s.users[username] = value
 	return s.persistLocked()
 }
