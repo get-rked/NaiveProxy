@@ -1,0 +1,64 @@
+package forwardproxy
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestAccountingStorePersistsTrafficAndResetsLiveSessions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "usage.json")
+	store, err := newAccountingStore(path)
+	if err != nil { t.Fatal(err) }
+	if err := store.session("alice", 1); err != nil { t.Fatal(err) }
+	if err := store.addBytes("alice", 12345); err != nil { t.Fatal(err) }
+	if got := store.usage("alice"); got.UsedBytes != 12345 || got.ActiveSessions != 1 { t.Fatalf("unexpected live usage: %+v", got) }
+	reloaded, err := newAccountingStore(path)
+	if err != nil { t.Fatal(err) }
+	if got := reloaded.usage("alice"); got.UsedBytes != 12345 || got.ActiveSessions != 0 { t.Fatalf("usage was not safely restored: %+v", got) }
+}
+
+func TestAccountPolicyEnforcesExpiryDisableAndTrafficLimit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "policy.json")
+	doc := accountPolicyDocument{Users:map[string]accountPolicy{
+		"alice": {TrafficLimitBytes:2048},
+		"expired": {ExpiresAt:time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)},
+		"disabled": {Disabled:true},
+	}}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0600)
+	if err != nil { t.Fatal(err) }
+	if err := json.NewEncoder(file).Encode(doc); err != nil { t.Fatal(err) }
+	if err := file.Close(); err != nil { t.Fatal(err) }
+	policy, err := loadAccountPolicy(path, "alice")
+	if err != nil || policy.TrafficLimitBytes != 2048 { t.Fatalf("valid policy not loaded: %+v, %v", policy, err) }
+	for _, username := range []string{"expired","disabled"} {
+		if _, err := loadAccountPolicy(path, username); !errors.Is(err, errTrafficLimitReached) { t.Errorf("%s policy was not rejected: %v", username, err) }
+	}
+}
+
+func TestQuotaTrackerCapsReadsAtRemainingBytes(t *testing.T) {
+	store, err := newAccountingStore("")
+	if err != nil { t.Fatal(err) }
+	if err := store.addBytes("alice", 7); err != nil { t.Fatal(err) }
+	tracker := &quotaTracker{store:store, username:"alice", limit:10}
+	reserved, err := tracker.reserve(8)
+	if err != nil || reserved != 3 { t.Fatalf("reserve = %d, %v; want 3, nil", reserved, err) }
+	if err := tracker.commit(reserved, reserved); err != nil { t.Fatal(err) }
+	if _, err := tracker.reserve(1); !errors.Is(err, errTrafficLimitReached) { t.Fatalf("quota was not enforced: %v", err) }
+}
+
+func TestAccountingReaderCountsBothReadAndQuotaExhaustion(t *testing.T) {
+	store, err := newAccountingStore("")
+	if err != nil { t.Fatal(err) }
+	tracker := &quotaTracker{store:store, username:"alice", limit:5}
+	reader := accountingReader{source:strings.NewReader("abcdefgh"), tracker:tracker}
+	buffer := make([]byte, 8)
+	n, err := reader.Read(buffer)
+	if err != nil || n != 5 || string(buffer[:n]) != "abcde" { t.Fatalf("first read = %q, %d, %v", buffer[:n], n, err) }
+	if _, err := reader.Read(buffer); !errors.Is(err, errTrafficLimitReached) { t.Fatalf("second read did not stop at quota: %v", err) }
+	if got := store.usage("alice").UsedBytes; got != 5 { t.Fatalf("counted %d bytes, want 5", got) }
+}
