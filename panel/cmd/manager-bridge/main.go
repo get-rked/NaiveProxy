@@ -82,6 +82,8 @@ type operationRegistry struct {
 }
 
 type bridge struct {
+    policyFile string
+    usageFile string
     backupRoot string
 	installRoot string
 	lockFile string
@@ -113,7 +115,9 @@ func (b bridge) handle(req request) response {
 		if err != nil {
 			return response{Error: "user metadata is unavailable"}
 		}
-		return response{OK: true, Data: map[string][]string{"users": snapshot.Usernames}}
+		details, err := b.userDetails(snapshot.Usernames)
+		if err != nil { return response{Error: "user metadata is unavailable"} }
+		return response{OK: true, Data: map[string]any{"users": snapshot.Usernames, "details": details}}
 	case "users.clients":
 		return b.userClientBundle(req)
 	case "connections.list":
@@ -127,6 +131,8 @@ func (b bridge) handle(req request) response {
 		return response{OK: true, Data: map[string][]connectionSnapshot{"connections": snapshot.Connections}}
 	case "users.create", "users.delete", "users.rotate":
 		return b.startUserChange(req)
+	case "users.update":
+		return b.updateUserPolicy(req)
 	case "connection.update":
 		return b.startConnectionChange(req)
 	case "diagnostics.caddy.validate":
@@ -145,8 +151,11 @@ func (b bridge) handle(req request) response {
 }
 
 type userChangePayload struct {
-	Username string
-	Password *string
+	Username string `json:"username"`
+	Password *string `json:"password,omitempty"`
+	ExpiresAt string `json:"expires_at,omitempty"`
+	TrafficLimitBytes int64 `json:"traffic_limit_bytes,omitempty"`
+	Disabled bool `json:"disabled,omitempty"`
 }
 
 type connectionChangePayload struct {
@@ -263,12 +272,11 @@ func (b bridge) startUserChange(req request) response {
 		return response{Error: "invalid username"}
 	}
 	if req.Operation == "users.delete" {
-		if payload.Password != nil {
-			return response{Error: "delete operation does not accept a password"}
-		}
-	} else if payload.Password == nil || !passwordPattern.MatchString(*payload.Password) {
-		return response{Error: "invalid password"}
-	}
+		if payload.Password != nil || payload.ExpiresAt != "" || payload.TrafficLimitBytes != 0 || payload.Disabled { return response{Error: "delete operation accepts only a username"} }
+	} else if req.Operation == "users.create" || req.Operation == "users.rotate" {
+		if payload.Password == nil || !passwordPattern.MatchString(*payload.Password) || payload.TrafficLimitBytes < 0 { return response{Error: "invalid password or traffic limit"} }
+		if payload.ExpiresAt != "" { if _, err := time.Parse(time.RFC3339, payload.ExpiresAt); err != nil { return response{Error: "invalid user expiry"} } }
+	} else { return response{Error:"unsupported user operation"} }
 	if err := validateManagerCommand(b.managerCommand); err != nil {
 		return response{Error: "user management is unavailable"}
 	}
@@ -301,7 +309,7 @@ func (b bridge) startUserChange(req request) response {
 	b.operations.jobs[id] = operationRecord{ID: id, Status: "accepted", Username: payload.Username, Created: now}
 	b.operations.mu.Unlock()
 
-	go b.runUserChange(id, payload.Username, encoded)
+	go b.runUserChange(id, payload.Username, req.Operation, accountPolicy{ExpiresAt:payload.ExpiresAt, TrafficLimitBytes:payload.TrafficLimitBytes, Disabled:payload.Disabled}, encoded)
 	return response{OK: true, Data: map[string]string{
 		"operation_id": id,
 		"status": "accepted",
@@ -309,7 +317,7 @@ func (b bridge) startUserChange(req request) response {
 	}}
 }
 
-func (b bridge) runUserChange(id, username string, encoded []byte) {
+func (b bridge) runUserChange(id, username, operation string, policy accountPolicy, encoded []byte) {
 	if b.startDelay > 0 {
 		time.Sleep(b.startDelay)
 	}
@@ -347,10 +355,9 @@ func (b bridge) runUserChange(id, username string, encoded []byte) {
 			resultDecoder.Decode(new(any)) == io.EOF && result.OK && result.Username == username
 	}
 	if succeeded {
-		b.updateOperation(id, "succeeded")
-	} else {
-		b.updateOperation(id, "failed")
+		if err := b.applyUserPolicy(username, operation, policy); err != nil { succeeded = false }
 	}
+	if succeeded { b.updateOperation(id, "succeeded") } else { b.updateOperation(id, "failed") }
 }
 
 func (b bridge) updateOperation(id, status string) {
@@ -757,6 +764,8 @@ func main() {
 	clientsDir := flag.String("clients-dir", "/opt/NaiveProxy/clients", "private client export directory")
 	group := flag.String("group", "naiveproxy-panel", "panel access group")
 	managerCommand := flag.String("manager-command", "/opt/NaiveProxy/bin/naiveproxy-manager", "fixed root manager command for user changes")
+	policyFile := flag.String("policy-file", "/opt/NaiveProxy/config/users-policy.json", "root-owned user policy file")
+	usageFile := flag.String("usage-file", "/opt/NaiveProxy/data/caddy/user-usage.json", "proxy user traffic usage file")
 	backupRoot := flag.String("backup-root", "/opt/NaiveProxy/backups", "root-only backup storage directory")
 	installRoot := flag.String("install-root", "/opt/NaiveProxy", "NaiveProxy installation root")
 	operationFile := flag.String("operation-file", "/run/lock/naiveproxy-manager-bridge-operations.json", "persistent backup operation status")
@@ -777,7 +786,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "manager command is unavailable or unsafe")
 		os.Exit(1)
 	}
-	bridge := bridge{statusFile: *statusFile, clientsDir: *clientsDir, managerCommand: *managerCommand, operations: newOperationRegistry(), startDelay: 2 * time.Second, backupRoot: *backupRoot, installRoot: *installRoot, lockFile: *lockFile, operationFile: *operationFile}
+	bridge := bridge{statusFile: *statusFile, clientsDir: *clientsDir, managerCommand: *managerCommand, operations: newOperationRegistry(), startDelay: 2 * time.Second, backupRoot: *backupRoot, installRoot: *installRoot, lockFile: *lockFile, operationFile: *operationFile, policyFile:*policyFile, usageFile:*usageFile}
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
@@ -806,4 +815,94 @@ func main() {
 			_ = conn.Close()
 		}
 	}
+}
+
+
+type accountPolicy struct {
+	ExpiresAt string `json:"expires_at,omitempty"`
+	TrafficLimitBytes int64 `json:"traffic_limit_bytes,omitempty"`
+	Disabled bool `json:"disabled,omitempty"`
+}
+type accountPolicyDocument struct { Users map[string]accountPolicy `json:"users"` }
+type accountUsage struct {
+	UsedBytes int64 `json:"used_bytes"`
+	ActiveSessions int64 `json:"active_sessions"`
+	LastSeen time.Time `json:"last_seen,omitempty"`
+}
+type accountUsageDocument struct { Users map[string]accountUsage `json:"users"` }
+type userDetails struct {
+	ExpiresAt string `json:"expires_at,omitempty"`
+	TrafficLimitBytes int64 `json:"traffic_limit_bytes"`
+	UsedBytes int64 `json:"used_bytes"`
+	Disabled bool `json:"disabled"`
+	ActiveSessions int64 `json:"active_sessions"`
+	LastSeen time.Time `json:"last_seen,omitempty"`
+	Online bool `json:"online"`
+}
+
+func readJSONFile(path string, limit int64, output any) error {
+	info, err := os.Lstat(path)
+	if err != nil { if errors.Is(err, os.ErrNotExist) { return nil }; return err }
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0022 != 0 { return errors.New("unsafe metadata file") }
+	file, err := os.Open(path); if err != nil { return err }; defer file.Close()
+	decoder := json.NewDecoder(io.LimitReader(file, limit))
+	if err := decoder.Decode(output); err != nil { return err }
+	if err := decoder.Decode(new(any)); err != io.EOF { return errors.New("metadata has trailing data") }
+	return nil
+}
+
+func (b bridge) userDetails(usernames []string) (map[string]userDetails, error) {
+	policies := accountPolicyDocument{Users:map[string]accountPolicy{}}
+	usage := accountUsageDocument{Users:map[string]accountUsage{}}
+	if err := readJSONFile(b.policyFile, 1<<20, &policies); err != nil { return nil, err }
+	if err := readJSONFile(b.usageFile, 4<<20, &usage); err != nil { return nil, err }
+	result := make(map[string]userDetails, len(usernames))
+	for _, username := range usernames {
+		p, u := policies.Users[username], usage.Users[username]
+		d := userDetails{ExpiresAt:p.ExpiresAt, TrafficLimitBytes:p.TrafficLimitBytes, UsedBytes:u.UsedBytes, Disabled:p.Disabled, ActiveSessions:u.ActiveSessions, LastSeen:u.LastSeen, Online:u.ActiveSessions>0}
+		result[username] = d
+	}
+	return result, nil
+}
+
+func (b bridge) applyUserPolicy(username, operation string, policy accountPolicy) error {
+	if b.policyFile == "" { return errors.New("user policy storage is not configured") }
+	doc := accountPolicyDocument{Users:map[string]accountPolicy{}}
+	if err := readJSONFile(b.policyFile, 1<<20, &doc); err != nil { return err }
+	if doc.Users == nil { doc.Users = map[string]accountPolicy{} }
+	switch operation {
+	case "users.delete": delete(doc.Users, username)
+	case "users.update": doc.Users[username] = policy
+	case "users.create": if policy.ExpiresAt != "" || policy.TrafficLimitBytes != 0 || policy.Disabled { doc.Users[username] = policy } else { delete(doc.Users, username) }
+	case "users.rotate": // Password rotation must preserve existing policy.
+	default: return errors.New("unsupported user policy operation")
+	}
+	info, err := os.Stat(b.policyFile); if err != nil { return err }
+	stat, ok := info.Sys().(*syscall.Stat_t); if !ok { return errors.New("cannot inspect user policy ownership") }
+	tmp, err := os.CreateTemp(filepath.Dir(b.policyFile), ".users-policy-*"); if err != nil { return err }
+	name := tmp.Name(); defer os.Remove(name)
+	if err := tmp.Chmod(0640); err != nil { tmp.Close(); return err }
+	if err := tmp.Chown(0, int(stat.Gid)); err != nil { tmp.Close(); return err }
+	if err := json.NewEncoder(tmp).Encode(doc); err != nil { tmp.Close(); return err }
+	if err := tmp.Sync(); err != nil { tmp.Close(); return err }
+	if err := tmp.Close(); err != nil { return err }
+	return os.Rename(name, b.policyFile)
+}
+
+func (b bridge) updateUserPolicy(req request) response {
+	var payload struct {
+		Username string `json:"username"`
+		ExpiresAt string `json:"expires_at"`
+		TrafficLimitBytes int64 `json:"traffic_limit_bytes"`
+		Disabled bool `json:"disabled"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(req.Payload)); decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&payload); err != nil || decoder.Decode(new(any)) != io.EOF || !usernamePattern.MatchString(payload.Username) || payload.TrafficLimitBytes < 0 {
+		return response{Error:"invalid user policy"}
+	}
+	if payload.ExpiresAt != "" { if _, err := time.Parse(time.RFC3339, payload.ExpiresAt); err != nil { return response{Error:"invalid user expiry"} } }
+	if err := b.applyUserPolicy(payload.Username, "users.update", accountPolicy{ExpiresAt:payload.ExpiresAt, TrafficLimitBytes:payload.TrafficLimitBytes, Disabled:payload.Disabled}); err != nil {
+		return response{Error:"user policy could not be saved"}
+	}
+	return response{OK:true, Data:map[string]string{"status":"updated", "username":payload.Username}}
 }
