@@ -157,16 +157,16 @@ func (s panelServices) ValidateCaddyConfig(ctx context.Context)error{
 }
 
 type panelDecoyConfig struct {
- Mode string `json:"mode"`
- Title string `json:"title"`
- Upstream string `json:"upstream"`
- Redirect string `json:"redirect"`
+ Domains []string `json:"domains"`
+ Sites map[string]string `json:"sites"`
+ Domain string `json:"domain,omitempty"`
+ HTML string `json:"html,omitempty"`
 }
 func (s panelServices) DecoyConfig(ctx context.Context)(panelDecoyConfig,error){
  var result panelDecoyConfig
  if err:=s.call(ctx,"decoy.get",nil,&result);err!=nil{return result,err}
- if result.Title==""{result.Title="Welcome"}
- if result.Mode!="static"&&result.Mode!="reverse_proxy"&&result.Mode!="redirect"&&result.Mode!="respond"{return panelDecoyConfig{},errors.New("manager returned invalid decoy configuration")}
+ if result.Domains==nil {result.Domains=[]string{}}
+ if result.Sites==nil {result.Sites=map[string]string{}}
  return result,nil
 }
 func (s panelServices) UpdateDecoy(ctx context.Context,value panelDecoyConfig)(acceptedOperation,error){

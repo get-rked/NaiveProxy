@@ -8,58 +8,59 @@ import (
  "encoding/json"
  "errors"
  "io"
- "net/url"
  "os"
  "os/exec"
  "path/filepath"
- "regexp"
+ "strings"
  "syscall"
  "time"
+ "unicode/utf8"
 )
 
 type decoyConfig struct {
- Mode string `json:"mode"`
- Title string `json:"title"`
- Upstream string `json:"upstream"`
- Redirect string `json:"redirect"`
+ Domains []string `json:"domains"`
+ Sites map[string]string `json:"sites"`
 }
-var decoyTitlePattern=regexp.MustCompile(`^[^\r\n]{1,80}$`)
-func validDecoyTarget(raw string)bool{
- u,err:=url.ParseRequestURI(raw);if err!=nil||u.Scheme!="https"||u.Hostname()==""||u.User!=nil||u.Fragment!=""{return false}
- if u.Port()!="" {for _,c:=range u.Port(){if c<'0'||c>'9'{return false}}}
- return true
+type decoyUpdatePayload struct {
+ Domain string `json:"domain"`
+ HTML string `json:"html"`
 }
-func validateDecoyConfig(c decoyConfig)bool{
- if c.Mode!="static"&&c.Mode!="reverse_proxy"&&c.Mode!="redirect"&&c.Mode!="respond"{return false}
- if c.Title==""{c.Title="Welcome"}
- if !decoyTitlePattern.MatchString(c.Title){return false}
- if c.Mode=="reverse_proxy"&&!validDecoyTarget(c.Upstream){return false}
- if c.Mode=="redirect"&&!validDecoyTarget(c.Redirect){return false}
- if c.Mode!="reverse_proxy"&&c.Upstream!=""{return false}
- if c.Mode!="redirect"&&c.Redirect!=""{return false}
- return true
+func validDecoyHTML(value string) bool {
+ return len(value)>0 && len(value)<=48*1024 && utf8.ValidString(value) && !strings.ContainsRune(value,0)
 }
 func (b bridge) readDecoyConfig()(decoyConfig,error){
- var result decoyConfig
+ result:=decoyConfig{Domains:[]string{},Sites:map[string]string{}}
  path:=filepath.Join(b.installRoot,"config","settings.json")
  fd,err:=syscall.Open(path,syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW,0);if err!=nil{return result,err}
  f:=os.NewFile(uintptr(fd),path);if f==nil{_ = syscall.Close(fd);return result,errors.New("settings could not be opened")}
  defer f.Close()
  st,err:=f.Stat();if err!=nil{return result,err};if !st.Mode().IsRegular()||st.Mode().Perm()!=0600{return result,errors.New("unsafe settings file")}
  if os.Geteuid()==0{owner,ok:=st.Sys().(*syscall.Stat_t);if !ok||owner.Uid!=0{return result,errors.New("settings must be root-owned")}}
- var doc struct{Decoy decoyConfig `json:"decoy"`}
- d:=json.NewDecoder(io.LimitReader(f,1<<20))
- if err=d.Decode(&doc);err!=nil{return result,err}
- if err=d.Decode(new(any));err!=io.EOF{return result,errors.New("settings contain trailing data")}
- result=doc.Decoy;if result.Title==""{result.Title="Welcome"}
- if !validateDecoyConfig(result){return decoyConfig{},errors.New("invalid decoy configuration")}
+ var doc struct{
+  Server struct{Domain string `json:"domain"`} `json:"server"`
+  Privacy struct{ProbeSecret string `json:"probe_secret"`} `json:"privacy"`
+ }
+ d:=json.NewDecoder(io.LimitReader(f,1<<20));if err=d.Decode(&doc);err!=nil{return result,err};if d.Decode(new(any))!=io.EOF{return result,errors.New("settings contain trailing data")}
+ for _,domain:=range []string{doc.Server.Domain,doc.Privacy.ProbeSecret}{
+  domain=strings.ToLower(strings.TrimSuffix(domain,"."));if domain==""{continue};if !validConnectionDomain(domain){return result,errors.New("invalid configured decoy domain")}
+  result.Domains=append(result.Domains,domain)
+  site:=filepath.Join(b.installRoot,"config","decoys",domain,"index.html")
+  fd,openErr:=syscall.Open(site,syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW,0);if openErr==nil{
+   file:=os.NewFile(uintptr(fd),site);info,statErr:=file.Stat()
+   if statErr!=nil||!info.Mode().IsRegular()||info.Size()>48*1024||info.Mode().Perm()!=0640{file.Close();return decoyConfig{},errors.New("unsafe decoy HTML file")}
+   if os.Geteuid()==0{owner,ok:=info.Sys().(*syscall.Stat_t);if !ok||owner.Uid!=0{file.Close();return decoyConfig{},errors.New("decoy HTML must be root-owned")}}
+   content,readErr:=io.ReadAll(io.LimitReader(file,48*1024+1));file.Close();if readErr!=nil||!validDecoyHTML(string(content)){return decoyConfig{},errors.New("invalid decoy HTML file")}
+   result.Sites[domain]=string(content)
+  }else if !errors.Is(openErr,os.ErrNotExist){return decoyConfig{},openErr}
+ }
  return result,nil
 }
 func (b bridge) startDecoyChange(req request)response{
  if b.managerCommand==""||b.operations==nil{return response{Error:"decoy management is unavailable"}}
- var payload decoyConfig
+ var payload decoyUpdatePayload
  d:=json.NewDecoder(bytes.NewReader(req.Payload));d.DisallowUnknownFields()
- if d.Decode(&payload)!=nil||d.Decode(new(any))!=io.EOF||!validateDecoyConfig(payload){return response{Error:"invalid decoy configuration"}}
+ if d.Decode(&payload)!=nil||d.Decode(new(any))!=io.EOF||!validConnectionDomain(payload.Domain)||!validDecoyHTML(payload.HTML){return response{Error:"invalid decoy configuration"}}
+ payload.Domain=strings.ToLower(strings.TrimSuffix(payload.Domain,"."))
  if err:=validateManagerCommand(b.managerCommand);err!=nil{return response{Error:"decoy management is unavailable"}}
  encoded,err:=json.Marshal(req);if err!=nil||len(encoded)>maxMessageSize{return response{Error:"invalid decoy configuration"}}
  var token [32]byte;if _,err=rand.Read(token[:]);err!=nil{return response{Error:"decoy management is unavailable"}}
