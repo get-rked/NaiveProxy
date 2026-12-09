@@ -246,9 +246,13 @@ func restoreBackupArchiveAt(root,installRoot,id string)error{
    if _,liveErr:=os.Lstat(target);liveErr==nil{if e=os.RemoveAll(target);e!=nil{err=e;break};applied=append(applied,target)}else if liveErr!=nil&&!os.IsNotExist(liveErr){err=liveErr;break}
    continue
   }else if e!=nil{err=e;break}
+  targetTemp,e:=os.MkdirTemp(filepath.Dir(target),".np-restore-");if e!=nil{err=e;break}
+  stagedCopy:=filepath.Join(targetTemp,"payload")
+  if e=copyStagedTarget(stagedTarget,stagedCopy);e!=nil{_ = os.RemoveAll(targetTemp);err=e;break}
   backupOld:=target+".restore-old";_ = os.RemoveAll(backupOld)
-  if _,e:=os.Lstat(target);e==nil{if e=os.Rename(target,backupOld);e!=nil{err=e;break}}
-  if e:=os.Rename(filepath.Join(staged,strings.TrimPrefix(target,"/")),target);e!=nil{if _,x:=os.Lstat(backupOld);x==nil{_ = os.Rename(backupOld,target)};err=e;break}
+  if _,e:=os.Lstat(target);e==nil{if e=os.Rename(target,backupOld);e!=nil{_ = os.RemoveAll(targetTemp);err=e;break}}
+  if e:=os.Rename(stagedCopy,target);e!=nil{if _,x:=os.Lstat(backupOld);x==nil{_ = os.Rename(backupOld,target)};_ = os.RemoveAll(targetTemp);err=e;break}
+  _ = os.RemoveAll(targetTemp)
   applied=append(applied,target)
  }
  if err!=nil{return rollbackAndReport(fmt.Errorf("restore failed: %w",err))}
@@ -372,4 +376,28 @@ func waitForPanelHealth()error{
   cancel();time.Sleep(500*time.Millisecond)
  }
  return errors.New("restored panel did not pass its health check")
+}
+
+func copyStagedTarget(source,target string)error{
+ info,err:=os.Lstat(source);if err!=nil{return err}
+ if info.Mode()&os.ModeSymlink!=0{return errors.New("staged restore contains a symlink")}
+ if info.IsDir(){
+  if err=os.Mkdir(target,0700);err!=nil{return err}
+  entries,err:=os.ReadDir(source);if err!=nil{return err}
+  for _,entry:=range entries{if err=copyStagedTarget(filepath.Join(source,entry.Name()),filepath.Join(target,entry.Name()));err!=nil{return err}}
+  if err=os.Chmod(target,info.Mode().Perm());err!=nil{return err}
+  if err=os.Chown(target,int(info.Sys().(*syscall.Stat_t).Uid),int(info.Sys().(*syscall.Stat_t).Gid));err!=nil{return err}
+  return os.Chtimes(target,info.ModTime(),info.ModTime())
+ }
+ if !info.Mode().IsRegular(){return errors.New("staged restore contains an unsupported file type")}
+ fd,err:=syscall.Open(source,syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW,0);if err!=nil{return err}
+ input:=os.NewFile(uintptr(fd),source);if input==nil{_ = syscall.Close(fd);return errors.New("staged file could not be opened")}
+ defer input.Close()
+ opened,err:=input.Stat();if err!=nil{return err};if !opened.Mode().IsRegular()||opened.Size()!=info.Size()||!opened.ModTime().Equal(info.ModTime()){return errors.New("staged file changed during restore")}
+ output,err:=os.OpenFile(target,os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600);if err!=nil{return err}
+ copied,copyErr:=io.Copy(output,input);if copyErr==nil&&copied!=info.Size(){copyErr=errors.New("staged file copy was incomplete")}
+ if copyErr==nil{copyErr=output.Sync()};closeErr:=output.Close();if copyErr==nil{copyErr=closeErr};if copyErr!=nil{return copyErr}
+ stat,ok:=info.Sys().(*syscall.Stat_t);if !ok{return errors.New("staged file metadata is unavailable")}
+ if err=os.Chmod(target,info.Mode().Perm());err!=nil{return err};if err=os.Chown(target,int(stat.Uid),int(stat.Gid));err!=nil{return err}
+ return os.Chtimes(target,info.ModTime(),info.ModTime())
 }

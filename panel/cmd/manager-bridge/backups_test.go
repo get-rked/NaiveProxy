@@ -99,3 +99,19 @@ func TestBackupOperationStatusPersistsAcrossBridgeRestart(t *testing.T) {
  got:=fresh.handle(request{Operation:"operation.status",Payload:[]byte(`{"id":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}`)})
  if !got.OK{t.Fatalf("status was not available after restart: %+v",got)}
 }
+
+func TestCopyStagedTargetCopiesFilesAndDirectories(t *testing.T) {
+ source:=t.TempDir();nested:=filepath.Join(source,"nested");if err:=os.Mkdir(nested,0750);err!=nil{t.Fatal(err)}
+ file:=filepath.Join(nested,"config.json");if err:=os.WriteFile(file,[]byte("snapshot"),0640);err!=nil{t.Fatal(err)}
+ target:=filepath.Join(t.TempDir(),"restored")
+ if err:=copyStagedTarget(source,target);err!=nil{t.Fatal(err)}
+ data,err:=os.ReadFile(filepath.Join(target,"nested","config.json"));if err!=nil{t.Fatal(err)}
+ if string(data)!="snapshot"{t.Fatalf("restored content mismatch: %q",data)}
+ info,err:=os.Stat(filepath.Join(target,"nested","config.json"));if err!=nil{t.Fatal(err)}
+ if info.Mode().Perm()!=0640{t.Fatalf("file mode was not preserved: %o",info.Mode().Perm())}
+}
+func TestCopyStagedTargetRejectsSymlinks(t *testing.T) {
+ source:=t.TempDir();target:=filepath.Join(t.TempDir(),"restored")
+ if err:=os.Symlink("/etc/passwd",filepath.Join(source,"link"));err!=nil{t.Fatal(err)}
+ if err:=copyStagedTarget(source,target);err==nil{t.Fatal("symlink was copied during restore")}
+}
