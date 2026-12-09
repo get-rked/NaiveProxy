@@ -22,8 +22,8 @@ import (
 
 var backupIDPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
 const backupArchiveLimit int64 = 2 << 30
-func backupTargetsForRoot(root string) []string {
- installRoot:=filepath.Dir(filepath.Clean(root))
+func backupTargetsForRoot(root string) []string {return backupTargetsForInstallRoot(filepath.Dir(filepath.Clean(root)))}
+func backupTargetsForInstallRoot(installRoot string) []string {
  return []string{
   filepath.Join(installRoot,"config"),filepath.Join(installRoot,"data"),filepath.Join(installRoot,"panel-data"),
   filepath.Join(installRoot,"bin"),filepath.Join(installRoot,"www"),filepath.Join(installRoot,"clients"),
@@ -85,7 +85,7 @@ func (b bridge) runBackup(opID,operation,id string){
  release,err:=acquireManagerLock(b.lockFile)
  if err!=nil{b.updateOperation(opID,"failed");return}
  defer release()
- if operation=="backups.create"{_,err=createBackupArchive(b.backupRoot)}else if operation=="backups.restore"{err=restoreBackupArchive(b.backupRoot,id)}else{err=errors.New("unsupported backup operation")}
+ if operation=="backups.create"{_,err=createBackupArchiveAt(b.backupRoot,b.installRoot)}else if operation=="backups.restore"{err=restoreBackupArchiveAt(b.backupRoot,b.installRoot,id)}else{err=errors.New("unsupported backup operation")}
  if err!=nil{b.updateOperation(opID,"failed");return}
  b.updateOperation(opID,"succeeded")
  if operation=="backups.restore" {
@@ -111,9 +111,10 @@ func acquireManagerLock(path string)(func(),error){
  if err=syscall.Flock(int(file.Fd()),syscall.LOCK_EX|syscall.LOCK_NB);err!=nil{file.Close();return nil,errors.New("another manager operation is running")}
  return func(){_ = syscall.Flock(int(file.Fd()),syscall.LOCK_UN);_ = file.Close()},nil
 }
-func createBackupArchive(root string)(backupSummary,error){
+func createBackupArchive(root string)(backupSummary,error){return createBackupArchiveAt(root,filepath.Dir(filepath.Clean(root)))}
+func createBackupArchiveAt(root,installRoot string)(backupSummary,error){
  if os.Geteuid()!=0{return backupSummary{},errors.New("root privileges required")}
- return createBackupArchiveForTargets(root,backupTargetsForRoot(root))
+ return createBackupArchiveForTargets(root,backupTargetsForInstallRoot(installRoot))
 }
 func createBackupArchiveForTargets(root string,targets []string)(backupSummary,error){
  var result backupSummary
@@ -172,11 +173,12 @@ func verifyBackup(path,id string)(backupManifest,error){
  for name,sum:=range manifest.Files{if len(sum)!=64{ return manifest,errors.New("invalid file checksum")};if _,e:=hex.DecodeString(sum);e!=nil{return manifest,e};if filepath.IsAbs(name)||filepath.Clean(name)!=name||strings.HasPrefix(name,".."){return manifest,errors.New("invalid manifest path")};if actualFiles[name]!=sum{return manifest,errors.New("archive file checksum mismatch")}}
  return manifest,nil
 }
-func restoreBackupArchive(root,id string)error{
+func restoreBackupArchive(root,id string)error{return restoreBackupArchiveAt(root,filepath.Dir(filepath.Clean(root)),id)}
+func restoreBackupArchiveAt(root,installRoot,id string)error{
  if os.Geteuid()!=0{return errors.New("root privileges required")};if !backupIDPattern.MatchString(id){return errors.New("invalid backup identifier")};if err:=secureBackupRoot(root);err!=nil{return err}
  dir:=filepath.Join(root,id);dirInfo,dirErr:=os.Lstat(dir);if dirErr!=nil{return dirErr};if !dirInfo.IsDir()||dirInfo.Mode()&os.ModeSymlink!=0||dirInfo.Mode().Perm()!=0700{return errors.New("unsafe backup directory")};if os.Geteuid()==0{st,ok:=dirInfo.Sys().(*syscall.Stat_t);if !ok||st.Uid!=0{return errors.New("backup directory must be root-owned")}}
  archive:=filepath.Join(dir,"snapshot.tar.gz");manifest,err:=verifyBackup(archive,id);if err!=nil{return err}
- targets:=backupTargetsForRoot(root)
+ targets:=backupTargetsForInstallRoot(installRoot)
  // Verify every archived regular file against the manifest before touching live paths.
  f,err:=openBackupArchive(archive);if err!=nil{return err};gz,err:=gzip.NewReader(f);if err!=nil{f.Close();return err};tr:=tar.NewReader(gz)
  staged,err:=os.MkdirTemp(root,".restore-");if err!=nil{gz.Close();f.Close();return err};_ = os.Chmod(staged,0700);defer os.RemoveAll(staged)
@@ -215,7 +217,11 @@ func restoreBackupArchive(root,id string)error{
  rollbackAndReport:=func(cause error)error{if rollbackErr:=rollbackLive();rollbackErr!=nil{return fmt.Errorf("%w; rollback also failed: %v",cause,rollbackErr)};return cause}
  for _,target:=range backupTargets{
   if _,e:=os.Lstat(target);e!=nil&&!os.IsNotExist(e){err=e;break}
-  if _,e:=os.Stat(filepath.Join(staged,strings.TrimPrefix(target,"/")));os.IsNotExist(e){continue}
+  stagedTarget:=filepath.Join(staged,strings.TrimPrefix(target,"/"))
+  if _,e:=os.Lstat(stagedTarget);os.IsNotExist(e){
+   if _,liveErr:=os.Lstat(target);liveErr==nil{if e=os.RemoveAll(target);e!=nil{err=e;break};applied=append(applied,target)}else if liveErr!=nil&&!os.IsNotExist(liveErr){err=liveErr;break}
+   continue
+  }else if e!=nil{err=e;break}
   backupOld:=target+".restore-old";_ = os.RemoveAll(backupOld)
   if _,e:=os.Lstat(target);e==nil{if e=os.Rename(target,backupOld);e!=nil{err=e;break}}
   if e:=os.Rename(filepath.Join(staged,strings.TrimPrefix(target,"/")),target);e!=nil{if _,x:=os.Lstat(backupOld);x==nil{_ = os.Rename(backupOld,target)};err=e;break}
@@ -223,7 +229,7 @@ func restoreBackupArchive(root,id string)error{
  }
  if err!=nil{return rollbackAndReport(fmt.Errorf("restore failed: %w",err))}
  if e:=exec.Command("systemctl","daemon-reload").Run();e!=nil{return rollbackAndReport(errors.New("systemd reload failed"))}
- if e:=exec.Command(filepath.Join(filepath.Dir(root),"bin","caddy"),"validate","--config",filepath.Join(filepath.Dir(root),"config","Caddyfile"),"--adapter","caddyfile").Run();e!=nil{return rollbackAndReport(errors.New("restored Caddy configuration failed validation"))}
+ if e:=exec.Command(filepath.Join(installRoot,"bin","caddy"),"validate","--config",filepath.Join(installRoot,"config","Caddyfile"),"--adapter","caddyfile").Run();e!=nil{return rollbackAndReport(errors.New("restored Caddy configuration failed validation"))}
  for _,svc:=range services{if states[svc].Enabled{if e:=exec.Command("systemctl","enable",svc).Run();e!=nil{return rollbackAndReport(fmt.Errorf("could not enable %s",svc))}}else{if e:=exec.Command("systemctl","disable",svc).Run();e!=nil{return rollbackAndReport(fmt.Errorf("could not disable %s",svc))}};if states[svc].Active{if e:=exec.Command("systemctl","start",svc).Run();e!=nil{return rollbackAndReport(fmt.Errorf("service %s failed to start",svc))};if systemdState(svc)!="active"{return rollbackAndReport(fmt.Errorf("service %s did not become active",svc))}}else{_ = exec.Command("systemctl","stop",svc).Run()}}
  if states["naiveproxy-manager-bridge.service"].Enabled{if e:=exec.Command("systemctl","enable","naiveproxy-manager-bridge.service").Run();e!=nil{return rollbackAndReport(errors.New("could not restore Manager Bridge enabled state"))}}else{if e:=exec.Command("systemctl","disable","naiveproxy-manager-bridge.service").Run();e!=nil{return rollbackAndReport(errors.New("could not restore Manager Bridge enabled state"))}}
  for _,target:=range applied{_ = os.RemoveAll(target+".restore-old")}

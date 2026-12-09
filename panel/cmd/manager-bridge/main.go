@@ -83,6 +83,7 @@ type operationRegistry struct {
 
 type bridge struct {
     backupRoot string
+	installRoot string
 	lockFile string
 	statusFile string
 	clientsDir string
@@ -128,7 +129,7 @@ func (b bridge) handle(req request) response {
 	case "connection.update":
 		return b.startConnectionChange(req)
 	case "diagnostics.caddy.validate":
-        if len(req.Payload)!=0 && string(req.Payload)!="null" {return response{Error:"operation does not accept a payload"}}; if err:=validateCaddyConfig(b.backupRoot);err!=nil{return response{Error:"Caddy configuration validation failed"}};return response{OK:true,Data:map[string]string{"status":"valid"}}
+        if len(req.Payload)!=0 && string(req.Payload)!="null" {return response{Error:"operation does not accept a payload"}}; if err:=validateCaddyConfig(b.installRoot);err!=nil{return response{Error:"Caddy configuration validation failed"}};return response{OK:true,Data:map[string]string{"status":"valid"}}
 	case "backups.list":
         if len(req.Payload)!=0 && string(req.Payload)!="null" { return response{Error:"operation does not accept a payload"} }; return b.listBackups()
     case "backups.create":
@@ -755,6 +756,7 @@ func main() {
 	group := flag.String("group", "naiveproxy-panel", "panel access group")
 	managerCommand := flag.String("manager-command", "/opt/NaiveProxy/bin/naiveproxy-manager", "fixed root manager command for user changes")
 	backupRoot := flag.String("backup-root", "/opt/NaiveProxy/backups", "root-only backup storage directory")
+	installRoot := flag.String("install-root", "/opt/NaiveProxy", "NaiveProxy installation root")
 	lockFile := flag.String("lock-file", "/run/lock/naiveproxy-manager.lock", "manager transaction lock file")
 	flag.Parse()
 
@@ -772,7 +774,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "manager command is unavailable or unsafe")
 		os.Exit(1)
 	}
-	bridge := bridge{statusFile: *statusFile, clientsDir: *clientsDir, managerCommand: *managerCommand, operations: newOperationRegistry(), startDelay: 2 * time.Second, backupRoot: *backupRoot, lockFile: *lockFile}
+	bridge := bridge{statusFile: *statusFile, clientsDir: *clientsDir, managerCommand: *managerCommand, operations: newOperationRegistry(), startDelay: 2 * time.Second, backupRoot: *backupRoot, installRoot: *installRoot, lockFile: *lockFile}
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
