@@ -1298,7 +1298,16 @@ install_dependencies() {
 }
 
 ensure_runtime_dir() {
-  (( RUNTIME_CLAIMED == 0 )) || return 0
+  if (( RUNTIME_CLAIMED == 1 )); then
+    if [[ -d "$RUNTIME_DIR" && ! -L "$RUNTIME_DIR" &&
+          -f "${RUNTIME_DIR}/.owner" && ! -L "${RUNTIME_DIR}/.owner" ]] &&
+       grep -Fxq "$APP_ID" "${RUNTIME_DIR}/.owner"; then
+      return 0
+    fi
+    # A subshell or external cleanup may have removed the directory while
+    # leaving this shell's inherited claim flag set. Revalidate and recreate.
+    RUNTIME_CLAIMED=0
+  fi
   (( LOCK_ACQUIRED == 1 )) || die 'Runtime dir нельзя захватывать без глобальной блокировки.'
   [[ ! -L "$RUNTIME_DIR" ]] || die 'Runtime dir является symlink.'
   if [[ -d "$RUNTIME_DIR" ]]; then
@@ -1407,6 +1416,9 @@ swap_file_is_active() {
 }
 
 cleanup_all() {
+  # EXIT traps may run in command-substitution subshells. Only the owning
+  # manager process may remove shared runtime/build directories.
+  [[ "${BASHPID:-$}" == "$" ]] || return 0
   local original_status=$?
   local failed=0
   local had_errexit=0
