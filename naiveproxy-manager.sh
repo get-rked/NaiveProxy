@@ -1890,9 +1890,7 @@ EOF
 
 render_bridge_service_unit() {
   local target=$1
-  local inaccessible_paths="$PANEL_AUTH_FILE $CADDY_DATA_DIR"
-  [[ -e "$MANAGED_CERT" ]] && inaccessible_paths+=" $MANAGED_CERT"
-  [[ -e "$MANAGED_KEY" ]] && inaccessible_paths+=" $MANAGED_KEY"
+  local inaccessible_paths=""
   cat <<EOF >"$target"
 [Unit]
 Description=NaiveProxy privileged management bridge

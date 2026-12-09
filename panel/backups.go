@@ -1,3 +1,13 @@
+package main
+
+import (
+ "encoding/json"
+ "io"
+ "net/http"
+ "regexp"
+)
+
+var backupIDPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
 func (s *server) listBackups(w http.ResponseWriter,r *http.Request){
  backups,err:=(panelServices{manager:s.manager}).ListBackups(r.Context())
