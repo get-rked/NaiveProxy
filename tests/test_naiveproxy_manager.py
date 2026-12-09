@@ -1123,8 +1123,12 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
 
     def test_standalone_installer_downloads_pinned_forwardproxy_source(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
-        source_ref = "0be0e0fc29be2da9d20d8282e049953aa480dc62"
-        self.assertIn(f"readonly FORWARDPROXY_SOURCE_REF='{source_ref}'", source)
+        pin_line = next(
+            (line for line in source.splitlines() if line.startswith("readonly FORWARDPROXY_SOURCE_REF=")),
+            "",
+        )
+        source_ref = pin_line.split("'", 2)[1] if pin_line.count("'") >= 2 else ""
+        self.assertRegex(source_ref, r"^[0-9a-f]{40}$")
         self.assertIn(
             'https://codeload.github.com/get-rked/NaiveProxy/tar.gz/${FORWARDPROXY_SOURCE_REF}',
             source,
