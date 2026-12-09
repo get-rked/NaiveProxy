@@ -315,6 +315,10 @@ func TestMain(m *testing.M) {
 
 	// ensure we always use internal issuer and not a public CA
 	tlsApp := caddytls.TLS{
+		// The tests use short-lived in-memory TLS state; background storage
+		// cleanup is unrelated to proxy behavior and races with certificate
+		// automation startup in Caddy v2.11.x under -race.
+		DisableStorageClean: true,
 		Automation: &caddytls.AutomationConfig{
 			Policies: []*caddytls.AutomationPolicy{
 				{
