@@ -893,7 +893,7 @@ func (b bridge) applyUserPolicy(username, operation string, policy accountPolicy
 	tmp, err := os.CreateTemp(filepath.Dir(b.policyFile), ".users-policy-*"); if err != nil { return err }
 	name := tmp.Name(); defer os.Remove(name)
 	if err := tmp.Chmod(0640); err != nil { tmp.Close(); return err }
-	if err := tmp.Chown(0, int(stat.Gid)); err != nil { tmp.Close(); return err }
+	if os.Geteuid() == 0 { if err := tmp.Chown(0, int(stat.Gid)); err != nil { tmp.Close(); return err } }
 	if err := json.NewEncoder(tmp).Encode(doc); err != nil { tmp.Close(); return err }
 	if err := tmp.Sync(); err != nil { tmp.Close(); return err }
 	if err := tmp.Close(); err != nil { return err }
