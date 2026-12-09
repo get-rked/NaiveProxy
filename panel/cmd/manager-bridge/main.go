@@ -71,6 +71,7 @@ type operationRecord struct {
 	ID string
 	Status string
 	Username string
+	BackupID string
 	Created time.Time
 }
 
@@ -81,6 +82,7 @@ type operationRegistry struct {
 }
 
 type bridge struct {
+    backupRoot string
 	statusFile string
 	clientsDir string
 	managerCommand string
@@ -124,6 +126,12 @@ func (b bridge) handle(req request) response {
 		return b.startUserChange(req)
 	case "connection.update":
 		return b.startConnectionChange(req)
+	case "backups.list":
+        if len(req.Payload)!=0 && string(req.Payload)!="null" { return response{Error:"operation does not accept a payload"} }; return b.listBackups()
+    case "backups.create":
+        if len(req.Payload)!=0 && string(req.Payload)!="null" { return response{Error:"operation does not accept a payload"} }; return b.startBackup(req,"backups.create","")
+    case "backups.restore":
+        var payload struct { ID string `json:"id"` }; d:=json.NewDecoder(bytes.NewReader(req.Payload)); d.DisallowUnknownFields(); if d.Decode(&payload)!=nil||d.Decode(new(any))!=io.EOF||!backupIDPattern.MatchString(payload.ID){return response{Error:"invalid backup identifier"}}; return b.startBackup(req,"backups.restore",payload.ID)
 	case "operation.status":
 		return b.operationStatus(req)
 	default:
@@ -376,6 +384,7 @@ func (b bridge) operationStatus(req request) response {
 		"operation_id": job.ID,
 		"status": job.Status,
 		"username": job.Username,
+        "backup_id": job.BackupID,
 	}}
 }
 
@@ -758,7 +767,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "manager command is unavailable or unsafe")
 		os.Exit(1)
 	}
-	bridge := bridge{statusFile: *statusFile, clientsDir: *clientsDir, managerCommand: *managerCommand, operations: newOperationRegistry(), startDelay: 2 * time.Second}
+	bridge := bridge{statusFile: *statusFile, clientsDir: *clientsDir, managerCommand: *managerCommand, operations: newOperationRegistry(), startDelay: 2 * time.Second, backupRoot: "/opt/NaiveProxy/backups"}
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
 	go func() {

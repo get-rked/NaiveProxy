@@ -29,6 +29,9 @@ var allowedManagerOperations = map[string]bool{
 	"users.delete": true,
 	"users.rotate": true,
 	"operation.status": true,
+	"backups.list": true,
+	"backups.create": true,
+	"backups.restore": true,
 }
 
 type managerRequest struct {

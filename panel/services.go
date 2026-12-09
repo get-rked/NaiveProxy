@@ -16,12 +16,14 @@ type acceptedOperation struct {
 	OperationID string `json:"operation_id"`
 	Status      string `json:"status"`
 	Username    string `json:"username,omitempty"`
+	BackupID string `json:"backup_id,omitempty"`
 }
 
 type operationSnapshot struct {
 	OperationID string `json:"operation_id"`
 	Status      string `json:"status"`
 	Username    string `json:"username,omitempty"`
+	BackupID string `json:"backup_id,omitempty"`
 }
 
 func (s panelServices) call(ctx context.Context, operation string, payload any, output any) error {
@@ -92,4 +94,25 @@ func (s panelServices) UpdateConnection(ctx context.Context, domain string, http
 func (s panelServices) Health(ctx context.Context) error {
 	var result map[string]string
 	return s.call(ctx, "health", nil, &result)
+}
+
+type backupSummary struct {
+ ID string `json:"id"`
+ CreatedAt string `json:"created_at"`
+ Size int64 `json:"size"`
+}
+func (s panelServices) ListBackups(ctx context.Context) ([]backupSummary,error) {
+ var result struct { Backups []backupSummary `json:"backups"` }
+ if err:=s.call(ctx,"backups.list",nil,&result);err!=nil{return nil,err}
+ if result.Backups==nil {result.Backups=[]backupSummary{}}
+ return result.Backups,nil
+}
+func (s panelServices) StartBackup(ctx context.Context, operation, id string)(acceptedOperation,error){
+ var result acceptedOperation
+ payload:=map[string]string{}
+ if operation=="backups.restore" {payload["id"]=id}
+ if err:=s.call(ctx,operation,payload,&result);err!=nil{return acceptedOperation{},err}
+ if !panelOperationIDPattern.MatchString(result.OperationID)||result.Status!="accepted" {return acceptedOperation{},errors.New("manager returned invalid backup operation")}
+ if operation=="backups.restore"&&result.BackupID!=id{return acceptedOperation{},errors.New("manager returned mismatched backup identifier")}
+ return result,nil
 }
