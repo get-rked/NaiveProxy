@@ -3908,7 +3908,7 @@ except Exception:
     raise SystemExit("invalid panel decoy request")
 ') || die 'Запрос настройки Decoy имеет неверный формат.'
   mapfile -t PANEL_DECOY_REQUEST_FIELDS <<<"$parsed"
-  (( \${#PANEL_DECOY_REQUEST_FIELDS[@]} == 4 )) || die 'Запрос настройки Decoy неполон.'
+  (( ${#PANEL_DECOY_REQUEST_FIELDS[@]} == 4 )) || die 'Запрос настройки Decoy неполон.'
 }
 panel_decoy_change_command() {
   noninteractive_guard
@@ -3918,10 +3918,10 @@ panel_decoy_change_command() {
   load_settings
   load_users
   PREVIOUS_DOMAIN=$DOMAIN
-  DECOY_MODE=\${PANEL_DECOY_REQUEST_FIELDS[0]}
-  DECOY_TITLE=\${PANEL_DECOY_REQUEST_FIELDS[1]}
-  DECOY_UPSTREAM=\${PANEL_DECOY_REQUEST_FIELDS[2]}
-  DECOY_REDIRECT=\${PANEL_DECOY_REQUEST_FIELDS[3]}
+  DECOY_MODE=${PANEL_DECOY_REQUEST_FIELDS[0]}
+  DECOY_TITLE=${PANEL_DECOY_REQUEST_FIELDS[1]}
+  DECOY_UPSTREAM=${PANEL_DECOY_REQUEST_FIELDS[2]}
+  DECOY_REDIRECT=${PANEL_DECOY_REQUEST_FIELDS[3]}
   apply_panel_connection_state >/dev/null
   printf '{"ok":true}\n'
 }
