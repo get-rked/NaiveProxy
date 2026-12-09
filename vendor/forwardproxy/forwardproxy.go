@@ -130,7 +130,6 @@ func (h *Handler) Provision(ctx caddy.Context) error {
 	h.logger = ctx.Logger(h)
 	store, err := newAccountingStore(h.UsageFile)
 	if err != nil { return fmt.Errorf("load user traffic accounting: %w", err) }
-	store.startFlushLoop()
 	h.accounting = store
 
 	if h.DialTimeout <= 0 {
@@ -253,6 +252,7 @@ func (h *Handler) Provision(ctx caddy.Context) error {
 		}
 	}
 
+	store.startFlushLoop()
 	return nil
 }
 
