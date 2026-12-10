@@ -22,7 +22,7 @@ func TestAccountingStoreMigratesLegacyLastConnectionToDeviceHistory(t *testing.T
  got:=store.usage("alice")
  if len(got.ActiveDeviceDetails)!=1{t.Fatalf("legacy last connection was not migrated: %+v",got)}
  d:=got.ActiveDeviceDetails[0]
- if d.RemoteIP!="195.3.218.25"||d.UserAgent==""||d.ClientApp==""||d.OS!="iOS"||d.Active||d.LastSeen.IsZero(){t.Fatalf("unexpected migrated last-device record: %+v",d)}
+ if d.RemoteIP!="203.0.113.8"||d.UserAgent==""||d.ClientApp==""||d.OS!="iOS"||d.Active||d.LastSeen.IsZero(){t.Fatalf("unexpected migrated last-device record: %+v",d)}
  saved,err:=os.ReadFile(path);if err!=nil{t.Fatal(err)}
  var doc accountUsageDocument;if err:=json.Unmarshal(saved,&doc);err!=nil{t.Fatal(err)}
  if len(doc.Users["alice"].ActiveDeviceDetails)!=1{t.Fatalf("migrated device record was not persisted: %s",saved)}

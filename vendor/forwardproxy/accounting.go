@@ -189,6 +189,26 @@ func newAccountingStore(path string) (*accountingStore, error) {
 		for i := range usage.ActiveDeviceDetails {
 			usage.ActiveDeviceDetails[i].Active = false
 		}
+		// Older usage files only stored the most recent client in flat fields.
+		// Restore it as historical device metadata so the panel can display it
+		// even when no live session exists.
+		if len(usage.ActiveDeviceDetails) == 0 && (usage.LastRemoteIP != "" || usage.LastUserAgent != "") {
+			app, version, osName := parseClientDetails(usage.LastUserAgent)
+			seen := usage.LastSeen
+			if seen.IsZero() {
+				seen = time.Now().UTC()
+			}
+			geo := geoIP.lookup(usage.LastRemoteIP)
+			usage.ActiveDeviceDetails = []activeDeviceDetails{{
+				RemoteIP: usage.LastRemoteIP, UserAgent: usage.LastUserAgent,
+				ClientApp: app, ClientVersion: version, OS: osName,
+				CountryCode: geo.CountryCode, Country: geo.Country,
+				Region: geo.Region, City: geo.City, ASN: geo.ASN,
+				ASOrganization: geo.ASOrganization, Active: false,
+				FirstSeen: seen, LastSeen: seen,
+			}}
+			resetSessions = true
+		}
 		s.users[username] = usage
 	}
 	if resetSessions || doc.needsMigration { if err := s.persistLocked(); err != nil { _ = geoIP.close(); return nil, err } }
