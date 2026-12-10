@@ -33,7 +33,9 @@ func TestAccountingStoreCountsUniqueActiveDevicesNotParallelSessions(t *testing.
  for i:=0;i<5;i++ {
   if err:=store.session("alice",1,"198.51.100.10","ExampleClient/1.0");err!=nil{t.Fatal(err)}
  }
- if got:=store.usage("alice");got.ActiveSessions!=5||got.ActiveDevices!=1{t.Fatalf("same client counted incorrectly: %+v",got)}
+ if got:=store.usage("alice");got.ActiveSessions!=5||got.ActiveDevices!=1||len(got.ActiveDeviceDetails)!=1{t.Fatalf("same client counted incorrectly: %+v",got)}
+ device:=store.usage("alice").ActiveDeviceDetails[0]
+ if device.RemoteIP!="198.51.100.10"||device.ClientApp!="ExampleClient"||device.ClientVersion!="1.0"||device.OS!=""||device.FirstSeen.IsZero()||device.LastSeen.IsZero(){t.Fatalf("active device metadata was not parsed: %+v",device)}
  // A different client fingerprint is a second active device.
  if err:=store.session("alice",1,"198.51.100.11","ExampleClient/1.0");err!=nil{t.Fatal(err)}
  if got:=store.usage("alice");got.ActiveSessions!=6||got.ActiveDevices!=2{t.Fatalf("second client not counted: %+v",got)}
@@ -43,7 +45,7 @@ func TestAccountingStoreCountsUniqueActiveDevicesNotParallelSessions(t *testing.
  }
  if got:=store.usage("alice");got.ActiveSessions!=1||got.ActiveDevices!=1{t.Fatalf("device count did not follow remaining active clients: %+v",got)}
  if err:=store.session("alice",-1,"198.51.100.11","ExampleClient/1.0");err!=nil{t.Fatal(err)}
- if got:=store.usage("alice");got.ActiveSessions!=0||got.ActiveDevices!=0{t.Fatalf("device count did not return to zero: %+v",got)}
+ if got:=store.usage("alice");got.ActiveSessions!=0||got.ActiveDevices!=0||len(got.ActiveDeviceDetails)!=0{t.Fatalf("device count did not return to zero: %+v",got)}
 }
 
 func TestAccountingStorePeriodicallyFlushesIdleSessionTraffic(t *testing.T) {
