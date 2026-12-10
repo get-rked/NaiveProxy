@@ -473,7 +473,7 @@ func TestBridgeIssuesStableSubscriptionAndServesCurrentClientLinks(t *testing.T)
 		} `json:"outbounds"`
 		Route struct {
 			Final string `json:"final"`
-			Rules []struct { Action string `json:"action"` } `json:"rules"`
+			Rules []struct { Port int `json:"port"`; Action string `json:"action"` } `json:"rules"`
 		} `json:"route"`
 		DNS struct {
 			Final string `json:"final"`
@@ -489,7 +489,7 @@ func TestBridgeIssuesStableSubscriptionAndServesCurrentClientLinks(t *testing.T)
 	if len(singBox.Inbounds) != 1 || singBox.Inbounds[0].Type != "tun" || !singBox.Inbounds[0].AutoRoute || !singBox.Inbounds[0].StrictRoute || singBox.Inbounds[0].Stack != "system" || len(singBox.Inbounds[0].Address) != 2 {
 		t.Fatalf("sing-box iOS TUN inbound is incomplete: %+v", singBox.Inbounds)
 	}
-	if singBox.Route.Final != "naive-out" || len(singBox.Route.Rules) != 1 || singBox.Route.Rules[0].Action != "hijack-dns" {
+	if singBox.Route.Final != "naive-out" || len(singBox.Route.Rules) != 1 || singBox.Route.Rules[0].Port != 53 || singBox.Route.Rules[0].Action != "hijack-dns" {
 		t.Fatalf("sing-box route does not direct traffic through NaiveProxy: %+v", singBox.Route)
 	}
 	if singBox.DNS.Final != "remote-dns" || len(singBox.DNS.Servers) != 1 || singBox.DNS.Servers[0].Address != "1.1.1.1" || singBox.DNS.Servers[0].Detour != "naive-out" {
