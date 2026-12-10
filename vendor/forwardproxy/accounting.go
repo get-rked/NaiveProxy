@@ -26,6 +26,7 @@ type accountUsage struct {
  UploadedBytes int64 `json:"uploaded_bytes"`
  DownloadedBytes int64 `json:"downloaded_bytes"`
  ActiveSessions int64 `json:"active_sessions"`
+ ActiveDevices int64 `json:"active_devices"`
  LastSeen time.Time `json:"last_seen"`
  LastRemoteIP string `json:"last_remote_ip"`
  LastUserAgent string `json:"last_user_agent"`
@@ -43,7 +44,7 @@ func (d *accountUsageDocument) UnmarshalJSON(data []byte) error {
   if d.Users == nil { d.Users = make(map[string]accountUsage) }
   var records map[string]json.RawMessage
   if err := json.Unmarshal(rawUsers, &records); err != nil { return err }
-  required := []string{"used_bytes", "uploaded_bytes", "downloaded_bytes", "active_sessions", "last_seen", "last_remote_ip", "last_user_agent"}
+  required := []string{"used_bytes", "uploaded_bytes", "downloaded_bytes", "active_sessions", "active_devices", "last_seen", "last_remote_ip", "last_user_agent"}
   for _, rawUsage := range records {
    var fields map[string]json.RawMessage
    if err := json.Unmarshal(rawUsage, &fields); err != nil { return err }
@@ -68,6 +69,7 @@ func (u *accountUsage) UnmarshalJSON(data []byte) error {
   Uploaded *int64 `json:"uploaded_bytes"`; OldUploaded *int64 `json:"UploadedBytes"`
   Downloaded *int64 `json:"downloaded_bytes"`; OldDownloaded *int64 `json:"DownloadedBytes"`
   Sessions *int64 `json:"active_sessions"`; OldSessions *int64 `json:"ActiveSessions"`
+  Devices *int64 `json:"active_devices"`
   Seen *time.Time `json:"last_seen"`; OldSeen *time.Time `json:"LastSeen"`
   RemoteIP *string `json:"last_remote_ip"`; OldRemoteIP *string `json:"LastRemoteIP"`
   UserAgent *string `json:"last_user_agent"`; OldUserAgent *string `json:"LastUserAgent"`
@@ -77,7 +79,7 @@ func (u *accountUsage) UnmarshalJSON(data []byte) error {
  chooseString:=func(a,b *string)string{if a!=nil{return *a};if b!=nil{return *b};return ""}
  chooseTime:=func(a,b *time.Time)time.Time{if a!=nil{return *a};if b!=nil{return *b};return time.Time{}}
  u.UsedBytes=chooseInt(v.Used,v.OldUsed);u.UploadedBytes=chooseInt(v.Uploaded,v.OldUploaded);u.DownloadedBytes=chooseInt(v.Downloaded,v.OldDownloaded)
- u.ActiveSessions=chooseInt(v.Sessions,v.OldSessions);u.LastSeen=chooseTime(v.Seen,v.OldSeen)
+ u.ActiveSessions=chooseInt(v.Sessions,v.OldSessions);u.ActiveDevices=chooseInt(v.Devices,nil);u.LastSeen=chooseTime(v.Seen,v.OldSeen)
  u.LastRemoteIP=chooseString(v.RemoteIP,v.OldRemoteIP);u.LastUserAgent=chooseString(v.UserAgent,v.OldUserAgent)
  return nil
 }
@@ -112,10 +114,10 @@ func firstValidForwardedIP(value string) string {
  return ""
 }
 
-type accountingStore struct { mu sync.Mutex; path string; users map[string]accountUsage; reserved map[string]int64; policyLimits map[string]int64; policyKnown map[string]bool; dirtyBytes int64; lastPersist time.Time; flushStop chan struct{}; flushDone chan struct{}; flushStartOnce sync.Once; flushCloseOnce sync.Once; flushErr error }
+type accountingStore struct { mu sync.Mutex; path string; users map[string]accountUsage; activeClients map[string]map[string]int64; reserved map[string]int64; policyLimits map[string]int64; policyKnown map[string]bool; dirtyBytes int64; lastPersist time.Time; flushStop chan struct{}; flushDone chan struct{}; flushStartOnce sync.Once; flushCloseOnce sync.Once; flushErr error }
 
 func newAccountingStore(path string) (*accountingStore, error) {
-	s := &accountingStore{path:path, users:make(map[string]accountUsage), reserved:make(map[string]int64), policyLimits:make(map[string]int64), policyKnown:make(map[string]bool), lastPersist:time.Now()}
+	s := &accountingStore{path:path, users:make(map[string]accountUsage), activeClients:make(map[string]map[string]int64), reserved:make(map[string]int64), policyLimits:make(map[string]int64), policyKnown:make(map[string]bool), lastPersist:time.Now()}
 	if path == "" { return s, nil }
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) { return s, nil }
@@ -129,8 +131,9 @@ func newAccountingStore(path string) (*accountingStore, error) {
 	resetSessions := false
 	for username, usage := range doc.Users {
 		if username == "" || usage.UsedBytes < 0 || usage.ActiveSessions < 0 { return nil, errors.New("invalid traffic usage record") }
-		if usage.ActiveSessions != 0 { resetSessions = true }
+		if usage.ActiveSessions != 0 || usage.ActiveDevices != 0 { resetSessions = true }
 		usage.ActiveSessions = 0
+		usage.ActiveDevices = 0
 		s.users[username] = usage
 	}
 	if resetSessions || doc.needsMigration { if err := s.persistLocked(); err != nil { return nil, err } }
@@ -200,6 +203,19 @@ func (s *accountingStore) session(username string, delta int64, remoteIP, userAg
 	s.mu.Lock(); defer s.mu.Unlock()
 	value := s.users[username]; value.ActiveSessions += delta
 	if value.ActiveSessions < 0 { value.ActiveSessions = 0 }
+	deviceKey := remoteIP + "\x00" + userAgent
+	if s.activeClients[username] == nil { s.activeClients[username] = make(map[string]int64) }
+	if delta > 0 {
+		if s.activeClients[username][deviceKey] == 0 { value.ActiveDevices++ }
+		s.activeClients[username][deviceKey] += delta
+	} else if delta < 0 {
+		remaining := s.activeClients[username][deviceKey] + delta
+		if remaining <= 0 {
+			if s.activeClients[username][deviceKey] > 0 && value.ActiveDevices > 0 { value.ActiveDevices-- }
+			delete(s.activeClients[username], deviceKey)
+		} else { s.activeClients[username][deviceKey] = remaining }
+	}
+	if value.ActiveDevices < 0 { value.ActiveDevices = 0 }
 	if delta > 0 {
 		value.LastSeen = time.Now().UTC()
 		value.LastRemoteIP = remoteIP
