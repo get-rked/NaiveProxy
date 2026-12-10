@@ -19,6 +19,8 @@ func (s *server) users(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) userSubscription(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
 	username := r.PathValue("username")
 	if !panelUsernamePattern.MatchString(username) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid username"})
