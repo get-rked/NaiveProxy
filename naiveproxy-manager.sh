@@ -22,7 +22,7 @@ readonly APP_VERSION='0.0.0'
 readonly FORWARDPROXY_UPSTREAM_COMMIT='d62c80d3dd2c706b6b87579844d2397bddd18317'
 readonly FORWARDPROXY_DIR='vendor/forwardproxy'
 # Immutable repository snapshot containing the adapted, build-tested vendored module.
-readonly FORWARDPROXY_SOURCE_REF='0da5ec7c388f13573807a2f9353b58805950d878'
+readonly FORWARDPROXY_SOURCE_REF='10eaf68943806aa8873cc0d7bfa18c4f0445d614'
 readonly NAIVE_CLIENT_RELEASE='v150.0.7871.63-1'
 
 # Default secure build: current patched Caddy with the pinned naïve plugin commit.
