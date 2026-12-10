@@ -36,9 +36,9 @@ func TestGeoIPResolverUsesPublicAPIAndCachesResults(t *testing.T) {
 func TestGeoIPResolverFallsBackWhenPrimaryProviderFails(t *testing.T) {
 	var fallbackRequests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/json/") {
+		if r.URL.Path == "/8.8.4.4/json/" {
 			fallbackRequests.Add(1)
-			fmt.Fprint(w, `{"status":"success","countryCode":"DE","country":"Germany","regionName":"Hesse","city":"Frankfurt","as":"AS3320 Deutsche Telekom AG","isp":"Deutsche Telekom","org":"Deutsche Telekom AG"}`)
+			fmt.Fprint(w, `{"country_code":"DE","country_name":"Germany","region":"Hesse","city":"Frankfurt","asn":"AS3320","org":"Deutsche Telekom AG"}`)
 			return
 		}
 		http.Error(w, "provider unavailable", http.StatusServiceUnavailable)
