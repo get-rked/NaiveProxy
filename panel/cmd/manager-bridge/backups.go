@@ -417,15 +417,14 @@ func checkInterruptedRestore(targets []string)error{
 
 func deleteBackupArchive(root,id string)error{
  if !backupIDPattern.MatchString(id){return errors.New("invalid backup identifier")}
+ if os.Geteuid()!=0{return errors.New("root privileges required")}
  if err:=secureBackupRoot(root);err!=nil{return err}
  dir:=filepath.Join(root,id)
  info,err:=os.Lstat(dir);if err!=nil{return err}
  if !info.IsDir()||info.Mode()&os.ModeSymlink!=0||info.Mode().Perm()!=0700{return errors.New("unsafe backup directory")}
- if os.Geteuid()==0{st,ok:=info.Sys().(*syscall.Stat_t);if !ok||st.Uid!=0{return errors.New("backup directory must be root-owned")}}
- archive:=filepath.Join(dir,"snapshot.tar.gz")
- file,err:=openBackupArchive(archive);if err!=nil{return err};_ = file.Close()
- metadata:=filepath.Join(dir,"metadata.json")
- st,err:=os.Lstat(metadata);if err!=nil||!st.Mode().IsRegular()||st.Mode()&os.ModeSymlink!=0||st.Mode().Perm()!=0600{return errors.New("unsafe backup metadata")}
- if os.Geteuid()==0{owner,ok:=st.Sys().(*syscall.Stat_t);if !ok||owner.Uid!=0{return errors.New("backup metadata must be root-owned")}}
- return os.RemoveAll(dir)
+ if st,ok:=info.Sys().(*syscall.Stat_t);!ok||st.Uid!=0{return errors.New("backup directory must be root-owned")}
+ // Integrity checks belong to restore, not cleanup: damaged archives must remain deletable.
+ if err:=os.RemoveAll(dir);err!=nil{return fmt.Errorf("remove backup directory: %w",err)}
+ if _,err:=os.Lstat(dir);!os.IsNotExist(err){if err==nil{return errors.New("backup directory still exists after deletion")};return err}
+ return nil
 }
