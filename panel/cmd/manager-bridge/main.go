@@ -133,6 +133,15 @@ func (b bridge) handle(req request) response {
 			return response{Error: "connection metadata is unavailable"}
 		}
 		return response{OK: true, Data: map[string][]connectionSnapshot{"connections": snapshot.Connections}}
+	case "acl.get":
+		if len(req.Payload) != 0 && string(req.Payload) != "null" {
+			return response{Error: "operation does not accept a payload"}
+		}
+		rules, err := b.readForwardProxyACL()
+		if err != nil {
+			return response{Error: "forwardproxy ACL configuration is unavailable"}
+		}
+		return response{OK: true, Data: map[string]any{"rules": rules}}
 	case "users.create", "users.delete", "users.rotate", "users.rename", "users.reset-traffic":
 		return b.startUserChange(req)
 	case "users.update":
@@ -617,6 +626,50 @@ func (b bridge) userClientBundle(req request) response {
 		NaiveQR: base64.StdEncoding.EncodeToString(naiveImage),
 		ShadowrocketQR: base64.StdEncoding.EncodeToString(shadowImage),
 	}}
+}
+
+type forwardProxyACLRule struct {
+	Action string `json:"action"`
+	Subjects []string `json:"subjects"`
+}
+
+func (b bridge) readForwardProxyACL() ([]forwardProxyACLRule, error) {
+	path := filepath.Join(b.installRoot, "config", "Caddyfile")
+	info, err := os.Lstat(path)
+	if err != nil { return nil, err }
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0022 != 0 || info.Size() > 256*1024 {
+		return nil, errors.New("unsafe Caddyfile")
+	}
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0)
+	if err != nil { return nil, err }
+	file := os.NewFile(uintptr(fd), path)
+	if file == nil { _ = syscall.Close(fd); return nil, errors.New("Caddyfile could not be opened") }
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil { return nil, err }
+	stat, ok := opened.Sys().(*syscall.Stat_t)
+	if !ok || (os.Geteuid() == 0 && stat.Uid != 0) || !opened.Mode().IsRegular() || opened.Mode().Perm()&0022 != 0 || opened.Size() > 256*1024 {
+		return nil, errors.New("Caddyfile ownership or permissions are unsafe")
+	}
+	scanner := bufio.NewScanner(io.LimitReader(file, 256*1024+1))
+	scanner.Buffer(make([]byte, 4096), 64*1024)
+	inACL := false
+	foundForwardProxy := false
+	var rules []forwardProxyACLRule
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if strings.HasPrefix(line, "forward_proxy") && strings.Contains(line, "{") { foundForwardProxy = true }
+		if foundForwardProxy && line == "acl {" { inACL = true; continue }
+		if inACL {
+			if line == "}" { inACL = false; break }
+			fields := strings.Fields(line)
+			if len(fields) < 2 || (fields[0] != "allow" && fields[0] != "deny") { continue }
+			rules = append(rules, forwardProxyACLRule{Action: fields[0], Subjects: append([]string(nil), fields[1:]...)})
+		}
+	}
+	if err := scanner.Err(); err != nil { return nil, err }
+	if !foundForwardProxy || len(rules) == 0 { return nil, errors.New("forwardproxy ACL rules were not found") }
+	return rules, nil
 }
 
 func (b bridge) readSnapshot() (statusSnapshot, error) {
