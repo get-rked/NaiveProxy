@@ -440,7 +440,7 @@ func (b bridge) operationStatus(req request) response {
 	job, ok := b.operations.jobs[payload.ID]
 	b.operations.mu.Unlock()
 	if !ok {
-  if job,found:=readLastBackupOperation(b.operationFile);found&&job.ID==payload.ID{return response{OK:true,Data:map[string]string{"operation_id":job.ID,"status":job.Status,"backup_id":job.BackupID}}}
+  if job,found:=readLastBackupOperation(b.operationFile);found&&job.ID==payload.ID{return response{OK:true,Data:map[string]string{"operation_id":job.ID,"status":job.Status,"backup_id":job.BackupID,"error":job.Error}}}
   return response{Error: "operation was not found"}
  }
 	return response{OK: true, Data: map[string]string{
