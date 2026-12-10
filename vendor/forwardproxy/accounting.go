@@ -187,7 +187,20 @@ func newAccountingStore(path string) (*accountingStore, error) {
 		usage.ActiveSessions = 0
 		usage.ActiveDevices = 0
 		for i := range usage.ActiveDeviceDetails {
-			usage.ActiveDeviceDetails[i].Active = false
+			device := &usage.ActiveDeviceDetails[i]
+			device.Active = false
+			// Retry missing historical GeoIP fields on startup. A previous
+			// provider timeout/rate limit must not permanently blank the panel.
+			if device.RemoteIP != "" && (device.Country == "" || device.Region == "" || device.City == "" || device.ASN == 0 || device.ASOrganization == "") {
+				geo := geoIP.lookup(device.RemoteIP)
+				if device.CountryCode == "" { device.CountryCode = geo.CountryCode }
+				if device.Country == "" { device.Country = geo.Country }
+				if device.Region == "" { device.Region = geo.Region }
+				if device.City == "" { device.City = geo.City }
+				if device.ASN == 0 { device.ASN = geo.ASN }
+				if device.ASOrganization == "" { device.ASOrganization = geo.ASOrganization }
+				if geoIPInfoHasData(geo) { resetSessions = true }
+			}
 		}
 		// Older usage files only stored the most recent client in flat fields.
 		// Restore it as historical device metadata so the panel can display it
