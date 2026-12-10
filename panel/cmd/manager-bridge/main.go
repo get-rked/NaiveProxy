@@ -27,7 +27,7 @@ import (
 	"time"
 )
 
-const maxMessageSize = 64 * 1024
+const maxMessageSize = 128 * 1024
 const maxConcurrentBridgeConnections = 32
 const managerCommandTimeout = 300 * time.Second
 
@@ -71,6 +71,8 @@ type operationRecord struct {
 	ID string
 	Status string
 	Username string
+	BackupID string
+	Error string
 	Created time.Time
 }
 
@@ -81,6 +83,12 @@ type operationRegistry struct {
 }
 
 type bridge struct {
+    policyFile string
+    usageFile string
+    backupRoot string
+	installRoot string
+	lockFile string
+	operationFile string
 	statusFile string
 	clientsDir string
 	managerCommand string
@@ -108,9 +116,14 @@ func (b bridge) handle(req request) response {
 		if err != nil {
 			return response{Error: "user metadata is unavailable"}
 		}
-		return response{OK: true, Data: map[string][]string{"users": snapshot.Usernames}}
+		details, err := b.userDetails(snapshot.Usernames)
+		if err != nil { return response{Error: "user metadata is unavailable"} }
+		return response{OK: true, Data: map[string]any{"users": snapshot.Usernames, "details": details}}
 	case "users.clients":
 		return b.userClientBundle(req)
+	case "decoy.get":
+        if len(req.Payload)!=0&&string(req.Payload)!="null"{return response{Error:"operation does not accept a payload"}};cfg,err:=b.readDecoyConfig();if err!=nil{return response{Error:"decoy configuration is unavailable"}};return response{OK:true,Data:cfg}
+    case "decoy.update": return b.startDecoyChange(req)
 	case "connections.list":
 		if len(req.Payload) != 0 && string(req.Payload) != "null" {
 			return response{Error: "operation does not accept a payload"}
@@ -120,10 +133,31 @@ func (b bridge) handle(req request) response {
 			return response{Error: "connection metadata is unavailable"}
 		}
 		return response{OK: true, Data: map[string][]connectionSnapshot{"connections": snapshot.Connections}}
-	case "users.create", "users.delete", "users.rotate":
+	case "acl.get":
+		if len(req.Payload) != 0 && string(req.Payload) != "null" {
+			return response{Error: "operation does not accept a payload"}
+		}
+		rules, err := b.readForwardProxyACL()
+		if err != nil {
+			return response{Error: "forwardproxy ACL configuration is unavailable"}
+		}
+		return response{OK: true, Data: map[string]any{"rules": rules}}
+	case "users.create", "users.delete", "users.rotate", "users.rename", "users.reset-traffic":
 		return b.startUserChange(req)
+	case "users.update":
+		return b.updateUserPolicy(req)
 	case "connection.update":
 		return b.startConnectionChange(req)
+	case "diagnostics.caddy.validate":
+        if len(req.Payload)!=0 && string(req.Payload)!="null" {return response{Error:"operation does not accept a payload"}}; if err:=validateCaddyConfig(b.installRoot);err!=nil{return response{Error:"Caddy configuration validation failed"}};return response{OK:true,Data:map[string]string{"status":"valid"}}
+	case "backups.list":
+        if len(req.Payload)!=0 && string(req.Payload)!="null" { return response{Error:"operation does not accept a payload"} }; return b.listBackups()
+    case "backups.create":
+        if len(req.Payload)!=0 && string(req.Payload)!="null" { return response{Error:"operation does not accept a payload"} }; return b.startBackup(req,"backups.create","")
+    case "backups.delete":
+        var payload struct { ID string `json:"id"` }; d:=json.NewDecoder(bytes.NewReader(req.Payload)); d.DisallowUnknownFields(); if d.Decode(&payload)!=nil||d.Decode(new(any))!=io.EOF||!backupIDPattern.MatchString(payload.ID){return response{Error:"invalid backup identifier"}}; return b.startBackup(req,"backups.delete",payload.ID)
+	case "backups.restore":
+        var payload struct { ID string `json:"id"` }; d:=json.NewDecoder(bytes.NewReader(req.Payload)); d.DisallowUnknownFields(); if d.Decode(&payload)!=nil||d.Decode(new(any))!=io.EOF||!backupIDPattern.MatchString(payload.ID){return response{Error:"invalid backup identifier"}}; return b.startBackup(req,"backups.restore",payload.ID)
 	case "operation.status":
 		return b.operationStatus(req)
 	default:
@@ -132,8 +166,12 @@ func (b bridge) handle(req request) response {
 }
 
 type userChangePayload struct {
-	Username string
-	Password *string
+	Username string `json:"username"`
+	NewUsername string `json:"new_username,omitempty"`
+	Password *string `json:"password,omitempty"`
+	ExpiresAt string `json:"expires_at,omitempty"`
+	TrafficLimitBytes int64 `json:"traffic_limit_bytes,omitempty"`
+	Disabled bool `json:"disabled,omitempty"`
 }
 
 type connectionChangePayload struct {
@@ -215,6 +253,7 @@ func (b bridge) runConnectionChange(id string, encoded []byte) {
 	}
 	command.WaitDelay = 90 * time.Second
 	command.Stdin = bytes.NewReader(encoded)
+	command.Stderr = os.Stderr // Preserve the manager diagnostic in the bridge service journal.
 	output, err := command.Output()
 	succeeded := err == nil && ctx.Err() == nil
 	if succeeded {
@@ -249,17 +288,27 @@ func (b bridge) startUserChange(req request) response {
 	if !usernamePattern.MatchString(payload.Username) {
 		return response{Error: "invalid username"}
 	}
-	if req.Operation == "users.delete" {
-		if payload.Password != nil {
-			return response{Error: "delete operation does not accept a password"}
-		}
-	} else if payload.Password == nil || !passwordPattern.MatchString(*payload.Password) {
-		return response{Error: "invalid password"}
+	switch req.Operation {
+	case "users.delete", "users.reset-traffic":
+		if payload.Password != nil || payload.NewUsername != "" || payload.ExpiresAt != "" || payload.TrafficLimitBytes != 0 || payload.Disabled { return response{Error:"operation accepts only a username"} }
+	case "users.create", "users.rotate":
+		if payload.Password == nil || !passwordPattern.MatchString(*payload.Password) || payload.TrafficLimitBytes < 0 || payload.NewUsername != "" { return response{Error:"invalid password or traffic limit"} }
+		if payload.ExpiresAt != "" { if _, err := time.Parse(time.RFC3339, payload.ExpiresAt); err != nil { return response{Error:"invalid user expiry"} } }
+	case "users.rename":
+		if !usernamePattern.MatchString(payload.NewUsername) || payload.NewUsername == payload.Username || payload.ExpiresAt != "" || payload.TrafficLimitBytes != 0 || payload.Disabled { return response{Error:"invalid username change"} }
+		if payload.Password != nil && !passwordPattern.MatchString(*payload.Password) { return response{Error:"invalid password"} }
+	default: return response{Error:"unsupported user operation"}
 	}
 	if err := validateManagerCommand(b.managerCommand); err != nil {
 		return response{Error: "user management is unavailable"}
 	}
-	encoded, err := json.Marshal(req)
+	managerPayload := map[string]string{"username":payload.Username}
+	if payload.Password != nil { managerPayload["password"] = *payload.Password }
+	if req.Operation == "users.rename" { managerPayload["new_username"] = payload.NewUsername }
+	managerRaw, err := json.Marshal(managerPayload)
+	if err != nil { return response{Error:"invalid user change request"} }
+	managerRequest := request{Operation:req.Operation, Payload:managerRaw}
+	encoded, err := json.Marshal(managerRequest)
 	if err != nil || len(encoded) > maxMessageSize {
 		return response{Error: "invalid user change request"}
 	}
@@ -288,7 +337,7 @@ func (b bridge) startUserChange(req request) response {
 	b.operations.jobs[id] = operationRecord{ID: id, Status: "accepted", Username: payload.Username, Created: now}
 	b.operations.mu.Unlock()
 
-	go b.runUserChange(id, payload.Username, encoded)
+	go b.runUserChange(id, payload.Username, req.Operation, accountPolicy{ExpiresAt:payload.ExpiresAt, TrafficLimitBytes:payload.TrafficLimitBytes, Disabled:payload.Disabled}, encoded)
 	return response{OK: true, Data: map[string]string{
 		"operation_id": id,
 		"status": "accepted",
@@ -296,11 +345,16 @@ func (b bridge) startUserChange(req request) response {
 	}}
 }
 
-func (b bridge) runUserChange(id, username string, encoded []byte) {
-	if b.startDelay > 0 {
-		time.Sleep(b.startDelay)
-	}
+func (b bridge) runUserChange(id, username, operation string, policy accountPolicy, encoded []byte) {
+	if b.startDelay > 0 { time.Sleep(b.startDelay) }
 	b.updateOperation(id, "running")
+	previousPolicy, hadPreviousPolicy, policyErr := b.readUserPolicy(username)
+	if policyErr != nil { b.updateOperationFailure(id, "user policy file could not be read"); return }
+	if operation == "users.create" {
+		if err := b.applyUserPolicy(username, operation, policy); err != nil { b.updateOperationFailure(id, "user policy file could not be updated"); return }
+	} else if operation == "users.delete" {
+		if err := b.applyUserPolicy(username, "users.update", accountPolicy{Disabled:true}); err != nil { b.updateOperationFailure(id, "user policy file could not be updated"); return }
+	}
 	timeout := b.commandTimeout
 	if timeout <= 0 {
 		timeout = managerCommandTimeout
@@ -321,6 +375,7 @@ func (b bridge) runUserChange(id, username string, encoded []byte) {
 	}
 	command.WaitDelay = 90 * time.Second
 	command.Stdin = bytes.NewReader(encoded)
+	command.Stderr = os.Stderr // Preserve manager diagnostics in the bridge service journal.
 	output, err := command.Output()
 	succeeded := err == nil && ctx.Err() == nil
 	if succeeded {
@@ -333,14 +388,37 @@ func (b bridge) runUserChange(id, username string, encoded []byte) {
 		succeeded = resultDecoder.Decode(&result) == nil &&
 			resultDecoder.Decode(new(any)) == io.EOF && result.OK && result.Username == username
 	}
+	if succeeded && operation == "users.delete" {
+		if err := b.applyUserPolicy(username, operation, policy); err != nil { succeeded = false }
+	}
+	if !succeeded && (operation == "users.create" || operation == "users.delete") {
+		if hadPreviousPolicy { _ = b.applyUserPolicy(username, "users.update", previousPolicy) } else { _ = b.applyUserPolicy(username, "users.delete", accountPolicy{}) }
+	}
 	if succeeded {
 		b.updateOperation(id, "succeeded")
 	} else {
-		b.updateOperation(id, "failed")
+		failure := "manager command failed; inspect the manager bridge journal"
+		if ctx.Err() != nil {
+			failure = "manager command timed out"
+		} else if err != nil {
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) {
+				failure = fmt.Sprintf("manager command exited with code %d; inspect the manager bridge journal", exitErr.ExitCode())
+			}
+		}
+		b.updateOperationFailure(id, failure)
 	}
 }
 
 func (b bridge) updateOperation(id, status string) {
+	b.setOperationResult(id, status, "")
+}
+
+func (b bridge) updateOperationFailure(id, message string) {
+	b.setOperationResult(id, "failed", message)
+}
+
+func (b bridge) setOperationResult(id, status, message string) {
 	b.operations.mu.Lock()
 	defer b.operations.mu.Unlock()
 	job, ok := b.operations.jobs[id]
@@ -348,6 +426,7 @@ func (b bridge) updateOperation(id, status string) {
 		return
 	}
 	job.Status = status
+	job.Error = message
 	b.operations.jobs[id] = job
 	if status == "succeeded" || status == "failed" {
 		b.operations.active = false
@@ -370,12 +449,15 @@ func (b bridge) operationStatus(req request) response {
 	job, ok := b.operations.jobs[payload.ID]
 	b.operations.mu.Unlock()
 	if !ok {
-		return response{Error: "operation was not found"}
-	}
+  if job,found:=readLastBackupOperation(b.operationFile);found&&job.ID==payload.ID{return response{OK:true,Data:map[string]string{"operation_id":job.ID,"status":job.Status,"backup_id":job.BackupID,"error":job.Error}}}
+  return response{Error: "operation was not found"}
+ }
 	return response{OK: true, Data: map[string]string{
 		"operation_id": job.ID,
 		"status": job.Status,
 		"username": job.Username,
+		"backup_id": job.BackupID,
+		"error": job.Error,
 	}}
 }
 
@@ -544,6 +626,50 @@ func (b bridge) userClientBundle(req request) response {
 		NaiveQR: base64.StdEncoding.EncodeToString(naiveImage),
 		ShadowrocketQR: base64.StdEncoding.EncodeToString(shadowImage),
 	}}
+}
+
+type forwardProxyACLRule struct {
+	Action string `json:"action"`
+	Subjects []string `json:"subjects"`
+}
+
+func (b bridge) readForwardProxyACL() ([]forwardProxyACLRule, error) {
+	path := filepath.Join(b.installRoot, "config", "Caddyfile")
+	info, err := os.Lstat(path)
+	if err != nil { return nil, err }
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0022 != 0 || info.Size() > 256*1024 {
+		return nil, errors.New("unsafe Caddyfile")
+	}
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0)
+	if err != nil { return nil, err }
+	file := os.NewFile(uintptr(fd), path)
+	if file == nil { _ = syscall.Close(fd); return nil, errors.New("Caddyfile could not be opened") }
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil { return nil, err }
+	stat, ok := opened.Sys().(*syscall.Stat_t)
+	if !ok || (os.Geteuid() == 0 && stat.Uid != 0) || !opened.Mode().IsRegular() || opened.Mode().Perm()&0022 != 0 || opened.Size() > 256*1024 {
+		return nil, errors.New("Caddyfile ownership or permissions are unsafe")
+	}
+	scanner := bufio.NewScanner(io.LimitReader(file, 256*1024+1))
+	scanner.Buffer(make([]byte, 4096), 64*1024)
+	inACL := false
+	foundForwardProxy := false
+	var rules []forwardProxyACLRule
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if strings.HasPrefix(line, "forward_proxy") && strings.Contains(line, "{") { foundForwardProxy = true }
+		if foundForwardProxy && line == "acl {" { inACL = true; continue }
+		if inACL {
+			if line == "}" { inACL = false; break }
+			fields := strings.Fields(line)
+			if len(fields) < 2 || (fields[0] != "allow" && fields[0] != "deny") { continue }
+			rules = append(rules, forwardProxyACLRule{Action: fields[0], Subjects: append([]string(nil), fields[1:]...)})
+		}
+	}
+	if err := scanner.Err(); err != nil { return nil, err }
+	if !foundForwardProxy || len(rules) == 0 { return nil, errors.New("forwardproxy ACL rules were not found") }
+	return rules, nil
 }
 
 func (b bridge) readSnapshot() (statusSnapshot, error) {
@@ -742,6 +868,12 @@ func main() {
 	clientsDir := flag.String("clients-dir", "/opt/NaiveProxy/clients", "private client export directory")
 	group := flag.String("group", "naiveproxy-panel", "panel access group")
 	managerCommand := flag.String("manager-command", "/opt/NaiveProxy/bin/naiveproxy-manager", "fixed root manager command for user changes")
+	policyFile := flag.String("policy-file", "/opt/NaiveProxy/config/users-policy.json", "root-owned user policy file")
+	usageFile := flag.String("usage-file", "/opt/NaiveProxy/data/caddy/user-usage.json", "proxy user traffic usage file")
+	backupRoot := flag.String("backup-root", "/opt/NaiveProxy/backups", "root-only backup storage directory")
+	installRoot := flag.String("install-root", "/opt/NaiveProxy", "NaiveProxy installation root")
+	operationFile := flag.String("operation-file", "/run/lock/naiveproxy-manager-bridge-operations.json", "persistent backup operation status")
+	lockFile := flag.String("lock-file", "/run/lock/naiveproxy-manager.lock", "manager transaction lock file")
 	flag.Parse()
 
 	listener, err := prepareSocket(*socket, *group)
@@ -758,7 +890,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "manager command is unavailable or unsafe")
 		os.Exit(1)
 	}
-	bridge := bridge{statusFile: *statusFile, clientsDir: *clientsDir, managerCommand: *managerCommand, operations: newOperationRegistry(), startDelay: 2 * time.Second}
+	bridge := bridge{statusFile: *statusFile, clientsDir: *clientsDir, managerCommand: *managerCommand, operations: newOperationRegistry(), startDelay: 2 * time.Second, backupRoot: *backupRoot, installRoot: *installRoot, lockFile: *lockFile, operationFile: *operationFile, policyFile:*policyFile, usageFile:*usageFile}
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
@@ -787,4 +919,220 @@ func main() {
 			_ = conn.Close()
 		}
 	}
+}
+
+
+type accountPolicy struct {
+	ExpiresAt string `json:"expires_at,omitempty"`
+	TrafficLimitBytes int64 `json:"traffic_limit_bytes,omitempty"`
+	Disabled bool `json:"disabled,omitempty"`
+}
+type accountPolicyDocument struct { Users map[string]accountPolicy `json:"users"` }
+type activeDeviceDetails struct {
+ RemoteIP string `json:"remote_ip"`
+ UserAgent string `json:"user_agent"`
+ ClientApp string `json:"client_app,omitempty"`
+ ClientVersion string `json:"client_version,omitempty"`
+ OS string `json:"os,omitempty"`
+ CountryCode string `json:"country_code,omitempty"`
+ Country string `json:"country,omitempty"`
+ Region string `json:"region,omitempty"`
+ City string `json:"city,omitempty"`
+ ASN uint `json:"asn,omitempty"`
+ ASOrganization string `json:"as_organization,omitempty"`
+ Active bool `json:"active"`
+ FirstSeen time.Time `json:"first_seen"`
+ LastSeen time.Time `json:"last_seen"`
+}
+func (d *activeDeviceDetails) UnmarshalJSON(data []byte) error {
+ var v struct {
+  RemoteIP *string `json:"remote_ip"`; OldRemoteIP *string `json:"RemoteIP"`
+  UserAgent *string `json:"user_agent"`; OldUserAgent *string `json:"UserAgent"`
+  ClientApp *string `json:"client_app"`; OldClientApp *string `json:"ClientApp"`
+  ClientVersion *string `json:"client_version"`; OldClientVersion *string `json:"ClientVersion"`
+  OS *string `json:"os"`; OldOS *string `json:"OS"`
+  CountryCode *string `json:"country_code"`; OldCountryCode *string `json:"CountryCode"`
+  Country *string `json:"country"`; OldCountry *string `json:"Country"`
+  Region *string `json:"region"`; OldRegion *string `json:"Region"`
+  City *string `json:"city"`; OldCity *string `json:"City"`
+  ASN *uint `json:"asn"`; OldASN *uint `json:"ASN"`
+  ASOrganization *string `json:"as_organization"`; OldASOrganization *string `json:"ASOrganization"`
+  FirstSeen *time.Time `json:"first_seen"`; OldFirstSeen *time.Time `json:"FirstSeen"`
+  LastSeen *time.Time `json:"last_seen"`; OldLastSeen *time.Time `json:"LastSeen"`
+ }
+ if err:=json.Unmarshal(data,&v);err!=nil{return err}
+ choose:=func(a,b *string)string{if a!=nil{return *a};if b!=nil{return *b};return ""}
+ chooseTime:=func(a,b *time.Time)time.Time{if a!=nil{return *a};if b!=nil{return *b};return time.Time{}}
+ chooseUint:=func(a,b *uint)uint{if a!=nil{return *a};if b!=nil{return *b};return 0}
+ d.RemoteIP=choose(v.RemoteIP,v.OldRemoteIP);d.UserAgent=choose(v.UserAgent,v.OldUserAgent)
+ d.ClientApp=choose(v.ClientApp,v.OldClientApp);d.ClientVersion=choose(v.ClientVersion,v.OldClientVersion)
+ d.OS=choose(v.OS,v.OldOS);d.CountryCode=choose(v.CountryCode,v.OldCountryCode)
+ d.Country=choose(v.Country,v.OldCountry);d.Region=choose(v.Region,v.OldRegion);d.City=choose(v.City,v.OldCity)
+ d.ASN=chooseUint(v.ASN,v.OldASN);d.ASOrganization=choose(v.ASOrganization,v.OldASOrganization)
+ d.FirstSeen=chooseTime(v.FirstSeen,v.OldFirstSeen);d.LastSeen=chooseTime(v.LastSeen,v.OldLastSeen)
+ return nil
+}
+
+type accountUsage struct {
+ UsedBytes int64 `json:"used_bytes"`
+ UploadedBytes int64 `json:"uploaded_bytes"`
+ DownloadedBytes int64 `json:"downloaded_bytes"`
+ ActiveSessions int64 `json:"active_sessions"`
+ ActiveDevices int64 `json:"active_devices"`
+ ActiveDeviceDetails []activeDeviceDetails `json:"active_device_details,omitempty"`
+ LastSeen time.Time `json:"last_seen,omitempty"`
+ LastRemoteIP string `json:"last_remote_ip,omitempty"`
+ LastUserAgent string `json:"last_user_agent,omitempty"`
+ LastCountryCode string `json:"last_country_code,omitempty"`
+ LastCountry string `json:"last_country,omitempty"`
+ LastRegion string `json:"last_region,omitempty"`
+ LastCity string `json:"last_city,omitempty"`
+ LastASN uint `json:"last_asn,omitempty"`
+ LastASOrganization string `json:"last_as_organization,omitempty"`
+}
+type accountUsageDocument struct { Users map[string]accountUsage `json:"users"` }
+func (u *accountUsage) UnmarshalJSON(data []byte) error {
+ var v struct {
+  Used *int64 `json:"used_bytes"`; OldUsed *int64 `json:"UsedBytes"`
+  Uploaded *int64 `json:"uploaded_bytes"`; OldUploaded *int64 `json:"UploadedBytes"`
+  Downloaded *int64 `json:"downloaded_bytes"`; OldDownloaded *int64 `json:"DownloadedBytes"`
+  Sessions *int64 `json:"active_sessions"`; OldSessions *int64 `json:"ActiveSessions"`
+  Devices *int64 `json:"active_devices"`; OldDevices *int64 `json:"ActiveDevices"`
+  DeviceDetails []activeDeviceDetails `json:"active_device_details"`; OldDeviceDetails []activeDeviceDetails `json:"ActiveDeviceDetails"`
+  Seen *time.Time `json:"last_seen"`; OldSeen *time.Time `json:"LastSeen"`
+  RemoteIP *string `json:"last_remote_ip"`; OldRemoteIP *string `json:"LastRemoteIP"`
+  UserAgent *string `json:"last_user_agent"`; OldUserAgent *string `json:"LastUserAgent"`
+  CountryCode *string `json:"last_country_code"`; OldCountryCode *string `json:"LastCountryCode"`
+  Country *string `json:"last_country"`; OldCountry *string `json:"LastCountry"`
+  Region *string `json:"last_region"`; OldRegion *string `json:"LastRegion"`
+  City *string `json:"last_city"`; OldCity *string `json:"LastCity"`
+  ASN *uint `json:"last_asn"`; OldASN *uint `json:"LastASN"`
+  ASOrganization *string `json:"last_as_organization"`; OldASOrganization *string `json:"LastASOrganization"`
+ }
+ if err:=json.Unmarshal(data,&v);err!=nil{return err}
+ chooseInt:=func(a,b *int64)int64{if a!=nil{return *a};if b!=nil{return *b};return 0}
+ chooseString:=func(a,b *string)string{if a!=nil{return *a};if b!=nil{return *b};return ""}
+ chooseTime:=func(a,b *time.Time)time.Time{if a!=nil{return *a};if b!=nil{return *b};return time.Time{}}
+ u.UsedBytes=chooseInt(v.Used,v.OldUsed);u.UploadedBytes=chooseInt(v.Uploaded,v.OldUploaded);u.DownloadedBytes=chooseInt(v.Downloaded,v.OldDownloaded)
+ u.ActiveSessions=chooseInt(v.Sessions,v.OldSessions);u.ActiveDevices=chooseInt(v.Devices,v.OldDevices);u.ActiveDeviceDetails=v.DeviceDetails;if u.ActiveDeviceDetails==nil{u.ActiveDeviceDetails=v.OldDeviceDetails};u.LastSeen=chooseTime(v.Seen,v.OldSeen)
+ u.LastRemoteIP=chooseString(v.RemoteIP,v.OldRemoteIP);u.LastUserAgent=chooseString(v.UserAgent,v.OldUserAgent)
+ u.LastCountryCode=chooseString(v.CountryCode,v.OldCountryCode);u.LastCountry=chooseString(v.Country,v.OldCountry)
+ u.LastRegion=chooseString(v.Region,v.OldRegion);u.LastCity=chooseString(v.City,v.OldCity)
+ if v.ASN!=nil { u.LastASN=*v.ASN } else if v.OldASN!=nil { u.LastASN=*v.OldASN }
+ u.LastASOrganization=chooseString(v.ASOrganization,v.OldASOrganization)
+ return nil
+}
+type userDetails struct {
+ ExpiresAt string `json:"expires_at,omitempty"`
+ TrafficLimitBytes int64 `json:"traffic_limit_bytes"`
+ UsedBytes int64 `json:"used_bytes"`
+ UploadedBytes int64 `json:"uploaded_bytes"`
+ DownloadedBytes int64 `json:"downloaded_bytes"`
+ Disabled bool `json:"disabled"`
+ ActiveSessions int64 `json:"active_sessions"`
+ ActiveDevices int64 `json:"active_devices"`
+ ActiveDeviceDetails []activeDeviceDetails `json:"active_device_details,omitempty"`
+ LastSeen time.Time `json:"last_seen,omitempty"`
+ Online bool `json:"online"`
+ LastRemoteIP string `json:"last_remote_ip,omitempty"`
+ LastUserAgent string `json:"last_user_agent,omitempty"`
+ LastCountryCode string `json:"last_country_code,omitempty"`
+ LastCountry string `json:"last_country,omitempty"`
+ LastRegion string `json:"last_region,omitempty"`
+ LastCity string `json:"last_city,omitempty"`
+ LastASN uint `json:"last_asn,omitempty"`
+ LastASOrganization string `json:"last_as_organization,omitempty"`
+}
+
+func readJSONFile(path string, limit int64, output any) error {
+	if path == "" { return nil }
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0)
+	if err != nil { if errors.Is(err, os.ErrNotExist) { return nil }; return err }
+	file := os.NewFile(uintptr(fd), path)
+	if file == nil { _ = syscall.Close(fd); return errors.New("metadata file could not be opened safely") }
+	defer file.Close()
+	var stat syscall.Stat_t
+	if err := syscall.Fstat(fd, &stat); err != nil || stat.Mode&syscall.S_IFMT != syscall.S_IFREG || stat.Mode&0022 != 0 {
+		return errors.New("unsafe metadata file")
+	}
+	decoder := json.NewDecoder(io.LimitReader(file, limit))
+	if err := decoder.Decode(output); err != nil { return err }
+	if err := decoder.Decode(new(any)); err != io.EOF { return errors.New("metadata has trailing data") }
+	return nil
+}
+
+func (b bridge) userDetails(usernames []string) (map[string]userDetails, error) {
+	policies := accountPolicyDocument{Users:map[string]accountPolicy{}}
+	usage := accountUsageDocument{Users:map[string]accountUsage{}}
+	if b.policyFile != "" { if _, err := os.Lstat(b.policyFile); err != nil { return nil, err } }
+	if err := readJSONFile(b.policyFile, 1<<20, &policies); err != nil { return nil, err }
+	if err := readJSONFile(b.usageFile, 4<<20, &usage); err != nil { return nil, err }
+	result := make(map[string]userDetails, len(usernames))
+	for _, username := range usernames {
+		p, u := policies.Users[username], usage.Users[username]
+		d := userDetails{ExpiresAt:p.ExpiresAt, TrafficLimitBytes:p.TrafficLimitBytes, UsedBytes:u.UsedBytes, UploadedBytes:u.UploadedBytes, DownloadedBytes:u.DownloadedBytes, Disabled:p.Disabled, ActiveSessions:u.ActiveSessions, ActiveDevices:u.ActiveDevices, ActiveDeviceDetails:u.ActiveDeviceDetails, LastSeen:u.LastSeen, Online:u.ActiveSessions>0, LastRemoteIP:u.LastRemoteIP, LastUserAgent:u.LastUserAgent, LastCountryCode:u.LastCountryCode, LastCountry:u.LastCountry, LastRegion:u.LastRegion, LastCity:u.LastCity, LastASN:u.LastASN, LastASOrganization:u.LastASOrganization}
+		result[username] = d
+	}
+	return result, nil
+}
+
+func (b bridge) readUserPolicy(username string) (accountPolicy, bool, error) {
+	if b.policyFile == "" { return accountPolicy{}, false, errors.New("user policy storage is not configured") }
+	doc := accountPolicyDocument{Users:map[string]accountPolicy{}}
+	if err := readJSONFile(b.policyFile, 1<<20, &doc); err != nil { return accountPolicy{}, false, err }
+	policy, ok := doc.Users[username]
+	return policy, ok, nil
+}
+
+func (b bridge) applyUserPolicy(username, operation string, policy accountPolicy) error {
+	if b.policyFile == "" { return errors.New("user policy storage is not configured") }
+	doc := accountPolicyDocument{Users:map[string]accountPolicy{}}
+	if err := readJSONFile(b.policyFile, 1<<20, &doc); err != nil { return err }
+	if doc.Users == nil { doc.Users = map[string]accountPolicy{} }
+	switch operation {
+	case "users.delete": delete(doc.Users, username)
+	case "users.update": doc.Users[username] = policy
+	case "users.create": if policy.ExpiresAt != "" || policy.TrafficLimitBytes != 0 || policy.Disabled { doc.Users[username] = policy } else { delete(doc.Users, username) }
+	case "users.rotate": // Password rotation must preserve existing policy.
+	default: return errors.New("unsupported user policy operation")
+	}
+	info, err := os.Stat(b.policyFile); if err != nil { return err }
+	stat, ok := info.Sys().(*syscall.Stat_t); if !ok { return errors.New("cannot inspect user policy ownership") }
+	tmp, err := os.CreateTemp(filepath.Dir(b.policyFile), ".users-policy-*"); if err != nil { return err }
+	name := tmp.Name(); defer os.Remove(name)
+	if err := tmp.Chmod(0640); err != nil { tmp.Close(); return err }
+	if os.Geteuid() == 0 { if err := tmp.Chown(0, int(stat.Gid)); err != nil { tmp.Close(); return err } }
+	if err := json.NewEncoder(tmp).Encode(doc); err != nil { tmp.Close(); return err }
+	if err := tmp.Sync(); err != nil { tmp.Close(); return err }
+	if err := tmp.Close(); err != nil { return err }
+	return os.Rename(name, b.policyFile)
+}
+
+func (b bridge) updateUserPolicy(req request) response {
+	if b.operations == nil { return response{Error:"user policy management is unavailable"} }
+	b.operations.mu.Lock()
+	if b.operations.active { b.operations.mu.Unlock(); return response{Error:"another manager change is already running"} }
+	b.operations.active = true
+	b.operations.mu.Unlock()
+	defer func(){ b.operations.mu.Lock(); b.operations.active = false; b.operations.mu.Unlock() }()
+	var payload struct {
+		Username string `json:"username"`
+		ExpiresAt string `json:"expires_at"`
+		TrafficLimitBytes int64 `json:"traffic_limit_bytes"`
+		Disabled bool `json:"disabled"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(req.Payload)); decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&payload); err != nil || decoder.Decode(new(any)) != io.EOF || !usernamePattern.MatchString(payload.Username) || payload.TrafficLimitBytes < 0 {
+		return response{Error:"invalid user policy"}
+	}
+	if payload.ExpiresAt != "" { if _, err := time.Parse(time.RFC3339, payload.ExpiresAt); err != nil { return response{Error:"invalid user expiry"} } }
+	snapshot, err := b.readSnapshot()
+	if err != nil { return response{Error:"user list is unavailable"} }
+	found := false
+	for _, username := range snapshot.Usernames { if username == payload.Username { found = true; break } }
+	if !found { return response{Error:"user was not found"} }
+	if err := b.applyUserPolicy(payload.Username, "users.update", accountPolicy{ExpiresAt:payload.ExpiresAt, TrafficLimitBytes:payload.TrafficLimitBytes, Disabled:payload.Disabled}); err != nil {
+		return response{Error:"user policy could not be saved"}
+	}
+	return response{OK:true, Data:map[string]string{"status":"updated", "username":payload.Username}}
 }

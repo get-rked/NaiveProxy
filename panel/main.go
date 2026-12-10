@@ -27,6 +27,7 @@ type server struct {
 	serviceCheck func(context.Context) string
 	auth *authManager
 	manager *managerClient
+ metrics metricState
 }
 
 func main() {
@@ -68,11 +69,12 @@ func main() {
 	auth, err := newAuthManager(*authFile)
 	if err != nil { fmt.Fprintln(os.Stderr, "panel authentication is unavailable:", err); os.Exit(1) }
 	s := &server{statusFile: *statusFile, serviceCheck: systemdServiceStatus, auth: auth, manager: newManagerClient(*managerSocket)}
+	go s.runMetricsSampler(context.Background())
 	httpServer := &http.Server{
 		Addr: *listen, Handler: s.routes(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 10 * time.Second,
-		WriteTimeout: 15 * time.Second,
+		WriteTimeout: 50 * time.Second,
 		IdleTimeout: 30 * time.Second,
 		MaxHeaderBytes: 1 << 20,
 	}

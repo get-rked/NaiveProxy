@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 var errManagerUnavailable = errors.New("manager bridge unavailable")
@@ -16,12 +17,15 @@ type acceptedOperation struct {
 	OperationID string `json:"operation_id"`
 	Status      string `json:"status"`
 	Username    string `json:"username,omitempty"`
+	BackupID string `json:"backup_id,omitempty"`
 }
 
 type operationSnapshot struct {
 	OperationID string `json:"operation_id"`
 	Status      string `json:"status"`
 	Username    string `json:"username,omitempty"`
+	BackupID string `json:"backup_id,omitempty"`
+	Error string `json:"error,omitempty"`
 }
 
 func (s panelServices) call(ctx context.Context, operation string, payload any, output any) error {
@@ -31,11 +35,76 @@ func (s panelServices) call(ctx context.Context, operation string, payload any, 
 	return s.manager.call(ctx, operation, payload, output)
 }
 
-func (s panelServices) ListUsers(ctx context.Context) ([]string, error) {
-	var result struct { Users []string `json:"users"` }
+type panelActiveDeviceDetails struct {
+ RemoteIP string `json:"remote_ip"`
+ UserAgent string `json:"user_agent"`
+ ClientApp string `json:"client_app,omitempty"`
+ ClientVersion string `json:"client_version,omitempty"`
+ OS string `json:"os,omitempty"`
+ CountryCode string `json:"country_code,omitempty"`
+ Country string `json:"country,omitempty"`
+ Region string `json:"region,omitempty"`
+ City string `json:"city,omitempty"`
+ ASN uint `json:"asn,omitempty"`
+ ASOrganization string `json:"as_organization,omitempty"`
+ FirstSeen time.Time `json:"first_seen"`
+ LastSeen time.Time `json:"last_seen"`
+}
+type panelUser struct {
+	Username string `json:"username"`
+	ExpiresAt string `json:"expires_at,omitempty"`
+	TrafficLimitBytes int64 `json:"traffic_limit_bytes"`
+	UsedBytes int64 `json:"used_bytes"`
+	UploadedBytes int64 `json:"uploaded_bytes"`
+	DownloadedBytes int64 `json:"downloaded_bytes"`
+	LastRemoteIP string `json:"last_remote_ip,omitempty"`
+	LastUserAgent string `json:"last_user_agent,omitempty"`
+	LastCountryCode string `json:"last_country_code,omitempty"`
+	LastCountry string `json:"last_country,omitempty"`
+	LastRegion string `json:"last_region,omitempty"`
+	LastCity string `json:"last_city,omitempty"`
+	LastASN uint `json:"last_asn,omitempty"`
+	LastASOrganization string `json:"last_as_organization,omitempty"`
+	ActiveDevices int64 `json:"active_devices"`
+	ActiveDeviceDetails []panelActiveDeviceDetails `json:"active_device_details,omitempty"`
+	Disabled bool `json:"disabled"`
+	ActiveSessions int64 `json:"active_sessions"`
+	LastSeen time.Time `json:"last_seen,omitempty"`
+	Online bool `json:"online"`
+}
+
+func (s panelServices) ListUsers(ctx context.Context) ([]panelUser, error) {
+	var result struct {
+		Users []string `json:"users"`
+		Details map[string]struct {
+			ExpiresAt string `json:"expires_at"`
+			TrafficLimitBytes int64 `json:"traffic_limit_bytes"`
+			UsedBytes int64 `json:"used_bytes"`
+            UploadedBytes int64 `json:"uploaded_bytes"`
+            DownloadedBytes int64 `json:"downloaded_bytes"`
+            LastRemoteIP string `json:"last_remote_ip"`
+            LastUserAgent string `json:"last_user_agent"`
+            LastCountryCode string `json:"last_country_code"`
+            LastCountry string `json:"last_country"`
+            LastRegion string `json:"last_region"`
+            LastCity string `json:"last_city"`
+            LastASN uint `json:"last_asn"`
+            LastASOrganization string `json:"last_as_organization"`
+            ActiveDevices int64 `json:"active_devices"`
+            ActiveDeviceDetails []panelActiveDeviceDetails `json:"active_device_details"`
+			Disabled bool `json:"disabled"`
+			ActiveSessions int64 `json:"active_sessions"`
+			LastSeen time.Time `json:"last_seen"`
+			Online bool `json:"online"`
+		} `json:"details"`
+	}
 	if err := s.call(ctx, "users.list", nil, &result); err != nil { return nil, err }
-	if result.Users == nil { result.Users = []string{} }
-	return result.Users, nil
+	users := make([]panelUser, 0, len(result.Users))
+	for _, username := range result.Users {
+		d := result.Details[username]
+		users = append(users, panelUser{Username:username, ExpiresAt:d.ExpiresAt, TrafficLimitBytes:d.TrafficLimitBytes, UsedBytes:d.UsedBytes, UploadedBytes:d.UploadedBytes, DownloadedBytes:d.DownloadedBytes, LastRemoteIP:d.LastRemoteIP, LastUserAgent:d.LastUserAgent, LastCountryCode:d.LastCountryCode, LastCountry:d.LastCountry, LastRegion:d.LastRegion, LastCity:d.LastCity, LastASN:d.LastASN, LastASOrganization:d.LastASOrganization, ActiveDevices:d.ActiveDevices, ActiveDeviceDetails:d.ActiveDeviceDetails, Disabled:d.Disabled, ActiveSessions:d.ActiveSessions, LastSeen:d.LastSeen, Online:d.Online})
+	}
+	return users, nil
 }
 
 func (s panelServices) UserClients(ctx context.Context, username string) (userClientBundleResponse, error) {
@@ -47,23 +116,41 @@ func (s panelServices) UserClients(ctx context.Context, username string) (userCl
 	return result, nil
 }
 
-func (s panelServices) MutateUser(ctx context.Context, operation, username string, password *string) (acceptedOperation, error) {
+func (s panelServices) MutateUser(ctx context.Context, operation, username string, password *string, expiresAt string, trafficLimit int64, disabled bool) (acceptedOperation, error) {
+	payload := map[string]any{"username": username}
 	switch operation {
 	case "users.create", "users.rotate":
 		if password == nil { return acceptedOperation{}, errors.New("password is required") }
+		payload["password"] = *password
+		if operation == "users.create" { payload["expires_at"] = expiresAt; payload["traffic_limit_bytes"] = trafficLimit; payload["disabled"] = disabled }
 	case "users.delete":
 		if password != nil { return acceptedOperation{}, errors.New("password is not accepted") }
-	default:
-		return acceptedOperation{}, errors.New("unsupported user operation")
+	case "users.update":
+		if password != nil { return acceptedOperation{}, errors.New("password is not accepted") }
+		payload["expires_at"] = expiresAt; payload["traffic_limit_bytes"] = trafficLimit; payload["disabled"] = disabled
+	default: return acceptedOperation{}, errors.New("unsupported user operation")
 	}
-	payload := map[string]string{"username": username}
-	if password != nil { payload["password"] = *password }
 	var result acceptedOperation
 	if err := s.call(ctx, operation, payload, &result); err != nil { return acceptedOperation{}, err }
+	if operation == "users.update" { return acceptedOperation{Status:"succeeded", Username:username}, nil }
 	if !panelOperationIDPattern.MatchString(result.OperationID) || result.Status != "accepted" || result.Username != username {
 		return acceptedOperation{}, errors.New("manager returned an invalid user operation")
 	}
 	return result, nil
+}
+
+func (s panelServices) RenameUser(ctx context.Context, username, newUsername string, password *string) (acceptedOperation, error) {
+ payload:=map[string]any{"username":username,"new_username":newUsername};if password!=nil{payload["password"]=*password}
+ var result acceptedOperation
+ if err:=s.call(ctx,"users.rename",payload,&result);err!=nil{return acceptedOperation{},err}
+ if !panelOperationIDPattern.MatchString(result.OperationID)||result.Status!="accepted"||result.Username!=username{return acceptedOperation{},errors.New("manager returned invalid rename operation")}
+ return result,nil
+}
+func (s panelServices) ResetUserTraffic(ctx context.Context, username string) (acceptedOperation,error) {
+ var result acceptedOperation
+ if err:=s.call(ctx,"users.reset-traffic",map[string]string{"username":username},&result);err!=nil{return acceptedOperation{},err}
+ if !panelOperationIDPattern.MatchString(result.OperationID)||result.Status!="accepted"||result.Username!=username{return acceptedOperation{},errors.New("manager returned invalid traffic reset operation")}
+ return result,nil
 }
 
 func (s panelServices) OperationStatus(ctx context.Context, id string) (operationSnapshot, error) {
@@ -92,4 +179,63 @@ func (s panelServices) UpdateConnection(ctx context.Context, domain string, http
 func (s panelServices) Health(ctx context.Context) error {
 	var result map[string]string
 	return s.call(ctx, "health", nil, &result)
+}
+
+type forwardProxyACLRule struct {
+ Action string `json:"action"`
+ Subjects []string `json:"subjects"`
+}
+func (s panelServices) ForwardProxyACL(ctx context.Context) ([]forwardProxyACLRule, error) {
+ var result struct { Rules []forwardProxyACLRule `json:"rules"` }
+ if err := s.call(ctx, "acl.get", nil, &result); err != nil { return nil, err }
+ if result.Rules == nil { result.Rules = []forwardProxyACLRule{} }
+ return result.Rules, nil
+}
+
+type backupSummary struct {
+ ID string `json:"id"`
+ CreatedAt string `json:"created_at"`
+ Size int64 `json:"size"`
+}
+func (s panelServices) ListBackups(ctx context.Context) ([]backupSummary,error) {
+ var result struct { Backups []backupSummary `json:"backups"` }
+ if err:=s.call(ctx,"backups.list",nil,&result);err!=nil{return nil,err}
+ if result.Backups==nil {result.Backups=[]backupSummary{}}
+ return result.Backups,nil
+}
+func (s panelServices) StartBackup(ctx context.Context, operation, id string)(acceptedOperation,error){
+ var result acceptedOperation
+ var payload any
+ if operation=="backups.restore" || operation=="backups.delete" {payload=map[string]string{"id":id}}
+ if err:=s.call(ctx,operation,payload,&result);err!=nil{return acceptedOperation{},err}
+ if !panelOperationIDPattern.MatchString(result.OperationID)||result.Status!="accepted" {return acceptedOperation{},errors.New("manager returned invalid backup operation")}
+ if (operation=="backups.restore"||operation=="backups.delete")&&result.BackupID!=id{return acceptedOperation{},errors.New("manager returned mismatched backup identifier")}
+ return result,nil
+}
+
+func (s panelServices) ValidateCaddyConfig(ctx context.Context)error{
+ var result map[string]string
+ if err:=s.call(ctx,"diagnostics.caddy.validate",nil,&result);err!=nil{return err}
+ if result["status"]!="valid"{return errors.New("Caddy configuration is invalid")}
+ return nil
+}
+
+type panelDecoyConfig struct {
+ Domains []string `json:"domains"`
+ Sites map[string]string `json:"sites"`
+ Domain string `json:"domain,omitempty"`
+ HTML string `json:"html,omitempty"`
+}
+func (s panelServices) DecoyConfig(ctx context.Context)(panelDecoyConfig,error){
+ var result panelDecoyConfig
+ if err:=s.call(ctx,"decoy.get",nil,&result);err!=nil{return result,err}
+ if result.Domains==nil {result.Domains=[]string{}}
+ if result.Sites==nil {result.Sites=map[string]string{}}
+ return result,nil
+}
+func (s panelServices) UpdateDecoy(ctx context.Context,value panelDecoyConfig)(acceptedOperation,error){
+ var result acceptedOperation
+ if err:=s.call(ctx,"decoy.update",value,&result);err!=nil{return acceptedOperation{},err}
+ if !panelOperationIDPattern.MatchString(result.OperationID)||result.Status!="accepted"{return acceptedOperation{},errors.New("manager returned invalid decoy operation")}
+ return result,nil
 }

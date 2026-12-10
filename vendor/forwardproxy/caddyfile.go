@@ -3,6 +3,7 @@ package forwardproxy
 import (
 	"encoding/base64"
 	"log"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -57,6 +58,17 @@ func (h *Handler) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 				h.AuthCredentials = [][]byte{}
 			}
 			h.AuthCredentials = append(h.AuthCredentials, EncodeAuthCredentials(args[0], args[1]))
+
+		case "policy_file":
+			args := d.RemainingArgs()
+			if len(args) != 1 || h.PolicyFile != "" || !filepath.IsAbs(args[0]) || filepath.Clean(args[0]) != args[0] { return d.ArgErr() }
+			h.PolicyFile = args[0]
+
+		case "usage_file":
+			args := d.RemainingArgs()
+			if len(args) != 1 || h.UsageFile != "" || !filepath.IsAbs(args[0]) || filepath.Clean(args[0]) != args[0] { return d.ArgErr() }
+			h.UsageFile = args[0]
+
 
 		case "hosts":
 			args := d.RemainingArgs()

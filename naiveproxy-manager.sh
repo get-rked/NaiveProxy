@@ -15,13 +15,14 @@ SCRIPT_DIR=$(dirname -- "$SCRIPT_PATH")
 
 readonly APP_NAME='NaiveProxy Manager'
 readonly APP_ID='naiveproxy-manager'
+readonly MANAGER_PID=$BASHPID
 readonly APP_VERSION='0.0.0'
 
 # Forwardproxy source is maintained in this repository; the commit below identifies its upstream origin.
 readonly FORWARDPROXY_UPSTREAM_COMMIT='d62c80d3dd2c706b6b87579844d2397bddd18317'
 readonly FORWARDPROXY_DIR='vendor/forwardproxy'
 # Immutable repository snapshot containing the adapted, build-tested vendored module.
-readonly FORWARDPROXY_SOURCE_REF='852a666b392795381f1877e0c4ae8b1782472240'
+readonly FORWARDPROXY_SOURCE_REF='25320e91cb48776b3d5616001650d56f266e30b9'
 readonly NAIVE_CLIENT_RELEASE='v150.0.7871.63-1'
 
 # Default secure build: current patched Caddy with the pinned naïve plugin commit.
@@ -42,7 +43,7 @@ readonly PANEL_USER='naiveproxy-panel'
 readonly PANEL_GROUP='naiveproxy-panel'
 readonly PANEL_PORT='8787'
 # Immutable panel source snapshot; advance this ref when publishing panel changes.
-readonly PANEL_SOURCE_REF='9afa0661663ff444d1fffde8b105227db09b7402'
+readonly PANEL_SOURCE_REF='62a174bbfb567708fd12bbedb3a9f73711f1ba00'
 
 INSTALL_ROOT="${NAIVEPROXY_MANAGER_INSTALL_ROOT:-/opt/NaiveProxy}"
 CONFIG_DIR="${NAIVEPROXY_MANAGER_CONFIG_DIR:-${INSTALL_ROOT}/config}"
@@ -71,18 +72,26 @@ BUILD_ROOT="${NAIVEPROXY_MANAGER_BUILD_ROOT:-${INSTALL_ROOT}/.build}"
 SETTINGS_FILE="${CONFIG_DIR}/settings.json"
 USERS_FILE="${CONFIG_DIR}/users.tsv"
 PANEL_STATUS_FILE="${PANEL_STATE_DIR}/panel-status.json"
+USER_POLICY_FILE="${CONFIG_DIR}/users-policy.json"
 CADDY_CONFIG="${CONFIG_DIR}/Caddyfile"
 MANIFEST_FILE="${CONFIG_DIR}/manifest.json"
 MANAGED_CERT="${CONFIG_DIR}/tls/fullchain.pem"
 MANAGED_KEY="${CONFIG_DIR}/tls/privkey.pem"
 TRANSACTION_FILE="${STATE_DIR}/transaction.json"
 CADDY_DATA_DIR="${STATE_DIR}/caddy"
+USER_USAGE_FILE="${CADDY_DATA_DIR}/user-usage.json"
 
 PREPARED_PANEL_CANDIDATE=''
 PREPARED_BRIDGE_CANDIDATE=''
 PANEL_AUTH_CANDIDATE=''
 PANEL_BASEPATH=''
 PANEL_CREDENTIALS_FILE=''
+PREPARED_PLAN_FILE=''
+PREPARED_USERS_FILE=''
+PREPARED_CADDY_FILE=''
+PANEL_DECOY_DOMAIN=''
+PANEL_DECOY_STAGE_FILE=''
+PANEL_DECOY_ONLY=0
 
 SOURCE_ONLY="${NAIVEPROXY_MANAGER_SOURCE_ONLY:-0}"
 TEST_MODE="${NAIVEPROXY_MANAGER_TEST_MODE:-0}"
@@ -185,6 +194,33 @@ caddy_has_forwardproxy() {
   local modules
   modules=$("$binary" list-modules --versions 2>/dev/null) || return 1
   grep -Fq 'http.handlers.forward_proxy' <<<"$modules"
+}
+
+# Module presence alone is insufficient: older forwardproxy builds do not
+# understand the policy and accounting directives required by managed users.
+caddy_has_user_accounting() {
+  local binary=$1
+  local config
+  [[ -x "$binary" ]] || return 1
+  ensure_runtime_dir || return 1
+  config=$(mktemp "${RUNTIME_DIR}/caddy-accounting-check.XXXXXX") || return 1
+  chmod 0600 "$config"
+  cat >"$config" <<'CADDY'
+:443 {
+    route {
+        forward_proxy {
+            policy_file "/tmp/naiveproxy-policy-check.json"
+            usage_file "/tmp/naiveproxy-usage-check.json"
+        }
+    }
+}
+CADDY
+  if "$binary" adapt --config "$config" --adapter caddyfile >/dev/null 2>&1; then
+    rm -f -- "$config"
+    return 0
+  fi
+  rm -f -- "$config"
+  return 1
 }
 
 find_python() {
@@ -829,12 +865,12 @@ render_caddyfile() {
   local panel_basepath=${3:-}
   local python_bin
   python_bin=$(find_python) || die 'Для рендеринга Caddyfile нужен Python 3.'
-  "$python_bin" - "$plan_file" "$users_file" "$panel_basepath" <<'PY'
+  "$python_bin" - "$plan_file" "$users_file" "$panel_basepath" "$USER_POLICY_FILE" "$USER_USAGE_FILE" "$CONFIG_DIR/decoys" "$PANEL_DECOY_DOMAIN" "$PANEL_DECOY_STAGE_FILE" <<'PY'
 import json
 import re
 import sys
 
-plan_path, users_path, panel_basepath = sys.argv[1:4]
+plan_path, users_path, panel_basepath, policy_path, usage_path, decoys_path, staged_domain, staged_html = sys.argv[1:9]
 if panel_basepath and not re.fullmatch(r"[A-Za-z0-9_-]{32,64}", panel_basepath):
     raise SystemExit("invalid panel base path")
 with open(plan_path, "r", encoding="utf-8") as fh:
@@ -880,7 +916,7 @@ if privacy.get("exclude_activity_error_log", True):
 lines.extend([
     "}",
     "",
-    f":443, {server['domain']} {{",
+    f":443, {', '.join([server['domain']] + ([privacy['probe_secret']] if privacy.get('probe_secret') else []))} {{",
     "    encode zstd gzip",
 ])
 if tls["mode"] == "existing":
@@ -905,8 +941,49 @@ if panel_basepath:
         "        }",
         "",
     ])
+# Per-DNS-record HTML decoys are served from isolated read-only directories.
+from pathlib import Path
+decoy_root = Path(decoys_path)
+allowed_decoy_domains = {server['domain'], privacy.get('probe_secret', '')}
+decoy_dirs = {}
+if decoy_root.is_dir() and not decoy_root.is_symlink():
+    for directory in decoy_root.iterdir():
+        if not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?", directory.name) or directory.is_symlink() or not directory.is_dir():
+            raise SystemExit("invalid decoy site directory")
+        if directory.name in allowed_decoy_domains:
+            decoy_dirs[directory.name] = directory
+if staged_domain and staged_html:
+    if staged_domain not in allowed_decoy_domains:
+        raise SystemExit("staged decoy domain is not configured")
+    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?", staged_domain):
+        raise SystemExit("invalid staged decoy domain")
+    decoy_dirs[staged_domain] = decoy_root / staged_domain
+for index, (domain, directory) in enumerate(sorted(decoy_dirs.items())):
+    page = directory / "index.html"
+    if directory.exists() and (directory.is_symlink() or not directory.is_dir()):
+        raise SystemExit("invalid decoy site directory")
+    if page.exists() and (page.is_symlink() or not page.is_file()):
+        raise SystemExit("invalid decoy HTML file")
+    if page.exists() and page.stat().st_size > 48 * 1024:
+        raise SystemExit("decoy HTML exceeds size limit")
+    if not page.exists() and not (staged_domain == domain and staged_html):
+        continue
+    lines.extend([
+        f"        @decoy_site_{index} {{",
+        f"            host {domain}",
+        "            not method CONNECT",
+        "        }",
+        f"        handle @decoy_site_{index} {{",
+        f"            root * {q(str(directory))}",
+        "            file_server",
+        "        }",
+    ])
+
+
 if users:
     lines.append("        forward_proxy {")
+    lines.append(f"            policy_file {q(policy_path)}")
+    lines.append(f"            usage_file {q(usage_path)}")
     for username, password in users:
         lines.append(f"            basic_auth {q(username)} {q(password)}")
     if privacy["hide_ip"]:
@@ -952,6 +1029,7 @@ if users:
         "        }",
         "",
     ])
+
 
 mode = decoy["mode"]
 if mode == "static":
@@ -1264,17 +1342,53 @@ install_dependencies() {
 }
 
 ensure_runtime_dir() {
-  (( RUNTIME_CLAIMED == 0 )) || return 0
+  if (( RUNTIME_CLAIMED == 1 )); then
+    if [[ -d "$RUNTIME_DIR" && ! -L "$RUNTIME_DIR" &&
+          -f "${RUNTIME_DIR}/.owner" && ! -L "${RUNTIME_DIR}/.owner" ]] &&
+       grep -Fxq "$APP_ID" "${RUNTIME_DIR}/.owner"; then
+      return 0
+    fi
+    # A subshell or external cleanup may have removed the directory while
+    # leaving this shell's inherited claim flag set. Revalidate and recreate.
+    RUNTIME_CLAIMED=0
+  fi
   (( LOCK_ACQUIRED == 1 )) || die 'Runtime dir нельзя захватывать без глобальной блокировки.'
   [[ ! -L "$RUNTIME_DIR" ]] || die 'Runtime dir является symlink.'
   if [[ -d "$RUNTIME_DIR" ]]; then
-    [[ -f "${RUNTIME_DIR}/.owner" && ! -L "${RUNTIME_DIR}/.owner" ]] ||
-      die 'Существующий runtime dir не имеет ownership marker.'
-    grep -Fxq "$APP_ID" "${RUNTIME_DIR}/.owner" ||
-      die 'Каталог временных данных занят другим приложением.'
+    if [[ -f "${RUNTIME_DIR}/.owner" && ! -L "${RUNTIME_DIR}/.owner" ]]; then
+      grep -Fxq "$APP_ID" "${RUNTIME_DIR}/.owner" ||
+        die 'Каталог временных данных занят другим приложением.'
+    else
+      # systemd creates RuntimeDirectory before starting the bridge. Adopt
+      # that directory only when it is owned by this process, not writable
+      # by group/others, and completely empty; never claim unknown contents.
+      local runtime_owner runtime_mode runtime_entry
+      runtime_owner=$(stat -c '%u' -- "$RUNTIME_DIR") ||
+        die 'Не удалось проверить владельца runtime dir.'
+      runtime_mode=$(stat -c '%a' -- "$RUNTIME_DIR") ||
+        die 'Не удалось проверить права runtime dir.'
+      [[ "$runtime_owner" == "$(id -u)" ]] ||
+        die 'Runtime dir без ownership marker принадлежит другому пользователю.'
+      (( (8#$runtime_mode & 8#022) == 0 )) ||
+        die 'Runtime dir без ownership marker доступен для записи другим пользователям.'
+      runtime_entry=$(find "$RUNTIME_DIR" -mindepth 1 -maxdepth 1 -print -quit) ||
+        die 'Не удалось проверить содержимое runtime dir.'
+      [[ -z "$runtime_entry" ]] ||
+        die 'Runtime dir без ownership marker содержит неизвестные файлы.'
+      (set -o noclobber; printf '%s\n' "$APP_ID" >"${RUNTIME_DIR}/.owner") ||
+        die 'Не удалось безопасно создать ownership marker runtime dir.'
+      chmod 0600 "${RUNTIME_DIR}/.owner"
+    fi
   else
-    install -d -m 0700 -o root -g root -- "$RUNTIME_DIR"
-    printf '%s\n' "$APP_ID" >"${RUNTIME_DIR}/.owner"
+    if [[ "$TEST_MODE" == '1' ]]; then
+      # Unit tests run unprivileged; production runtime directories remain
+      # root-owned and are created with the stricter ownership below.
+      install -d -m 0700 -- "$RUNTIME_DIR"
+    else
+      install -d -m 0700 -o root -g root -- "$RUNTIME_DIR"
+    fi
+    (set -o noclobber; printf '%s\n' "$APP_ID" >"${RUNTIME_DIR}/.owner") ||
+      die 'Не удалось создать ownership marker runtime dir.'
     chmod 0600 "${RUNTIME_DIR}/.owner"
   fi
   find "$RUNTIME_DIR" -mindepth 1 -maxdepth 1 ! -name '.owner' -exec rm -rf -- {} +
@@ -1353,6 +1467,9 @@ swap_file_is_active() {
 
 cleanup_all() {
   local original_status=$?
+  # EXIT traps may run in command-substitution subshells. Only the owning
+  # manager process may remove shared runtime/build directories.
+  [[ "${BASHPID:-0}" == "$MANAGER_PID" ]] || return 0
   local failed=0
   local had_errexit=0
   [[ $- == *e* ]] && had_errexit=1
@@ -1485,6 +1602,10 @@ validate_existing_certificate() {
     die 'Сертификат истёк или истечёт менее чем через 24 часа.'
   openssl x509 -in "$SOURCE_CERT_PATH" -checkhost "$DOMAIN" -noout >/dev/null 2>&1 ||
     die "Сертификат не содержит SAN для ${DOMAIN}."
+  if [[ -n "$PROBE_SECRET" ]]; then
+    openssl x509 -in "$SOURCE_CERT_PATH" -checkhost "$PROBE_SECRET" -noout >/dev/null 2>&1 ||
+      die "Сертификат не содержит SAN для ${PROBE_SECRET}."
+  fi
 
   local cert_pub key_pub
   cert_pub=$(mktemp "${RUNTIME_DIR}/cert-pub.XXXXXX")
@@ -1634,6 +1755,8 @@ prepare_candidate_binary() {
   "$candidate" version >/dev/null
   caddy_has_forwardproxy "$candidate" ||
     die 'Собранный Caddy не содержит http.handlers.forward_proxy.'
+  caddy_has_user_accounting "$candidate" ||
+    die 'Собранный Caddy не поддерживает policy_file и usage_file; установка остановлена до замены рабочей версии.'
   grep -Fq "${CADDY_CORE_VERSION#v}" <<<"$("$candidate" version)" ||
     die 'Версия собранного Caddy не совпадает с закреплённой.'
   maybe_fail 'binary_staged'
@@ -1784,6 +1907,17 @@ install_layout() {
   chmod 0711 "$CONFIG_DIR"
   install -d -m 0750 -o root -g "$SERVICE_GROUP" -- "$STATE_DIR"
   install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_GROUP" -- "$CADDY_DATA_DIR" "$LOG_DIR"
+  [[ ! -L "$USER_POLICY_FILE" ]] || die "User policy file is a symlink."
+  if [[ ! -e "$USER_POLICY_FILE" ]]; then
+    local policy_tmp
+    policy_tmp=$(mktemp "${STATE_DIR}/.user-policy.XXXXXX")
+    printf '{"users":{}}\n' >"$policy_tmp"
+    install -m 0640 -o root -g "$SERVICE_GROUP" -- "$policy_tmp" "$USER_POLICY_FILE"
+    rm -f -- "$policy_tmp"
+  fi
+  [[ -f "$USER_POLICY_FILE" && ! -L "$USER_POLICY_FILE" ]] || die "User policy file is unsafe."
+  chown root:"$SERVICE_GROUP" "$USER_POLICY_FILE"
+  chmod 0640 "$USER_POLICY_FILE"
   install -d -m 0700 -o root -g root -- "$BACKUP_ROOT"
   install -d -m 0755 -o root -g root -- "$WEB_ROOT"
   install -d -m 0700 -o root -g root -- "$OUTPUT_DIR"
@@ -1878,7 +2012,8 @@ RestrictSUIDSGID=true
 LockPersonality=true
 MemoryDenyWriteExecute=true
 ProtectProc=invisible
-ProcSubset=pid
+# System metrics require /proc/stat, /proc/meminfo, /proc/uptime and /proc/net.
+ProcSubset=all
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 
@@ -1890,41 +2025,41 @@ EOF
 
 render_bridge_service_unit() {
   local target=$1
-  local inaccessible_paths="$PANEL_AUTH_FILE $CADDY_DATA_DIR"
-  [[ -e "$MANAGED_CERT" ]] && inaccessible_paths+=" $MANAGED_CERT"
-  [[ -e "$MANAGED_KEY" ]] && inaccessible_paths+=" $MANAGED_KEY"
   cat <<EOF >"$target"
 [Unit]
 Description=NaiveProxy privileged management bridge
 After=network.target
-RequiresMountsFor=${PANEL_STATUS_FILE}
+RequiresMountsFor=${PANEL_STATUS_FILE} ${BACKUP_ROOT}
 
 [Service]
 Type=simple
 User=root
 Group=${PANEL_GROUP}
-ExecStart=${BRIDGE_BIN} -socket ${BRIDGE_SOCKET_PATH} -status-file ${PANEL_STATUS_FILE} -clients-dir ${OUTPUT_DIR} -group ${PANEL_GROUP} -manager-command ${SELF_INSTALL_PATH}
+SupplementaryGroups=${SERVICE_GROUP}
+ExecStart=${BRIDGE_BIN} -socket ${BRIDGE_SOCKET_PATH} -status-file ${PANEL_STATUS_FILE} -clients-dir ${OUTPUT_DIR} -group ${PANEL_GROUP} -manager-command ${SELF_INSTALL_PATH} -backup-root ${BACKUP_ROOT} -install-root ${INSTALL_ROOT} -lock-file ${LOCK_FILE} -operation-file /run/lock/naiveproxy-manager-bridge-operations.json -policy-file ${USER_POLICY_FILE} -usage-file ${USER_USAGE_FILE}
 Restart=on-failure
 RestartSec=2s
 TimeoutStopSec=90s
 KillMode=control-group
-RuntimeDirectory=naiveproxy-manager-panel
+RuntimeDirectory=naiveproxy-manager naiveproxy-manager-panel
+# Keep manager staging files alive while systemd restarts the bridge during installation.
+RuntimeDirectoryPreserve=restart
 RuntimeDirectoryMode=0750
 UMask=0007
 PrivateTmp=true
 PrivateDevices=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=${CONFIG_DIR} ${STATE_DIR} ${BACKUP_ROOT} ${OUTPUT_DIR} ${RUNTIME_DIR} ${PANEL_STATE_DIR} /run/lock
-InaccessiblePaths=${inaccessible_paths}
+ReadWritePaths=${INSTALL_ROOT} ${CONFIG_DIR} ${STATE_DIR} ${BACKUP_ROOT} ${OUTPUT_DIR} ${PANEL_STATE_DIR} /run/lock /etc/systemd/system
+InaccessiblePaths=/etc/shadow /etc/gshadow /etc/ssh
 NoNewPrivileges=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 IPAddressDeny=any
 IPAddressAllow=localhost
-CapabilityBoundingSet=CAP_CHOWN
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_READ_SEARCH CAP_DAC_OVERRIDE
 RestrictNamespaces=true
 RestrictSUIDSGID=true
 LockPersonality=true
@@ -1987,6 +2122,8 @@ begin_panel_user_transaction() {
   printf 'service_active=%s\n' "$SERVICE_WAS_ACTIVE" >"${CURRENT_BACKUP}/service.state"
   snapshot_target 'panel-settings' "$SETTINGS_FILE"
   snapshot_target 'panel-users' "$USERS_FILE"
+  snapshot_target 'panel-user-policy' "$USER_POLICY_FILE"
+  snapshot_target 'panel-user-usage' "$USER_USAGE_FILE"
   snapshot_target 'panel-caddyfile' "$CADDY_CONFIG"
   snapshot_target 'panel-status' "$PANEL_STATUS_FILE"
   snapshot_target 'panel-clients' "$OUTPUT_DIR"
@@ -2007,7 +2144,7 @@ begin_panel_user_transaction() {
 restore_panel_user_target() {
   local label=$1 target=$2
   case "$label:$target" in
-    "panel-settings:$SETTINGS_FILE"|"panel-users:$USERS_FILE"|"panel-caddyfile:$CADDY_CONFIG"|"panel-status:$PANEL_STATUS_FILE"|"panel-clients:$OUTPUT_DIR"|"panel-manifest:$MANIFEST_FILE") ;;
+    "panel-settings:$SETTINGS_FILE"|"panel-users:$USERS_FILE"|"panel-user-policy:$USER_POLICY_FILE"|"panel-user-usage:$USER_USAGE_FILE"|"panel-caddyfile:$CADDY_CONFIG"|"panel-status:$PANEL_STATUS_FILE"|"panel-clients:$OUTPUT_DIR"|"panel-manifest:$MANIFEST_FILE") ;;
     *) return 1 ;;
   esac
   rm -rf -- "$target"
@@ -2027,6 +2164,8 @@ rollback_panel_user_transaction() {
   service_is_active && failed=1
   restore_panel_user_target 'panel-settings' "$SETTINGS_FILE" || failed=1
   restore_panel_user_target 'panel-users' "$USERS_FILE" || failed=1
+  restore_panel_user_target 'panel-user-policy' "$USER_POLICY_FILE" || failed=1
+  restore_panel_user_target 'panel-user-usage' "$USER_USAGE_FILE" || failed=1
   restore_panel_user_target 'panel-caddyfile' "$CADDY_CONFIG" || failed=1
   restore_panel_user_target 'panel-status' "$PANEL_STATUS_FILE" || failed=1
   restore_panel_user_target 'panel-clients' "$OUTPUT_DIR" || failed=1
@@ -2426,6 +2565,7 @@ install_candidate_config() {
   install_file_atomically "$panel_status" "$PANEL_STATUS_FILE" 0640 root "$PANEL_GROUP"
 }
 
+
 install_candidate_service() {
   local unit_temp
   unit_temp=$(mktemp "${RUNTIME_DIR}/naiveproxy-candidate.XXXXXX.service")
@@ -2479,6 +2619,77 @@ validate_panel_user_candidate() {
     die 'Caddyfile не прошёл синтаксическую проверку.'
 }
 
+print_sanitized_caddy_error() {
+  local log_file=$1
+  local python_bin
+  python_bin=$(find_python) || {
+    warn 'Не удалось подготовить безопасную диагностику Caddy (Python недоступен).'
+    return 0
+  }
+  "$python_bin" - "$log_file" "$USERS_FILE" "$SETTINGS_FILE" <<'PY'
+import base64
+import json
+import re
+import sys
+
+log_path, users_path, settings_path = sys.argv[1:4]
+secrets = set()
+
+try:
+    with open(users_path, encoding="utf-8") as fh:
+        for raw in fh:
+            fields = raw.rstrip("\r\n").split("\t")
+            if len(fields) >= 2:
+                username, password = fields[:2]
+                if username:
+                    secrets.add(username)
+                if password:
+                    secrets.add(password)
+                    secrets.add(base64.b64encode((username + ":" + password).encode()).decode())
+except (OSError, UnicodeError):
+    pass
+
+def collect(value, key=""):
+    if isinstance(value, dict):
+        for child_key, child in value.items():
+            collect(child, str(child_key).lower())
+    elif isinstance(value, list):
+        for child in value:
+            collect(child, key)
+    elif isinstance(value, str) and any(
+        marker in key for marker in ("password", "secret", "token", "private_key", "upstream")
+    ):
+        if value:
+            secrets.add(value)
+
+try:
+    with open(settings_path, encoding="utf-8") as fh:
+        collect(json.load(fh))
+except (OSError, ValueError, UnicodeError):
+    pass
+
+try:
+    with open(log_path, encoding="utf-8", errors="replace") as fh:
+        lines = fh.read().splitlines()
+except OSError:
+    lines = []
+
+print("[Caddy] Sanitized validation details:")
+for line in lines[-12:]:
+    if "basic_auth" in line:
+        line = re.sub(r"basic_auth\b.*", "basic_auth [REDACTED]", line)
+    if "probe_resistance" in line:
+        line = re.sub(r"probe_resistance\b.*", "probe_resistance [REDACTED]", line)
+    line = re.sub(r"(?<=://)[^/@\s]+:[^/@\s]+@", "[REDACTED]@", line)
+    for secret in sorted(secrets, key=len, reverse=True):
+        if len(secret) >= 3:
+            line = line.replace(secret, "[REDACTED]")
+    print(line[:600])
+if not lines:
+    print("[Caddy] No diagnostic text was returned.")
+PY
+}
+
 validate_live_candidate() {
   [[ -x "$CADDY_BIN" ]] || die 'Caddy binary не установлен.'
   [[ -x "$PANEL_BIN" && -f "$PANEL_AUTH_FILE" && ! -L "$PANEL_AUTH_FILE" ]] ||
@@ -2487,6 +2698,8 @@ validate_live_candidate() {
     die 'Manager bridge или его systemd unit не установлен.'
   caddy_has_forwardproxy "$CADDY_BIN" ||
     die 'Установленный Caddy потерял forwardproxy module.'
+  caddy_has_user_accounting "$CADDY_BIN" ||
+    die 'Установленный Caddy не поддерживает policy_file и usage_file. Обновите прокси через установщик.'
   chown root:"$SERVICE_GROUP" "$CADDY_CONFIG"
   chmod 0640 "$CADDY_CONFIG"
   chown root:root "$SETTINGS_FILE" "$USERS_FILE"
@@ -2512,7 +2725,9 @@ validate_live_candidate() {
     "XDG_CONFIG_HOME=${CADDY_DATA_DIR}" \
     "$CADDY_BIN" adapt --config "$CADDY_CONFIG" --adapter caddyfile \
       --validate >/dev/null 2>"$validation_log"; then
-    die 'Caddy adapt/validate отклонил конфигурацию; stderr скрыт, чтобы не раскрыть credentials.'
+    error 'Caddy adapt/validate отклонил конфигурацию. Ниже — диагностика с удалёнными credentials:'
+    print_sanitized_caddy_error "$validation_log"
+    rm -f -- "$validation_log"
     return 1
   fi
   : >"$validation_log"
@@ -2522,7 +2737,9 @@ validate_live_candidate() {
     "XDG_CONFIG_HOME=${CADDY_DATA_DIR}" \
     "$CADDY_BIN" validate --config "$CADDY_CONFIG" --adapter caddyfile \
       >/dev/null 2>"$validation_log"; then
-    die 'Caddy validate отклонил конфигурацию; stderr скрыт, чтобы не раскрыть credentials.'
+    error 'Caddy validate отклонил конфигурацию. Ниже — диагностика с удалёнными credentials:'
+    print_sanitized_caddy_error "$validation_log"
+    rm -f -- "$validation_log"
     return 1
   fi
   rm -f -- "$validation_log"
@@ -2635,6 +2852,19 @@ report_acme_rate_limit() {
     die "Let's Encrypt ограничил выпуск сертификата для домена (HTTP 429: превышен лимит сертификатов). Повторите запуск после: $retry_after. Не удаляйте хранилище Caddy и не переключайте staging-сертификат в рабочий режим."
   fi
   die "Let's Encrypt ограничил выпуск сертификата для домена (HTTP 429: превышен лимит сертификатов). Дождитесь снятия ограничения; подробности: journalctl -u naiveproxy-caddy.service."
+}
+
+wait_for_decoy_domain_tls() {
+  local domain=$1 attempt code
+  for ((attempt = 1; attempt <= 90; attempt++)); do
+    code=$(curl -sS -o /dev/null -w '%{http_code}' \
+      --resolve "${domain}:443:127.0.0.1" \
+      --connect-timeout 3 --max-time 8 \
+      "https://${domain}/" 2>/dev/null || true)
+    if [[ "$code" =~ ^[234][0-9][0-9]$ ]]; then return 0; fi
+    sleep 2
+  done
+  die "TLS/HTML-заглушка для ${domain} не стала доступна за 180 секунд."
 }
 
 wait_for_tls_and_decoy() {
@@ -2959,15 +3189,13 @@ PY
 
 prepare_plan_artifacts() {
   ensure_runtime_dir
-  local plan_file users_file caddy_file
-  plan_file=$(mktemp "${RUNTIME_DIR}/plan.XXXXXX")
-  users_file=$(mktemp "${RUNTIME_DIR}/users.XXXXXX")
-  caddy_file=$(mktemp "${RUNTIME_DIR}/Caddyfile.XXXXXX")
-  write_plan_json "$plan_file"
-  write_users_file "$users_file"
-  render_caddyfile "$plan_file" "$users_file" "$PANEL_BASEPATH" >"$caddy_file"
-  chmod 0600 "$plan_file" "$users_file" "$caddy_file"
-  printf '%s\n%s\n%s\n' "$plan_file" "$users_file" "$caddy_file"
+  PREPARED_PLAN_FILE=$(mktemp "${RUNTIME_DIR}/plan.XXXXXX")
+  PREPARED_USERS_FILE=$(mktemp "${RUNTIME_DIR}/users.XXXXXX")
+  PREPARED_CADDY_FILE=$(mktemp "${RUNTIME_DIR}/Caddyfile.XXXXXX")
+  write_plan_json "$PREPARED_PLAN_FILE"
+  write_users_file "$PREPARED_USERS_FILE"
+  render_caddyfile "$PREPARED_PLAN_FILE" "$PREPARED_USERS_FILE" "$PANEL_BASEPATH" >"$PREPARED_CADDY_FILE"
+  chmod 0600 "$PREPARED_PLAN_FILE" "$PREPARED_USERS_FILE" "$PREPARED_CADDY_FILE"
 }
 
 apply_installation() {
@@ -3473,9 +3701,59 @@ collect_expert_configuration() {
   info "Используется сборка Caddy ${CADDY_CORE_VERSION} с локальным модулем forwardproxy."
 }
 
+usage_file_needs_schema_migration() {
+  [[ -f "$USER_USAGE_FILE" && ! -L "$USER_USAGE_FILE" ]] || return 1
+  local python_bin
+  python_bin=$(find_python) || return 0
+  "$python_bin" - "$USER_USAGE_FILE" <<'PY'
+import json
+import sys
+
+try:
+    with open(sys.argv[1], "r", encoding="utf-8") as stream:
+        document = json.load(stream)
+except Exception:
+    # An unreadable or malformed usage file must not be silently accepted
+    # by reusing an old binary; force the normal validated rebuild path.
+    raise SystemExit(0)
+
+if not isinstance(document, dict) or not isinstance(document.get("users"), dict):
+    raise SystemExit(0)
+
+required = {
+    "used_bytes",
+    "uploaded_bytes",
+    "downloaded_bytes",
+    "active_sessions",
+    "last_seen",
+    "last_remote_ip",
+    "last_user_agent",
+    "active_device_details",
+    "last_country_code",
+    "last_country",
+    "last_region",
+    "last_city",
+    "last_asn",
+    "last_as_organization",
+}
+for record in document["users"].values():
+    if not isinstance(record, dict) or not required.issubset(record):
+        raise SystemExit(0)
+
+raise SystemExit(1)
+PY
+}
+
 stage_installed_binary() {
   [[ -x "$CADDY_BIN" && ! -L "$CADDY_BIN" ]] || return 1
   caddy_has_forwardproxy "$CADDY_BIN" || return 1
+  # A legacy usage JSON requires the new startup migration code. Do not reuse
+  # the currently installed binary even if it already accepts policy_file
+  # and usage_file; rebuild Caddy from the pinned forwardproxy source instead.
+  usage_file_needs_schema_migration && return 1
+  # Force a source rebuild during install/update when the installed binary
+  # predates per-user policy and traffic accounting support.
+  caddy_has_user_accounting "$CADDY_BIN" || return 1
   local installed_version
   installed_version=$("$CADDY_BIN" version 2>/dev/null) || return 1
   grep -Fq "${CADDY_CORE_VERSION}" <<<"$installed_version" || return 1
@@ -3535,8 +3813,10 @@ run_install_flow() {
   prepare_panel_auth_candidate
 
   local -a artifacts=()
-  mapfile -t artifacts < <(prepare_plan_artifacts)
-  (( ${#artifacts[@]} == 3 )) || die 'Не удалось подготовить plan artifacts.'
+  prepare_plan_artifacts
+  artifacts=("$PREPARED_PLAN_FILE" "$PREPARED_USERS_FILE" "$PREPARED_CADDY_FILE")
+  [[ -s "${artifacts[0]}" && -s "${artifacts[1]}" && -s "${artifacts[2]}" ]] ||
+    die 'Не удалось подготовить plan artifacts.'
   apply_installation "$candidate_binary" "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
 }
 
@@ -3594,8 +3874,10 @@ apply_state_change() {
   if [[ -x "$PANEL_BIN" && -x "$BRIDGE_BIN" ]]; then stage_installed_panel_binary; else prepare_panel_binary; fi
   prepare_panel_auth_candidate
   local -a artifacts=()
-  mapfile -t artifacts < <(prepare_plan_artifacts)
-  (( ${#artifacts[@]} == 3 )) || die 'Не удалось подготовить plan artifacts.'
+  prepare_plan_artifacts
+  artifacts=("$PREPARED_PLAN_FILE" "$PREPARED_USERS_FILE" "$PREPARED_CADDY_FILE")
+  [[ -s "${artifacts[0]}" && -s "${artifacts[1]}" && -s "${artifacts[2]}" ]] ||
+    die 'Не удалось подготовить plan artifacts.'
   apply_installation "$candidate_binary" "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
 }
 
@@ -3668,36 +3950,102 @@ apply_panel_connection_state() {
   if [[ "$TLS_MODE" == 'existing' ]]; then
     validate_existing_certificate
   fi
-  validate_connection_dns "$PREVIOUS_DOMAIN"
+  if [[ "$PANEL_DECOY_ONLY" != '1' ]]; then
+    validate_connection_dns "$PREVIOUS_DOMAIN"
+  fi
   PANEL_BASEPATH=$("$(find_python)" - "$CADDY_CONFIG" <<'PY'
 import re
 import sys
 with open(sys.argv[1], encoding="utf-8") as fh:
     text = fh.read()
-match = re.search(r'handle_path "([A-Za-z0-9_-]{32,64})/\*" \{', text)
+match = re.search(r'handle_path "/([A-Za-z0-9_-]{32,64})/\*" \{', text)
 if not match:
     raise SystemExit("panel base path could not be read from managed Caddyfile")
 print(match.group(1))
 PY
 )
   local -a artifacts=()
-  mapfile -t artifacts < <(prepare_plan_artifacts)
-  (( ${#artifacts[@]} == 3 )) || die 'Не удалось подготовить новую конфигурацию подключения.'
+  prepare_plan_artifacts
+  artifacts=("$PREPARED_PLAN_FILE" "$PREPARED_USERS_FILE" "$PREPARED_CADDY_FILE")
+  [[ -s "${artifacts[0]}" && -s "${artifacts[1]}" && -s "${artifacts[2]}" ]] ||
+    die 'Не удалось подготовить новую конфигурацию подключения.'
 
   begin_transaction
+  if [[ "$PANEL_DECOY_ONLY" == '1' ]]; then
+    [[ -n "$PANEL_DECOY_DOMAIN" && -s "$PANEL_DECOY_STAGE_FILE" ]] || die 'HTML-заглушка не подготовлена.'
+    local decoy_dir="${CONFIG_DIR}/decoys/${PANEL_DECOY_DOMAIN}"
+    install -d -m 0750 -o root -g "$SERVICE_GROUP" -- "$decoy_dir"
+    install_file_atomically "$PANEL_DECOY_STAGE_FILE" "${decoy_dir}/index.html" 0640 root "$SERVICE_GROUP"
+  fi
   install_candidate_config "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
+  replace_static_site
   maybe_fail 'config_committed'
   validate_panel_user_candidate
   systemctl restart "$SERVICE_NAME"
   service_is_active || die 'Служба прокси не запустилась после изменения подключения.'
   maybe_fail 'service_started'
-  apply_firewall
-  wait_for_tls_and_decoy
+  if [[ "$PANEL_DECOY_ONLY" != '1' ]]; then
+    apply_firewall
+    wait_for_tls_and_decoy
+  elif [[ "$PANEL_DECOY_DOMAIN" == "$PROBE_SECRET" ]]; then
+    if [[ "$TLS_MODE" == 'existing' ]]; then
+      openssl x509 -in "$SOURCE_CERT_PATH" -checkhost "$PANEL_DECOY_DOMAIN" -noout >/dev/null 2>&1 ||
+        die "Сертификат не содержит SAN для ${PANEL_DECOY_DOMAIN}."
+    fi
+    wait_for_decoy_domain_tls "$PANEL_DECOY_DOMAIN"
+  fi
   run_panel_user_health_checks
   replace_client_bundle "${artifacts[0]}" "${artifacts[1]}"
   maybe_fail 'client_bundle_written'
   install_manifest
   commit_transaction
+}
+
+
+parse_panel_decoy_change_request() {
+  local parsed
+  parsed=$("$(find_python)" -c '
+import base64, json, re, sys
+try:
+    request=json.load(sys.stdin)
+    if type(request) is not dict or set(request)!={"operation","payload"} or request["operation"]!="decoy.update": raise ValueError()
+    p=request["payload"]
+    if type(p) is not dict or set(p)!={"domain","html"}: raise ValueError()
+    domain,html=p["domain"],p["html"]
+    if type(domain) is not str or not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?",domain): raise ValueError()
+    labels=domain.split(".")
+    if len(domain)>253 or any(not x or len(x)>63 or x[0]=="-" or x[-1]=="-" for x in labels): raise ValueError()
+    if type(html) is not str or not html or len(html.encode("utf-8"))>48*1024 or chr(0) in html: raise ValueError()
+    print(domain)
+    print(base64.b64encode(html.encode("utf-8")).decode("ascii"))
+except Exception:
+    raise SystemExit("invalid panel decoy request")
+') || die 'Запрос HTML-заглушки имеет неверный формат.'
+  mapfile -t PANEL_DECOY_REQUEST_FIELDS <<<"$parsed"
+  (( ${#PANEL_DECOY_REQUEST_FIELDS[@]} == 2 )) || die 'Запрос HTML-заглушки неполон.'
+}
+panel_decoy_change_command() {
+  noninteractive_guard
+  [[ -f "$SETTINGS_FILE" && ! -L "$SETTINGS_FILE" && -f "$USERS_FILE" && ! -L "$USERS_FILE" ]] ||
+    die 'Управляемая конфигурация подключения не найдена.'
+  parse_panel_decoy_change_request
+  load_settings
+  load_users
+  PANEL_DECOY_DOMAIN=${PANEL_DECOY_REQUEST_FIELDS[0]}
+  [[ "$PANEL_DECOY_DOMAIN" == "$DOMAIN" || "$PANEL_DECOY_DOMAIN" == "$PROBE_SECRET" ]] ||
+    die 'Выбранная DNS-запись не принадлежит текущему подключению.'
+  ensure_runtime_dir
+  PANEL_DECOY_STAGE_FILE=$(mktemp "${RUNTIME_DIR}/decoy-html.XXXXXX")
+  printf '%s' "${PANEL_DECOY_REQUEST_FIELDS[1]}" | base64 -d >"$PANEL_DECOY_STAGE_FILE" ||
+    die 'Не удалось декодировать HTML-заглушку.'
+  chmod 0600 "$PANEL_DECOY_STAGE_FILE"
+  PANEL_DECOY_ONLY=1
+  PREVIOUS_DOMAIN=$DOMAIN
+  apply_panel_connection_state >/dev/null
+  PANEL_DECOY_ONLY=0
+  rm -f -- "$PANEL_DECOY_STAGE_FILE"
+  PANEL_DECOY_STAGE_FILE=''
+  printf '{"ok":true}\n'
 }
 
 panel_connection_change_command() {
@@ -3718,45 +4066,40 @@ parse_panel_user_change_request() {
   local parsed
   # shellcheck disable=SC2016
   parsed=$("$(find_python)" -c '
-import json
-import re
-import sys
-
+import json, re, sys
 def unique_object(pairs):
     result = {}
     for key, value in pairs:
-        if key in result:
-            raise ValueError("duplicate key")
+        if key in result: raise ValueError("duplicate key")
         result[key] = value
     return result
-
 try:
     request = json.load(sys.stdin, object_pairs_hook=unique_object)
-    if type(request) is not dict or set(request) != {"operation", "payload"}:
-        raise ValueError("invalid request")
-    operation = request["operation"]
-    payload = request["payload"]
-    if operation not in {"users.create", "users.delete", "users.rotate"} or type(payload) is not dict:
-        raise ValueError("invalid operation")
-    expected = {"username", "password"} if operation in {"users.create", "users.rotate"} else {"username"}
-    if set(payload) != expected or any(type(value) is not str for value in payload.values()):
-        raise ValueError("invalid payload")
-    username = payload["username"]
-    if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", username):
-        raise ValueError("invalid username")
-    password = payload.get("password", "")
-    if operation in {"users.create", "users.rotate"} and not re.fullmatch(r"[A-Za-z0-9._~!$()*+,=@%/-]{12,128}", password):
-        raise ValueError("invalid password")
-    print(operation)
-    print(username)
-    print(password if password else "-")
+    if type(request) is not dict or set(request) != {"operation", "payload"}: raise ValueError("invalid request")
+    operation, payload = request["operation"], request["payload"]
+    if type(payload) is not dict: raise ValueError("invalid payload")
+    if operation in {"users.create", "users.rotate"}:
+        if set(payload) != {"username", "password"}: raise ValueError("invalid payload")
+        username, password, new_username = payload["username"], payload["password"], "-"
+    elif operation == "users.delete" or operation == "users.reset-traffic":
+        if set(payload) != {"username"}: raise ValueError("invalid payload")
+        username, password, new_username = payload["username"], "-", "-"
+    elif operation == "users.rename":
+        if not {"username", "new_username"}.issubset(payload) or set(payload) - {"username", "new_username", "password"}: raise ValueError("invalid payload")
+        username, new_username, password = payload["username"], payload["new_username"], payload.get("password", "")
+    else: raise ValueError("invalid operation")
+    if not isinstance(username, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", username): raise ValueError("invalid username")
+    if operation == "users.rename" and (not isinstance(new_username, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", new_username)): raise ValueError("invalid new username")
+    if operation in {"users.create", "users.rotate"} or (operation == "users.rename" and password):
+        if not isinstance(password, str) or not re.fullmatch(r"[A-Za-z0-9._~!$()*+,=@%/-]{12,128}", password): raise ValueError("invalid password")
+    if not password: password = "-"
+    print(operation); print(username); print(password); print(new_username)
 except Exception:
     raise SystemExit("invalid panel user request")
 ') || die 'Запрос управления пользователями имеет неверный формат.'
   mapfile -t PANEL_USER_REQUEST_FIELDS <<<"$parsed"
-  (( ${#PANEL_USER_REQUEST_FIELDS[@]} == 3 )) || die 'Запрос управления пользователями неполон.'
+  (( ${#PANEL_USER_REQUEST_FIELDS[@]} == 4 )) || die 'Запрос управления пользователями неполон.'
 }
-
 run_panel_user_health_checks() {
   info 'Проверяю Caddy, маршрут панели, HTTP/2 и доступность прокси.'
   wait_for_service
@@ -3779,17 +4122,19 @@ import re
 import sys
 with open(sys.argv[1], encoding="utf-8") as fh:
     text = fh.read()
-match = re.search(r'handle_path "([A-Za-z0-9_-]{32,64})/\*" \{', text)
+match = re.search(r'handle_path "/([A-Za-z0-9_-]{32,64})/\*" \{', text)
 if not match:
     raise SystemExit("panel base path could not be read from managed Caddyfile")
 print(match.group(1))
 PY
 )
   local -a artifacts=()
-  mapfile -t artifacts < <(prepare_plan_artifacts)
-  (( ${#artifacts[@]} == 3 )) || die 'Не удалось подготовить конфигурацию пользователей.'
+  prepare_plan_artifacts
+  artifacts=("$PREPARED_PLAN_FILE" "$PREPARED_USERS_FILE" "$PREPARED_CADDY_FILE")
+  [[ -s "${artifacts[0]}" && -s "${artifacts[1]}" && -s "${artifacts[2]}" ]] ||
+    die 'Не удалось подготовить конфигурацию пользователей.'
 
-  begin_panel_user_transaction
+  if (( TRANSACTION_ARMED != 1 )); then begin_panel_user_transaction; fi
   install_candidate_config "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
   maybe_fail 'config_committed'
   validate_panel_user_candidate
@@ -3812,6 +4157,46 @@ validate_panel_user_change_request() {
   printf '%s\t%s\n' "${PANEL_USER_REQUEST_FIELDS[0]}" "${PANEL_USER_REQUEST_FIELDS[1]}"
 }
 
+panel_user_reset_traffic() {
+  local username=$1 python_bin
+  [[ ! -L "$USER_USAGE_FILE" ]] || die 'Файл учёта трафика небезопасен.'
+  begin_panel_user_transaction
+  if [[ ! -e "$USER_USAGE_FILE" ]]; then install -m 0640 -o root -g "$SERVICE_GROUP" /dev/null "$USER_USAGE_FILE"; printf '%s\n' '{"users":{}}' >"$USER_USAGE_FILE"; elif [[ ! -f "$USER_USAGE_FILE" ]]; then die 'Файл учёта трафика небезопасен.'; fi
+  python_bin=$(find_python) || die 'Для сброса трафика нужен Python 3.'
+  "$python_bin" - "$USER_USAGE_FILE" "$username" <<'PY'
+import json, os, stat, sys, tempfile
+path, username = sys.argv[1:3]
+st = os.stat(path, follow_symlinks=False)
+if not stat.S_ISREG(st.st_mode) or st.st_mode & 0o022: raise SystemExit("unsafe traffic usage file")
+fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+with os.fdopen(fd, "r", encoding="utf-8") as source: doc = json.load(source)
+users = doc.setdefault("users", {})
+if not isinstance(users, dict): raise SystemExit("invalid traffic usage document")
+entry = users.setdefault(username, {})
+if not isinstance(entry, dict): raise SystemExit("invalid user traffic record")
+for key in ("used_bytes", "uploaded_bytes", "downloaded_bytes"): entry[key] = 0
+entry["active_sessions"] = 0
+directory = os.path.dirname(path)
+tmp_fd, tmp_path = tempfile.mkstemp(prefix=".user-usage-reset-", dir=directory)
+try:
+    os.fchmod(tmp_fd, stat.S_IMODE(st.st_mode))
+    if os.geteuid() == 0: os.fchown(tmp_fd, st.st_uid, st.st_gid)
+    with os.fdopen(tmp_fd, "w", encoding="utf-8") as target:
+        json.dump(doc, target, ensure_ascii=False, separators=(",", ":")); target.write("\n"); target.flush(); os.fsync(target.fileno())
+    os.replace(tmp_path, path)
+    dir_fd = os.open(directory, os.O_RDONLY); os.fsync(dir_fd); os.close(dir_fd)
+finally:
+    if os.path.exists(tmp_path): os.unlink(tmp_path)
+PY
+  systemctl restart "$SERVICE_NAME"
+  service_is_active || die 'Прокси не запустился после сброса трафика.'
+  run_panel_user_health_checks
+  rm -f -- "$TRANSACTION_FILE"
+  printf '%s\n' 'committed' >"${CURRENT_BACKUP}/status"
+  TRANSACTION_COMMITTED=1
+  TRANSACTION_ARMED=0
+  TRANSACTION_SCOPE='full'
+}
 panel_user_change_command() {
   noninteractive_guard
   [[ -f "$SETTINGS_FILE" && ! -L "$SETTINGS_FILE" && -f "$USERS_FILE" && ! -L "$USERS_FILE" ]] ||
@@ -3820,6 +4205,7 @@ panel_user_change_command() {
   local operation=${PANEL_USER_REQUEST_FIELDS[0]}
   local username=${PANEL_USER_REQUEST_FIELDS[1]}
   local password=${PANEL_USER_REQUEST_FIELDS[2]}
+  local new_username=${PANEL_USER_REQUEST_FIELDS[3]}
   [[ "$password" == "-" ]] && password=""
   load_settings
   load_users
@@ -3844,6 +4230,65 @@ panel_user_change_command() {
     users.rotate)
       (( index >= 0 )) || die 'Пользователь не найден.'
       PASSWORDS[index]=$password
+      ;;
+    users.rename)
+      (( index >= 0 )) || die 'Пользователь не найден.'
+      for current in "${!USERNAMES[@]}"; do
+        [[ "${USERNAMES[$current]}" == "$new_username" && "$current" != "$index" ]] && die 'Пользователь с новым логином уже существует.'
+      done
+      begin_panel_user_transaction
+      USERNAMES[index]=$new_username
+      [[ -z "$password" ]] || PASSWORDS[index]=$password
+      install -d -m 0750 -o root -g "$SERVICE_GROUP" -- "$(dirname "$USER_POLICY_FILE")"
+      if [[ ! -e "$USER_POLICY_FILE" ]]; then install -m 0640 -o root -g "$SERVICE_GROUP" /dev/null "$USER_POLICY_FILE"; printf '%s\n' '{"users":{}}' >"$USER_POLICY_FILE"; fi
+      "$(find_python)" - "$USER_POLICY_FILE" "$username" "$new_username" <<'PY'
+import json, os, stat, sys, tempfile
+path, old, new = sys.argv[1:4]
+st=os.stat(path,follow_symlinks=False)
+if not stat.S_ISREG(st.st_mode) or st.st_mode & 0o022: raise SystemExit("unsafe user policy file")
+with open(path,encoding="utf-8") as source: doc=json.load(source)
+users=doc.setdefault("users",{})
+if old in users:
+    if new in users: raise SystemExit("new username policy already exists")
+    users[new]=users.pop(old)
+fd,tmp=tempfile.mkstemp(prefix=".users-policy-rename-",dir=os.path.dirname(path))
+try:
+    os.fchmod(fd,stat.S_IMODE(st.st_mode))
+    if os.geteuid()==0: os.fchown(fd,st.st_uid,st.st_gid)
+    with os.fdopen(fd,"w",encoding="utf-8") as target:
+        json.dump(doc,target,ensure_ascii=False,separators=(",",":"));target.write("\n");target.flush();os.fsync(target.fileno())
+    os.replace(tmp,path)
+finally:
+    if os.path.exists(tmp): os.unlink(tmp)
+PY
+      if [[ -f "$USER_USAGE_FILE" && ! -L "$USER_USAGE_FILE" ]]; then
+        "$(find_python)" - "$USER_USAGE_FILE" "$username" "$new_username" <<'PY'
+import json, os, stat, sys, tempfile
+path, old, new = sys.argv[1:4]
+st=os.stat(path,follow_symlinks=False)
+if not stat.S_ISREG(st.st_mode) or st.st_mode & 0o022: raise SystemExit("unsafe traffic usage file")
+with open(path,encoding="utf-8") as source: doc=json.load(source)
+users=doc.setdefault("users",{})
+if old in users:
+    if new in users: raise SystemExit("new username usage already exists")
+    users[new]=users.pop(old)
+fd,tmp=tempfile.mkstemp(prefix=".user-usage-rename-",dir=os.path.dirname(path))
+try:
+    os.fchmod(fd,stat.S_IMODE(st.st_mode))
+    if os.geteuid()==0: os.fchown(fd,st.st_uid,st.st_gid)
+    with os.fdopen(fd,"w",encoding="utf-8") as target:
+        json.dump(doc,target,ensure_ascii=False,separators=(",",":"));target.write("\n");target.flush();os.fsync(target.fileno())
+    os.replace(tmp,path)
+finally:
+    if os.path.exists(tmp): os.unlink(tmp)
+PY
+      fi
+      ;;
+    users.reset-traffic)
+      (( index >= 0 )) || die 'Пользователь не найден.'
+      panel_user_reset_traffic "$username"
+      printf '{"ok":true,"username":"%s"}\n' "$username"
+      return 0
       ;;
     *)
       die 'Операция управления пользователями не поддерживается.'
@@ -4042,6 +4487,7 @@ rollback_previous_operation_flow() {
   begin_transaction
   systemctl stop "$SERVICE_NAME" >/dev/null 2>&1 || true
   systemctl stop "$PANEL_SERVICE_NAME" >/dev/null 2>&1 || true
+  systemctl stop "$BRIDGE_SERVICE_NAME" >/dev/null 2>&1 || true
   restore_target_from_backup "$backup" 'config' "$CONFIG_DIR"
   restore_target_from_backup "$backup" 'binary' "$CADDY_BIN"
   restore_target_from_backup "$backup" 'unit' "$SERVICE_FILE"
@@ -4054,14 +4500,31 @@ rollback_previous_operation_flow() {
   restore_target_from_backup "$backup" 'panel-state' "$PANEL_STATE_DIR"
   restore_target_from_backup "$backup" 'panel-binary' "$PANEL_BIN"
   restore_target_from_backup "$backup" 'panel-unit' "$PANEL_SERVICE_FILE"
+  restore_target_from_backup "$backup" 'bridge-binary' "$BRIDGE_BIN"
+  restore_target_from_backup "$backup" 'bridge-unit' "$BRIDGE_SERVICE_FILE"
   systemctl daemon-reload
 
   local old_active old_enabled
   old_active=$(awk -F= '$1=="service_active"{print $2}' "${backup}/service.state")
   old_enabled=$(awk -F= '$1=="service_enabled"{print $2}' "${backup}/service.state")
-  local old_panel_active old_panel_enabled
+  local old_panel_active old_panel_enabled old_bridge_active old_bridge_enabled
   old_panel_active=$(awk -F= '$1=="panel_active"{print $2}' "${backup}/service.state")
   old_panel_enabled=$(awk -F= '$1=="panel_enabled"{print $2}' "${backup}/service.state")
+  old_bridge_active=$(awk -F= '$1=="bridge_active"{print $2}' "${backup}/service.state")
+  old_bridge_enabled=$(awk -F= '$1=="bridge_enabled"{print $2}' "${backup}/service.state")
+  old_bridge_active=${old_bridge_active:-0}
+  old_bridge_enabled=${old_bridge_enabled:-0}
+  if [[ "$old_bridge_enabled" == '1' && -f "$BRIDGE_SERVICE_FILE" ]]; then
+    systemctl enable "$BRIDGE_SERVICE_NAME" >/dev/null
+  else
+    systemctl disable "$BRIDGE_SERVICE_NAME" >/dev/null 2>&1 || true
+  fi
+  if [[ "$old_bridge_active" == '1' && -f "$BRIDGE_SERVICE_FILE" ]]; then
+    systemctl start "$BRIDGE_SERVICE_NAME"
+    systemctl is-active --quiet "$BRIDGE_SERVICE_NAME"
+  else
+    systemctl stop "$BRIDGE_SERVICE_NAME" >/dev/null 2>&1 || true
+  fi
   if [[ "$old_panel_enabled" == '1' && -f "$PANEL_SERVICE_FILE" ]]; then
     systemctl enable "$PANEL_SERVICE_NAME" >/dev/null
   else
@@ -4190,8 +4653,10 @@ apply_noninteractive_loaded_plan() {
   prepare_panel_binary
   prepare_panel_auth_candidate
   local -a artifacts=()
-  mapfile -t artifacts < <(prepare_plan_artifacts)
-  (( ${#artifacts[@]} == 3 )) || die 'Не удалось подготовить plan artifacts.'
+  prepare_plan_artifacts
+  artifacts=("$PREPARED_PLAN_FILE" "$PREPARED_USERS_FILE" "$PREPARED_CADDY_FILE")
+  [[ -s "${artifacts[0]}" && -s "${artifacts[1]}" && -s "${artifacts[2]}" ]] ||
+    die 'Не удалось подготовить plan artifacts.'
   apply_installation "$candidate_binary" "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
 }
 
@@ -4403,6 +4868,10 @@ main() {
     --internal-panel-connection-change)
       [[ $# == 1 ]] || die 'Команда принимает только JSON из stdin.'
       panel_connection_change_command
+      ;;
+    --internal-panel-decoy-change)
+      [[ $# == 1 ]] || die 'Команда принимает только JSON из stdin.'
+      panel_decoy_change_command
       ;;
     --internal-panel-user-change)
       [[ $# == 1 ]] || die 'Команда принимает только JSON из stdin.'

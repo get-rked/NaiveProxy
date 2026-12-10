@@ -107,6 +107,9 @@ type Handler struct {
 
 	// TODO: temporary/deprecated - we should try to reuse existing authentication modules instead!
 	AuthCredentials [][]byte `json:"auth_credentials,omitempty"` // slice with base64-encoded credentials
+	PolicyFile string `json:"policy_file,omitempty"`
+	UsageFile string `json:"usage_file,omitempty"`
+	accounting *accountingStore
 }
 
 // CaddyModule returns the Caddy module information.
@@ -118,8 +121,16 @@ func (Handler) CaddyModule() caddy.ModuleInfo {
 }
 
 // Provision ensures that h is set up properly before use.
+func (h *Handler) Cleanup() error {
+	if h.accounting != nil { return h.accounting.close() }
+	return nil
+}
+
 func (h *Handler) Provision(ctx caddy.Context) error {
 	h.logger = ctx.Logger(h)
+	store, err := newAccountingStore(h.UsageFile)
+	if err != nil { return fmt.Errorf("load user traffic accounting: %w", err) }
+	h.accounting = store
 
 	if h.DialTimeout <= 0 {
 		h.DialTimeout = caddy.Duration(30 * time.Second)
@@ -241,6 +252,7 @@ func (h *Handler) Provision(ctx caddy.Context) error {
 		}
 	}
 
+	store.startFlushLoop()
 	return nil
 }
 
@@ -252,8 +264,24 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 	}
 
 	var authErr error
+	var username string
+	var tracker *quotaTracker
 	if h.AuthCredentials != nil {
-		authErr = h.checkCredentials(r)
+		username, authErr = h.checkCredentials(r)
+	}
+	if authErr == nil && username != "" {
+		policy, policyErr := loadAccountPolicy(h.PolicyFile, username)
+		if policyErr != nil { authErr = policyErr } else if h.accounting != nil {
+			usage := h.accounting.usage(username)
+			if policy.TrafficLimitBytes > 0 && usage.UsedBytes >= policy.TrafficLimitBytes { authErr = errTrafficLimitReached }
+			if authErr == nil {
+				h.accounting.setPolicyLimit(username, policy.TrafficLimitBytes)
+				tracker = &quotaTracker{store:h.accounting, username:username, policyPath:h.PolicyFile, limit:policy.TrafficLimitBytes, policyChecked:time.Now(), cachedPolicy:policy}
+				remoteIP:=clientIPFromRequest(r)
+   userAgent:=r.UserAgent()
+   if err := h.accounting.session(username,1,remoteIP,userAgent);err!=nil{authErr=err}else{defer h.accounting.session(username,-1,remoteIP,userAgent)}
+			}
+		}
 	}
 	if h.ProbeResistance != nil && len(h.ProbeResistance.Domain) > 0 && reqHost == h.ProbeResistance.Domain {
 		return serveHiddenPage(w, authErr)
@@ -344,12 +372,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 
 		switch r.ProtoMajor {
 		case 1: // http1: hijack the whole flow
-			return serveHijack(w, targetConn)
+			return serveHijack(w, targetConn, tracker)
 		case 2: // http2: keep reading from "request" and writing into same response
 			fallthrough
 		case 3:
 			defer r.Body.Close()
-			return dualStream(targetConn, r.Body, w, r.Header.Get("Padding") != "")
+			return dualStreamAccounted(targetConn, r.Body, w, r.Header.Get("Padding") != "", tracker)
 		}
 
 		panic("There was a check for http version, yet it's incorrect")
@@ -370,6 +398,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 	r.RequestURI = ""
 
 	removeHopByHop(r.Header)
+	if tracker != nil && r.Body != nil { r.Body = accountingReadCloser{ReadCloser:r.Body, tracker:tracker, direction:"upload"} }
 
 	if !h.HideIP {
 		r.Header.Add("Forwarded", "for=\""+r.RemoteAddr+"\"")
@@ -434,6 +463,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 
 	if response != nil {
 		defer response.Body.Close()
+		if tracker != nil { response.Body = accountingReadCloser{ReadCloser:response.Body, tracker:tracker, direction:"download"} }
 	}
 	if err != nil {
 		if _, ok := err.(caddyhttp.HandlerError); ok {
@@ -446,46 +476,29 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 	return forwardResponse(w, response)
 }
 
-func (h Handler) checkCredentials(r *http.Request) error {
+func (h Handler) checkCredentials(r *http.Request) (string, error) {
 	pa := strings.Split(r.Header.Get("Proxy-Authorization"), " ")
-	if len(pa) != 2 {
-		return errors.New("Proxy-Authorization is required! Expected format: <type> <credentials>")
-	}
-	if strings.ToLower(pa[0]) != "basic" {
-		return errors.New("auth type is not supported")
-	}
+	if len(pa) != 2 { return "", errors.New("Proxy-Authorization is required! Expected format: <type> <credentials>") }
+	if strings.ToLower(pa[0]) != "basic" { return "", errors.New("auth type is not supported") }
 	for _, creds := range h.AuthCredentials {
 		if subtle.ConstantTimeCompare(creds, []byte(pa[1])) == 1 {
-			repl := r.Context().Value(caddy.ReplacerCtxKey).(*caddy.Replacer)
 			buf := make([]byte, base64.StdEncoding.DecodedLen(len(creds)))
-			_, _ = base64.StdEncoding.Decode(buf, creds) // should not err ever since we are decoding a known good input
-			cred := string(buf)
-			repl.Set("http.auth.user.id", cred[:strings.IndexByte(cred, ':')])
-			// Please do not consider this to be timing-attack-safe code. Simple equality is almost
-			// mindlessly substituted with constant time algo and there ARE known issues with this code,
-			// e.g. size of smallest credentials is guessable. TODO: protect from all the attacks! Hash?
-			return nil
+			_, _ = base64.StdEncoding.Decode(buf, creds)
+			cred := string(buf); username := cred[:strings.IndexByte(cred, ':')]
+			repl := r.Context().Value(caddy.ReplacerCtxKey).(*caddy.Replacer)
+			repl.Set("http.auth.user.id", username)
+			return username, nil
 		}
 	}
 	repl := r.Context().Value(caddy.ReplacerCtxKey).(*caddy.Replacer)
 	buf := make([]byte, base64.StdEncoding.DecodedLen(len([]byte(pa[1]))))
 	n, err := base64.StdEncoding.Decode(buf, []byte(pa[1]))
-	if err != nil {
-		repl.Set("http.auth.user.id", "invalidbase64:"+err.Error())
-		return err
-	}
+	if err != nil { repl.Set("http.auth.user.id", "invalidbase64:"+err.Error()); return "", err }
 	if utf8.Valid(buf[:n]) {
-		cred := string(buf[:n])
-		i := strings.IndexByte(cred, ':')
-		if i >= 0 {
-			repl.Set("http.auth.user.id", "invalid:"+cred[:i])
-		} else {
-			repl.Set("http.auth.user.id", "invalidformat:"+cred)
-		}
-	} else {
-		repl.Set("http.auth.user.id", "invalid::")
-	}
-	return errors.New("invalid credentials")
+		cred := string(buf[:n]); i := strings.IndexByte(cred, ':')
+		if i >= 0 { repl.Set("http.auth.user.id", "invalid:"+cred[:i]) } else { repl.Set("http.auth.user.id", "invalidformat:"+cred) }
+	} else { repl.Set("http.auth.user.id", "invalid::") }
+	return "", errors.New("invalid credentials")
 }
 
 func (h Handler) shouldServePACFile(r *http.Request) bool {
@@ -628,7 +641,7 @@ func serveHiddenPage(w http.ResponseWriter, authErr error) error {
 
 // Hijacks the connection from ResponseWriter, writes the response and proxies data between targetConn
 // and hijacked connection.
-func serveHijack(w http.ResponseWriter, targetConn net.Conn) error {
+func serveHijack(w http.ResponseWriter, targetConn net.Conn, tracker *quotaTracker) error {
 	w.WriteHeader(http.StatusOK)
 	clientConn, brw, err := http.NewResponseController(w).Hijack()
 	if err != nil {
@@ -640,7 +653,17 @@ func serveHijack(w http.ResponseWriter, targetConn net.Conn) error {
 	// snippet borrowed from `proxy` plugin
 	if n := brw.Reader.Buffered(); n > 0 {
 		rbuf, _ := brw.Peek(n)
-		_, _ = targetConn.Write(rbuf)
+		if tracker != nil {
+			reserved, reserveErr := tracker.reserve(len(rbuf))
+			if reserveErr != nil || reserved != len(rbuf) {
+				if reserved > 0 { _ = tracker.commit(reserved, 0) }
+				_ = targetConn.Close()
+				return caddyhttp.Error(http.StatusForbidden, errTrafficLimitReached)
+			}
+			written, writeErr := targetConn.Write(rbuf)
+			if commitErr := tracker.commitDirection(reserved, written, "upload"); commitErr != nil { return commitErr }
+			if writeErr != nil { return writeErr }
+		} else if _, err := targetConn.Write(rbuf); err != nil { return err }
 	}
 	err = brw.Flush()
 	if err != nil {
@@ -648,7 +671,22 @@ func serveHijack(w http.ResponseWriter, targetConn net.Conn) error {
 			fmt.Errorf("failed to flush to client: %v", err))
 	}
 
-	return dualStream(targetConn, clientConn, clientConn, false)
+	return dualStreamAccounted(targetConn, clientConn, clientConn, false, tracker)
+}
+
+func dualStreamAccounted(target net.Conn, clientReader io.ReadCloser, clientWriter io.Writer, padding bool, tracker *quotaTracker) error {
+	if tracker != nil {
+		originalTarget, originalReader, originalWriter := target, clientReader, clientWriter
+		tracker.stop = func() {
+			_ = originalTarget.Close()
+			_ = originalReader.Close()
+			if closer, ok := originalWriter.(io.Closer); ok { _ = closer.Close() }
+		}
+		target = accountingConn{Conn:target, tracker:tracker, direction:"download"}
+		if conn, ok := clientReader.(net.Conn); ok { clientReader = accountingReadCloser{ReadCloser:conn, tracker:tracker, direction:"upload"} } else { clientReader = accountingReadCloser{ReadCloser:clientReader, tracker:tracker, direction:"upload"} }
+		if conn, ok := clientWriter.(net.Conn); ok { clientWriter = accountingConn{Conn:conn, tracker:tracker} }
+	}
+	return dualStream(target, clientReader, clientWriter, padding)
 }
 
 const (

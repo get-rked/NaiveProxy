@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import ast
 import io
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -251,6 +253,20 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_bridge_unit_supports_runtime_directory_and_netlink_checks(self) -> None:
+        unit_path = self.temp / "naiveproxy-manager-bridge.service"
+        self.run_manager("--internal-render-bridge-unit", to_msys(unit_path))
+        unit = unit_path.read_text(encoding="utf-8")
+        self.assertIn("RuntimeDirectory=naiveproxy-manager naiveproxy-manager-panel", unit)
+        read_write_paths = next(
+            line for line in unit.splitlines() if line.startswith("ReadWritePaths=")
+        )
+        self.assertNotIn("/run/naiveproxy-manager", read_write_paths)
+        self.assertIn(
+            "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK",
+            unit,
+        )
+
     def test_settings_and_users_validate(self) -> None:
         result = self.run_manager(
             "--internal-validate-settings",
@@ -330,8 +346,8 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("order forward_proxy first", config)
         self.assertIn("protocols h1 h2", config)
         self.assertNotIn("protocols h1 h2 h3", config)
-        self.assertIn(":443, proxy.example.com {", config)
-        self.assertNotIn(":443, proxy.example.com, probe.example.com", config)
+        self.assertIn(":443, proxy.example.com, probe.example.com {", config)
+        self.assertNotIn(":443, proxy.example.com {", config)
         self.assertIn("admin off", config)
         self.assertNotIn("admin 127.0.0.1", config)
         self.assertEqual(config.count("basic_auth "), 2)
@@ -349,6 +365,29 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("exclude http.handlers.forward_proxy", config)
         self.assertIn("root * \"/opt/NaiveProxy/www\"", config)
         self.assertIn("file_server", config)
+
+    def test_custom_html_decoy_is_routed_by_dns_name(self) -> None:
+        config_root = self.temp / "managed-config"
+        site_root = config_root / "decoys" / "proxy.example.com"
+        site_root.mkdir(parents=True)
+        (site_root / "index.html").write_text(
+            "<!doctype html><h1>Custom decoy</h1>", encoding="utf-8"
+        )
+        result = self.run_manager(
+            "--internal-render-config",
+            to_msys(self.plan_path),
+            to_msys(self.users_path),
+            extra_env={"NAIVEPROXY_MANAGER_CONFIG_DIR": str(config_root)},
+        )
+        config = result.stdout
+        self.assertIn("@decoy_site_0", config)
+        self.assertIn("host proxy.example.com", config)
+        self.assertIn("not method CONNECT", config)
+        self.assertIn(
+            f'root * "{config_root / "decoys" / "proxy.example.com"}"',
+            config,
+        )
+        self.assertLess(config.index("@decoy_site_0"), config.index("forward_proxy {"))
 
     def test_h2_only_config_disables_h3(self) -> None:
         self.write_plan(base_plan(server__http3=False))
@@ -985,6 +1024,62 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         )[0]
         self.assertIn("CADDY_CORE_VERSION", stage_body)
         self.assertNotIn("v2.11.2", stage_body)
+        self.assertIn("caddy_has_user_accounting", stage_body)
+
+    def test_caddy_user_accounting_check_requires_both_directives(self) -> None:
+        runtime = self.temp / "runtime"
+        runtime.mkdir()
+        supports = self.temp / "caddy-supports-accounting"
+        supports.write_text(
+            "#!/usr/bin/env bash\n"
+            'if [[ "$1" == "adapt" ]]; then\n'
+            '  grep -q "policy_file" "$3" && grep -q "usage_file" "$3"\n'
+            "  exit $?\n"
+            "fi\n"
+            'if [[ "$1" == "list-modules" ]]; then echo http.handlers.forward_proxy; exit 0; fi\n'
+            "exit 1\n",
+            encoding="utf-8",
+        )
+        supports.chmod(0o700)
+        rejects = self.temp / "caddy-missing-usage"
+        rejects.write_text(
+            "#!/usr/bin/env bash\n"
+            'if [[ "$1" == "adapt" ]]; then grep -q "usage_file" "$3" && exit 1; exit 0; fi\n'
+            'if [[ "$1" == "list-modules" ]]; then echo http.handlers.forward_proxy; exit 0; fi\n'
+            "exit 1\n",
+            encoding="utf-8",
+        )
+        rejects.chmod(0o700)
+        env = os.environ.copy()
+        env.update(
+            {
+                "NAIVEPROXY_MANAGER_SOURCE_ONLY": "1",
+                "NAIVEPROXY_MANAGER_TEST_MODE": "1",
+                "NAIVEPROXY_MANAGER_RUNTIME_DIR": str(runtime),
+            }
+        )
+        prefix = (
+            f"source {to_msys(SCRIPT)!r}; "
+            "LOCK_ACQUIRED=1; ensure_runtime_dir; "
+        )
+        good = subprocess.run(
+            [str(BASH), "-lc", prefix + f"caddy_has_user_accounting {to_msys(supports)!r}"],
+            env=env,
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+        self.assertEqual(good.returncode, 0, good.stderr)
+        bad = subprocess.run(
+            [str(BASH), "-lc", prefix + f"caddy_has_user_accounting {to_msys(rejects)!r}"],
+            env=env,
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+        self.assertNotEqual(bad.returncode, 0)
 
     def test_caddy_module_check_avoids_pipefail_sigpipe(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
@@ -1028,8 +1123,12 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
 
     def test_standalone_installer_downloads_pinned_forwardproxy_source(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
-        source_ref = "852a666b392795381f1877e0c4ae8b1782472240"
-        self.assertIn(f"readonly FORWARDPROXY_SOURCE_REF='{source_ref}'", source)
+        pin_line = next(
+            (line for line in source.splitlines() if line.startswith("readonly FORWARDPROXY_SOURCE_REF=")),
+            "",
+        )
+        source_ref = pin_line.split("'", 2)[1] if pin_line.count("'") >= 2 else ""
+        self.assertRegex(source_ref, r"^[0-9a-f]{40}$")
         self.assertIn(
             'https://codeload.github.com/get-rked/NaiveProxy/tar.gz/${FORWARDPROXY_SOURCE_REF}',
             source,
@@ -1114,6 +1213,193 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("header_up X-Real-IP {remote_host}", config)
         self.assertIn(f'redir "/{basepath}/" 308', config)
 
+
+    def test_prepare_plan_artifacts_keeps_files_in_parent_shell(self) -> None:
+        runtime = self.temp / "runtime"
+        runtime.mkdir()
+        env = os.environ.copy()
+        env.update({
+            "NAIVEPROXY_MANAGER_SOURCE_ONLY": "1",
+            "NAIVEPROXY_MANAGER_TEST_MODE": "1",
+            "NAIVEPROXY_MANAGER_RUNTIME_DIR": str(runtime),
+        })
+        code = (
+            f"source {to_msys(SCRIPT)!r}; "
+            "ensure_runtime_dir() { :; }; "
+            "write_plan_json() { printf '%s\\n' plan >$1; }; "
+            "write_users_file() { printf '%s\\n' users >$1; }; "
+            "render_caddyfile() { printf '%s\\n' '{' '}'; }; "
+            "prepare_plan_artifacts; "
+            "test -s $PREPARED_PLAN_FILE && "
+            "test -s $PREPARED_USERS_FILE && "
+            "test -s $PREPARED_CADDY_FILE"
+        )
+        result = subprocess.run(
+            [str(BASH), "-lc", code],
+            env=env,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(list(runtime.glob("plan.*"))), 1)
+        self.assertEqual(len(list(runtime.glob("users.*"))), 1)
+        self.assertEqual(len(list(runtime.glob("Caddyfile.*"))), 1)
+
+    def test_plan_artifacts_are_not_created_in_process_subshells(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        self.assertNotIn("mapfile -t artifacts < <(prepare_plan_artifacts)", source)
+        helper = source.split("prepare_plan_artifacts() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("PREPARED_PLAN_FILE=$(mktemp", helper)
+        self.assertNotIn("printf '%s\\n%s\\n%s\\n'", helper)
+
+
+    def test_cleanup_all_preserves_manager_exit_status(self) -> None:
+        env = os.environ.copy()
+        env["NAIVEPROXY_MANAGER_SOURCE_ONLY"] = "1"
+        code = (
+            f"source {to_msys(SCRIPT)!r}; "
+            "trap cleanup_all EXIT; "
+            "exit 23"
+        )
+        result = subprocess.run(
+            [str(BASH), "-lc", code],
+            env=env,
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 23, result.stderr)
+
+    def test_cleanup_all_does_not_remove_parent_runtime_from_subshell(self) -> None:
+        runtime = self.temp / "runtime-subshell-cleanup"
+        env = os.environ.copy()
+        env.update({
+            "NAIVEPROXY_MANAGER_SOURCE_ONLY": "1",
+            "NAIVEPROXY_MANAGER_TEST_MODE": "1",
+            "NAIVEPROXY_MANAGER_RUNTIME_DIR": str(runtime),
+        })
+        code = (
+            f"source {to_msys(SCRIPT)!r}; "
+            "LOCK_ACQUIRED=1; ensure_runtime_dir; "
+            "( cleanup_all ); "
+            '[[ -d "$RUNTIME_DIR" && -f "$RUNTIME_DIR/.owner" ]]'
+        )
+        result = subprocess.run(
+            [str(BASH), "-lc", code],
+            env=env,
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_runtime_dir_revalidates_stale_claim(self) -> None:
+        runtime = self.temp / "runtime-stale-claim"
+        env = os.environ.copy()
+        env.update({
+            "NAIVEPROXY_MANAGER_SOURCE_ONLY": "1",
+            "NAIVEPROXY_MANAGER_TEST_MODE": "1",
+            "NAIVEPROXY_MANAGER_RUNTIME_DIR": str(runtime),
+        })
+        code = (
+            f"source {to_msys(SCRIPT)!r}; "
+            "LOCK_ACQUIRED=1; ensure_runtime_dir; "
+            'rm -rf -- "$RUNTIME_DIR"; '
+            "ensure_runtime_dir; "
+            '[[ -d "$RUNTIME_DIR" && -f "$RUNTIME_DIR/.owner" ]]'
+        )
+        result = subprocess.run(
+            [str(BASH), "-lc", code],
+            env=env,
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_runtime_dir_adopts_empty_systemd_directory(self) -> None:
+        runtime = self.temp / "runtime-systemd"
+        runtime.mkdir(mode=0o750)
+        env = os.environ.copy()
+        env.update({
+            "NAIVEPROXY_MANAGER_SOURCE_ONLY": "1",
+            "NAIVEPROXY_MANAGER_TEST_MODE": "1",
+            "NAIVEPROXY_MANAGER_RUNTIME_DIR": str(runtime),
+        })
+        code = (
+            f"source {to_msys(SCRIPT)!r}; "
+            "LOCK_ACQUIRED=1; "
+            "ensure_runtime_dir; "
+            'test "$RUNTIME_CLAIMED" = 1 && '
+            'grep -Fxq "$APP_ID" "$RUNTIME_DIR/.owner"'
+        )
+        result = subprocess.run(
+            [str(BASH), "-lc", code],
+            env=env,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((runtime / ".owner").read_text(encoding="utf-8"), "naiveproxy-manager\n")
+        self.assertEqual((runtime / ".owner").stat().st_mode & 0o777, 0o600)
+
+    def test_runtime_dir_refuses_to_adopt_nonempty_unmarked_directory(self) -> None:
+        runtime = self.temp / "runtime-unmarked-nonempty"
+        runtime.mkdir(mode=0o750)
+        sentinel = runtime / "keep-me"
+        sentinel.write_text("do not delete", encoding="utf-8")
+        env = os.environ.copy()
+        env.update({
+            "NAIVEPROXY_MANAGER_SOURCE_ONLY": "1",
+            "NAIVEPROXY_MANAGER_TEST_MODE": "1",
+            "NAIVEPROXY_MANAGER_RUNTIME_DIR": str(runtime),
+        })
+        code = (
+            f"source {to_msys(SCRIPT)!r}; "
+            "LOCK_ACQUIRED=1; "
+            "ensure_runtime_dir"
+        )
+        result = subprocess.run(
+            [str(BASH), "-lc", code],
+            env=env,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("содержит неизвестные файлы", result.stderr)
+        self.assertEqual(sentinel.read_text(encoding="utf-8"), "do not delete")
+
+    def test_panel_basepath_extraction_matches_rendered_route(self) -> None:
+        basepath = "aBcdEF0123456789_aBcdEF0123456789"
+        self.write_users([("alice", "Abcdefghijk1_234")])
+        config = self.render_config(basepath)
+        source = SCRIPT.read_text(encoding="utf-8")
+        apply = source.split("apply_panel_user_state() {", 1)[1].split(
+            "\n}\n\nvalidate_panel_user_change_request", 1
+        )[0]
+        pattern_line = next(
+            line for line in apply.splitlines() if "match = re.search" in line
+        )
+        pattern = re.search(r"re.search\((r'.*?')", pattern_line).group(1)
+        match = re.search(ast.literal_eval(pattern), config)
+        self.assertIsNotNone(match)
+        self.assertEqual(match.group(1), basepath)
+
     def test_panel_route_rejects_untrusted_basepath(self) -> None:
         self.write_users([])
         result = self.run_manager(
@@ -1186,13 +1472,19 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("User=root", unit)
         self.assertIn("Group=${PANEL_GROUP}", unit)
         self.assertIn("RuntimeDirectoryMode=0750", unit)
-        self.assertIn("ReadWritePaths=${CONFIG_DIR}", unit)
-        self.assertIn("InaccessiblePaths=${inaccessible_paths}", unit)
-        self.assertIn('local inaccessible_paths="$PANEL_AUTH_FILE $CADDY_DATA_DIR"', unit)
+        self.assertIn("RuntimeDirectoryPreserve=restart", unit)
+        self.assertIn("ReadWritePaths=${INSTALL_ROOT}", unit)
+        self.assertIn("/etc/systemd/system", unit)
+        self.assertIn("${STATE_DIR}", unit)
+        self.assertIn("${BACKUP_ROOT}", unit)
+        self.assertIn("InaccessiblePaths=/etc/shadow /etc/gshadow /etc/ssh", unit)
+        self.assertNotIn("PANEL_AUTH_FILE", unit)
         self.assertIn("RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6", unit)
         self.assertIn("IPAddressDeny=any", unit)
         self.assertIn("IPAddressAllow=localhost", unit)
-        self.assertIn("CapabilityBoundingSet=CAP_CHOWN", unit)
+        self.assertIn("CapabilityBoundingSet=CAP_CHOWN CAP_DAC_READ_SEARCH", unit)
+        self.assertIn("SupplementaryGroups=${SERVICE_GROUP}", unit)
+        self.assertIn("InaccessiblePaths=/etc/shadow /etc/gshadow /etc/ssh", unit)
         self.assertIn("TimeoutStopSec=90s", unit)
         self.assertIn("KillMode=control-group", unit)
         caddy_unit = source.split("render_service_unit() {", 1)[1].split("\n}", 1)[0]

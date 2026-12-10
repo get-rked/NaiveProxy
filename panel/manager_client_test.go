@@ -129,6 +129,37 @@ func TestManagerClientDoesNotEnableMutationOperationsPrematurely(t *testing.T) {
 	}
 }
 
+func TestManagerClientAllowsBackupDeletion(t *testing.T) {
+	const backupID = "0123456789abcdef0123456789abcdef"
+	path := startManagerTestSocket(t, func(request managerRequest) managerResponse {
+		if request.Operation != "backups.delete" {
+			t.Errorf("unexpected operation %q", request.Operation)
+		}
+		var payload struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(request.Payload, &payload); err != nil {
+			t.Errorf("invalid backup deletion payload: %v", err)
+		}
+		if payload.ID != backupID {
+			t.Errorf("unexpected backup identifier %q", payload.ID)
+		}
+		return managerResponse{OK: true, Data: json.RawMessage(`{"operation_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"accepted","backup_id":"0123456789abcdef0123456789abcdef"}`)}
+	})
+	client := newManagerClient(path)
+	var result struct {
+		OperationID string `json:"operation_id"`
+		Status string `json:"status"`
+		BackupID string `json:"backup_id"`
+	}
+	if err := client.call(context.Background(), "backups.delete", map[string]string{"id": backupID}, &result); err != nil {
+		t.Fatalf("backup deletion was not forwarded to the manager bridge: %v", err)
+	}
+	if result.Status != "accepted" || result.BackupID != backupID {
+		t.Fatalf("unexpected backup deletion response: %+v", result)
+	}
+}
+
 func TestManagerClientRejectsUnknownResponseFields(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "strict.sock")
 	listener, err := net.Listen("unix", path)

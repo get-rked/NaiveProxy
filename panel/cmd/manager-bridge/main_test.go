@@ -39,7 +39,30 @@ func TestBridgeListsOnlyValidatedUsernamesFromSanitizedSnapshot(t *testing.T) {
 	if !got.OK { t.Fatalf("users.list failed: %+v", got) }
 	data, err := json.Marshal(got.Data)
 	if err != nil { t.Fatal(err) }
-	if string(data) != `{"users":["alice","bob"]}` { t.Fatalf("unexpected user data: %s", data) }
+	var result struct { Users []string `json:"users"`; Details map[string]userDetails `json:"details"` }
+	if err := json.Unmarshal(data, &result); err != nil { t.Fatal(err) }
+	if len(result.Users) != 2 || result.Users[0] != "alice" || result.Users[1] != "bob" || len(result.Details) != 2 { t.Fatalf("unexpected user data: %s", data) }
+}
+
+func TestBridgeUpdatesUserPolicyAndReportsLiveUsage(t *testing.T) {
+	statusPath := writeStatus(t, `{"usernames":["alice"]}`)
+	tmp := t.TempDir()
+	policyPath := filepath.Join(tmp, "users-policy.json")
+	usagePath := filepath.Join(tmp, "usage.json")
+	if err := os.WriteFile(policyPath, []byte(`{"users":{}}`), 0600); err != nil { t.Fatal(err) }
+	if err := os.WriteFile(usagePath, []byte(`{"users":{"alice":{"used_bytes":4096,"uploaded_bytes":123,"downloaded_bytes":456,"active_sessions":2,"last_remote_ip":"203.0.113.8","last_user_agent":"NaiveProxy/1.0","last_seen":"2026-12-10T01:00:00Z"}}}`), 0600); err != nil { t.Fatal(err) }
+	b := bridge{statusFile:statusPath, policyFile:policyPath, usageFile:usagePath, operations:newOperationRegistry()}
+	updated := b.handle(request{Operation:"users.update", Payload:json.RawMessage(`{"username":"alice","expires_at":"2030-01-01T00:00:00Z","traffic_limit_bytes":8192,"disabled":false}`)})
+	if !updated.OK { t.Fatalf("user policy update failed: %+v", updated) }
+	listed := b.handle(request{Operation:"users.list"})
+	if !listed.OK { t.Fatalf("user list failed: %+v", listed) }
+	encoded, err := json.Marshal(listed.Data); if err != nil { t.Fatal(err) }
+	var result struct { Details map[string]userDetails `json:"details"` }
+	if err := json.Unmarshal(encoded, &result); err != nil { t.Fatal(err) }
+	detail := result.Details["alice"]
+	if detail.TrafficLimitBytes != 8192 || detail.UsedBytes != 4096 || detail.UploadedBytes != 123 || detail.DownloadedBytes != 456 || detail.LastRemoteIP != "203.0.113.8" || detail.LastUserAgent != "NaiveProxy/1.0" || detail.ActiveSessions != 2 || !detail.Online || detail.ExpiresAt != "2030-01-01T00:00:00Z" {
+		t.Fatalf("unexpected persisted user details: %+v", detail)
+	}
 }
 
 func TestBridgeListsValidatedConnectionsFromSanitizedSnapshot(t *testing.T) {
@@ -132,8 +155,10 @@ cat >/dev/null
 echo '{"ok":true,"username":"alice"}'
 `
 	if err := os.WriteFile(command, []byte(script), 0700); err != nil { t.Fatal(err) }
-	b := bridge{managerCommand: command, operations: newOperationRegistry()}
-	got := b.handle(request{Operation:"users.create", Payload:json.RawMessage(`{"username":"alice","password":"Abcdefghijk1_234"}`)})
+	policyFile := filepath.Join(t.TempDir(), "users-policy.json")
+	if err := os.WriteFile(policyFile, []byte(`{"users":{}}`), 0600); err != nil { t.Fatal(err) }
+	b := bridge{managerCommand: command, operations: newOperationRegistry(), policyFile:policyFile}
+	got := b.handle(request{Operation:"users.create", Payload:json.RawMessage(`{"username":"alice","password":"Abcdefghijk1_234","expires_at":"2030-01-01T00:00:00Z","traffic_limit_bytes":1024}`)})
 	if !got.OK { t.Fatalf("valid user create failed to start: %+v", got) }
 	data, err := json.Marshal(got.Data)
 	if err != nil { t.Fatal(err) }
@@ -158,6 +183,10 @@ echo '{"ok":true,"username":"alice"}'
 	var status map[string]string
 	if err := json.Unmarshal(statusData, &status); err != nil { t.Fatal(err) }
 	if status["status"] != "succeeded" { t.Fatalf("user operation did not succeed: %+v", status) }
+	policy, exists, err := b.readUserPolicy("alice")
+	if err != nil || !exists || policy.TrafficLimitBytes != 1024 || policy.ExpiresAt != "2030-01-01T00:00:00Z" {
+		t.Fatalf("user policy was not persisted: %+v, exists=%v, err=%v", policy, exists, err)
+	}
 	if err := validateManagerCommand(command); err != nil { t.Fatalf("safe manager command rejected: %v", err) }
 }
 
@@ -165,7 +194,9 @@ func TestBridgeSerializesUserChangesAndReportsFailedCommand(t *testing.T) {
 	if runtime.GOOS == "windows" { t.Skip("Unix process permissions required") }
 	command := filepath.Join(t.TempDir(), "manager-command")
 	if err := os.WriteFile(command, []byte("#!/bin/sh\nsleep 0.2\nexit 7\n"), 0700); err != nil { t.Fatal(err) }
-	b := bridge{managerCommand: command, operations: newOperationRegistry()}
+	policyFile := filepath.Join(t.TempDir(), "users-policy.json")
+	if err := os.WriteFile(policyFile, []byte(`{"users":{}}`), 0600); err != nil { t.Fatal(err) }
+	b := bridge{managerCommand: command, operations: newOperationRegistry(), policyFile:policyFile}
 	first := b.handle(request{Operation:"users.create", Payload:json.RawMessage(`{"username":"alice","password":"Abcdefghijk1_234"}`)})
 	if !first.OK { t.Fatalf("first operation was not accepted: %+v", first) }
 	encoded, err := json.Marshal(first.Data)
@@ -185,8 +216,11 @@ func TestBridgeSerializesUserChangesAndReportsFailedCommand(t *testing.T) {
 		if value["status"] == "failed" {
 			b.operations.mu.Lock()
 			active := b.operations.active
+			job := b.operations.jobs[accepted.ID]
 			b.operations.mu.Unlock()
 			if active { t.Fatal("failed operation left mutation lock active") }
+			if job.Error == "" { t.Fatal("failed operation did not retain a safe failure reason") }
+			if value["error"] != job.Error { t.Fatalf("operation status omitted failure reason: %+v", value) }
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -241,7 +275,9 @@ func TestBridgeTimeoutSendsTerminationForManagerRollback(t *testing.T) {
 	rollbackMarker := filepath.Join(t.TempDir(), "rollback-ran")
 	script := fmt.Sprintf("#!/bin/sh\ntrap 'echo rollback > %s; exit 0' TERM\nwhile :; do sleep 1; done\n", rollbackMarker)
 	if err := os.WriteFile(command, []byte(script), 0700); err != nil { t.Fatal(err) }
-	b := bridge{managerCommand: command, operations: newOperationRegistry(), commandTimeout: 100 * time.Millisecond}
+	policyFile := filepath.Join(t.TempDir(), "users-policy.json")
+	if err := os.WriteFile(policyFile, []byte(`{"users":{}}`), 0600); err != nil { t.Fatal(err) }
+	b := bridge{managerCommand: command, operations: newOperationRegistry(), commandTimeout: 100 * time.Millisecond, policyFile:policyFile}
 	started := b.handle(request{Operation:"users.create", Payload:json.RawMessage(`{"username":"alice","password":"Abcdefghijk1_234"}`)})
 	if !started.OK { t.Fatalf("operation was not accepted: %+v", started) }
 	encoded, err := json.Marshal(started.Data)

@@ -348,9 +348,9 @@ func TestUsersEndpointRequiresAuthenticationAndReturnsOnlyUsernames(t *testing.T
 	rec := httptest.NewRecorder()
 	s.routes().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK { t.Fatalf("users request returned %d: %s", rec.Code, rec.Body.String()) }
-	var response struct { Users []string `json:"users"` }
+	var response struct { Users []panelUser `json:"users"` }
 	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil { t.Fatal(err) }
-	if len(response.Users) != 2 || response.Users[0] != "alice" || response.Users[1] != "bob" {
+	if len(response.Users) != 2 || response.Users[0].Username != "alice" || response.Users[1].Username != "bob" {
 		t.Fatalf("unexpected user directory: %+v", response.Users)
 	}
 	if strings.Contains(rec.Body.String(), "password") || strings.Contains(rec.Body.String(), "secret") {
@@ -363,9 +363,9 @@ func TestUserMutationAPIsRequireAuthenticationCSRFAndUseBridge(t *testing.T) {
 	s, credentials := testServer(t)
 	path := startManagerTestSocket(t, func(request managerRequest) managerResponse {
 		if request.Operation != "users.create" { t.Errorf("unexpected manager operation %q", request.Operation) }
-		var payload map[string]string
+		var payload map[string]any
 		if err := json.Unmarshal(request.Payload, &payload); err != nil { t.Errorf("invalid manager payload: %v", err) }
-		if payload["username"] != "alice" || payload["password"] != "Abcdefghijk1_234" {
+		if payload["username"] != "alice" || payload["password"] != "Abcdefghijk1_234" || payload["traffic_limit_bytes"] != float64(0) || payload["disabled"] != false {
 			t.Errorf("unexpected manager payload: %+v", payload)
 		}
 		return managerResponse{OK:true, Data:json.RawMessage(`{"operation_id":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","status":"accepted","username":"alice"}`)}

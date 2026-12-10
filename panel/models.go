@@ -7,6 +7,7 @@ type settings struct {
 		ListenPort int `json:"listen_port"`
 	} `json:"server"`
 	Privacy struct { ProbeSecret string `json:"probe_secret"` } `json:"privacy"`
+	Egress struct { Upstream string `json:"upstream"` } `json:"egress"`
 	UsersConfigured bool `json:"users_configured"`
 	UserCount int `json:"user_count"`
 	Usernames []string `json:"usernames"`

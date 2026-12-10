@@ -40,13 +40,66 @@ export type ConnectionTLSDetails = {
 };
 export type ConnectionDiagnostics = { connection: ConnectionTLSDetails; probe: ConnectionTLSDetails };
 export type AcceptedOperation = { operation_id: string; status: "accepted"; username?: string };
+export type ActiveDeviceDetails = {
+  remote_ip: string;
+  user_agent: string;
+  client_app?: string;
+  client_version?: string;
+  os?: string;
+  country_code?: string;
+  country?: string;
+  region?: string;
+  city?: string;
+  asn?: number;
+  as_organization?: string;
+  active?: boolean;
+  first_seen: string;
+  last_seen: string;
+};
+export type PanelUser = {
+  username: string;
+  expires_at?: string;
+  traffic_limit_bytes: number;
+  used_bytes: number;
+  uploaded_bytes?: number;
+  downloaded_bytes?: number;
+  last_remote_ip?: string;
+  last_user_agent?: string;
+  last_country_code?: string;
+  last_country?: string;
+  last_region?: string;
+  last_city?: string;
+  last_asn?: number;
+  last_as_organization?: string;
+  disabled: boolean;
+  active_sessions: number;
+  active_devices: number;
+  active_device_details?: ActiveDeviceDetails[];
+  last_seen?: string;
+  online: boolean;
+};
+export type UserPolicy = { expires_at: string; traffic_limit_bytes: number; disabled: boolean };
 export type UserMutation =
-  | { action: "create"; payload: { username: string; password: string } }
+  | { action: "create"; payload: { username: string; password: string } & UserPolicy }
   | { action: "rotate"; payload: { username: string; password: string } }
-  | { action: "delete"; payload: { username: string } };
+  | { action: "delete"; payload: { username: string } }
+  | { action: "update"; payload: { username: string } & UserPolicy }
+  | { action: "reset-traffic"; payload: { username: string } }
+  | { action: "rename"; payload: { username: string; new_username: string; password?: string } };
 export type ConnectionUpdate = { domain: string; http3: boolean };
 export type AccountUpdate = { username: string; current_password: string; new_password: string };
 
-export type UsersResponse = { users: string[] };
+export type UsersResponse = { users: PanelUser[] };
 export type ConnectionsResponse = { connections: Conn[] };
 export type LoginResponse = { csrf_token: string; username: string };
+
+export type SystemMetrics = {
+ cpu_percent:number; memory_used:number; memory_total:number; swap_used:number; swap_total:number;
+ disk_used:number; disk_total:number; rx_bytes_per_second:number; tx_bytes_per_second:number;
+ tcp_connections:number; udp_connections:number; uptime_seconds:number; panel_memory:number;
+ panel_goroutines:number; server_ip:string; sampled_at:string; history:SystemMetricSample[];
+};
+export type SystemMetricSample = {
+ sampled_at:string; cpu_percent:number; rx_bytes_per_second:number; tx_bytes_per_second:number;
+ tcp_connections:number; udp_connections:number; memory_percent:number; swap_percent:number; disk_percent:number;
+};
