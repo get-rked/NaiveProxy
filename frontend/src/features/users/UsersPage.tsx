@@ -94,7 +94,7 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks}:Props){
    <div><b>Последнее подключение:</b> {r.last_seen?new Date(r.last_seen).toLocaleString("ru-RU"):"Нет данных"}</div>
    {devices.length? devices.map((device,index)=><div key={device.remote_ip+"-"+index} style={{marginTop:8,paddingTop:8,borderTop:"1px solid rgba(128,128,128,.25)"}}>
     <div><b>Устройство {index+1}:</b> {device.client_app||"Неизвестный клиент"}{device.client_version?" "+device.client_version:""}</div>
-    <div><b>Состояние:</b> {device.active?"Активно сейчас":"Последнее подключение"}</div>
+    
     <div><b>ОС:</b> {device.os||"Не определена"}</div>
     <div><b>IP:</b> {device.remote_ip||"Не определён"}</div>
     <div><b>Местоположение:</b> {[device.city,device.region,device.country].filter(Boolean).join(", ")||"Нет данных"}</div>
@@ -102,7 +102,7 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks}:Props){
     <div><b>Последняя активность:</b> {device.last_seen?new Date(device.last_seen).toLocaleString("ru-RU"):"Нет данных"}</div>
     <div><b>Подключено:</b> {device.first_seen?new Date(device.first_seen).toLocaleString("ru-RU"):"Нет данных"}</div>
     <div><b>User-Agent:</b> {device.user_agent||"Нет данных"}</div>
-   </div>):<div>Нет активных подключений с деталями.</div>}
+   </div>):<div>Нет сохранённых данных о подключении.</div>}
   </div>}><span className="user-device-value" style={{cursor:"help"}}>{devices.length?"Показать":"Нет данных"}</span></Tooltip>}},
   {title:"Остаток",key:"remaining",width:110,align:"center" as const,render:(_:unknown,r:PanelUser)=><span className="user-metric-pill">{r.traffic_limit_bytes?formatBytes(Math.max(0,r.traffic_limit_bytes-r.used_bytes)):"∞"}</span>},
   {title:"Длительность",key:"duration",width:130,align:"center" as const,render:(_:unknown,r:PanelUser)=><span className="user-metric-pill">{r.expires_at?(()=>{const ms=new Date(r.expires_at).getTime()-Date.now();if(ms<=0)return "Истёк";const days=Math.ceil(ms/86400000);return days+" дн."})():"∞"}</span>}
