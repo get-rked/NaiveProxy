@@ -261,6 +261,7 @@ func newAccountingStore(path string) (*accountingStore, error) {
 			}}
 			resetSessions = true
 		}
+		syncLastDeviceMetadata(&usage)
 		s.users[username] = usage
 	}
 	if resetSessions || doc.needsMigration { if err := s.persistLocked(); err != nil { _ = geoIP.close(); return nil, err } }
