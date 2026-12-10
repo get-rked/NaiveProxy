@@ -3728,6 +3728,13 @@ required = {
     "last_seen",
     "last_remote_ip",
     "last_user_agent",
+    "active_device_details",
+    "last_country_code",
+    "last_country",
+    "last_region",
+    "last_city",
+    "last_asn",
+    "last_as_organization",
 }
 for record in document["users"].values():
     if not isinstance(record, dict) or not required.issubset(record):
