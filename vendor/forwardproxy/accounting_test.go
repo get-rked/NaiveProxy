@@ -113,7 +113,7 @@ func TestAccountingReaderCountsBothReadAndQuotaExhaustion(t *testing.T) {
 	if got := store.usage("alice").UsedBytes; got != 5 { t.Fatalf("counted %d bytes, want 5", got) }
 }
 
-func TestDirectionalAccountingPersistsUploadAndDownload(t *testing.T) { store,err:=newAccountingStore("");if err!=nil{t.Fatal(err)};if err:=store.commitDirection("alice",0,120,"upload");err!=nil{t.Fatal(err)};if err:=store.commitDirection("alice",0,340,"download");err!=nil{t.Fatal(err)};got:=store.usage("alice");if got.UsedBytes!=460||got.UploadedBytes!=120||got.DownloadedBytes!=340{t.Fatalf("unexpected directional counters: %+v",got)} }
+func TestDirectionalAccountingPersistsUploadAndDownload(t *testing.T) { store,err:=newAccountingStore("");if err!=nil{t.Fatal(err)};if err:=store.session("alice",1,"198.51.100.27","Client/1");err!=nil{t.Fatal(err)};connectedAt:=store.usage("alice").LastSeen;if err:=store.commitDirection("alice",0,120,"upload");err!=nil{t.Fatal(err)};if err:=store.commitDirection("alice",0,340,"download");err!=nil{t.Fatal(err)};if err:=store.addBytes("alice",10);err!=nil{t.Fatal(err)};got:=store.usage("alice");if got.UsedBytes!=470||got.UploadedBytes!=120||got.DownloadedBytes!=340{t.Fatalf("unexpected directional counters: %+v",got)};if !got.LastSeen.Equal(connectedAt){t.Fatalf("last connection timestamp changed during traffic accounting: got %s want %s",got.LastSeen,connectedAt)} }
 
 func TestAccountingStorePersistsCanonicalSnakeCaseFields(t *testing.T) {
  path:=filepath.Join(t.TempDir(),"usage.json");store,err:=newAccountingStore(path);if err!=nil{t.Fatal(err)}
