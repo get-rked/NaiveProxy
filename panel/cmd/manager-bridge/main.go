@@ -887,6 +887,7 @@ type activeDeviceDetails struct {
  City string `json:"city,omitempty"`
  ASN uint `json:"asn,omitempty"`
  ASOrganization string `json:"as_organization,omitempty"`
+ Active bool `json:"active"`
  FirstSeen time.Time `json:"first_seen"`
  LastSeen time.Time `json:"last_seen"`
 }
