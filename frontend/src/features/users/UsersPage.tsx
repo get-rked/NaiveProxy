@@ -90,13 +90,13 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks}:Props){
    const percent=unlimited?0:Math.min(100,r.used_bytes/r.traffic_limit_bytes*100);
    return <Tooltip placement="top" title={<div className="user-traffic-tooltip"><div>↑ Отправлено: {formatBytes(r.uploaded_bytes||0)}</div><div>↓ Получено: {formatBytes(r.downloaded_bytes||0)}</div></div>}><div className="user-traffic-cell"><div className="user-traffic-total">{formatBytes(r.used_bytes)} <span>/ {unlimited?"∞":formatBytes(r.traffic_limit_bytes)}</span></div><Progress percent={unlimited?100:percent} showInfo={false} size="small" strokeColor="#722ed1" trailColor="#f1edf7"/></div></Tooltip>;
   }},
-  {title:"Устройства",key:"devices",width:120,align:"center" as const,render:(_:unknown,r:PanelUser)=><span className="user-device-value">{r.active_sessions} / Безлимит</span>},
+  {title:"Устройства",key:"devices",width:140,align:"center" as const,render:(_:unknown,r:PanelUser)=><Tooltip placement="top" title={<div className="user-traffic-tooltip"><div><b>Последнее подключение:</b> {r.last_seen?new Date(r.last_seen).toLocaleString("ru-RU"):"Нет данных"}</div><div><b>IP клиента:</b> {r.last_remote_ip||"Не определён"}</div><div><b>Клиентское приложение:</b> {r.last_user_agent||"Нет данных"}</div></div>}><span className="user-device-value" style={{cursor:"help"}}>{r.active_sessions} / Безлимит</span></Tooltip>},
   {title:"Остаток",key:"remaining",width:110,align:"center" as const,render:(_:unknown,r:PanelUser)=><span className="user-metric-pill">{r.traffic_limit_bytes?formatBytes(Math.max(0,r.traffic_limit_bytes-r.used_bytes)):"∞"}</span>},
   {title:"Длительность",key:"duration",width:130,align:"center" as const,render:(_:unknown,r:PanelUser)=><span className="user-metric-pill">{r.expires_at?(()=>{const ms=new Date(r.expires_at).getTime()-Date.now();if(ms<=0)return "Истёк";const days=Math.ceil(ms/86400000);return days+" дн."})():"∞"}</span>}
  ];
  return <>
   <div className="page-heading"><div><Typography.Title level={3}>Пользователи</Typography.Title><Typography.Text type="secondary">Учётные записи, активные сессии, срок действия и лимиты трафика</Typography.Text></div><Button type="primary" icon={<PlusOutlined/>} onClick={()=>setCreateOpen(true)}>Добавить пользователя</Button></div>
-  <Card className="users-table-card"><Table className="users-table" rowKey="username" loading={loading} dataSource={users} pagination={{pageSize:10}} columns={columns} scroll={{x:1260}} locale={{emptyText:"Пользователей пока нет"}}/></Card>
+  <Card className="users-table-card"><Table className="users-table" rowKey="username" loading={loading} dataSource={users} pagination={{pageSize:10}} columns={columns} scroll={{x:1280}} locale={{emptyText:"Пользователей пока нет"}}/></Card>
   <Modal title="Новый пользователь" open={createOpen} onCancel={()=>setCreateOpen(false)} onOk={()=>userForm.submit()} okText="Создать">
    <Form form={userForm} layout="vertical" onFinish={createUser}>
     <Form.Item name="username" label="Логин" rules={[{required:true,pattern:/^[A-Za-z0-9._-]{1,64}$/}]}><Input/></Form.Item>
