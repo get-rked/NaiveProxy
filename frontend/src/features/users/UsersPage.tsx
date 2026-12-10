@@ -90,12 +90,11 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks}:Props){
    const percent=unlimited?0:Math.min(100,r.used_bytes/r.traffic_limit_bytes*100);
    return <Tooltip placement="top" title={<div className="user-traffic-tooltip"><div>↑ Отправлено: {formatBytes(r.uploaded_bytes||0)}</div><div>↓ Получено: {formatBytes(r.downloaded_bytes||0)}</div></div>}><div className="user-traffic-cell"><div className="user-traffic-total">{formatBytes(r.used_bytes)} <span>/ {unlimited?"∞":formatBytes(r.traffic_limit_bytes)}</span></div><Progress percent={unlimited?100:percent} showInfo={false} size="small" strokeColor="#722ed1" trailColor="#f1edf7"/></div></Tooltip>;
   }},
-  {title:"Последнее подключение",key:"devices",width:160,align:"center" as const,render:(_:unknown,r:PanelUser)=>{const devices=r.active_device_details?.length?r.active_device_details:(r.last_remote_ip||r.last_user_agent?[{remote_ip:r.last_remote_ip||"",user_agent:r.last_user_agent||"",client_app:"",client_version:"",os:"",country:"",region:"",city:"",asn:0,as_organization:"",active:false,first_seen:r.last_seen||"",last_seen:r.last_seen||""}]:[]);return <Tooltip placement="top" title={<div className="user-traffic-tooltip">
+  {title:"Устройство",key:"devices",width:120,align:"center" as const,render:(_:unknown,r:PanelUser)=><span className="user-device-value">{r.active_devices||0}</span>},
+  {title:"Последнее подключение",key:"last_connection",width:160,align:"center" as const,render:(_:unknown,r:PanelUser)=>{const devices=r.active_device_details?.length?r.active_device_details:(r.last_remote_ip||r.last_user_agent?[{remote_ip:r.last_remote_ip||"",user_agent:r.last_user_agent||"",client_app:"",client_version:"",os:"",country:"",region:"",city:"",asn:0,as_organization:"",active:false,first_seen:r.last_seen||"",last_seen:r.last_seen||""}]:[]);return <Tooltip placement="top" title={<div className="user-traffic-tooltip">
    <div><b>Последнее подключение:</b> {r.last_seen?new Date(r.last_seen).toLocaleString("ru-RU"):"Нет данных"}</div>
    {devices.length? devices.map((device,index)=><div key={device.remote_ip+"-"+index} style={{marginTop:8,paddingTop:8,borderTop:"1px solid rgba(128,128,128,.25)"}}>
-    <div><b>Устройство {index+1}:</b> {device.client_app||"Неизвестный клиент"}{device.client_version?" "+device.client_version:""}</div>
-    
-    <div><b>ОС:</b> {device.os||"Не определена"}</div>
+    <div><b>Клиент:</b> {device.client_app||"Неизвестный клиент"}{device.client_version?" "+device.client_version:""}</div>
     <div><b>IP:</b> {device.remote_ip||"Не определён"}</div>
     <div><b>Местоположение:</b> {[device.city,device.region,device.country].filter(Boolean).join(", ")||"Нет данных"}</div>
     <div><b>ASN / провайдер:</b> {device.asn?`AS${device.asn} ${device.as_organization||""}`.trim():(device.as_organization||"Нет данных")}</div>
