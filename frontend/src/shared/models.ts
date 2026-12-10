@@ -65,6 +65,12 @@ export type PanelUser = {
   downloaded_bytes?: number;
   last_remote_ip?: string;
   last_user_agent?: string;
+  last_country_code?: string;
+  last_country?: string;
+  last_region?: string;
+  last_city?: string;
+  last_asn?: number;
+  last_as_organization?: string;
   disabled: boolean;
   active_sessions: number;
   active_devices: number;
