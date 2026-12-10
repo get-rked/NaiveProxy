@@ -143,10 +143,10 @@ func newAccountingStore(path, geoIPCityPath, geoIPASNPath string) (*accountingSt
 	if errors.Is(err, os.ErrNotExist) { return s, nil }
 	if err != nil { _ = geoIP.close(); return nil, err }
 	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0022 != 0 { _ = geoIP.close(); return nil, errors.New("unsafe traffic usage file") }
-	file, err := os.Open(path); if err != nil { return nil, err }; defer file.Close()
+	file, err := os.Open(path); if err != nil { _ = geoIP.close(); return nil, err }; defer file.Close()
 	decoder := json.NewDecoder(io.LimitReader(file, 4<<20))
 	var doc accountUsageDocument
-	if err := decoder.Decode(&doc); err != nil { return nil, err }
+	if err := decoder.Decode(&doc); err != nil { _ = geoIP.close(); return nil, err }
 	if err := decoder.Decode(new(any)); err != io.EOF { _ = geoIP.close(); return nil, errors.New("traffic usage file has trailing data") }
 	resetSessions := false
 	for username, usage := range doc.Users {
