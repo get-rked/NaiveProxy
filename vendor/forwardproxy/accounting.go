@@ -230,7 +230,7 @@ func newAccountingStore(path string) (*accountingStore, error) {
 			device.Active = false
 			// Retry missing historical GeoIP fields on startup. A previous
 			// provider timeout/rate limit must not permanently blank the panel.
-			if device.RemoteIP != "" && (device.Country == "" || device.Region == "" || device.City == "" || device.ASN == 0 || device.ASOrganization == "") {
+			if device.RemoteIP != "" && deviceNeedsGeoIP(*device) {
 				geo := geoIP.lookup(device.RemoteIP)
 				if device.CountryCode == "" { device.CountryCode = geo.CountryCode }
 				if device.Country == "" { device.Country = geo.Country }
