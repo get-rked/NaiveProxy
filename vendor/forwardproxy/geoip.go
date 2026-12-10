@@ -47,14 +47,15 @@ type asnRecord struct {
 func openGeoIPResolver(cityPath, asnPath string) (*geoIPResolver, error) {
 	resolver := &geoIPResolver{}
 	if cityPath != "" {
-		if info, err := os.Stat(cityPath); err == nil && info.Mode().IsRegular() {
+		if info, err := os.Lstat(cityPath); err == nil && info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 && info.Mode().Perm()&0022 == 0 {
 			reader, err := maxminddb.Open(cityPath)
 			if err != nil { return nil, err }
 			resolver.city = reader
-		} else if err != nil && !os.IsNotExist(err) { return nil, err }
+		} else if err != nil && !os.IsNotExist(err) { return nil, err
+		} else if err == nil { return nil, os.ErrPermission }
 	}
 	if asnPath != "" {
-		if info, err := os.Stat(asnPath); err == nil && info.Mode().IsRegular() {
+		if info, err := os.Lstat(asnPath); err == nil && info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 && info.Mode().Perm()&0022 == 0 {
 			reader, err := maxminddb.Open(asnPath)
 			if err != nil {
 				if resolver.city != nil { _ = resolver.city.Close() }
@@ -64,6 +65,9 @@ func openGeoIPResolver(cityPath, asnPath string) (*geoIPResolver, error) {
 		} else if err != nil && !os.IsNotExist(err) {
 			if resolver.city != nil { _ = resolver.city.Close() }
 			return nil, err
+		} else if err == nil {
+			if resolver.city != nil { _ = resolver.city.Close() }
+			return nil, os.ErrPermission
 		}
 	}
 	return resolver, nil
