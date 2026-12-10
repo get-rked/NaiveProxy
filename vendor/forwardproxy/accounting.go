@@ -51,6 +51,7 @@ func (d *activeDeviceDetails) UnmarshalJSON(data []byte) error {
   City *string `json:"city"`; OldCity *string `json:"City"`
   ASN *uint `json:"asn"`; OldASN *uint `json:"ASN"`
   ASOrganization *string `json:"as_organization"`; OldASOrganization *string `json:"ASOrganization"`
+  Active *bool `json:"active"`; OldActive *bool `json:"Active"`
   FirstSeen *time.Time `json:"first_seen"`; OldFirstSeen *time.Time `json:"FirstSeen"`
   LastSeen *time.Time `json:"last_seen"`; OldLastSeen *time.Time `json:"LastSeen"`
  }
@@ -63,6 +64,7 @@ func (d *activeDeviceDetails) UnmarshalJSON(data []byte) error {
  d.OS=choose(v.OS,v.OldOS);d.CountryCode=choose(v.CountryCode,v.OldCountryCode)
  d.Country=choose(v.Country,v.OldCountry);d.Region=choose(v.Region,v.OldRegion);d.City=choose(v.City,v.OldCity)
  d.ASN=chooseUint(v.ASN,v.OldASN);d.ASOrganization=choose(v.ASOrganization,v.OldASOrganization)
+ if v.Active!=nil { d.Active=*v.Active } else if v.OldActive!=nil { d.Active=*v.OldActive }
  d.FirstSeen=chooseTime(v.FirstSeen,v.OldFirstSeen);d.LastSeen=chooseTime(v.LastSeen,v.OldLastSeen)
  return nil
 }
