@@ -73,7 +73,7 @@ func (s panelServices) ListUsers(ctx context.Context) ([]panelUser, error) {
             LastRemoteIP string `json:"last_remote_ip"`
             LastUserAgent string `json:"last_user_agent"`
             ActiveDevices int64 `json:"active_devices"`
-            ActiveDeviceDetails []activeDeviceDetails `json:"active_device_details"`
+            ActiveDeviceDetails []panelActiveDeviceDetails `json:"active_device_details"`
 			Disabled bool `json:"disabled"`
 			ActiveSessions int64 `json:"active_sessions"`
 			LastSeen time.Time `json:"last_seen"`
