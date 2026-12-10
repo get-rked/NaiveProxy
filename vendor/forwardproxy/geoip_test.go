@@ -38,7 +38,7 @@ func TestGeoIPResolverFallsBackWhenPrimaryProviderFails(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/json/") {
 			fallbackRequests.Add(1)
-			fmt.Fprint(w, `{"status":"success","countryCode":"DE","country":"Germany","regionName":"Hesse","city":"Frankfurt","as":"AS3320 Deutsche Telekom AG","isp":"Deutsche Telekom"}`)
+			fmt.Fprint(w, `{"status":"success","countryCode":"DE","country":"Germany","regionName":"Hesse","city":"Frankfurt","as":"AS3320 Deutsche Telekom AG","isp":"Deutsche Telekom","org":"Deutsche Telekom AG"}`)
 			return
 		}
 		http.Error(w, "provider unavailable", http.StatusServiceUnavailable)
