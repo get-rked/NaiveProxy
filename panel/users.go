@@ -45,12 +45,19 @@ func (s *server) publicSubscription(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	content, err := (panelServices{manager: s.manager}).SubscriptionContent(r.Context(), token)
+	format := r.URL.Query().Get("format")
+	if format == "" { format = "uri" }
+	if format != "uri" && format != "sing-box" { http.Error(w, "unsupported subscription format", http.StatusBadRequest); return }
+	content, err := (panelServices{manager: s.manager}).SubscriptionContent(r.Context(), token, format)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	if format == "sing-box" {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	} else {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(content))
 }
