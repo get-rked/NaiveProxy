@@ -35,6 +35,7 @@ type geoIPResolver struct {
 	client *http.Client
 	mu sync.Mutex
 	cache map[string]geoIPCacheEntry
+	inFlight map[string]chan struct{}
 }
 
 type ipWhoResponse struct {
@@ -55,6 +56,7 @@ func openGeoIPResolver() (*geoIPResolver, error) {
 	return &geoIPResolver{
 		client: &http.Client{Timeout: 2 * time.Second},
 		cache: make(map[string]geoIPCacheEntry),
+		inFlight: make(map[string]chan struct{}),
 	}, nil
 }
 
@@ -68,28 +70,40 @@ func (g *geoIPResolver) lookup(value string) geoIPInfo {
 	}
 	key := ip.String()
 	now := time.Now()
-	g.mu.Lock()
-	if entry, ok := g.cache[key]; ok && now.Before(entry.expiresAt) {
+	for {
+		g.mu.Lock()
+		if entry, ok := g.cache[key]; ok && now.Before(entry.expiresAt) {
+			g.mu.Unlock()
+			return entry.info
+		}
+		if pending, ok := g.inFlight[key]; ok {
+			g.mu.Unlock()
+			<-pending
+			now = time.Now()
+			continue
+		}
+		pending := make(chan struct{})
+		g.inFlight[key] = pending
 		g.mu.Unlock()
-		return entry.info
-	}
-	g.mu.Unlock()
 
-	info, ok := g.fetch(key)
-	ttl := geoIPErrorCacheTTL
-	if ok { ttl = geoIPCacheTTL }
-	g.mu.Lock()
-	if len(g.cache) >= geoIPCacheMaxEntries {
-		for cacheKey, entry := range g.cache {
-			if now.After(entry.expiresAt) { delete(g.cache, cacheKey) }
-		}
+		info, ok := g.fetch(key)
+		ttl := geoIPErrorCacheTTL
+		if ok { ttl = geoIPCacheTTL }
+		g.mu.Lock()
 		if len(g.cache) >= geoIPCacheMaxEntries {
-			for cacheKey := range g.cache { delete(g.cache, cacheKey); break }
+			for cacheKey, entry := range g.cache {
+				if now.After(entry.expiresAt) { delete(g.cache, cacheKey) }
+			}
+			if len(g.cache) >= geoIPCacheMaxEntries {
+				for cacheKey := range g.cache { delete(g.cache, cacheKey); break }
+			}
 		}
+		g.cache[key] = geoIPCacheEntry{info: info, expiresAt: now.Add(ttl)}
+		delete(g.inFlight, key)
+		close(pending)
+		g.mu.Unlock()
+		return info
 	}
-	g.cache[key] = geoIPCacheEntry{info: info, expiresAt: now.Add(ttl)}
-	g.mu.Unlock()
-	return info
 }
 
 func (g *geoIPResolver) fetch(ip string) (geoIPInfo, bool) {
