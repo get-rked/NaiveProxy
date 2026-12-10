@@ -51,6 +51,7 @@ export type PanelUser = {
   last_user_agent?: string;
   disabled: boolean;
   active_sessions: number;
+  active_devices: number;
   last_seen?: string;
   online: boolean;
 };
