@@ -223,12 +223,16 @@ func parseClientDetails(userAgent string) (app, version, osName string) {
 	case strings.Contains(lower, "naiveproxy"): app = "NaiveProxy"
 	case strings.Contains(lower, "curl/"): app = "curl"
 	case strings.Contains(lower, "mozilla/"): app = "Браузер"
-	default: app = strings.Fields(ua)[0]
+	default:
+		first := strings.Fields(ua)[0]
+		if slash := strings.IndexByte(first, '/'); slash > 0 { app, version = first[:slash], first[slash+1:] } else { app = first }
 	}
+	if version == "" {
 	if i := strings.Index(lower, strings.ToLower(app)+"/"); i >= 0 {
 		v := ua[i+len(app)+1:]
 		if j := strings.IndexAny(v, " ;()"); j >= 0 { v = v[:j] }
 		version = v
+	}
 	}
 	switch {
 	case strings.Contains(lower, "android"): osName = "Android"
