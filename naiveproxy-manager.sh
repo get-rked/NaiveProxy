@@ -1344,7 +1344,7 @@ install_dependencies() {
   export DEBIAN_FRONTEND=noninteractive
   apt-get -o DPkg::Lock::Timeout=300 update
   apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends \
-    ca-certificates curl dnsutils iproute2 openssl python3 qrencode tar xz-utils util-linux
+    ca-certificates curl dnsutils geoipupdate iproute2 openssl python3 qrencode tar xz-utils util-linux
   maybe_fail 'dependencies'
 }
 
@@ -2573,12 +2573,59 @@ install_candidate_config() {
   install_file_atomically "$panel_status" "$PANEL_STATUS_FILE" 0640 root "$PANEL_GROUP"
 }
 
+install_geoip_update_units() {
+  local service_temp timer_temp
+  service_temp=$(mktemp "${RUNTIME_DIR}/naiveproxy-geoip-update.XXXXXX.service")
+  timer_temp=$(mktemp "${RUNTIME_DIR}/naiveproxy-geoip-update.XXXXXX.timer")
+  cat >"$service_temp" <<EOF
+[Unit]
+Description=Update local NaiveProxy GeoIP and ASN databases
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0027
+ExecStart=/usr/bin/geoipupdate -f /etc/GeoIP.conf
+ExecStartPost=/bin/systemctl try-restart ${SERVICE_NAME}
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=${GEOIP_DIR}
+EOF
+  cat >"$timer_temp" <<'EOF'
+[Unit]
+Description=Daily update check for NaiveProxy GeoIP and ASN databases
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=2h
+Persistent=true
+Unit=naiveproxy-geoip-update.service
+
+[Install]
+WantedBy=timers.target
+EOF
+  install_file_atomically "$service_temp" /etc/systemd/system/naiveproxy-geoip-update.service 0644 root root
+  install_file_atomically "$timer_temp" /etc/systemd/system/naiveproxy-geoip-update.timer 0644 root root
+  if [[ -f /etc/GeoIP.conf && ! -L /etc/GeoIP.conf ]] &&
+     grep -Eq '^AccountID[[:space:]]+[0-9]+' /etc/GeoIP.conf &&
+     grep -Eq '^LicenseKey[[:space:]]+[^[:space:]]+' /etc/GeoIP.conf; then
+    systemctl enable --now naiveproxy-geoip-update.timer >/dev/null
+  fi
+  systemctl daemon-reload
+}
+
 install_candidate_service() {
   local unit_temp
   unit_temp=$(mktemp "${RUNTIME_DIR}/naiveproxy-candidate.XXXXXX.service")
   render_service_unit "$unit_temp"
   validate_service_unit "$unit_temp"
   install_file_atomically "$unit_temp" "$SERVICE_FILE" 0644 root root
+  install_geoip_update_units
   systemctl daemon-reload
 }
 
