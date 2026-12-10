@@ -137,7 +137,7 @@ type accountingStore struct { mu sync.Mutex; path string; geoIP *geoIPResolver; 
 func newAccountingStore(path, geoIPCityPath, geoIPASNPath string) (*accountingStore, error) {
 	geoIP, geoErr := openGeoIPResolver(geoIPCityPath, geoIPASNPath)
 	if geoErr != nil { return nil, fmt.Errorf("open local GeoIP databases: %w", geoErr) }
-	s := &accountingStore{path:path, geoIP:geoIP,make(map[string]accountUsage), activeClients:make(map[string]map[string]int64), reserved:make(map[string]int64), policyLimits:make(map[string]int64), policyKnown:make(map[string]bool), lastPersist:time.Now()}
+	s := &accountingStore{path:path, geoIP:geoIP, users:make(map[string]accountUsage), activeClients:make(map[string]map[string]int64), reserved:make(map[string]int64), policyLimits:make(map[string]int64), policyKnown:make(map[string]bool), lastPersist:time.Now()}
 	if path == "" { return s, nil }
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) { return s, nil }
