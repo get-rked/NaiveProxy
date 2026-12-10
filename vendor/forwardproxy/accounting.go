@@ -182,6 +182,29 @@ func firstValidForwardedIP(value string) string {
 
 type accountingStore struct { mu sync.Mutex; path string; geoIP *geoIPResolver; users map[string]accountUsage; activeClients map[string]map[string]int64; reserved map[string]int64; policyLimits map[string]int64; policyKnown map[string]bool; dirtyBytes int64; lastPersist time.Time; flushStop chan struct{}; flushDone chan struct{}; flushStartOnce sync.Once; flushCloseOnce sync.Once; flushErr error }
 
+func syncLastDeviceMetadata(usage *accountUsage) {
+ if usage == nil || len(usage.ActiveDeviceDetails) == 0 { return }
+ latest := -1
+ for i := range usage.ActiveDeviceDetails {
+  if latest < 0 || usage.ActiveDeviceDetails[i].LastSeen.After(usage.ActiveDeviceDetails[latest].LastSeen) { latest = i }
+ }
+ if latest < 0 { return }
+ device := usage.ActiveDeviceDetails[latest]
+ usage.LastRemoteIP = device.RemoteIP
+ usage.LastUserAgent = device.UserAgent
+ usage.LastCountryCode = device.CountryCode
+ usage.LastCountry = device.Country
+ usage.LastRegion = device.Region
+ usage.LastCity = device.City
+ usage.LastASN = device.ASN
+ usage.LastASOrganization = device.ASOrganization
+}
+
+func deviceNeedsGeoIP(device activeDeviceDetails) bool {
+ return device.CountryCode == "" || device.Country == "" || device.Region == "" ||
+  device.City == "" || device.ASN == 0 || device.ASOrganization == ""
+}
+
 func newAccountingStore(path string) (*accountingStore, error) {
 	geoIP, geoErr := openGeoIPResolver()
 	if geoErr != nil { return nil, fmt.Errorf("initialize GeoIP resolver: %w", geoErr) }
