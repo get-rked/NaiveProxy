@@ -11,11 +11,23 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 )
 
 type subscriptionTokenDocument struct {
 	Version int               `json:"version"`
 	Tokens  map[string]string `json:"tokens"`
+}
+
+func subscriptionPolicyAllows(policy accountPolicy) bool {
+	if policy.Disabled {
+		return false
+	}
+	if policy.ExpiresAt == "" {
+		return true
+	}
+	expiresAt, err := time.Parse(time.RFC3339, policy.ExpiresAt)
+	return err == nil && time.Now().Before(expiresAt)
 }
 
 func (b bridge) readSubscriptionTokens() (subscriptionTokenDocument, error) {
@@ -156,7 +168,7 @@ func (b bridge) subscriptionForUser(req request) response {
 		return response{Error: "user is unavailable"}
 	}
 	policy, _, err := b.readUserPolicy(payload.Username)
-	if err != nil || policy.Disabled {
+	if err != nil || !subscriptionPolicyAllows(policy) {
 		return response{Error: "user is disabled or unavailable"}
 	}
 	doc, err := b.readSubscriptionTokens()
