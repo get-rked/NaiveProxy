@@ -446,6 +446,29 @@ func TestBridgeIssuesStableSubscriptionAndServesCurrentClientLinks(t *testing.T)
 	if !strings.Contains(content.Content, "naive+https://alice:secret@proxy.example.com:443") || !strings.Contains(content.Content, "http2://c2VjcmV0") {
 		t.Fatalf("subscription does not contain both client URIs: %q", content.Content)
 	}
+	jsonResponse := b.handle(request{Operation:"subscription.get", Payload:json.RawMessage(`{"token":"` + tokenResult.Token + `","format":"sing-box"}`)})
+	if !jsonResponse.OK { t.Fatalf("sing-box subscription was not served: %+v", jsonResponse) }
+	jsonRaw, _ := json.Marshal(jsonResponse.Data)
+	var jsonContent struct { Content string `json:"content"` }
+	if err := json.Unmarshal(jsonRaw, &jsonContent); err != nil { t.Fatal(err) }
+	var singBox struct {
+		Outbounds []struct {
+			Type string `json:"type"`
+			Tag string `json:"tag"`
+			Server string `json:"server"`
+			ServerPort int `json:"server_port"`
+			Username string `json:"username"`
+			Password string `json:"password"`
+			QUIC bool `json:"quic"`
+			TLS struct { Enabled bool `json:"enabled"`; ServerName string `json:"server_name"` } `json:"tls"`
+		} `json:"outbounds"`
+	}
+	if err := json.Unmarshal([]byte(jsonContent.Content), &singBox); err != nil { t.Fatalf("invalid sing-box JSON: %v", err) }
+	if len(singBox.Outbounds) != 1 { t.Fatalf("expected one outbound, got %d", len(singBox.Outbounds)) }
+	node := singBox.Outbounds[0]
+	if node.Type != "naive" || node.Server != "proxy.example.com" || node.ServerPort != 443 || node.Username != "alice" || node.Password != "secret" || node.QUIC || !node.TLS.Enabled || node.TLS.ServerName != "proxy.example.com" {
+		t.Fatalf("sing-box outbound does not match NaiveProxy HTTP/2 transport: %+v", node)
+	}
 	b.invalidateSubscription("alice")
 	if got := b.handle(request{Operation:"subscription.get", Payload:json.RawMessage(`{"token":"` + tokenResult.Token + `"}`)}); got.OK {
 		t.Fatal("invalidated subscription token was still accepted")
