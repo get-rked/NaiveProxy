@@ -230,7 +230,7 @@ func (b bridge) subscriptionContent(req request) response {
 		return response{Error: "subscription is unavailable"}
 	}
 	policy, _, err := b.readUserPolicy(username)
-	if err != nil || policy.Disabled {
+	if err != nil || !subscriptionPolicyAllows(policy) {
 		return response{Error: "subscription is unavailable"}
 	}
 	result := b.userClientBundle(request{Operation: "users.clients", Payload: json.RawMessage(`{"username":` + quoteJSON(username) + `}`)})
