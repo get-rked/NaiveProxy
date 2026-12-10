@@ -33,6 +33,7 @@ var allowedManagerOperations = map[string]bool{
 	"diagnostics.caddy.validate": true,
 	"backups.list": true,
 	"backups.create": true,
+	"backups.delete": true,
 	"backups.restore": true,
 }
 
