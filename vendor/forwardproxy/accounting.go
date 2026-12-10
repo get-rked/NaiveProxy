@@ -134,8 +134,8 @@ func firstValidForwardedIP(value string) string {
 
 type accountingStore struct { mu sync.Mutex; path string; geoIP *geoIPResolver; users map[string]accountUsage; activeClients map[string]map[string]int64; reserved map[string]int64; policyLimits map[string]int64; policyKnown map[string]bool; dirtyBytes int64; lastPersist time.Time; flushStop chan struct{}; flushDone chan struct{}; flushStartOnce sync.Once; flushCloseOnce sync.Once; flushErr error }
 
-func newAccountingStore(path, geoIPCityPath, geoIPASNPath string) (*accountingStore, error) {
-	geoIP, geoErr := openGeoIPResolver(geoIPCityPath, geoIPASNPath)
+func newAccountingStore(path string) (*accountingStore, error) {
+	geoIP, geoErr := openGeoIPResolver()
 	if geoErr != nil { return nil, fmt.Errorf("open local GeoIP databases: %w", geoErr) }
 	s := &accountingStore{path:path, geoIP:geoIP, users:make(map[string]accountUsage), activeClients:make(map[string]map[string]int64), reserved:make(map[string]int64), policyLimits:make(map[string]int64), policyKnown:make(map[string]bool), lastPersist:time.Now()}
 	if path == "" { return s, nil }
