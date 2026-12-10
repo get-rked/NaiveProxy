@@ -23,7 +23,7 @@ func TestAccountingStorePersistsTrafficAndResetsLiveSessions(t *testing.T) {
 	if err := store.session("alice", -1, "203.0.113.8", "ExampleClient/1.0"); err != nil { t.Fatal(err) }
 	reloaded, err := newAccountingStore(path)
 	if err != nil { t.Fatal(err) }
-	if got := reloaded.usage("alice"); got.UsedBytes != 12345 || got.ActiveSessions != 0 { t.Fatalf("usage was not safely restored: %+v", got) }
+	if got := reloaded.usage("alice"); got.UsedBytes != 12345 || got.ActiveSessions != 0 || got.ActiveDevices != 0 || len(got.ActiveDeviceDetails) != 1 || got.ActiveDeviceDetails[0].Active { t.Fatalf("usage or device history was not safely restored: %+v", got) }
 }
 
 func TestAccountingStoreCountsUniqueActiveDevicesNotParallelSessions(t *testing.T) {
@@ -45,7 +45,7 @@ func TestAccountingStoreCountsUniqueActiveDevicesNotParallelSessions(t *testing.
  }
  if got:=store.usage("alice");got.ActiveSessions!=1||got.ActiveDevices!=1{t.Fatalf("device count did not follow remaining active clients: %+v",got)}
  if err:=store.session("alice",-1,"198.51.100.11","ExampleClient/1.0");err!=nil{t.Fatal(err)}
- if got:=store.usage("alice");got.ActiveSessions!=0||got.ActiveDevices!=0||len(got.ActiveDeviceDetails)!=0{t.Fatalf("device count did not return to zero: %+v",got)}
+ if got:=store.usage("alice");got.ActiveSessions!=0||got.ActiveDevices!=0||len(got.ActiveDeviceDetails)!=2||got.ActiveDeviceDetails[0].Active||got.ActiveDeviceDetails[1].Active{t.Fatalf("device history was not retained after disconnect: %+v",got)}
 }
 
 func TestAccountingStorePeriodicallyFlushesIdleSessionTraffic(t *testing.T) {
