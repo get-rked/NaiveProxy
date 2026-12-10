@@ -31,6 +31,26 @@ type accountUsage struct {
  LastUserAgent string `json:"last_user_agent,omitempty"`
 }
 type accountUsageDocument struct { Users map[string]accountUsage `json:"users"` }
+
+// UnmarshalJSON accepts the former flat username-to-usage format as well as
+// the canonical {"users": {...}} document. The next write always emits the
+// canonical format, preserving existing quota counters during migration.
+func (d *accountUsageDocument) UnmarshalJSON(data []byte) error {
+ var root map[string]json.RawMessage
+ if err := json.Unmarshal(data, &root); err != nil { return err }
+ if rawUsers, ok := root["users"]; ok {
+  if err := json.Unmarshal(rawUsers, &d.Users); err != nil { return err }
+  if d.Users == nil { d.Users = make(map[string]accountUsage) }
+  return nil
+ }
+ d.Users = make(map[string]accountUsage, len(root))
+ for username, rawUsage := range root {
+  var usage accountUsage
+  if err := json.Unmarshal(rawUsage, &usage); err != nil { return err }
+  d.Users[username] = usage
+ }
+ return nil
+}
 func (u *accountUsage) UnmarshalJSON(data []byte) error {
  var v struct {
   Used *int64 `json:"used_bytes"`; OldUsed *int64 `json:"UsedBytes"`
