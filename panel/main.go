@@ -19,58 +19,15 @@ var webAssets embed.FS
 
 var panelUsernamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 var panelPasswordPattern = regexp.MustCompile(`^[A-Za-z0-9._~!$()*+,=@%/-]{12,128}$`)
-var panelOperationIDPattern = regexp.MustCompile(`^[a-f0-9]{64}package main
-
-import (
-	"context"
-	"embed"
-	"encoding/json"
-	"errors"
-	"flag"
-	"fmt"
-	"net"
-	"net/http"
-	"os"
-	"regexp"
-	"time"
-)
-
-//go:embed web/dist
-var webAssets embed.FS
-
-var panelUsernamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
-var panelPasswordPattern = regexp.MustCompile(`^[A-Za-z0-9._~!$()*+,=@%/-]{12,128}$`)
-)
-var subscriptionTokenPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{43}package main
-
-import (
-	"context"
-	"embed"
-	"encoding/json"
-	"errors"
-	"flag"
-	"fmt"
-	"net"
-	"net/http"
-	"os"
-	"regexp"
-	"time"
-)
-
-//go:embed web/dist
-var webAssets embed.FS
-
-var panelUsernamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
-var panelPasswordPattern = regexp.MustCompile(`^[A-Za-z0-9._~!$()*+,=@%/-]{12,128}$`)
-)
-
+var panelOperationIDPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
+var subscriptionTokenPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
 
 type server struct {
 	statusFile string
 	serviceCheck func(context.Context) string
 	auth *authManager
 	manager *managerClient
- metrics metricState
+	metrics metricState
 }
 
 func main() {
@@ -134,7 +91,6 @@ func validateListenAddress(address string) error {
 	if ip == nil || !ip.IsLoopback() { return errors.New("panel API must bind to a loopback IP address") }
 	return nil
 }
-
 
 func writeJSON(w http.ResponseWriter, code int, value any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
