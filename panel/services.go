@@ -181,6 +181,17 @@ func (s panelServices) Health(ctx context.Context) error {
 	return s.call(ctx, "health", nil, &result)
 }
 
+type forwardProxyACLRule struct {
+ Action string `json:"action"`
+ Subjects []string `json:"subjects"`
+}
+func (s panelServices) ForwardProxyACL(ctx context.Context) ([]forwardProxyACLRule, error) {
+ var result struct { Rules []forwardProxyACLRule `json:"rules"` }
+ if err := s.call(ctx, "acl.get", nil, &result); err != nil { return nil, err }
+ if result.Rules == nil { result.Rules = []forwardProxyACLRule{} }
+ return result.Rules, nil
+}
+
 type backupSummary struct {
  ID string `json:"id"`
  CreatedAt string `json:"created_at"`
