@@ -452,6 +452,14 @@ func TestBridgeIssuesStableSubscriptionAndServesCurrentClientLinks(t *testing.T)
 	var jsonContent struct { Content string `json:"content"` }
 	if err := json.Unmarshal(jsonRaw, &jsonContent); err != nil { t.Fatal(err) }
 	var singBox struct {
+		Inbounds []struct {
+			Type string `json:"type"`
+			Tag string `json:"tag"`
+			Address []string `json:"address"`
+			Stack string `json:"stack"`
+			AutoRoute bool `json:"auto_route"`
+			StrictRoute bool `json:"strict_route"`
+		} `json:"inbounds"`
 		Outbounds []struct {
 			Type string `json:"type"`
 			Tag string `json:"tag"`
@@ -459,15 +467,33 @@ func TestBridgeIssuesStableSubscriptionAndServesCurrentClientLinks(t *testing.T)
 			ServerPort int `json:"server_port"`
 			Username string `json:"username"`
 			Password string `json:"password"`
+			InsecureConcurrency int `json:"insecure_concurrency"`
 			QUIC bool `json:"quic"`
 			TLS struct { Enabled bool `json:"enabled"`; ServerName string `json:"server_name"` } `json:"tls"`
 		} `json:"outbounds"`
+		Route struct {
+			Final string `json:"final"`
+			Rules []struct { Action string `json:"action"` } `json:"rules"`
+		} `json:"route"`
+		DNS struct {
+			Final string `json:"final"`
+			Servers []struct { Tag string `json:"tag"`; Address string `json:"address"`; Detour string `json:"detour"` } `json:"servers"`
+		} `json:"dns"`
 	}
 	if err := json.Unmarshal([]byte(jsonContent.Content), &singBox); err != nil { t.Fatalf("invalid sing-box JSON: %v", err) }
-	if len(singBox.Outbounds) != 1 { t.Fatalf("expected one outbound, got %d", len(singBox.Outbounds)) }
+	if len(singBox.Outbounds) != 3 { t.Fatalf("expected Naive, direct and block outbounds, got %d", len(singBox.Outbounds)) }
 	node := singBox.Outbounds[0]
-	if node.Type != "naive" || node.Server != "proxy.example.com" || node.ServerPort != 443 || node.Username != "alice" || node.Password != "secret" || node.QUIC || !node.TLS.Enabled || node.TLS.ServerName != "proxy.example.com" {
+	if node.Type != "naive" || node.Tag != "naive-out" || node.Server != "proxy.example.com" || node.ServerPort != 443 || node.Username != "alice" || node.Password != "secret" || node.InsecureConcurrency != 0 || node.QUIC || !node.TLS.Enabled || node.TLS.ServerName != "proxy.example.com" {
 		t.Fatalf("sing-box outbound does not match NaiveProxy HTTP/2 transport: %+v", node)
+	}
+	if len(singBox.Inbounds) != 1 || singBox.Inbounds[0].Type != "tun" || !singBox.Inbounds[0].AutoRoute || !singBox.Inbounds[0].StrictRoute || singBox.Inbounds[0].Stack != "system" || len(singBox.Inbounds[0].Address) != 2 {
+		t.Fatalf("sing-box iOS TUN inbound is incomplete: %+v", singBox.Inbounds)
+	}
+	if singBox.Route.Final != "naive-out" || len(singBox.Route.Rules) != 1 || singBox.Route.Rules[0].Action != "hijack-dns" {
+		t.Fatalf("sing-box route does not direct traffic through NaiveProxy: %+v", singBox.Route)
+	}
+	if singBox.DNS.Final != "remote-dns" || len(singBox.DNS.Servers) != 1 || singBox.DNS.Servers[0].Address != "1.1.1.1" || singBox.DNS.Servers[0].Detour != "naive-out" {
+		t.Fatalf("sing-box DNS is not routed through NaiveProxy: %+v", singBox.DNS)
 	}
 	b.invalidateSubscription("alice")
 	if got := b.handle(request{Operation:"subscription.get", Payload:json.RawMessage(`{"token":"` + tokenResult.Token + `"}`)}); got.OK {
