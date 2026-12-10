@@ -880,6 +880,7 @@ type accountUsage struct {
  UploadedBytes int64 `json:"uploaded_bytes"`
  DownloadedBytes int64 `json:"downloaded_bytes"`
  ActiveSessions int64 `json:"active_sessions"`
+ ActiveDevices int64 `json:"active_devices"`
  LastSeen time.Time `json:"last_seen,omitempty"`
  LastRemoteIP string `json:"last_remote_ip,omitempty"`
  LastUserAgent string `json:"last_user_agent,omitempty"`
@@ -912,6 +913,7 @@ type userDetails struct {
  DownloadedBytes int64 `json:"downloaded_bytes"`
  Disabled bool `json:"disabled"`
  ActiveSessions int64 `json:"active_sessions"`
+ ActiveDevices int64 `json:"active_devices"`
  LastSeen time.Time `json:"last_seen,omitempty"`
  Online bool `json:"online"`
  LastRemoteIP string `json:"last_remote_ip,omitempty"`
@@ -944,7 +946,7 @@ func (b bridge) userDetails(usernames []string) (map[string]userDetails, error) 
 	result := make(map[string]userDetails, len(usernames))
 	for _, username := range usernames {
 		p, u := policies.Users[username], usage.Users[username]
-		d := userDetails{ExpiresAt:p.ExpiresAt, TrafficLimitBytes:p.TrafficLimitBytes, UsedBytes:u.UsedBytes, UploadedBytes:u.UploadedBytes, DownloadedBytes:u.DownloadedBytes, Disabled:p.Disabled, ActiveSessions:u.ActiveSessions, LastSeen:u.LastSeen, Online:u.ActiveSessions>0, LastRemoteIP:u.LastRemoteIP, LastUserAgent:u.LastUserAgent}
+		d := userDetails{ExpiresAt:p.ExpiresAt, TrafficLimitBytes:p.TrafficLimitBytes, UsedBytes:u.UsedBytes, UploadedBytes:u.UploadedBytes, DownloadedBytes:u.DownloadedBytes, Disabled:p.Disabled, ActiveSessions:u.ActiveSessions, ActiveDevices:u.ActiveDevices, LastSeen:u.LastSeen, Online:u.ActiveSessions>0, LastRemoteIP:u.LastRemoteIP, LastUserAgent:u.LastUserAgent}
 		result[username] = d
 	}
 	return result, nil
