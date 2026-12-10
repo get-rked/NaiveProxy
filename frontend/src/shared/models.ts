@@ -40,6 +40,15 @@ export type ConnectionTLSDetails = {
 };
 export type ConnectionDiagnostics = { connection: ConnectionTLSDetails; probe: ConnectionTLSDetails };
 export type AcceptedOperation = { operation_id: string; status: "accepted"; username?: string };
+export type ActiveDeviceDetails = {
+  remote_ip: string;
+  user_agent: string;
+  client_app?: string;
+  client_version?: string;
+  os?: string;
+  first_seen: string;
+  last_seen: string;
+};
 export type PanelUser = {
   username: string;
   expires_at?: string;
@@ -52,6 +61,7 @@ export type PanelUser = {
   disabled: boolean;
   active_sessions: number;
   active_devices: number;
+  active_device_details?: ActiveDeviceDetails[];
   last_seen?: string;
   online: boolean;
 };
