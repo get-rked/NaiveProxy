@@ -46,6 +46,12 @@ export type ActiveDeviceDetails = {
   client_app?: string;
   client_version?: string;
   os?: string;
+  country_code?: string;
+  country?: string;
+  region?: string;
+  city?: string;
+  asn?: number;
+  as_organization?: string;
   first_seen: string;
   last_seen: string;
 };
