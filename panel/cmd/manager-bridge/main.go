@@ -930,6 +930,12 @@ type accountUsage struct {
  LastSeen time.Time `json:"last_seen,omitempty"`
  LastRemoteIP string `json:"last_remote_ip,omitempty"`
  LastUserAgent string `json:"last_user_agent,omitempty"`
+ LastCountryCode string `json:"last_country_code,omitempty"`
+ LastCountry string `json:"last_country,omitempty"`
+ LastRegion string `json:"last_region,omitempty"`
+ LastCity string `json:"last_city,omitempty"`
+ LastASN uint `json:"last_asn,omitempty"`
+ LastASOrganization string `json:"last_as_organization,omitempty"`
 }
 type accountUsageDocument struct { Users map[string]accountUsage `json:"users"` }
 func (u *accountUsage) UnmarshalJSON(data []byte) error {
@@ -943,6 +949,12 @@ func (u *accountUsage) UnmarshalJSON(data []byte) error {
   Seen *time.Time `json:"last_seen"`; OldSeen *time.Time `json:"LastSeen"`
   RemoteIP *string `json:"last_remote_ip"`; OldRemoteIP *string `json:"LastRemoteIP"`
   UserAgent *string `json:"last_user_agent"`; OldUserAgent *string `json:"LastUserAgent"`
+  CountryCode *string `json:"last_country_code"`; OldCountryCode *string `json:"LastCountryCode"`
+  Country *string `json:"last_country"`; OldCountry *string `json:"LastCountry"`
+  Region *string `json:"last_region"`; OldRegion *string `json:"LastRegion"`
+  City *string `json:"last_city"`; OldCity *string `json:"LastCity"`
+  ASN *uint `json:"last_asn"`; OldASN *uint `json:"LastASN"`
+  ASOrganization *string `json:"last_as_organization"`; OldASOrganization *string `json:"LastASOrganization"`
  }
  if err:=json.Unmarshal(data,&v);err!=nil{return err}
  chooseInt:=func(a,b *int64)int64{if a!=nil{return *a};if b!=nil{return *b};return 0}
@@ -951,6 +963,10 @@ func (u *accountUsage) UnmarshalJSON(data []byte) error {
  u.UsedBytes=chooseInt(v.Used,v.OldUsed);u.UploadedBytes=chooseInt(v.Uploaded,v.OldUploaded);u.DownloadedBytes=chooseInt(v.Downloaded,v.OldDownloaded)
  u.ActiveSessions=chooseInt(v.Sessions,v.OldSessions);u.ActiveDevices=chooseInt(v.Devices,v.OldDevices);u.ActiveDeviceDetails=v.DeviceDetails;if u.ActiveDeviceDetails==nil{u.ActiveDeviceDetails=v.OldDeviceDetails};u.LastSeen=chooseTime(v.Seen,v.OldSeen)
  u.LastRemoteIP=chooseString(v.RemoteIP,v.OldRemoteIP);u.LastUserAgent=chooseString(v.UserAgent,v.OldUserAgent)
+ u.LastCountryCode=chooseString(v.CountryCode,v.OldCountryCode);u.LastCountry=chooseString(v.Country,v.OldCountry)
+ u.LastRegion=chooseString(v.Region,v.OldRegion);u.LastCity=chooseString(v.City,v.OldCity)
+ if v.ASN!=nil { u.LastASN=*v.ASN } else if v.OldASN!=nil { u.LastASN=*v.OldASN }
+ u.LastASOrganization=chooseString(v.ASOrganization,v.OldASOrganization)
  return nil
 }
 type userDetails struct {
@@ -967,6 +983,12 @@ type userDetails struct {
  Online bool `json:"online"`
  LastRemoteIP string `json:"last_remote_ip,omitempty"`
  LastUserAgent string `json:"last_user_agent,omitempty"`
+ LastCountryCode string `json:"last_country_code,omitempty"`
+ LastCountry string `json:"last_country,omitempty"`
+ LastRegion string `json:"last_region,omitempty"`
+ LastCity string `json:"last_city,omitempty"`
+ LastASN uint `json:"last_asn,omitempty"`
+ LastASOrganization string `json:"last_as_organization,omitempty"`
 }
 
 func readJSONFile(path string, limit int64, output any) error {
@@ -995,7 +1017,7 @@ func (b bridge) userDetails(usernames []string) (map[string]userDetails, error) 
 	result := make(map[string]userDetails, len(usernames))
 	for _, username := range usernames {
 		p, u := policies.Users[username], usage.Users[username]
-		d := userDetails{ExpiresAt:p.ExpiresAt, TrafficLimitBytes:p.TrafficLimitBytes, UsedBytes:u.UsedBytes, UploadedBytes:u.UploadedBytes, DownloadedBytes:u.DownloadedBytes, Disabled:p.Disabled, ActiveSessions:u.ActiveSessions, ActiveDevices:u.ActiveDevices, ActiveDeviceDetails:u.ActiveDeviceDetails, LastSeen:u.LastSeen, Online:u.ActiveSessions>0, LastRemoteIP:u.LastRemoteIP, LastUserAgent:u.LastUserAgent}
+		d := userDetails{ExpiresAt:p.ExpiresAt, TrafficLimitBytes:p.TrafficLimitBytes, UsedBytes:u.UsedBytes, UploadedBytes:u.UploadedBytes, DownloadedBytes:u.DownloadedBytes, Disabled:p.Disabled, ActiveSessions:u.ActiveSessions, ActiveDevices:u.ActiveDevices, ActiveDeviceDetails:u.ActiveDeviceDetails, LastSeen:u.LastSeen, Online:u.ActiveSessions>0, LastRemoteIP:u.LastRemoteIP, LastUserAgent:u.LastUserAgent, LastCountryCode:u.LastCountryCode, LastCountry:u.LastCountry, LastRegion:u.LastRegion, LastCity:u.LastCity, LastASN:u.LastASN, LastASOrganization:u.LastASOrganization}
 		result[username] = d
 	}
 	return result, nil
