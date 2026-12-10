@@ -34,8 +34,22 @@ const policyFor=(user:PanelUser,patch:Partial<UserPolicy>):UserPolicy=>({
  traffic_limit_bytes:patch.traffic_limit_bytes??user.traffic_limit_bytes??0,
  disabled:patch.disabled??user.disabled??false
 });
+const lastConnectionFor=(user:PanelUser)=>{
+ const devices=[...(user.active_device_details||[])].sort((a,b)=>Date.parse(b.last_seen||"")-Date.parse(a.last_seen||""));
+ const device=devices[0];
+ return {
+  last_seen:device?.last_seen||user.last_seen||"",
+  remote_ip:device?.remote_ip||user.last_remote_ip||"",
+  user_agent:device?.user_agent||user.last_user_agent||"",
+  country:device?.country||user.last_country||"",
+  region:device?.region||user.last_region||"",
+  city:device?.city||user.last_city||"",
+  asn:device?.asn||user.last_asn||0,
+  as_organization:device?.as_organization||user.last_as_organization||""
+ };
+};
 export default function UsersPage({users,loading,onMutate,onLoadLinks}:Props){
- const [createOpen,setCreateOpen]=useState(false),[linkUser,setLinkUser]=useState(""),[editUser,setEditUser]=useState<PanelUser>();
+ const [createOpen,setCreateOpen]=useState(false),[linkUser,setLinkUser]=useState(""),[editUser,setEditUser]=useState<PanelUser>(),[deviceUser,setDeviceUser]=useState<PanelUser>();
  const [bundle,setBundle]=useState<Bundle>();
  const [userForm]=Form.useForm(),[editForm]=Form.useForm();
  async function createUser(v:UserFormValues){
@@ -90,19 +104,7 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks}:Props){
    const percent=unlimited?0:Math.min(100,r.used_bytes/r.traffic_limit_bytes*100);
    return <Tooltip placement="top" title={<div className="user-traffic-tooltip"><div>↑ Отправлено: {formatBytes(r.uploaded_bytes||0)}</div><div>↓ Получено: {formatBytes(r.downloaded_bytes||0)}</div></div>}><div className="user-traffic-cell"><div className="user-traffic-total">{formatBytes(r.used_bytes)} <span>/ {unlimited?"∞":formatBytes(r.traffic_limit_bytes)}</span></div><Progress percent={unlimited?100:percent} showInfo={false} size="small" strokeColor="#722ed1" trailColor="#f1edf7"/></div></Tooltip>;
   }},
-  {title:"Устройство",key:"devices",width:120,align:"center" as const,render:(_:unknown,r:PanelUser)=><span className="user-device-value">{r.active_devices||0}</span>},
-  {title:"Последнее подключение",key:"last_connection",width:160,align:"center" as const,render:(_:unknown,r:PanelUser)=>{const devices=r.active_device_details?.length?r.active_device_details:(r.last_remote_ip||r.last_user_agent?[{remote_ip:r.last_remote_ip||"",user_agent:r.last_user_agent||"",client_app:"",client_version:"",os:"",country:"",region:"",city:"",asn:0,as_organization:"",active:false,first_seen:r.last_seen||"",last_seen:r.last_seen||""}]:[]);return <Tooltip placement="top" title={<div className="user-traffic-tooltip">
-   <div><b>Последнее подключение:</b> {r.last_seen?new Date(r.last_seen).toLocaleString("ru-RU"):"Нет данных"}</div>
-   {devices.length? devices.map((device,index)=><div key={device.remote_ip+"-"+index} style={{marginTop:8,paddingTop:8,borderTop:"1px solid rgba(128,128,128,.25)"}}>
-    <div><b>Клиент:</b> {device.client_app||"Неизвестный клиент"}{device.client_version?" "+device.client_version:""}</div>
-    <div><b>IP:</b> {device.remote_ip||"Не определён"}</div>
-    <div><b>Местоположение:</b> {[device.city,device.region,device.country].filter(Boolean).join(", ")||"Нет данных"}</div>
-    <div><b>ASN / провайдер:</b> {device.asn?`AS${device.asn} ${device.as_organization||""}`.trim():(device.as_organization||"Нет данных")}</div>
-    <div><b>Последняя активность:</b> {device.last_seen?new Date(device.last_seen).toLocaleString("ru-RU"):"Нет данных"}</div>
-    <div><b>Подключено:</b> {device.first_seen?new Date(device.first_seen).toLocaleString("ru-RU"):"Нет данных"}</div>
-    <div><b>User-Agent:</b> {device.user_agent||"Нет данных"}</div>
-   </div>):<div>Нет сохранённых данных о подключении.</div>}
-  </div>}><span className="user-device-value" style={{cursor:"help"}}>{devices.length?"Показать":"Нет данных"}</span></Tooltip>}},
+  {title:"Устройство",key:"device",width:140,align:"center" as const,render:(_:unknown,r:PanelUser)=><Button type="link" onClick={()=>setDeviceUser(r)}>Показать</Button>},
   {title:"Остаток",key:"remaining",width:110,align:"center" as const,render:(_:unknown,r:PanelUser)=><span className="user-metric-pill">{r.traffic_limit_bytes?formatBytes(Math.max(0,r.traffic_limit_bytes-r.used_bytes)):"∞"}</span>},
   {title:"Длительность",key:"duration",width:130,align:"center" as const,render:(_:unknown,r:PanelUser)=><span className="user-metric-pill">{r.expires_at?(()=>{const ms=new Date(r.expires_at).getTime()-Date.now();if(ms<=0)return "Истёк";const days=Math.ceil(ms/86400000);return days+" дн."})():"∞"}</span>}
  ];
@@ -124,6 +126,16 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks}:Props){
     <Form.Item name="expires" label="Действует до (пусто — без срока)"><DatePicker showTime allowClear style={{width:"100%"}}/></Form.Item>
     <Form.Item name="limit" label="Лимит трафика, ГБ" extra="0 — без ограничения"><InputNumber min={0} step={0.1} precision={2} style={{width:"100%"}}/></Form.Item>
    </Form>
+  </Modal>
+  <Modal title={"Последнее подключение — "+(deviceUser?.username||"")} open={!!deviceUser} onCancel={()=>setDeviceUser(undefined)} footer={<Button onClick={()=>setDeviceUser(undefined)}>Закрыть</Button>} width={560}>
+   {deviceUser?(()=>{const connection=lastConnectionFor(deviceUser);return <div className="user-info-popover">
+    <div><span>Дата и время</span><b>{connection.last_seen?new Date(connection.last_seen).toLocaleString("ru-RU"):"Нет данных"}</b></div>
+    <div><span>IP-адрес</span><b>{connection.remote_ip||"Нет данных"}</b></div>
+    <div><span>Местоположение</span><b>{[connection.city,connection.region,connection.country].filter(Boolean).join(", ")||"Нет данных"}</b></div>
+    <div><span>ASN</span><b>{connection.asn?"AS"+connection.asn:"Нет данных"}</b></div>
+    <div><span>Провайдер</span><b>{connection.as_organization||"Нет данных"}</b></div>
+    <div><span>User-Agent</span><b>{connection.user_agent||"Нет данных"}</b></div>
+   </div>})():null}
   </Modal>
   <Modal className="connection-links-modal" title={"Ссылки подключения — "+linkUser} open={!!linkUser} onCancel={()=>{setLinkUser("");setBundle(undefined)}} footer={null} width={500} destroyOnClose>
    {!bundle?<Typography.Text type="secondary">Загружаем ссылки и QR-коды…</Typography.Text>:<div className="connection-links-content">
