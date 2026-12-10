@@ -277,17 +277,54 @@ func singBoxSubscription(rawLink string) (string, error) {
 		}
 	}
 	server := parsed.Hostname()
+	const outboundTag = "naive-out"
 	outbound := map[string]any{
 		"type": "naive",
-		"tag": "naive-" + username,
+		"tag": outboundTag,
 		"server": server,
 		"server_port": port,
 		"username": username,
 		"password": password,
+		"insecure_concurrency": 0,
 		"quic": false,
 		"tls": map[string]any{"enabled": true, "server_name": server},
 	}
-	result := map[string]any{"outbounds": []any{outbound}}
+	// sing-box GUI clients on iOS need a complete VPN configuration, not
+	// merely an outbound definition. The TUN inbound is consumed by the
+	// app's NetworkExtension; route.final sends all traffic through Naive.
+	result := map[string]any{
+		"log": map[string]any{"level": "warn", "timestamp": true},
+		"dns": map[string]any{
+			"servers": []any{
+				map[string]any{"tag": "remote-dns", "address": "1.1.1.1", "detour": outboundTag},
+			},
+			"final": "remote-dns",
+			"strategy": "prefer_ipv4",
+		},
+		"inbounds": []any{
+			map[string]any{
+				"type": "tun",
+				"tag": "tun-in",
+				"address": []string{"172.19.0.1/30", "fdfe:dcba:9876::1/126"},
+				"mtu": 9000,
+				"stack": "system",
+				"auto_route": true,
+				"strict_route": true,
+			},
+		},
+		"outbounds": []any{
+			outbound,
+			map[string]any{"type": "direct", "tag": "direct"},
+			map[string]any{"type": "block", "tag": "block"},
+		},
+		"route": map[string]any{
+			"auto_detect_interface": true,
+			"rules": []any{
+				map[string]any{"action": "hijack-dns"},
+			},
+			"final": outboundTag,
+		},
+	}
 	encoded, err := json.MarshalIndent(result, "", "  ")
 	if err != nil {
 		return "", err
