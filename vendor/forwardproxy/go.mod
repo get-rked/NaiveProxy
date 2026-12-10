@@ -5,6 +5,7 @@ go 1.21.0
 toolchain go1.22.2
 
 require (
+	github.com/oschwald/maxminddb-golang v1.13.1
 	// Local adaptation: align the module with the Caddy core version used by NaiveProxy.
 	github.com/caddyserver/caddy/v2 v2.11.4
 	go.uber.org/zap v1.27.0
