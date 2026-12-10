@@ -320,7 +320,7 @@ func singBoxSubscription(rawLink string) (string, error) {
 		"route": map[string]any{
 			"auto_detect_interface": true,
 			"rules": []any{
-				map[string]any{"action": "hijack-dns"},
+				map[string]any{"port": 53, "action": "hijack-dns"},
 			},
 			"final": outboundTag,
 		},
