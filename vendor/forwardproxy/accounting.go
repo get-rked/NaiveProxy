@@ -129,6 +129,12 @@ func (u *accountUsage) UnmarshalJSON(data []byte) error {
   Seen *time.Time `json:"last_seen"`; OldSeen *time.Time `json:"LastSeen"`
   RemoteIP *string `json:"last_remote_ip"`; OldRemoteIP *string `json:"LastRemoteIP"`
   UserAgent *string `json:"last_user_agent"`; OldUserAgent *string `json:"LastUserAgent"`
+  CountryCode *string `json:"last_country_code"`; OldCountryCode *string `json:"LastCountryCode"`
+  Country *string `json:"last_country"`; OldCountry *string `json:"LastCountry"`
+  Region *string `json:"last_region"`; OldRegion *string `json:"LastRegion"`
+  City *string `json:"last_city"`; OldCity *string `json:"LastCity"`
+  ASN *uint `json:"last_asn"`; OldASN *uint `json:"LastASN"`
+  ASOrganization *string `json:"last_as_organization"`; OldASOrganization *string `json:"LastASOrganization"`
  }
  if err:=json.Unmarshal(data,&v);err!=nil{return err}
  chooseInt:=func(a,b *int64)int64{if a!=nil{return *a};if b!=nil{return *b};return 0}
