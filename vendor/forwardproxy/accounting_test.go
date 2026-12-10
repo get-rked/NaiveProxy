@@ -130,7 +130,7 @@ func TestAccountingStorePersistsCanonicalSnakeCaseFields(t *testing.T) {
 
 func TestAccountingStoreLoadsLegacyFlatUsageAndMigratesWithoutLosingQuota(t *testing.T) {
  path := filepath.Join(t.TempDir(), "usage.json")
- legacy := `{"user":{"used_bytes":82103143,"active_sessions":0,"last_seen":"2026-12-10T01:26:13.030885819Z"}}`
+ legacy := `{"user":{"used_bytes":82109339,"active_sessions":0,"last_seen":"2026-12-10T01:48:11.256031863Z"}}`
  if err := os.WriteFile(path, []byte(legacy), 0600); err != nil { t.Fatal(err) }
  store, err := newAccountingStore(path)
  if err != nil { t.Fatal(err) }
@@ -143,7 +143,7 @@ func TestAccountingStoreLoadsLegacyFlatUsageAndMigratesWithoutLosingQuota(t *tes
  var canonical map[string]map[string]map[string]json.RawMessage
  if err := json.Unmarshal(raw, &canonical); err != nil { t.Fatal(err) }
  user := canonical["users"]["user"]
- if string(user["used_bytes"]) != "82103143" { t.Fatalf("quota usage changed during migration: %s", raw) }
+ if string(user["used_bytes"]) != "82109339" { t.Fatalf("quota usage changed during migration: %s", raw) }
  for _, key := range []string{"uploaded_bytes", "downloaded_bytes", "last_remote_ip", "last_user_agent", "last_seen"} {
   if _, ok := user[key]; !ok { t.Errorf("canonical field %q missing after migration: %s", key, raw) }
  }
