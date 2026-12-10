@@ -34,6 +34,7 @@ type activeDeviceDetails struct {
  City string `json:"city,omitempty"`
  ASN uint `json:"asn,omitempty"`
  ASOrganization string `json:"as_organization,omitempty"`
+ Active bool `json:"active"`
  FirstSeen time.Time `json:"first_seen"`
  LastSeen time.Time `json:"last_seen"`
 }
@@ -183,7 +184,9 @@ func newAccountingStore(path string) (*accountingStore, error) {
 		if usage.ActiveSessions != 0 || usage.ActiveDevices != 0 { resetSessions = true }
 		usage.ActiveSessions = 0
 		usage.ActiveDevices = 0
-		usage.ActiveDeviceDetails = nil
+		for i := range usage.ActiveDeviceDetails {
+			usage.ActiveDeviceDetails[i].Active = false
+		}
 		s.users[username] = usage
 	}
 	if resetSessions || doc.needsMigration { if err := s.persistLocked(); err != nil { _ = geoIP.close(); return nil, err } }
@@ -287,22 +290,61 @@ func parseClientDetails(userAgent string) (app, version, osName string) {
 
 func (s *accountingStore) session(username string, delta int64, remoteIP, userAgent string) error {
 	if username == "" { return nil }
-	s.mu.Lock(); defer s.mu.Unlock()
-	value := s.users[username]; value.ActiveSessions += delta
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	value := s.users[username]
+	value.ActiveSessions += delta
 	if value.ActiveSessions < 0 { value.ActiveSessions = 0 }
+
 	deviceKey := remoteIP + "\x00" + userAgent
 	if s.activeClients[username] == nil { s.activeClients[username] = make(map[string]int64) }
 	now := time.Now().UTC()
+
+	deviceIndex := -1
+	for i := range value.ActiveDeviceDetails {
+		device := &value.ActiveDeviceDetails[i]
+		if device.RemoteIP == remoteIP && device.UserAgent == userAgent {
+			deviceIndex = i
+			break
+		}
+	}
+
 	if delta > 0 {
 		if s.activeClients[username][deviceKey] == 0 {
 			value.ActiveDevices++
 			app, version, osName := parseClientDetails(userAgent)
-			geo := s.geoIP.lookup(remoteIP)
-			value.ActiveDeviceDetails = append(value.ActiveDeviceDetails, activeDeviceDetails{RemoteIP:remoteIP, UserAgent:userAgent, ClientApp:app, ClientVersion:version, OS:osName, CountryCode:geo.CountryCode, Country:geo.Country, Region:geo.Region, City:geo.City, ASN:geo.ASN, ASOrganization:geo.ASOrganization, FirstSeen:now, LastSeen:now})
-		} else {
-			for i := range value.ActiveDeviceDetails {
-				if value.ActiveDeviceDetails[i].RemoteIP == remoteIP && value.ActiveDeviceDetails[i].UserAgent == userAgent { value.ActiveDeviceDetails[i].LastSeen = now }
+			geo := geoIPInfo{}
+			if deviceIndex < 0 || (value.ActiveDeviceDetails[deviceIndex].CountryCode == "" && value.ActiveDeviceDetails[deviceIndex].ASN == 0) {
+				geo = s.geoIP.lookup(remoteIP)
 			}
+			detail := activeDeviceDetails{
+				RemoteIP: remoteIP, UserAgent: userAgent,
+				ClientApp: app, ClientVersion: version, OS: osName,
+				CountryCode: geo.CountryCode, Country: geo.Country,
+				Region: geo.Region, City: geo.City, ASN: geo.ASN,
+				ASOrganization: geo.ASOrganization, Active: true,
+				FirstSeen: now, LastSeen: now,
+			}
+			if deviceIndex >= 0 {
+				old := value.ActiveDeviceDetails[deviceIndex]
+				detail.FirstSeen = old.FirstSeen
+				if detail.ClientApp == "" { detail.ClientApp = old.ClientApp }
+				if detail.ClientVersion == "" { detail.ClientVersion = old.ClientVersion }
+				if detail.OS == "" { detail.OS = old.OS }
+				if detail.CountryCode == "" { detail.CountryCode = old.CountryCode }
+				if detail.Country == "" { detail.Country = old.Country }
+				if detail.Region == "" { detail.Region = old.Region }
+				if detail.City == "" { detail.City = old.City }
+				if detail.ASN == 0 { detail.ASN = old.ASN }
+				if detail.ASOrganization == "" { detail.ASOrganization = old.ASOrganization }
+				value.ActiveDeviceDetails[deviceIndex] = detail
+			} else {
+				value.ActiveDeviceDetails = append(value.ActiveDeviceDetails, detail)
+			}
+		} else if deviceIndex >= 0 {
+			value.ActiveDeviceDetails[deviceIndex].LastSeen = now
+			value.ActiveDeviceDetails[deviceIndex].Active = true
 		}
 		s.activeClients[username][deviceKey] += delta
 	} else if delta < 0 {
@@ -310,12 +352,13 @@ func (s *accountingStore) session(username string, delta int64, remoteIP, userAg
 		if remaining <= 0 {
 			if s.activeClients[username][deviceKey] > 0 && value.ActiveDevices > 0 { value.ActiveDevices-- }
 			delete(s.activeClients[username], deviceKey)
-			filtered := value.ActiveDeviceDetails[:0]
-			for _, device := range value.ActiveDeviceDetails {
-				if device.RemoteIP != remoteIP || device.UserAgent != userAgent { filtered = append(filtered, device) }
+			if deviceIndex >= 0 {
+				value.ActiveDeviceDetails[deviceIndex].Active = false
+				value.ActiveDeviceDetails[deviceIndex].LastSeen = now
 			}
-			value.ActiveDeviceDetails = filtered
-		} else { s.activeClients[username][deviceKey] = remaining }
+		} else {
+			s.activeClients[username][deviceKey] = remaining
+		}
 	}
 	if value.ActiveDevices < 0 { value.ActiveDevices = 0 }
 	if delta > 0 {
