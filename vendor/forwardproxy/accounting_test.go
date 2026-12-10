@@ -15,19 +15,19 @@ import (
 
 func TestAccountingStorePersistsTrafficAndResetsLiveSessions(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "usage.json")
-	store, err := newAccountingStore(path)
+	store, err := newAccountingStore(path, "", "")
 	if err != nil { t.Fatal(err) }
 	if err := store.session("alice", 1, "203.0.113.8", "ExampleClient/1.0"); err != nil { t.Fatal(err) }
 	if err := store.addBytes("alice", 12345); err != nil { t.Fatal(err) }
 	if got := store.usage("alice"); got.UsedBytes != 12345 || got.ActiveSessions != 1 || got.LastRemoteIP!="203.0.113.8" || got.LastUserAgent!="ExampleClient/1.0" { t.Fatalf("unexpected live usage: %+v", got) }
 	if err := store.session("alice", -1, "203.0.113.8", "ExampleClient/1.0"); err != nil { t.Fatal(err) }
-	reloaded, err := newAccountingStore(path)
+	reloaded, err := newAccountingStore(path, "", "")
 	if err != nil { t.Fatal(err) }
 	if got := reloaded.usage("alice"); got.UsedBytes != 12345 || got.ActiveSessions != 0 { t.Fatalf("usage was not safely restored: %+v", got) }
 }
 
 func TestAccountingStoreCountsUniqueActiveDevicesNotParallelSessions(t *testing.T) {
- store, err := newAccountingStore("")
+ store, err := newAccountingStore("", "", "")
  if err != nil { t.Fatal(err) }
  // Several concurrent proxy streams from one client are one device.
  for i:=0;i<5;i++ {
@@ -50,7 +50,7 @@ func TestAccountingStoreCountsUniqueActiveDevicesNotParallelSessions(t *testing.
 
 func TestAccountingStorePeriodicallyFlushesIdleSessionTraffic(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "usage.json")
-	store, err := newAccountingStore(path)
+	store, err := newAccountingStore(path, "", "")
 	if err != nil { t.Fatal(err) }
 	store.startFlushLoop()
 	if err := store.addBytes("alice", 100); err != nil { t.Fatal(err) }
@@ -88,7 +88,7 @@ func TestAccountPolicyEnforcesExpiryDisableAndTrafficLimit(t *testing.T) {
 }
 
 func TestQuotaTrackerCapsReadsAtRemainingBytes(t *testing.T) {
-	store, err := newAccountingStore("")
+	store, err := newAccountingStore("", "", "")
 	if err != nil { t.Fatal(err) }
 	if err := store.addBytes("alice", 7); err != nil { t.Fatal(err) }
 	tracker := &quotaTracker{store:store, username:"alice", limit:10}
@@ -99,7 +99,7 @@ func TestQuotaTrackerCapsReadsAtRemainingBytes(t *testing.T) {
 }
 
 func TestQuotaTrackerReservesLimitAcrossConcurrentSessions(t *testing.T) {
-	store, err := newAccountingStore("")
+	store, err := newAccountingStore("", "", "")
 	if err != nil { t.Fatal(err) }
 	first := &quotaTracker{store:store, username:"alice", limit:10}
 	second := &quotaTracker{store:store, username:"alice", limit:10}
@@ -114,7 +114,7 @@ func TestQuotaTrackerReservesLimitAcrossConcurrentSessions(t *testing.T) {
 }
 
 func TestQuotaTrackerAppliesPolicyChangesAcrossActiveSessions(t *testing.T) {
-	store, err := newAccountingStore("")
+	store, err := newAccountingStore("", "", "")
 	if err != nil { t.Fatal(err) }
 	first := &quotaTracker{store:store, username:"alice", limit:100}
 	second := &quotaTracker{store:store, username:"alice", limit:100}
@@ -124,7 +124,7 @@ func TestQuotaTrackerAppliesPolicyChangesAcrossActiveSessions(t *testing.T) {
 }
 
 func TestAccountingReaderCountsBothReadAndQuotaExhaustion(t *testing.T) {
-	store, err := newAccountingStore("")
+	store, err := newAccountingStore("", "", "")
 	if err != nil { t.Fatal(err) }
 	tracker := &quotaTracker{store:store, username:"alice", limit:5}
 	reader := accountingReader{source:strings.NewReader("abcdefgh"), tracker:tracker}
@@ -135,10 +135,10 @@ func TestAccountingReaderCountsBothReadAndQuotaExhaustion(t *testing.T) {
 	if got := store.usage("alice").UsedBytes; got != 5 { t.Fatalf("counted %d bytes, want 5", got) }
 }
 
-func TestDirectionalAccountingPersistsUploadAndDownload(t *testing.T) { store,err:=newAccountingStore("");if err!=nil{t.Fatal(err)};if err:=store.session("alice",1,"198.51.100.27","Client/1");err!=nil{t.Fatal(err)};connectedAt:=store.usage("alice").LastSeen;if err:=store.commitDirection("alice",0,120,"upload");err!=nil{t.Fatal(err)};if err:=store.commitDirection("alice",0,340,"download");err!=nil{t.Fatal(err)};if err:=store.addBytes("alice",10);err!=nil{t.Fatal(err)};got:=store.usage("alice");if got.UsedBytes!=470||got.UploadedBytes!=120||got.DownloadedBytes!=340{t.Fatalf("unexpected directional counters: %+v",got)};if !got.LastSeen.Equal(connectedAt){t.Fatalf("last connection timestamp changed during traffic accounting: got %s want %s",got.LastSeen,connectedAt)} }
+func TestDirectionalAccountingPersistsUploadAndDownload(t *testing.T) { store,err:=newAccountingStore("", "", "");if err!=nil{t.Fatal(err)};if err:=store.session("alice",1,"198.51.100.27","Client/1");err!=nil{t.Fatal(err)};connectedAt:=store.usage("alice").LastSeen;if err:=store.commitDirection("alice",0,120,"upload");err!=nil{t.Fatal(err)};if err:=store.commitDirection("alice",0,340,"download");err!=nil{t.Fatal(err)};if err:=store.addBytes("alice",10);err!=nil{t.Fatal(err)};got:=store.usage("alice");if got.UsedBytes!=470||got.UploadedBytes!=120||got.DownloadedBytes!=340{t.Fatalf("unexpected directional counters: %+v",got)};if !got.LastSeen.Equal(connectedAt){t.Fatalf("last connection timestamp changed during traffic accounting: got %s want %s",got.LastSeen,connectedAt)} }
 
 func TestAccountingStorePersistsCanonicalSnakeCaseFields(t *testing.T) {
- path:=filepath.Join(t.TempDir(),"usage.json");store,err:=newAccountingStore(path);if err!=nil{t.Fatal(err)}
+ path:=filepath.Join(t.TempDir(),"usage.json");store,err:=newAccountingStore(path, "", "");if err!=nil{t.Fatal(err)}
  if err:=store.session("alice",1,"203.0.113.8","ExampleClient/1.0");err!=nil{t.Fatal(err)}
  if err:=store.commitDirection("alice",0,120,"upload");err!=nil{t.Fatal(err)}
  if err:=store.commitDirection("alice",0,340,"download");err!=nil{t.Fatal(err)}
@@ -154,7 +154,7 @@ func TestAccountingStoreLoadsLegacyFlatUsageAndMigratesWithoutLosingQuota(t *tes
  path := filepath.Join(t.TempDir(), "usage.json")
  legacy := `{"user":{"used_bytes":82109339,"active_sessions":0,"last_seen":"2026-12-10T01:48:11.256031863Z"}}`
  if err := os.WriteFile(path, []byte(legacy), 0600); err != nil { t.Fatal(err) }
- store, err := newAccountingStore(path)
+ store, err := newAccountingStore(path, "", "")
  if err != nil { t.Fatal(err) }
  got := store.usage("user")
  if got.UsedBytes != 82109339 { t.Fatalf("legacy quota usage was not preserved: %+v", got) }
@@ -175,13 +175,13 @@ func TestAccountingStoreLoadsLegacyGoFieldNames(t *testing.T) {
  path:=filepath.Join(t.TempDir(),"usage.json")
  legacy:=`{"users":{"alice":{"UsedBytes":38600000,"UploadedBytes":1200,"DownloadedBytes":38598800,"ActiveSessions":1,"LastRemoteIP":"203.0.113.8","LastUserAgent":"ExampleClient/1.0"}}}`
  if err:=os.WriteFile(path,[]byte(legacy),0600);err!=nil{t.Fatal(err)}
- store,err:=newAccountingStore(path);if err!=nil{t.Fatal(err)}
+ store,err:=newAccountingStore(path, "", "");if err!=nil{t.Fatal(err)}
  got:=store.usage("alice")
  if got.UsedBytes!=38600000||got.UploadedBytes!=1200||got.DownloadedBytes!=38598800||got.LastRemoteIP!="203.0.113.8"||got.LastUserAgent!="ExampleClient/1.0"{t.Fatalf("legacy counters lost: %+v",got)}
 }
 
 func TestAccountingReaderPersistsDirectionalTraffic(t *testing.T) {
- store,err:=newAccountingStore("");if err!=nil{t.Fatal(err)}
+ store,err:=newAccountingStore("", "", "");if err!=nil{t.Fatal(err)}
  tracker:=&quotaTracker{store:store,username:"alice",limit:0}
  for _,tc:=range []struct{direction,payload string}{{"upload","client-to-proxy"},{"download","proxy-to-client"}} {
   reader:=accountingReader{source:strings.NewReader(tc.payload),tracker:tracker,direction:tc.direction}
