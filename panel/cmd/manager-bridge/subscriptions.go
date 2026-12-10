@@ -117,6 +117,21 @@ func (b bridge) writeSubscriptionTokens(doc subscriptionTokenDocument) error {
 	return dirFD.Sync()
 }
 
+func (b bridge) invalidateSubscription(username string) {
+	if !usernamePattern.MatchString(username) || b.subscriptionFile == "" {
+		return
+	}
+	doc, err := b.readSubscriptionTokens()
+	if err != nil {
+		return
+	}
+	if _, ok := doc.Tokens[username]; !ok {
+		return
+	}
+	delete(doc.Tokens, username)
+	_ = b.writeSubscriptionTokens(doc)
+}
+
 func (b bridge) subscriptionForUser(req request) response {
 	var payload struct {
 		Username string `json:"username"`
