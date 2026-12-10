@@ -50,7 +50,7 @@ func TestBridgeUpdatesUserPolicyAndReportsLiveUsage(t *testing.T) {
 	policyPath := filepath.Join(tmp, "users-policy.json")
 	usagePath := filepath.Join(tmp, "usage.json")
 	if err := os.WriteFile(policyPath, []byte(`{"users":{}}`), 0600); err != nil { t.Fatal(err) }
-	if err := os.WriteFile(usagePath, []byte(`{"users":{"alice":{"used_bytes":4096,"active_sessions":2}}}`), 0600); err != nil { t.Fatal(err) }
+	if err := os.WriteFile(usagePath, []byte(`{"users":{"alice":{"used_bytes":4096,"uploaded_bytes":123,"downloaded_bytes":456,"active_sessions":2,"last_remote_ip":"203.0.113.8","last_user_agent":"NaiveProxy/1.0","last_seen":"2026-12-10T01:00:00Z"}}}`), 0600); err != nil { t.Fatal(err) }
 	b := bridge{statusFile:statusPath, policyFile:policyPath, usageFile:usagePath, operations:newOperationRegistry()}
 	updated := b.handle(request{Operation:"users.update", Payload:json.RawMessage(`{"username":"alice","expires_at":"2030-01-01T00:00:00Z","traffic_limit_bytes":8192,"disabled":false}`)})
 	if !updated.OK { t.Fatalf("user policy update failed: %+v", updated) }
@@ -60,7 +60,7 @@ func TestBridgeUpdatesUserPolicyAndReportsLiveUsage(t *testing.T) {
 	var result struct { Details map[string]userDetails `json:"details"` }
 	if err := json.Unmarshal(encoded, &result); err != nil { t.Fatal(err) }
 	detail := result.Details["alice"]
-	if detail.TrafficLimitBytes != 8192 || detail.UsedBytes != 4096 || detail.ActiveSessions != 2 || !detail.Online || detail.ExpiresAt != "2030-01-01T00:00:00Z" {
+	if detail.TrafficLimitBytes != 8192 || detail.UsedBytes != 4096 || detail.UploadedBytes != 123 || detail.DownloadedBytes != 456 || detail.LastRemoteIP != "203.0.113.8" || detail.LastUserAgent != "NaiveProxy/1.0" || detail.ActiveSessions != 2 || !detail.Online || detail.ExpiresAt != "2030-01-01T00:00:00Z" {
 		t.Fatalf("unexpected persisted user details: %+v", detail)
 	}
 }
