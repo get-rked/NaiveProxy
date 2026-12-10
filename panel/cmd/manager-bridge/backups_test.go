@@ -89,15 +89,15 @@ func TestVerifyBackupRejectsManifestWithUnknownFields(t *testing.T) {
 func TestBackupOperationStatusPersistsAcrossBridgeRestart(t *testing.T) {
  path:=filepath.Join(t.TempDir(),"operation.json")
  registry:=newOperationRegistry()
- job:=operationRecord{ID:"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",Status:"succeeded",BackupID:"0123456789abcdef0123456789abcdef",Created:time.Now().UTC()}
+ job:=operationRecord{ID:"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",Status:"failed",BackupID:"0123456789abcdef0123456789abcdef",Error:"permission denied",Created:time.Now().UTC()}
  registry.jobs[job.ID]=job
  b:=bridge{operations:registry,operationFile:path}
  if err:=b.persistBackupOperation(job.ID);err!=nil{t.Fatal(err)}
  restored,ok:=readLastBackupOperation(path)
- if !ok||restored.ID!=job.ID||restored.Status!="succeeded"||restored.BackupID!=job.BackupID{t.Fatalf("persisted status mismatch: %+v %v",restored,ok)}
+ if !ok||restored.ID!=job.ID||restored.Status!="failed"||restored.BackupID!=job.BackupID||restored.Error!=job.Error{t.Fatalf("persisted status mismatch: %+v %v",restored,ok)}
  fresh:=bridge{operations:newOperationRegistry(),operationFile:path}
  got:=fresh.handle(request{Operation:"operation.status",Payload:[]byte(`{"id":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}`)})
- if !got.OK{t.Fatalf("status was not available after restart: %+v",got)}
+ if !got.OK{t.Fatalf("status was not available after restart: %+v",got)};data,ok:=got.Data.(map[string]string);if !ok||data["error"]!="permission denied"{t.Fatalf("persisted operation error missing: %#v",got.Data)}
 }
 
 func TestCopyStagedTargetCopiesFilesAndDirectories(t *testing.T) {
