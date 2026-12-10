@@ -9,7 +9,10 @@ import (
 	"errors"
 	"io"
 	"os"
+	"net/url"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -193,10 +196,11 @@ func (b bridge) subscriptionForUser(req request) response {
 func (b bridge) subscriptionContent(req request) response {
 	var payload struct {
 		Token string `json:"token"`
+		Format string `json:"format,omitempty"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(req.Payload))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&payload) != nil || decoder.Decode(new(any)) != io.EOF || len(payload.Token) != 43 {
+	if decoder.Decode(&payload) != nil || decoder.Decode(new(any)) != io.EOF || len(payload.Token) != 43 || (payload.Format != "" && payload.Format != "uri" && payload.Format != "sing-box") {
 		return response{Error: "invalid subscription token"}
 	}
 	if _, err := base64.RawURLEncoding.DecodeString(payload.Token); err != nil {
@@ -245,7 +249,50 @@ func (b bridge) subscriptionContent(req request) response {
 	if err := json.Unmarshal(raw, &bundle); err != nil || bundle.NaiveLink == "" || bundle.ShadowrocketLink == "" {
 		return response{Error: "subscription is temporarily unavailable"}
 	}
+	if payload.Format == "sing-box" {
+		content, err := singBoxSubscription(bundle.NaiveLink)
+		if err != nil {
+			return response{Error: "subscription is temporarily unavailable"}
+		}
+		return response{OK: true, Data: map[string]string{"content": content}}
+	}
 	return response{OK: true, Data: map[string]string{"content": bundle.NaiveLink + "\n" + bundle.ShadowrocketLink + "\n"}}
+}
+
+func singBoxSubscription(rawLink string) (string, error) {
+	parsed, err := url.Parse(strings.TrimSpace(rawLink))
+	if err != nil || parsed.Scheme != "naive+https" || parsed.User == nil || parsed.Hostname() == "" {
+		return "", errors.New("invalid NaiveProxy URI")
+	}
+	username := parsed.User.Username()
+	password, ok := parsed.User.Password()
+	if !ok || username == "" || password == "" || parsed.RawQuery != "" {
+		return "", errors.New("invalid NaiveProxy credentials")
+	}
+	port := 443
+	if value := parsed.Port(); value != "" {
+		port, err = strconv.Atoi(value)
+		if err != nil || port < 1 || port > 65535 {
+			return "", errors.New("invalid NaiveProxy port")
+		}
+	}
+	server := parsed.Hostname()
+	outbound := map[string]any{
+		"type": "naive",
+		"tag": "naive-" + username,
+		"server": server,
+		"server_port": port,
+		"username": username,
+		"password": password,
+		"quic": false,
+		"tls": map[string]any{"enabled": true, "server_name": server},
+	}
+	result := map[string]any{"outbounds": []any{outbound}}
+	encoded, err := json.MarshalIndent(result, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	return string(encoded) + "\n", nil
 }
 
 func quoteJSON(value string) string {
