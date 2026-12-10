@@ -35,6 +35,15 @@ func (s panelServices) call(ctx context.Context, operation string, payload any, 
 	return s.manager.call(ctx, operation, payload, output)
 }
 
+type panelActiveDeviceDetails struct {
+ RemoteIP string `json:"remote_ip"`
+ UserAgent string `json:"user_agent"`
+ ClientApp string `json:"client_app,omitempty"`
+ ClientVersion string `json:"client_version,omitempty"`
+ OS string `json:"os,omitempty"`
+ FirstSeen time.Time `json:"first_seen"`
+ LastSeen time.Time `json:"last_seen"`
+}
 type panelUser struct {
 	Username string `json:"username"`
 	ExpiresAt string `json:"expires_at,omitempty"`
@@ -45,7 +54,7 @@ type panelUser struct {
 	LastRemoteIP string `json:"last_remote_ip,omitempty"`
 	LastUserAgent string `json:"last_user_agent,omitempty"`
 	ActiveDevices int64 `json:"active_devices"`
-	ActiveDeviceDetails []activeDeviceDetails `json:"active_device_details,omitempty"`
+	ActiveDeviceDetails []panelActiveDeviceDetails `json:"active_device_details,omitempty"`
 	Disabled bool `json:"disabled"`
 	ActiveSessions int64 `json:"active_sessions"`
 	LastSeen time.Time `json:"last_seen,omitempty"`
