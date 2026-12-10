@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -445,4 +446,45 @@ func changePort(inputAddr, toPort string) string {
 		panic(err)
 	}
 	return net.JoinHostPort(host, toPort)
+}
+
+
+type probeResistNextFunc func(http.ResponseWriter, *http.Request) error
+
+func (fn probeResistNextFunc) ServeHTTP(w http.ResponseWriter, r *http.Request) error {
+	return fn(w, r)
+}
+
+func TestProbeResistanceSecretDomainServesDomainDecoy(t *testing.T) {
+	decoys := map[string]string{
+		"primary.example": "<html>primary decoy</html>",
+		"probe.example":  "<html>probe decoy</html>",
+	}
+	for domain, expected := range decoys {
+		t.Run(domain, func(t *testing.T) {
+			h := Handler{
+				ProbeResistance: &ProbeResistance{Domain: domain},
+				AuthCredentials: [][]byte{EncodeAuthCredentials("user", "password")},
+			}
+			req := httptest.NewRequest(http.MethodGet, "https://"+domain+"/", nil)
+			req.Host = domain
+			recorder := httptest.NewRecorder()
+			err := h.ServeHTTP(recorder, req, probeResistNextFunc(func(w http.ResponseWriter, r *http.Request) error {
+				_, writeErr := io.WriteString(w, decoys[r.Host])
+				return writeErr
+			}))
+			if err != nil {
+				t.Fatalf("ServeHTTP returned an error: %v", err)
+			}
+			if recorder.Code != http.StatusOK {
+				t.Fatalf("expected status 200, got %d", recorder.Code)
+			}
+			if body := recorder.Body.String(); body != expected {
+				t.Fatalf("expected domain-specific decoy %q, got %q", expected, body)
+			}
+			if strings.Contains(recorder.Body.String(), "Hidden Proxy Page") {
+				t.Fatal("proxy authentication page must not be exposed on the decoy domain")
+			}
+		})
+	}
 }
