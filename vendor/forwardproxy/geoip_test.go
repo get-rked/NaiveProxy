@@ -33,6 +33,29 @@ func TestGeoIPResolverUsesPublicAPIAndCachesResults(t *testing.T) {
 	if requests.Load() != 1 { t.Fatalf("expected one API request due to cache, got %d", requests.Load()) }
 }
 
+func TestGeoIPResolverFallsBackWhenPrimaryProviderFails(t *testing.T) {
+	var fallbackRequests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/json/") {
+			fallbackRequests.Add(1)
+			fmt.Fprint(w, `{"status":"success","countryCode":"DE","country":"Germany","regionName":"Hesse","city":"Frankfurt","as":"AS3320 Deutsche Telekom AG","isp":"Deutsche Telekom"}`)
+			return
+		}
+		http.Error(w, "provider unavailable", http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	resolver, err := openGeoIPResolver()
+	if err != nil { t.Fatal(err) }
+	resolver.client = server.Client()
+	resolver.client.Transport = rewriteHostTransport{base: http.DefaultTransport, target: server.URL}
+	defer resolver.close()
+	got := resolver.lookup("8.8.4.4")
+	if got.CountryCode != "DE" || got.Country != "Germany" || got.Region != "Hesse" || got.City != "Frankfurt" || got.ASN != 3320 || got.ASOrganization != "Deutsche Telekom AG" {
+		t.Fatalf("unexpected fallback GeoIP result: %+v", got)
+	}
+	if fallbackRequests.Load() != 1 { t.Fatalf("expected fallback provider request, got %d", fallbackRequests.Load()) }
+}
+
 func TestGeoIPResolverSkipsInvalidAndPrivateAddresses(t *testing.T) {
 	resolver, err := openGeoIPResolver()
 	if err != nil { t.Fatal(err) }
