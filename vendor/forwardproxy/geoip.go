@@ -146,7 +146,7 @@ func (g *geoIPResolver) fetchIPWho(ip string) (geoIPInfo, bool) {
 
 func (g *geoIPResolver) fetchIPAPI(ip string) (geoIPInfo, bool) {
 	var result geoIPInfo
-	request, err := http.NewRequest(http.MethodGet, "https://ip-api.com/json/"+ip+"?fields=status,message,country,countryCode,regionName,city,as,isp,org", nil)
+	request, err := http.NewRequest(http.MethodGet, "https://ipapi.co/"+ip+"/json/", nil)
 	if err != nil { return result, false }
 	request.Header.Set("Accept", "application/json")
 	request.Header.Set("User-Agent", "NaiveProxy-GeoIP/1.0")
@@ -157,24 +157,21 @@ func (g *geoIPResolver) fetchIPAPI(ip string) (geoIPInfo, bool) {
 	body, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
 	if err != nil { return result, false }
 	var data struct {
-		Status string `json:"status"`
-		CountryCode string `json:"countryCode"`
-		Country string `json:"country"`
-		Region string `json:"regionName"`
+		Error bool `json:"error"`
+		CountryCode string `json:"country_code"`
+		Country string `json:"country_name"`
+		Region string `json:"region"`
 		City string `json:"city"`
-		AS string `json:"as"`
-		ISP string `json:"isp"`
+		ASN string `json:"asn"`
 		Org string `json:"org"`
 	}
-	if err := json.Unmarshal(body, &data); err != nil || data.Status != "success" { return result, false }
+	if err := json.Unmarshal(body, &data); err != nil || data.Error { return result, false }
 	result.CountryCode, result.Country = data.CountryCode, data.Country
 	result.Region, result.City = data.Region, data.City
-	asParts := strings.Fields(data.AS)
-	if len(asParts) > 0 {
-		asn := strings.TrimPrefix(strings.TrimSpace(asParts[0]), "AS")
+	asn := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(data.ASN), "AS"))
+	if asn != "" {
 		if number, err := strconv.ParseUint(asn, 10, 32); err == nil { result.ASN = uint(number) }
 	}
 	result.ASOrganization = strings.TrimSpace(data.Org)
-	if result.ASOrganization == "" { result.ASOrganization = strings.TrimSpace(data.ISP) }
 	return result, geoIPInfoHasData(result)
 }
