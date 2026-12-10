@@ -302,10 +302,15 @@ func singBoxSubscription(rawLink string) (string, error) {
 			"strategy": "prefer_ipv4",
 		},
 		"inbounds": []any{
-			// Apple NetworkExtension provides the TUN interface, addresses,
-			// and routes. Linux-style address/auto_route/stack fields are not
-			// applicable to the iOS graphical client.
-			map[string]any{"type": "tun", "tag": "tun-in"},
+			// Apple NetworkExtension supplies the virtual interface itself, but
+			// sing-box still needs supported TUN addressing and route options.
+			map[string]any{
+				"type": "tun", "tag": "tun-in",
+				"inet4_address": []string{"172.19.0.1/30"},
+				"inet6_address": []string{"fdfe:dcba:9876::1/126"},
+				"auto_route": true,
+				"stack": "system",
+			},
 		},
 		"outbounds": []any{
 			outbound,
