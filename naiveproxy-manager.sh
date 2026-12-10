@@ -80,9 +80,6 @@ MANAGED_KEY="${CONFIG_DIR}/tls/privkey.pem"
 TRANSACTION_FILE="${STATE_DIR}/transaction.json"
 CADDY_DATA_DIR="${STATE_DIR}/caddy"
 USER_USAGE_FILE="${CADDY_DATA_DIR}/user-usage.json"
-GEOIP_DIR="${STATE_DIR}/geoip"
-GEOIP_CITY_FILE="${GEOIP_DIR}/GeoLite2-City.mmdb"
-GEOIP_ASN_FILE="${GEOIP_DIR}/GeoLite2-ASN.mmdb"
 
 PREPARED_PANEL_CANDIDATE=''
 PREPARED_BRIDGE_CANDIDATE=''
@@ -214,8 +211,6 @@ caddy_has_user_accounting() {
         forward_proxy {
             policy_file "/tmp/naiveproxy-policy-check.json"
             usage_file "/tmp/naiveproxy-usage-check.json"
-            geoip_city_file "/tmp/GeoLite2-City.mmdb"
-            geoip_asn_file "/tmp/GeoLite2-ASN.mmdb"
         }
     }
 }
@@ -1344,7 +1339,7 @@ install_dependencies() {
   export DEBIAN_FRONTEND=noninteractive
   apt-get -o DPkg::Lock::Timeout=300 update
   apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends \
-    ca-certificates curl dnsutils geoipupdate iproute2 openssl python3 qrencode tar xz-utils util-linux
+    ca-certificates curl dnsutils iproute2 openssl python3 qrencode tar xz-utils util-linux
   maybe_fail 'dependencies'
 }
 
@@ -1914,7 +1909,6 @@ install_layout() {
   chmod 0711 "$CONFIG_DIR"
   install -d -m 0750 -o root -g "$SERVICE_GROUP" -- "$STATE_DIR"
   install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_GROUP" -- "$CADDY_DATA_DIR" "$LOG_DIR"
-  install -d -m 0750 -o root -g "$SERVICE_GROUP" -- "$GEOIP_DIR"
   [[ ! -L "$USER_POLICY_FILE" ]] || die "User policy file is a symlink."
   if [[ ! -e "$USER_POLICY_FILE" ]]; then
     local policy_tmp
@@ -2573,71 +2567,6 @@ install_candidate_config() {
   install_file_atomically "$panel_status" "$PANEL_STATUS_FILE" 0640 root "$PANEL_GROUP"
 }
 
-install_geoip_update_units() {
-  local service_temp timer_temp
-  service_temp=$(mktemp "${RUNTIME_DIR}/naiveproxy-geoip-update.XXXXXX.service")
-  timer_temp=$(mktemp "${RUNTIME_DIR}/naiveproxy-geoip-update.XXXXXX.timer")
-  local updater_script
-  updater_script=$(mktemp "${RUNTIME_DIR}/naiveproxy-geoip-update.XXXXXX.sh")
-  cat >"$updater_script" <<'SCRIPT'
-#!/usr/bin/env bash
-set -Eeuo pipefail
-city="/opt/NaiveProxy/data/geoip/GeoLite2-City.mmdb"
-asn="/opt/NaiveProxy/data/geoip/GeoLite2-ASN.mmdb"
-before="$(sha256sum "$city" "$asn" 2>/dev/null || true)"
-/usr/bin/geoipupdate -f /etc/GeoIP.conf
-after="$(sha256sum "$city" "$asn" 2>/dev/null || true)"
-if [[ -s "$city" && -s "$asn" ]]; then
-  /bin/chown root:naiveproxy "$city" "$asn"
-  /bin/chmod 0640 "$city" "$asn"
-fi
-if [[ -n "$after" && "$before" != "$after" ]]; then
-  /bin/systemctl try-restart naiveproxy-caddy.service
-fi
-SCRIPT
-  install -d -m 0755 -o root -g root -- /usr/local/lib/naiveproxy
-  install_file_atomically "$updater_script" /usr/local/lib/naiveproxy/geoip-update.sh 0750 root root
-  cat >"$service_temp" <<EOF
-[Unit]
-Description=Update local NaiveProxy GeoIP and ASN databases
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=oneshot
-User=root
-Group=root
-UMask=0027
-ExecStart=/usr/local/lib/naiveproxy/geoip-update.sh
-NoNewPrivileges=true
-PrivateTmp=true
-ProtectSystem=strict
-ProtectHome=true
-ReadWritePaths=${GEOIP_DIR}
-EOF
-  cat >"$timer_temp" <<'EOF'
-[Unit]
-Description=Daily update check for NaiveProxy GeoIP and ASN databases
-
-[Timer]
-OnCalendar=daily
-RandomizedDelaySec=2h
-Persistent=true
-Unit=naiveproxy-geoip-update.service
-
-[Install]
-WantedBy=timers.target
-EOF
-  install_file_atomically "$service_temp" /etc/systemd/system/naiveproxy-geoip-update.service 0644 root root
-  install_file_atomically "$timer_temp" /etc/systemd/system/naiveproxy-geoip-update.timer 0644 root root
-  systemctl daemon-reload
-  if [[ -f /etc/GeoIP.conf && ! -L /etc/GeoIP.conf ]] &&
-     grep -Eq '^AccountID[[:space:]]+[0-9]+' /etc/GeoIP.conf &&
-     grep -Eq '^LicenseKey[[:space:]]+[^[:space:]]+' /etc/GeoIP.conf; then
-    systemctl enable --now naiveproxy-geoip-update.timer >/dev/null
-  fi
-  systemctl daemon-reload
-}
 
 install_candidate_service() {
   local unit_temp
@@ -2645,7 +2574,6 @@ install_candidate_service() {
   render_service_unit "$unit_temp"
   validate_service_unit "$unit_temp"
   install_file_atomically "$unit_temp" "$SERVICE_FILE" 0644 root root
-  install_geoip_update_units
   systemctl daemon-reload
 }
 
