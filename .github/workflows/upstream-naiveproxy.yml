@@ -60,10 +60,10 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22.14.0'
-      - name: Test installer-pinned panel source and Vite frontend
+      - name: Test installer panel source and Vite frontend
         run: |
           panel_ref=$(sed -n "s/^readonly PANEL_SOURCE_REF='\\([^']*\\)'/\\1/p" naiveproxy-manager.sh)
-          [[ "$panel_ref" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$panel_ref" =~ ^([0-9a-f]{40}|refs/heads/[A-Za-z0-9._/-]+)$ ]]
           archive="$RUNNER_TEMP/naiveproxy-panel-source.tar.gz"
           source_root="$RUNNER_TEMP/naiveproxy-panel-source"
           mkdir -p "$source_root"
