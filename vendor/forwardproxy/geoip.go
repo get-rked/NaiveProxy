@@ -1,11 +1,20 @@
 package forwardproxy
 
 import (
+	"encoding/json"
+	"io"
 	"net"
-	"os"
+	"net/http"
+	"strconv"
 	"strings"
+	"sync"
+	"time"
+)
 
-	"github.com/oschwald/maxminddb-golang"
+const (
+	geoIPCacheTTL = 24 * time.Hour
+	geoIPErrorCacheTTL = 10 * time.Minute
+	geoIPCacheMaxEntries = 4096
 )
 
 type geoIPInfo struct {
@@ -17,97 +26,96 @@ type geoIPInfo struct {
 	ASOrganization string `json:"as_organization,omitempty"`
 }
 
+type geoIPCacheEntry struct {
+	info geoIPInfo
+	expiresAt time.Time
+}
+
 type geoIPResolver struct {
-	city *maxminddb.Reader
-	asn *maxminddb.Reader
+	client *http.Client
+	mu sync.Mutex
+	cache map[string]geoIPCacheEntry
 }
 
-type cityRecord struct {
-	Country struct {
-		ISOCode string            `maxminddb:"iso_code"`
-		Names   map[string]string `maxminddb:"names"`
-	} `maxminddb:"country"`
-	RegisteredCountry struct {
-		ISOCode string            `maxminddb:"iso_code"`
-		Names   map[string]string `maxminddb:"names"`
-	} `maxminddb:"registered_country"`
-	Subdivisions []struct {
-		Names map[string]string `maxminddb:"names"`
-	} `maxminddb:"subdivisions"`
-	City struct {
-		Names map[string]string `maxminddb:"names"`
-	} `maxminddb:"city"`
+type ipWhoResponse struct {
+	Success bool `json:"success"`
+	Message string `json:"message"`
+	CountryCode string `json:"country_code"`
+	Country string `json:"country"`
+	Region string `json:"region"`
+	City string `json:"city"`
+	Connection struct {
+		ASN string `json:"asn"`
+		Org string `json:"org"`
+		ISP string `json:"isp"`
+	} `json:"connection"`
 }
 
-type asnRecord struct {
-	Number uint   `maxminddb:"autonomous_system_number"`
-	Org    string `maxminddb:"autonomous_system_organization"`
+func openGeoIPResolver() (*geoIPResolver, error) {
+	return &geoIPResolver{
+		client: &http.Client{Timeout: 2 * time.Second},
+		cache: make(map[string]geoIPCacheEntry),
+	}, nil
 }
 
-func openGeoIPResolver(cityPath, asnPath string) (*geoIPResolver, error) {
-	resolver := &geoIPResolver{}
-	if cityPath != "" {
-		if info, err := os.Lstat(cityPath); err == nil && info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 && info.Mode().Perm()&0022 == 0 {
-			reader, err := maxminddb.Open(cityPath)
-			if err != nil { return nil, err }
-			resolver.city = reader
-		} else if err != nil && !os.IsNotExist(err) { return nil, err
-		} else if err == nil { return nil, os.ErrPermission }
-	}
-	if asnPath != "" {
-		if info, err := os.Lstat(asnPath); err == nil && info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 && info.Mode().Perm()&0022 == 0 {
-			reader, err := maxminddb.Open(asnPath)
-			if err != nil {
-				if resolver.city != nil { _ = resolver.city.Close() }
-				return nil, err
-			}
-			resolver.asn = reader
-		} else if err != nil && !os.IsNotExist(err) {
-			if resolver.city != nil { _ = resolver.city.Close() }
-			return nil, err
-		} else if err == nil {
-			if resolver.city != nil { _ = resolver.city.Close() }
-			return nil, os.ErrPermission
-		}
-	}
-	return resolver, nil
-}
-
-func (g *geoIPResolver) close() error {
-	if g == nil { return nil }
-	var first error
-	if g.city != nil { if err := g.city.Close(); err != nil && first == nil { first = err } }
-	if g.asn != nil { if err := g.asn.Close(); err != nil && first == nil { first = err } }
-	return first
-}
+func (g *geoIPResolver) close() error { return nil }
 
 func (g *geoIPResolver) lookup(value string) geoIPInfo {
-	var result geoIPInfo
-	if g == nil { return result }
+	if g == nil { return geoIPInfo{} }
 	ip := net.ParseIP(strings.TrimSpace(value))
-	if ip == nil || ip.IsPrivate() || ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsMulticast() { return result }
-	if g.city != nil {
-		var record cityRecord
-		if err := g.city.Lookup(ip, &record); err == nil {
-			result.CountryCode = record.Country.ISOCode
-			if result.CountryCode == "" { result.CountryCode = record.RegisteredCountry.ISOCode }
-			result.Country = record.Country.Names["ru"]
-			if result.Country == "" { result.Country = record.Country.Names["en"] }
-			if result.Country == "" { result.Country = record.RegisteredCountry.Names["en"] }
-			if len(record.Subdivisions) > 0 {
-				result.Region = record.Subdivisions[0].Names["ru"]
-				if result.Region == "" { result.Region = record.Subdivisions[0].Names["en"] }
-			}
-			result.City = record.City.Names["ru"]
-			if result.City == "" { result.City = record.City.Names["en"] }
+	if ip == nil || ip.IsPrivate() || ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsMulticast() {
+		return geoIPInfo{}
+	}
+	key := ip.String()
+	now := time.Now()
+	g.mu.Lock()
+	if entry, ok := g.cache[key]; ok && now.Before(entry.expiresAt) {
+		g.mu.Unlock()
+		return entry.info
+	}
+	g.mu.Unlock()
+
+	info, ok := g.fetch(key)
+	ttl := geoIPErrorCacheTTL
+	if ok { ttl = geoIPCacheTTL }
+	g.mu.Lock()
+	if len(g.cache) >= geoIPCacheMaxEntries {
+		for cacheKey, entry := range g.cache {
+			if now.After(entry.expiresAt) { delete(g.cache, cacheKey) }
+		}
+		if len(g.cache) >= geoIPCacheMaxEntries {
+			for cacheKey := range g.cache { delete(g.cache, cacheKey); break }
 		}
 	}
-	if g.asn != nil {
-		var record asnRecord
-		if err := g.asn.Lookup(ip, &record); err == nil {
-			result.ASN = record.Number
-			result.ASOrganization = record.Org
-		}
-	}
-	return result
+	g.cache[key] = geoIPCacheEntry{info: info, expiresAt: now.Add(ttl)}
+	g.mu.Unlock()
+	return info
 }
+
+func (g *geoIPResolver) fetch(ip string) (geoIPInfo, bool) {
+	var result geoIPInfo
+	request, err := http.NewRequest(http.MethodGet, "https://ipwho.is/"+ip, nil)
+	if err != nil { return result, false }
+	request.Header.Set("Accept", "application/json")
+	request.Header.Set("User-Agent", "NaiveProxy-GeoIP/1.0")
+	response, err := g.client.Do(request)
+	if err != nil { return result, false }
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK { return result, false }
+	body, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	if err != nil { return result, false }
+	var data ipWhoResponse
+	if err := json.Unmarshal(body, &data); err != nil || !data.Success { return result, false }
+	result.CountryCode = data.CountryCode
+	result.Country = data.Country
+	result.Region = data.Region
+	result.City = data.City
+	asn := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(data.Connection.ASN), "AS"))
+	if asn != "" {
+		if number, err := strconv.ParseUint(asn, 10, 32); err == nil { result.ASN = uint(number) }
+	}
+	result.ASOrganization = strings.TrimSpace(data.Connection.Org)
+	if result.ASOrganization == "" { result.ASOrganization = strings.TrimSpace(data.Connection.ISP) }
+	return result, true
+}
+
