@@ -79,6 +79,12 @@ type accountUsage struct {
  LastSeen time.Time `json:"last_seen"`
  LastRemoteIP string `json:"last_remote_ip"`
  LastUserAgent string `json:"last_user_agent"`
+ LastCountryCode string `json:"last_country_code,omitempty"`
+ LastCountry string `json:"last_country,omitempty"`
+ LastRegion string `json:"last_region,omitempty"`
+ LastCity string `json:"last_city,omitempty"`
+ LastASN uint `json:"last_asn,omitempty"`
+ LastASOrganization string `json:"last_as_organization,omitempty"`
 }
 type accountUsageDocument struct { Users map[string]accountUsage `json:"users"`; needsMigration bool }
 
