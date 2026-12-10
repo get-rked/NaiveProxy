@@ -52,6 +52,7 @@ export type ActiveDeviceDetails = {
   city?: string;
   asn?: number;
   as_organization?: string;
+  active?: boolean;
   first_seen: string;
   last_seen: string;
 };
