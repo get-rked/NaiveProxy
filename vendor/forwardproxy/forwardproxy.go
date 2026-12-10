@@ -109,8 +109,6 @@ type Handler struct {
 	AuthCredentials [][]byte `json:"auth_credentials,omitempty"` // slice with base64-encoded credentials
 	PolicyFile string `json:"policy_file,omitempty"`
 	UsageFile string `json:"usage_file,omitempty"`
-	GeoIPCityFile string `json:"geoip_city_file,omitempty"`
-	GeoIPASNFile string `json:"geoip_asn_file,omitempty"`
 	accounting *accountingStore
 }
 
@@ -130,7 +128,7 @@ func (h *Handler) Cleanup() error {
 
 func (h *Handler) Provision(ctx caddy.Context) error {
 	h.logger = ctx.Logger(h)
-	store, err := newAccountingStore(h.UsageFile, h.GeoIPCityFile, h.GeoIPASNFile)
+	store, err := newAccountingStore(h.UsageFile)
 	if err != nil { return fmt.Errorf("load user traffic accounting: %w", err) }
 	h.accounting = store
 
