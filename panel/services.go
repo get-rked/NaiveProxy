@@ -107,6 +107,34 @@ func (s panelServices) ListUsers(ctx context.Context) ([]panelUser, error) {
 	return users, nil
 }
 
+type userSubscriptionResponse struct {
+	Token string `json:"token"`
+}
+
+func (s panelServices) UserSubscription(ctx context.Context, username string) (string, error) {
+	var result userSubscriptionResponse
+	if err := s.call(ctx, "users.subscription", map[string]string{"username": username}, &result); err != nil {
+		return "", err
+	}
+	if len(result.Token) != 43 {
+		return "", errors.New("manager returned an invalid subscription token")
+	}
+	return result.Token, nil
+}
+
+func (s panelServices) SubscriptionContent(ctx context.Context, token string) (string, error) {
+	var result struct {
+		Content string `json:"content"`
+	}
+	if err := s.call(ctx, "subscription.get", map[string]string{"token": token}, &result); err != nil {
+		return "", err
+	}
+	if result.Content == "" || len(result.Content) > 16*1024 {
+		return "", errors.New("manager returned invalid subscription content")
+	}
+	return result.Content, nil
+}
+
 func (s panelServices) UserClients(ctx context.Context, username string) (userClientBundleResponse, error) {
 	var result userClientBundleResponse
 	if err := s.call(ctx, "users.clients", map[string]string{"username": username}, &result); err != nil { return userClientBundleResponse{}, err }
