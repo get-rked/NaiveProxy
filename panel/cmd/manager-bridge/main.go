@@ -881,6 +881,12 @@ type activeDeviceDetails struct {
  ClientApp string `json:"client_app,omitempty"`
  ClientVersion string `json:"client_version,omitempty"`
  OS string `json:"os,omitempty"`
+ CountryCode string `json:"country_code,omitempty"`
+ Country string `json:"country,omitempty"`
+ Region string `json:"region,omitempty"`
+ City string `json:"city,omitempty"`
+ ASN uint `json:"asn,omitempty"`
+ ASOrganization string `json:"as_organization,omitempty"`
  FirstSeen time.Time `json:"first_seen"`
  LastSeen time.Time `json:"last_seen"`
 }
