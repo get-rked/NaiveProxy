@@ -2577,6 +2577,22 @@ install_geoip_update_units() {
   local service_temp timer_temp
   service_temp=$(mktemp "${RUNTIME_DIR}/naiveproxy-geoip-update.XXXXXX.service")
   timer_temp=$(mktemp "${RUNTIME_DIR}/naiveproxy-geoip-update.XXXXXX.timer")
+  local updater_script
+  updater_script=$(mktemp "${RUNTIME_DIR}/naiveproxy-geoip-update.XXXXXX.sh")
+  cat >"$updater_script" <<'SCRIPT'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+city="/opt/NaiveProxy/data/geoip/GeoLite2-City.mmdb"
+asn="/opt/NaiveProxy/data/geoip/GeoLite2-ASN.mmdb"
+before="$(sha256sum "$city" "$asn" 2>/dev/null || true)"
+/usr/bin/geoipupdate -f /etc/GeoIP.conf
+after="$(sha256sum "$city" "$asn" 2>/dev/null || true)"
+if [[ -n "$after" && "$before" != "$after" ]]; then
+  /bin/systemctl try-restart naiveproxy-caddy.service
+fi
+SCRIPT
+  install -d -m 0755 -o root -g root -- /usr/local/lib/naiveproxy
+  install_file_atomically "$updater_script" /usr/local/lib/naiveproxy/geoip-update.sh 0750 root root
   cat >"$service_temp" <<EOF
 [Unit]
 Description=Update local NaiveProxy GeoIP and ASN databases
@@ -2588,8 +2604,7 @@ Type=oneshot
 User=root
 Group=root
 UMask=0027
-ExecStart=/usr/bin/geoipupdate -f /etc/GeoIP.conf
-ExecStartPost=/bin/systemctl try-restart ${SERVICE_NAME}
+ExecStart=/usr/local/lib/naiveproxy/geoip-update.sh
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
