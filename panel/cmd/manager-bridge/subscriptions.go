@@ -296,7 +296,7 @@ func singBoxSubscription(rawLink string) (string, error) {
 		"log": map[string]any{"level": "warn", "timestamp": true},
 		"dns": map[string]any{
 			"servers": []any{
-				map[string]any{"tag": "remote-dns", "address": "1.1.1.1", "detour": outboundTag},
+				map[string]any{"type": "udp", "tag": "remote-dns", "server": "1.1.1.1", "server_port": 53, "detour": outboundTag},
 			},
 			"final": "remote-dns",
 			"strategy": "prefer_ipv4",
