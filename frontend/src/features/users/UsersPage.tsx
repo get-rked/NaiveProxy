@@ -4,7 +4,7 @@ import {CopyOutlined,PlusOutlined,LinkOutlined,EditOutlined,DeleteOutlined,Reloa
 import dayjs,{Dayjs} from "dayjs";
 import type {Bundle,PanelUser,UserMutation,UserPolicy} from "../../shared/models";
 
-type Props={users:PanelUser[];loading:boolean;onMutate:(mutation:UserMutation)=>Promise<void>;onLoadLinks:(username:string)=>Promise<Bundle>};
+type Props={users:PanelUser[];loading:boolean;onMutate:(mutation:UserMutation)=>Promise<void>;onLoadLinks:(username:string)=>Promise<Bundle>;onLoadSubscription:(username:string)=>Promise<string>};
 type UserFormValues={username:string;password:string;expires?:Dayjs|null;limit?:number};
 const GIGABYTE=1024**3;
 const generatePassword=()=>{
@@ -48,9 +48,9 @@ const lastConnectionFor=(user:PanelUser)=>{
   as_organization:device?.as_organization||user.last_as_organization||""
  };
 };
-export default function UsersPage({users,loading,onMutate,onLoadLinks}:Props){
+export default function UsersPage({users,loading,onMutate,onLoadLinks,onLoadSubscription}:Props){
  const [createOpen,setCreateOpen]=useState(false),[linkUser,setLinkUser]=useState(""),[editUser,setEditUser]=useState<PanelUser>(),[deviceUser,setDeviceUser]=useState<PanelUser>();
- const [bundle,setBundle]=useState<Bundle>();
+ const [bundle,setBundle]=useState<Bundle>(),[subscriptionURL,setSubscriptionURL]=useState("");
  const [userForm]=Form.useForm(),[editForm]=Form.useForm();
  async function createUser(v:UserFormValues){
   try{
