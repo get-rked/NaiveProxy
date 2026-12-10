@@ -70,8 +70,8 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks,onLoadSubs
   setEditUser(undefined);editForm.resetFields();
  }
  async function showLinks(username:string){
-  setLinkUser(username);setBundle(undefined);
-  try{setBundle(await onLoadLinks(username))}
+  setLinkUser(username);setBundle(undefined);setSubscriptionURL("");
+  try{const [nextBundle,nextSubscription]=await Promise.all([onLoadLinks(username),onLoadSubscription(username)]);setBundle(nextBundle);setSubscriptionURL(nextSubscription)}
   catch(e){message.error(e instanceof Error?e.message:"Ссылки недоступны")}
  }
  async function copy(value:string){
@@ -142,6 +142,8 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks,onLoadSubs
     <div className="connection-link-field"><Typography.Text>Домен подключения</Typography.Text><Select disabled value={domain} options={[{value:domain,label:domain}]}/></div>
     <div className="connection-link-field"><Typography.Text>Транспорт NaiveProxy</Typography.Text><Select disabled value={transport} options={[{value:transport,label:transport}]}/></div>
     <div className="connection-link-field"><Typography.Text>Ссылка для NaiveProxy</Typography.Text><Input readOnly value={bundle.naive_link}/><Typography.Text type="secondary" className="connection-link-hint">Ссылка содержит данные доступа. Не передавайте её посторонним.</Typography.Text><Button block icon={<CopyOutlined/>} onClick={()=>void copy(bundle.naive_link)}>Скопировать ссылку NaiveProxy</Button></div>
+    <Divider/>
+    <div className="connection-link-field"><Typography.Text strong>Единая подписка</Typography.Text><Input readOnly value={subscriptionURL}/><Typography.Text type="secondary" className="connection-link-hint">Одна ссылка для приложений, поддерживающих подписки с URI NaiveProxy и Shadowrocket. Содержимое обновляется при изменении параметров подключения.</Typography.Text><Button type="primary" block icon={<CopyOutlined/>} onClick={()=>void copy(subscriptionURL)}>Скопировать ссылку подписки</Button></div>
     <Divider/>
     <div className="connection-link-field"><Typography.Text>Ссылка для Shadowrocket</Typography.Text><Input readOnly value={bundle.shadowrocket_link}/><Typography.Text type="secondary" className="connection-link-hint">Для Shadowrocket используется HTTPS / HTTP/2.</Typography.Text><Button type="primary" block icon={<CopyOutlined/>} onClick={()=>void copy(bundle.shadowrocket_link)}>Скопировать ссылку Shadowrocket</Button></div>
     <Collapse className="connection-link-qr" items={linkFields.map(c=>({key:c.key,label:"QR-код "+c.title,children:<img className="qr-image" src={"data:image/png;base64,"+c.qr} alt={"QR "+c.title}/> }))}/>
