@@ -6,7 +6,7 @@ import {$} from "../../shared/api";
 type ACLRule={action:"allow"|"deny";subjects:string[]};
 type ACLResponse={rules:ACLRule[]};
 
-const isNetwork=(value:string)=>value.includes("/")||/^\\d{1,3}(?:\\.\\d{1,3}){3}$/.test(value)||value.includes(":");
+const isNetwork=(value:string)=>value.includes("/")||/^\d{1,3}(?:\.\d{1,3}){3}$/.test(value)||value.includes(":");
 function RuleCard({rule,index}:{rule:ACLRule;index:number}){
  const allowed=rule.action==="allow";
  const Icon=allowed?CheckCircleOutlined:CloseCircleOutlined;
