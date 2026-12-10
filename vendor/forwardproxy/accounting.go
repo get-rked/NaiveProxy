@@ -21,12 +21,22 @@ type accountPolicy struct {
 	Disabled bool `json:"disabled,omitempty"`
 }
 type accountPolicyDocument struct { Users map[string]accountPolicy `json:"users"` }
+type activeDeviceDetails struct {
+ RemoteIP string `json:"remote_ip"`
+ UserAgent string `json:"user_agent"`
+ ClientApp string `json:"client_app,omitempty"`
+ ClientVersion string `json:"client_version,omitempty"`
+ OS string `json:"os,omitempty"`
+ FirstSeen time.Time `json:"first_seen"`
+ LastSeen time.Time `json:"last_seen"`
+}
 type accountUsage struct {
  UsedBytes int64 `json:"used_bytes"`
  UploadedBytes int64 `json:"uploaded_bytes"`
  DownloadedBytes int64 `json:"downloaded_bytes"`
  ActiveSessions int64 `json:"active_sessions"`
  ActiveDevices int64 `json:"active_devices"`
+ ActiveDeviceDetails []activeDeviceDetails `json:"active_device_details,omitempty"`
  LastSeen time.Time `json:"last_seen"`
  LastRemoteIP string `json:"last_remote_ip"`
  LastUserAgent string `json:"last_user_agent"`
@@ -134,6 +144,7 @@ func newAccountingStore(path string) (*accountingStore, error) {
 		if usage.ActiveSessions != 0 || usage.ActiveDevices != 0 { resetSessions = true }
 		usage.ActiveSessions = 0
 		usage.ActiveDevices = 0
+		usage.ActiveDeviceDetails = nil
 		s.users[username] = usage
 	}
 	if resetSessions || doc.needsMigration { if err := s.persistLocked(); err != nil { return nil, err } }
@@ -198,6 +209,38 @@ func (s *accountingStore) close() error {
 func (s *accountingStore) usage(username string) accountUsage {
 	s.mu.Lock(); defer s.mu.Unlock(); return s.users[username]
 }
+func parseClientDetails(userAgent string) (app, version, osName string) {
+	ua := strings.TrimSpace(userAgent)
+	if ua == "" { return "", "", "" }
+	lower := strings.ToLower(ua)
+	switch {
+	case strings.Contains(lower, "shadowrocket"): app = "Shadowrocket"
+	case strings.Contains(lower, "sing-box"): app = "sing-box"
+	case strings.Contains(lower, "clash"): app = "Clash"
+	case strings.Contains(lower, "nekoray"): app = "NekoRay"
+	case strings.Contains(lower, "v2ray"): app = "V2Ray"
+	case strings.Contains(lower, "naiveproxy"): app = "NaiveProxy"
+	case strings.Contains(lower, "curl/"): app = "curl"
+	case strings.Contains(lower, "mozilla/"): app = "Браузер"
+	default: app = strings.Fields(ua)[0]
+	}
+	if i := strings.Index(lower, strings.ToLower(app)+"/"); i >= 0 {
+		v := ua[i+len(app)+1:]
+		if j := strings.IndexAny(v, " ;()"); j >= 0 { v = v[:j] }
+		version = v
+	}
+	switch {
+	case strings.Contains(lower, "android"): osName = "Android"
+	case strings.Contains(lower, "iphone") || strings.Contains(lower, "ipad") || strings.Contains(lower, "ios"): osName = "iOS"
+	case strings.Contains(lower, "windows"): osName = "Windows"
+	case strings.Contains(lower, "mac os") || strings.Contains(lower, "macintosh"): osName = "macOS"
+	case strings.Contains(lower, "linux"): osName = "Linux"
+	case strings.Contains(lower, "openbsd"): osName = "OpenBSD"
+	case strings.Contains(lower, "freebsd"): osName = "FreeBSD"
+	}
+	return app, version, osName
+}
+
 func (s *accountingStore) session(username string, delta int64, remoteIP, userAgent string) error {
 	if username == "" { return nil }
 	s.mu.Lock(); defer s.mu.Unlock()
@@ -205,19 +248,33 @@ func (s *accountingStore) session(username string, delta int64, remoteIP, userAg
 	if value.ActiveSessions < 0 { value.ActiveSessions = 0 }
 	deviceKey := remoteIP + "\x00" + userAgent
 	if s.activeClients[username] == nil { s.activeClients[username] = make(map[string]int64) }
+	now := time.Now().UTC()
 	if delta > 0 {
-		if s.activeClients[username][deviceKey] == 0 { value.ActiveDevices++ }
+		if s.activeClients[username][deviceKey] == 0 {
+			value.ActiveDevices++
+			app, version, osName := parseClientDetails(userAgent)
+			value.ActiveDeviceDetails = append(value.ActiveDeviceDetails, activeDeviceDetails{RemoteIP:remoteIP, UserAgent:userAgent, ClientApp:app, ClientVersion:version, OS:osName, FirstSeen:now, LastSeen:now})
+		} else {
+			for i := range value.ActiveDeviceDetails {
+				if value.ActiveDeviceDetails[i].RemoteIP == remoteIP && value.ActiveDeviceDetails[i].UserAgent == userAgent { value.ActiveDeviceDetails[i].LastSeen = now }
+			}
+		}
 		s.activeClients[username][deviceKey] += delta
 	} else if delta < 0 {
 		remaining := s.activeClients[username][deviceKey] + delta
 		if remaining <= 0 {
 			if s.activeClients[username][deviceKey] > 0 && value.ActiveDevices > 0 { value.ActiveDevices-- }
 			delete(s.activeClients[username], deviceKey)
+			filtered := value.ActiveDeviceDetails[:0]
+			for _, device := range value.ActiveDeviceDetails {
+				if device.RemoteIP != remoteIP || device.UserAgent != userAgent { filtered = append(filtered, device) }
+			}
+			value.ActiveDeviceDetails = filtered
 		} else { s.activeClients[username][deviceKey] = remaining }
 	}
 	if value.ActiveDevices < 0 { value.ActiveDevices = 0 }
 	if delta > 0 {
-		value.LastSeen = time.Now().UTC()
+		value.LastSeen = now
 		value.LastRemoteIP = remoteIP
 		value.LastUserAgent = userAgent
 	}
