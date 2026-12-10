@@ -171,7 +171,14 @@ func TestAccountingStoreLoadsLegacyFlatUsageAndMigratesWithoutLosingQuota(t *tes
  }
 }
 
-func TestAccountUsageUnmarshalReadsLegacyActiveDeviceFields(t *testing.T) {\n raw:=`{"ActiveSessions":2,"ActiveDevices":2,"ActiveDeviceDetails":[{"RemoteIP":"198.51.100.10","UserAgent":"ExampleClient/1.0","FirstSeen":"2026-12-09T16:20:15Z","LastSeen":"2026-12-09T16:20:15Z"}]}`\n var got accountUsage\n if err:=json.Unmarshal([]byte(raw),&got);err!=nil{t.Fatal(err)}\n if got.ActiveSessions!=2||got.ActiveDevices!=2||len(got.ActiveDeviceDetails)!=1||got.ActiveDeviceDetails[0].RemoteIP!="198.51.100.10"{t.Fatalf("legacy active-device metadata lost: %+v",got)}\n}\n\nfunc TestAccountingStoreLoadsLegacyGoFieldNames(t *testing.T) {
+func TestAccountUsageUnmarshalReadsLegacyActiveDeviceFields(t *testing.T) {
+ raw:=`{"ActiveSessions":2,"ActiveDevices":2,"ActiveDeviceDetails":[{"RemoteIP":"198.51.100.10","UserAgent":"ExampleClient/1.0","FirstSeen":"2026-12-09T16:20:15Z","LastSeen":"2026-12-09T16:20:15Z"}]}`
+ var got accountUsage
+ if err:=json.Unmarshal([]byte(raw),&got);err!=nil{t.Fatal(err)}
+ if got.ActiveSessions!=2||got.ActiveDevices!=2||len(got.ActiveDeviceDetails)!=1||got.ActiveDeviceDetails[0].RemoteIP!="198.51.100.10"{t.Fatalf("legacy active-device metadata lost: %+v",got)}
+}
+
+func TestAccountingStoreLoadsLegacyGoFieldNames(t *testing.T) {
  path:=filepath.Join(t.TempDir(),"usage.json")
  legacy:=`{"users":{"alice":{"UsedBytes":38600000,"UploadedBytes":1200,"DownloadedBytes":38598800,"ActiveSessions":1,"LastRemoteIP":"203.0.113.8","LastUserAgent":"ExampleClient/1.0"}}}`
  if err:=os.WriteFile(path,[]byte(legacy),0600);err!=nil{t.Fatal(err)}
