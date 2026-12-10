@@ -441,6 +441,7 @@ func (s *accountingStore) session(username string, delta int64, remoteIP, userAg
 		value.LastRemoteIP = remoteIP
 		value.LastUserAgent = userAgent
 	}
+	syncLastDeviceMetadata(&value)
 	s.users[username] = value
 	return s.persistLocked()
 }
