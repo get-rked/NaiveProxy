@@ -94,6 +94,7 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks}:Props){
    <div><b>Активных устройств:</b> {r.active_devices}</div>
    {r.active_device_details?.length? r.active_device_details.map((device,index)=><div key={device.remote_ip+"-"+index} style={{marginTop:8,paddingTop:8,borderTop:"1px solid rgba(128,128,128,.25)"}}>
     <div><b>Устройство {index+1}:</b> {device.client_app||"Неизвестный клиент"}{device.client_version?" "+device.client_version:""}</div>
+    <div><b>Состояние:</b> {device.active?"Активно сейчас":"Последнее подключение"}</div>
     <div><b>ОС:</b> {device.os||"Не определена"}</div>
     <div><b>IP:</b> {device.remote_ip||"Не определён"}</div>
     <div><b>Местоположение:</b> {[device.city,device.region,device.country].filter(Boolean).join(", ")||"Нет данных"}</div>
