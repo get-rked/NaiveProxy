@@ -90,7 +90,17 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks}:Props){
    const percent=unlimited?0:Math.min(100,r.used_bytes/r.traffic_limit_bytes*100);
    return <Tooltip placement="top" title={<div className="user-traffic-tooltip"><div>↑ Отправлено: {formatBytes(r.uploaded_bytes||0)}</div><div>↓ Получено: {formatBytes(r.downloaded_bytes||0)}</div></div>}><div className="user-traffic-cell"><div className="user-traffic-total">{formatBytes(r.used_bytes)} <span>/ {unlimited?"∞":formatBytes(r.traffic_limit_bytes)}</span></div><Progress percent={unlimited?100:percent} showInfo={false} size="small" strokeColor="#722ed1" trailColor="#f1edf7"/></div></Tooltip>;
   }},
-  {title:"Устройства",key:"devices",width:140,align:"center" as const,render:(_:unknown,r:PanelUser)=><Tooltip placement="top" title={<div className="user-traffic-tooltip"><div><b>Последнее подключение:</b> {r.last_seen?new Date(r.last_seen).toLocaleString("ru-RU"):"Нет данных"}</div><div><b>IP клиента:</b> {r.last_remote_ip||"Не определён"}</div><div><b>Клиентское приложение:</b> {r.last_user_agent||"Нет данных"}</div></div>}><span className="user-device-value" style={{cursor:"help"}}>{r.active_devices} / Безлимит</span></Tooltip>},
+  {title:"Устройства",key:"devices",width:140,align:"center" as const,render:(_:unknown,r:PanelUser)=><Tooltip placement="top" title={<div className="user-traffic-tooltip">
+   <div><b>Активных устройств:</b> {r.active_devices}</div>
+   {r.active_device_details?.length? r.active_device_details.map((device,index)=><div key={device.remote_ip+"-"+index} style={{marginTop:8,paddingTop:8,borderTop:"1px solid rgba(128,128,128,.25)"}}>
+    <div><b>Устройство {index+1}:</b> {device.client_app||"Неизвестный клиент"}{device.client_version?" "+device.client_version:""}</div>
+    <div><b>ОС:</b> {device.os||"Не определена"}</div>
+    <div><b>IP:</b> {device.remote_ip||"Не определён"}</div>
+    <div><b>Последняя активность:</b> {device.last_seen?new Date(device.last_seen).toLocaleString("ru-RU"):"Нет данных"}</div>
+    <div><b>Подключено:</b> {device.first_seen?new Date(device.first_seen).toLocaleString("ru-RU"):"Нет данных"}</div>
+    <div><b>User-Agent:</b> {device.user_agent||"Нет данных"}</div>
+   </div>):<div>Нет активных подключений с деталями.</div>}
+  </div>}><span className="user-device-value" style={{cursor:"help"}}>{r.active_devices} / Безлимит</span></Tooltip>},
   {title:"Остаток",key:"remaining",width:110,align:"center" as const,render:(_:unknown,r:PanelUser)=><span className="user-metric-pill">{r.traffic_limit_bytes?formatBytes(Math.max(0,r.traffic_limit_bytes-r.used_bytes)):"∞"}</span>},
   {title:"Длительность",key:"duration",width:130,align:"center" as const,render:(_:unknown,r:PanelUser)=><span className="user-metric-pill">{r.expires_at?(()=>{const ms=new Date(r.expires_at).getTime()-Date.now();if(ms<=0)return "Истёк";const days=Math.ceil(ms/86400000);return days+" дн."})():"∞"}</span>}
  ];
