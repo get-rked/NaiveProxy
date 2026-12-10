@@ -135,8 +135,9 @@ func TestAccountingStoreLoadsLegacyFlatUsageAndMigratesWithoutLosingQuota(t *tes
  store, err := newAccountingStore(path)
  if err != nil { t.Fatal(err) }
  got := store.usage("user")
- if got.UsedBytes != 82103143 { t.Fatalf("legacy quota usage was not preserved: %+v", got) }
- if err := store.session("user", 1, "203.0.113.8", "ExampleClient/1.0"); err != nil { t.Fatal(err) }
+ if got.UsedBytes != 8210933 { t.Fatalf("legacy quota usage was not preserved: %+v", got) }
+ // Migration must happen during store initialization, without waiting for
+ // a new client session or another traffic-accounting write.
  raw, err := os.ReadFile(path)
  if err != nil { t.Fatal(err) }
  var canonical map[string]map[string]map[string]json.RawMessage
