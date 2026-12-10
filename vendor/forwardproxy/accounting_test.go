@@ -199,7 +199,7 @@ func TestAccountingStorePersistsCanonicalSnakeCaseFields(t *testing.T) {
  raw,err:=os.ReadFile(path);if err!=nil{t.Fatal(err)}
  var doc map[string]map[string]map[string]json.RawMessage;if err:=json.Unmarshal(raw,&doc);err!=nil{t.Fatal(err)}
  user:=doc["users"]["alice"]
- for _,key:=range []string{"used_bytes","uploaded_bytes","downloaded_bytes","last_remote_ip","last_user_agent","last_seen"}{if _,ok:=user[key];!ok{t.Errorf("missing canonical field %q in %s",key,raw)}}
+ for _,key:=range []string{"used_bytes","uploaded_bytes","downloaded_bytes","last_remote_ip","last_user_agent","last_seen","active_device_details","last_country_code","last_country","last_region","last_city","last_asn","last_as_organization"}{if _,ok:=user[key];!ok{t.Errorf("missing canonical field %q in %s",key,raw)}}
  if string(user["uploaded_bytes"])!="120"||string(user["downloaded_bytes"])!="340"{t.Fatalf("direction counters missing: %s",raw)}
 }
 
