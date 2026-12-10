@@ -3,6 +3,7 @@ package forwardproxy
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
  "net/http"
@@ -27,6 +28,12 @@ type activeDeviceDetails struct {
  ClientApp string `json:"client_app,omitempty"`
  ClientVersion string `json:"client_version,omitempty"`
  OS string `json:"os,omitempty"`
+ CountryCode string `json:"country_code,omitempty"`
+ Country string `json:"country,omitempty"`
+ Region string `json:"region,omitempty"`
+ City string `json:"city,omitempty"`
+ ASN uint `json:"asn,omitempty"`
+ ASOrganization string `json:"as_organization,omitempty"`
  FirstSeen time.Time `json:"first_seen"`
  LastSeen time.Time `json:"last_seen"`
 }
@@ -125,30 +132,32 @@ func firstValidForwardedIP(value string) string {
  return ""
 }
 
-type accountingStore struct { mu sync.Mutex; path string; users map[string]accountUsage; activeClients map[string]map[string]int64; reserved map[string]int64; policyLimits map[string]int64; policyKnown map[string]bool; dirtyBytes int64; lastPersist time.Time; flushStop chan struct{}; flushDone chan struct{}; flushStartOnce sync.Once; flushCloseOnce sync.Once; flushErr error }
+type accountingStore struct { mu sync.Mutex; path string; geoIP *geoIPResolver; users map[string]accountUsage; activeClients map[string]map[string]int64; reserved map[string]int64; policyLimits map[string]int64; policyKnown map[string]bool; dirtyBytes int64; lastPersist time.Time; flushStop chan struct{}; flushDone chan struct{}; flushStartOnce sync.Once; flushCloseOnce sync.Once; flushErr error }
 
-func newAccountingStore(path string) (*accountingStore, error) {
-	s := &accountingStore{path:path, users:make(map[string]accountUsage), activeClients:make(map[string]map[string]int64), reserved:make(map[string]int64), policyLimits:make(map[string]int64), policyKnown:make(map[string]bool), lastPersist:time.Now()}
+func newAccountingStore(path, geoIPCityPath, geoIPASNPath string) (*accountingStore, error) {
+	geoIP, geoErr := openGeoIPResolver(geoIPCityPath, geoIPASNPath)
+	if geoErr != nil { return nil, fmt.Errorf("open local GeoIP databases: %w", geoErr) }
+	s := &accountingStore{path:path, geoIP:geoIP,make(map[string]accountUsage), activeClients:make(map[string]map[string]int64), reserved:make(map[string]int64), policyLimits:make(map[string]int64), policyKnown:make(map[string]bool), lastPersist:time.Now()}
 	if path == "" { return s, nil }
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) { return s, nil }
-	if err != nil { return nil, err }
-	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0022 != 0 { return nil, errors.New("unsafe traffic usage file") }
+	if err != nil { _ = geoIP.close(); return nil, err }
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0022 != 0 { _ = geoIP.close(); return nil, errors.New("unsafe traffic usage file") }
 	file, err := os.Open(path); if err != nil { return nil, err }; defer file.Close()
 	decoder := json.NewDecoder(io.LimitReader(file, 4<<20))
 	var doc accountUsageDocument
 	if err := decoder.Decode(&doc); err != nil { return nil, err }
-	if err := decoder.Decode(new(any)); err != io.EOF { return nil, errors.New("traffic usage file has trailing data") }
+	if err := decoder.Decode(new(any)); err != io.EOF { _ = geoIP.close(); return nil, errors.New("traffic usage file has trailing data") }
 	resetSessions := false
 	for username, usage := range doc.Users {
-		if username == "" || usage.UsedBytes < 0 || usage.ActiveSessions < 0 { return nil, errors.New("invalid traffic usage record") }
+		if username == "" || usage.UsedBytes < 0 || usage.ActiveSessions < 0 { _ = geoIP.close(); return nil, errors.New("invalid traffic usage record") }
 		if usage.ActiveSessions != 0 || usage.ActiveDevices != 0 { resetSessions = true }
 		usage.ActiveSessions = 0
 		usage.ActiveDevices = 0
 		usage.ActiveDeviceDetails = nil
 		s.users[username] = usage
 	}
-	if resetSessions || doc.needsMigration { if err := s.persistLocked(); err != nil { return nil, err } }
+	if resetSessions || doc.needsMigration { if err := s.persistLocked(); err != nil { _ = geoIP.close(); return nil, err } }
 	return s, nil
 }
 
@@ -199,11 +208,12 @@ func (s *accountingStore) startFlushLoop() {
 }
 
 func (s *accountingStore) close() error {
-	if s.flushStop == nil { return nil }
+	if s.flushStop == nil { return s.geoIP.close() }
 	s.flushCloseOnce.Do(func(){ close(s.flushStop) })
 	<-s.flushDone
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.geoIP.close(); s.flushErr == nil { s.flushErr = err }
 	return s.flushErr
 }
 
@@ -258,7 +268,8 @@ func (s *accountingStore) session(username string, delta int64, remoteIP, userAg
 		if s.activeClients[username][deviceKey] == 0 {
 			value.ActiveDevices++
 			app, version, osName := parseClientDetails(userAgent)
-			value.ActiveDeviceDetails = append(value.ActiveDeviceDetails, activeDeviceDetails{RemoteIP:remoteIP, UserAgent:userAgent, ClientApp:app, ClientVersion:version, OS:osName, FirstSeen:now, LastSeen:now})
+			geo := s.geoIP.lookup(remoteIP)
+			value.ActiveDeviceDetails = append(value.ActiveDeviceDetails, activeDeviceDetails{RemoteIP:remoteIP, UserAgent:userAgent, ClientApp:app, ClientVersion:version, OS:osName, CountryCode:geo.CountryCode, Country:geo.Country, Region:geo.Region, City:geo.City, ASN:geo.ASN, ASOrganization:geo.ASOrganization, FirstSeen:now, LastSeen:now})
 		} else {
 			for i := range value.ActiveDeviceDetails {
 				if value.ActiveDeviceDetails[i].RemoteIP == remoteIP && value.ActiveDeviceDetails[i].UserAgent == userAgent { value.ActiveDeviceDetails[i].LastSeen = now }
