@@ -890,6 +890,35 @@ type activeDeviceDetails struct {
  FirstSeen time.Time `json:"first_seen"`
  LastSeen time.Time `json:"last_seen"`
 }
+func (d *activeDeviceDetails) UnmarshalJSON(data []byte) error {
+ var v struct {
+  RemoteIP *string `json:"remote_ip"`; OldRemoteIP *string `json:"RemoteIP"`
+  UserAgent *string `json:"user_agent"`; OldUserAgent *string `json:"UserAgent"`
+  ClientApp *string `json:"client_app"`; OldClientApp *string `json:"ClientApp"`
+  ClientVersion *string `json:"client_version"`; OldClientVersion *string `json:"ClientVersion"`
+  OS *string `json:"os"`; OldOS *string `json:"OS"`
+  CountryCode *string `json:"country_code"`; OldCountryCode *string `json:"CountryCode"`
+  Country *string `json:"country"`; OldCountry *string `json:"Country"`
+  Region *string `json:"region"`; OldRegion *string `json:"Region"`
+  City *string `json:"city"`; OldCity *string `json:"City"`
+  ASN *uint `json:"asn"`; OldASN *uint `json:"ASN"`
+  ASOrganization *string `json:"as_organization"`; OldASOrganization *string `json:"ASOrganization"`
+  FirstSeen *time.Time `json:"first_seen"`; OldFirstSeen *time.Time `json:"FirstSeen"`
+  LastSeen *time.Time `json:"last_seen"`; OldLastSeen *time.Time `json:"LastSeen"`
+ }
+ if err:=json.Unmarshal(data,&v);err!=nil{return err}
+ choose:=func(a,b *string)string{if a!=nil{return *a};if b!=nil{return *b};return ""}
+ chooseTime:=func(a,b *time.Time)time.Time{if a!=nil{return *a};if b!=nil{return *b};return time.Time{}}
+ chooseUint:=func(a,b *uint)uint{if a!=nil{return *a};if b!=nil{return *b};return 0}
+ d.RemoteIP=choose(v.RemoteIP,v.OldRemoteIP);d.UserAgent=choose(v.UserAgent,v.OldUserAgent)
+ d.ClientApp=choose(v.ClientApp,v.OldClientApp);d.ClientVersion=choose(v.ClientVersion,v.OldClientVersion)
+ d.OS=choose(v.OS,v.OldOS);d.CountryCode=choose(v.CountryCode,v.OldCountryCode)
+ d.Country=choose(v.Country,v.OldCountry);d.Region=choose(v.Region,v.OldRegion);d.City=choose(v.City,v.OldCity)
+ d.ASN=chooseUint(v.ASN,v.OldASN);d.ASOrganization=choose(v.ASOrganization,v.OldASOrganization)
+ d.FirstSeen=chooseTime(v.FirstSeen,v.OldFirstSeen);d.LastSeen=chooseTime(v.LastSeen,v.OldLastSeen)
+ return nil
+}
+
 type accountUsage struct {
  UsedBytes int64 `json:"used_bytes"`
  UploadedBytes int64 `json:"uploaded_bytes"`
