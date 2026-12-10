@@ -24,6 +24,8 @@ func (s *server) routes() http.Handler {
  mux.Handle("GET /api/manager/health", s.auth.require(http.HandlerFunc(s.managerHealth)))
  mux.Handle("GET /api/users", s.auth.require(http.HandlerFunc(s.users)))
  mux.Handle("GET /api/users/{username}/clients", s.auth.require(http.HandlerFunc(s.userClientBundle)))
+ mux.Handle("GET /api/users/{username}/subscription", s.auth.require(http.HandlerFunc(s.userSubscription)))
+ mux.HandleFunc("GET /sub/{token}", s.publicSubscription)
  mux.Handle("GET /api/connections", s.auth.require(http.HandlerFunc(s.connections)))
  mux.Handle("GET /api/acl", s.auth.require(http.HandlerFunc(s.forwardProxyACL)))
  mux.Handle("GET /api/decoy", s.auth.require(http.HandlerFunc(s.decoyConfig)))
