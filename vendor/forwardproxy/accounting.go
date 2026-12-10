@@ -26,11 +26,11 @@ type accountUsage struct {
  UploadedBytes int64 `json:"uploaded_bytes"`
  DownloadedBytes int64 `json:"downloaded_bytes"`
  ActiveSessions int64 `json:"active_sessions"`
- LastSeen time.Time `json:"last_seen,omitempty"`
- LastRemoteIP string `json:"last_remote_ip,omitempty"`
- LastUserAgent string `json:"last_user_agent,omitempty"`
+ LastSeen time.Time `json:"last_seen"`
+ LastRemoteIP string `json:"last_remote_ip"`
+ LastUserAgent string `json:"last_user_agent"`
 }
-type accountUsageDocument struct { Users map[string]accountUsage `json:"users"` }
+type accountUsageDocument struct { Users map[string]accountUsage `json:"users"`; needsMigration bool }
 
 // UnmarshalJSON accepts the former flat username-to-usage format as well as
 // the canonical {"users": {...}} document. The next write always emits the
@@ -41,8 +41,19 @@ func (d *accountUsageDocument) UnmarshalJSON(data []byte) error {
  if rawUsers, ok := root["users"]; ok {
   if err := json.Unmarshal(rawUsers, &d.Users); err != nil { return err }
   if d.Users == nil { d.Users = make(map[string]accountUsage) }
+  var records map[string]json.RawMessage
+  if err := json.Unmarshal(rawUsers, &records); err != nil { return err }
+  required := []string{"used_bytes", "uploaded_bytes", "downloaded_bytes", "active_sessions", "last_seen", "last_remote_ip", "last_user_agent"}
+  for _, rawUsage := range records {
+   var fields map[string]json.RawMessage
+   if err := json.Unmarshal(rawUsage, &fields); err != nil { return err }
+   for _, field := range required {
+    if _, exists := fields[field]; !exists { d.needsMigration = true; break }
+   }
+  }
   return nil
  }
+ d.needsMigration = true
  d.Users = make(map[string]accountUsage, len(root))
  for username, rawUsage := range root {
   var usage accountUsage
@@ -122,7 +133,7 @@ func newAccountingStore(path string) (*accountingStore, error) {
 		usage.ActiveSessions = 0
 		s.users[username] = usage
 	}
-	if resetSessions { if err := s.persistLocked(); err != nil { return nil, err } }
+	if resetSessions || doc.needsMigration { if err := s.persistLocked(); err != nil { return nil, err } }
 	return s, nil
 }
 
