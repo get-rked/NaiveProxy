@@ -75,7 +75,7 @@ type accountUsage struct {
  DownloadedBytes int64 `json:"downloaded_bytes"`
  ActiveSessions int64 `json:"active_sessions"`
  ActiveDevices int64 `json:"active_devices"`
- ActiveDeviceDetails []activeDeviceDetails `json:"active_device_details,omitempty"`
+ ActiveDeviceDetails []activeDeviceDetails `json:"active_device_details"`
  LastSeen time.Time `json:"last_seen"`
  LastRemoteIP string `json:"last_remote_ip"`
  LastUserAgent string `json:"last_user_agent"`
