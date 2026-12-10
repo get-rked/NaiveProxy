@@ -455,10 +455,10 @@ func TestBridgeIssuesStableSubscriptionAndServesCurrentClientLinks(t *testing.T)
 		Inbounds []struct {
 			Type string `json:"type"`
 			Tag string `json:"tag"`
-			Address []string `json:"address"`
+			Inet4Address []string `json:"inet4_address"`
+			Inet6Address []string `json:"inet6_address"`
 			Stack string `json:"stack"`
 			AutoRoute bool `json:"auto_route"`
-			StrictRoute bool `json:"strict_route"`
 		} `json:"inbounds"`
 		Outbounds []struct {
 			Type string `json:"type"`
@@ -487,8 +487,10 @@ func TestBridgeIssuesStableSubscriptionAndServesCurrentClientLinks(t *testing.T)
 		t.Fatalf("sing-box outbound does not match NaiveProxy HTTP/2 transport: %+v", node)
 	}
 	if len(singBox.Inbounds) != 1 || singBox.Inbounds[0].Type != "tun" || singBox.Inbounds[0].Tag != "tun-in" ||
-		singBox.Inbounds[0].AutoRoute || singBox.Inbounds[0].StrictRoute || singBox.Inbounds[0].Stack != "" || len(singBox.Inbounds[0].Address) != 0 {
-		t.Fatalf("sing-box iOS TUN inbound must delegate interface setup to Apple NetworkExtension: %+v", singBox.Inbounds)
+		!singBox.Inbounds[0].AutoRoute || singBox.Inbounds[0].Stack != "system" ||
+		len(singBox.Inbounds[0].Inet4Address) != 1 || singBox.Inbounds[0].Inet4Address[0] != "172.19.0.1/30" ||
+		len(singBox.Inbounds[0].Inet6Address) != 1 || singBox.Inbounds[0].Inet6Address[0] != "fdfe:dcba:9876::1/126" {
+		t.Fatalf("sing-box iOS TUN inbound is missing Apple-supported addressing or routing options: %+v", singBox.Inbounds)
 	}
 	if singBox.Route.Final != "naive-out" || len(singBox.Route.Rules) != 1 || singBox.Route.Rules[0].Port != 53 || singBox.Route.Rules[0].Action != "hijack-dns" {
 		t.Fatalf("sing-box route does not direct traffic through NaiveProxy: %+v", singBox.Route)
