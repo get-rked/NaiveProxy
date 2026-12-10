@@ -99,7 +99,7 @@ func (d *accountUsageDocument) UnmarshalJSON(data []byte) error {
   if d.Users == nil { d.Users = make(map[string]accountUsage) }
   var records map[string]json.RawMessage
   if err := json.Unmarshal(rawUsers, &records); err != nil { return err }
-  required := []string{"used_bytes", "uploaded_bytes", "downloaded_bytes", "active_sessions", "active_devices", "last_seen", "last_remote_ip", "last_user_agent"}
+  required := []string{"used_bytes", "uploaded_bytes", "downloaded_bytes", "active_sessions", "active_devices", "active_device_details", "last_seen", "last_remote_ip", "last_user_agent", "last_country_code", "last_country", "last_region", "last_city", "last_asn", "last_as_organization"}
   for _, rawUsage := range records {
    var fields map[string]json.RawMessage
    if err := json.Unmarshal(rawUsage, &fields); err != nil { return err }
