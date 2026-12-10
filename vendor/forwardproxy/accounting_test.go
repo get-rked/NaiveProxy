@@ -66,6 +66,10 @@ func TestAccountingStorePersistsGeoIPAndDeviceHistory(t *testing.T) {
  if device.Active || device.CountryCode != "US" || device.Country != "United States" || device.Region != "California" || device.City != "Mountain View" || device.ASN != 15169 || device.ASOrganization != "Google LLC" {
   t.Fatalf("GeoIP/device metadata not persisted after disconnect: %+v", device)
  }
+ latest := doc.Users["alice"]
+ if latest.LastCountryCode != "US" || latest.LastCountry != "United States" || latest.LastRegion != "California" || latest.LastCity != "Mountain View" || latest.LastASN != 15169 || latest.LastASOrganization != "Google LLC" {
+  t.Fatalf("latest connection GeoIP fields not persisted at user level: %+v", latest)
+ }
 
  reloaded, err := newAccountingStore(path)
  if err != nil { t.Fatal(err) }
