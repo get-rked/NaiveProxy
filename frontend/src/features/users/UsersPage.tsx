@@ -81,7 +81,7 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks,onLoadSubs
   try{await navigator.clipboard.writeText(value);message.success("Ссылка скопирована")}
   catch{message.error("Не удалось скопировать ссылку")}
  }
- useEffect(()=>{let active=true;if(subscriptionURL&&bundle&&singBoxJSON){const combined=["NaiveProxy:",bundle.naive_link,"","Shadowrocket:",bundle.shadowrocket_link,"","sing-box JSON:",singBoxJSON].join("\\n");QRCode.toDataURL(combined,{width:320,margin:2,errorCorrectionLevel:"L"}).then(value=>{if(active)setSubscriptionQR(value)}).catch(()=>{if(active)setSubscriptionQR("")})}return()=>{active=false}},[subscriptionURL,bundle,singBoxJSON]);
+ useEffect(()=>{let active=true;if(subscriptionURL&&bundle&&singBoxJSON){const combined=["NaiveProxy:",bundle.naive_link,"","Shadowrocket:",bundle.shadowrocket_link,"","sing-box JSON:",singBoxJSON].join("\n");QRCode.toDataURL(combined,{width:320,margin:2,errorCorrectionLevel:"L"}).then(value=>{if(active)setSubscriptionQR(value)}).catch(()=>{if(active)setSubscriptionQR("")})}return()=>{active=false}},[subscriptionURL,bundle,singBoxJSON]);
  const singBoxSubscriptionURL=subscriptionURL+(subscriptionURL.includes("?")?"&":"?")+"format=sing-box";
  useEffect(()=>{let active=true;if(singBoxJSON){QRCode.toDataURL(singBoxJSON,{width:320,margin:2,errorCorrectionLevel:"L"}).then(value=>{if(active)setSingBoxQR(value)}).catch(()=>{if(active)setSingBoxQR("")})}return()=>{active=false}},[singBoxJSON]);
  const domain=bundle?.naive_link.match(/@([^:/?]+)/)?.[1]||"—";
