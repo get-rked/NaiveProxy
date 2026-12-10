@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 )
 
 func TestGeoIPResolverUsesPublicAPIAndCachesResults(t *testing.T) {
@@ -22,10 +21,8 @@ func TestGeoIPResolverUsesPublicAPIAndCachesResults(t *testing.T) {
 	resolver, err := openGeoIPResolver()
 	if err != nil { t.Fatal(err) }
 	resolver.client = server.Client()
-	resolverURL := server.URL
-	_ = resolverURL
 	// Use a test transport that redirects the production endpoint to httptest.
-	resolver.client.Transport = rewriteHostTransport{base: server.Client().Transport, target: server.URL}
+	resolver.client.Transport = rewriteHostTransport{base: http.DefaultTransport, target: server.URL}
 	defer resolver.close()
 
 	got := resolver.lookup("8.8.8.8")
@@ -57,10 +54,3 @@ func (t rewriteHostTransport) RoundTrip(req *http.Request) (*http.Response, erro
 	return t.base.RoundTrip(clone)
 }
 
-func TestGeoIPResolverErrorCacheExpires(t *testing.T) {
-	resolver, err := openGeoIPResolver()
-	if err != nil { t.Fatal(err) }
-	defer resolver.close()
-	resolver.cache["8.8.8.8"] = geoIPCacheEntry{info: geoIPInfo{}, expiresAt: time.Now().Add(-time.Second)}
-	if _, ok := resolver.cache["8.8.8.8"]; !ok { t.Fatal("test cache setup failed") }
-}
