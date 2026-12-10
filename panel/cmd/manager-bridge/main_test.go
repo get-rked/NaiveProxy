@@ -410,3 +410,54 @@ func TestBridgeRejectsUnsafeClientArtifactPermissions(t *testing.T) {
 		t.Fatal("world-readable client artifact was accepted")
 	}
 }
+
+
+func TestBridgeIssuesStableSubscriptionAndServesCurrentClientLinks(t *testing.T) {
+	root := t.TempDir()
+	clients := filepath.Join(root, "clients")
+	if err := os.Mkdir(clients, 0700); err != nil { t.Fatal(err) }
+	status := filepath.Join(root, "status.json")
+	if err := os.WriteFile(status, []byte(`{"usernames":["alice"],"connections":[],"server":{"domain":"proxy.example.com","listen_port":443,"http3":false}}`), 0600); err != nil { t.Fatal(err) }
+	policy := filepath.Join(root, "policy.json")
+	if err := os.WriteFile(policy, []byte(`{"users":{}}`), 0600); err != nil { t.Fatal(err) }
+	for name, data := range map[string][]byte{
+		"naive-001-alice.uri": []byte("naive+https://alice:secret@proxy.example.com:443#alice\n"),
+		"shadowrocket-001-alice.uri": []byte("http2://c2VjcmV0#alice\n"),
+		"naive-001-alice.png": append([]byte{137,80,78,71,13,10,26,10}, []byte("naive")...),
+		"shadowrocket-001-alice.png": append([]byte{137,80,78,71,13,10,26,10}, []byte("shadow")...),
+	} {
+		if err := os.WriteFile(filepath.Join(clients, name), data, 0600); err != nil { t.Fatal(err) }
+	}
+	b := bridge{statusFile: status, policyFile: policy, clientsDir: clients, subscriptionFile: filepath.Join(root, "subscriptions.json")}
+	issued := b.handle(request{Operation:"users.subscription", Payload:json.RawMessage(`{"username":"alice"}`)})
+	if !issued.OK { t.Fatalf("subscription token was not issued: %+v", issued) }
+	raw, _ := json.Marshal(issued.Data)
+	var tokenResult struct { Token string `json:"token"` }
+	if err := json.Unmarshal(raw, &tokenResult); err != nil || len(tokenResult.Token) != 43 { t.Fatalf("invalid token response: %s (%v)", raw, err) }
+	again := b.handle(request{Operation:"users.subscription", Payload:json.RawMessage(`{"username":"alice"}`)})
+	againRaw, _ := json.Marshal(again.Data)
+	var againResult struct { Token string `json:"token"` }
+	if err := json.Unmarshal(againRaw, &againResult); err != nil || againResult.Token != tokenResult.Token { t.Fatal("subscription URL token was not stable") }
+	got := b.handle(request{Operation:"subscription.get", Payload:json.RawMessage(`{"token":"` + tokenResult.Token + `"}`)})
+	if !got.OK { t.Fatalf("subscription content was not served: %+v", got) }
+	contentRaw, _ := json.Marshal(got.Data)
+	var content struct { Content string `json:"content"` }
+	if err := json.Unmarshal(contentRaw, &content); err != nil { t.Fatal(err) }
+	if !strings.Contains(content.Content, "naive+https://alice:secret@proxy.example.com:443") || !strings.Contains(content.Content, "http2://c2VjcmV0") {
+		t.Fatalf("subscription does not contain both client URIs: %q", content.Content)
+	}
+	b.invalidateSubscription("alice")
+	if got := b.handle(request{Operation:"subscription.get", Payload:json.RawMessage(`{"token":"` + tokenResult.Token + `"}`)}); got.OK {
+		t.Fatal("invalidated subscription token was still accepted")
+	}
+}
+
+func TestBridgeRejectsSubscriptionForDisabledOrMissingUser(t *testing.T) {
+	root := t.TempDir()
+	status := filepath.Join(root, "status.json")
+	if err := os.WriteFile(status, []byte(`{"usernames":["alice"],"connections":[],"server":{"domain":"proxy.example.com","listen_port":443}}`), 0600); err != nil { t.Fatal(err) }
+	policy := filepath.Join(root, "policy.json")
+	if err := os.WriteFile(policy, []byte(`{"users":{"alice":{"disabled":true}}}`), 0600); err != nil { t.Fatal(err) }
+	b := bridge{statusFile:status, policyFile:policy, subscriptionFile:filepath.Join(root,"subscriptions.json")}
+	if got:=b.handle(request{Operation:"users.subscription",Payload:json.RawMessage(`{"username":"alice"}`)});got.OK { t.Fatal("disabled user received a subscription") }
+}
