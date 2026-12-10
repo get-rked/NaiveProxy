@@ -95,10 +95,10 @@ func (b bridge) startBackup(_ request,operation,id string)response{
 func (b bridge) runBackup(opID,operation,id string){
  b.updateOperation(opID,"running")
  release,err:=acquireManagerLock(b.lockFile)
- if err!=nil{b.updateOperation(opID,"failed");return}
+ if err!=nil{b.updateOperationFailure(opID,err.Error());_ = b.persistBackupOperation(opID);return}
  defer release()
  if operation=="backups.create"{_,err=createBackupArchiveAt(b.backupRoot,b.installRoot)}else if operation=="backups.restore"{err=restoreBackupArchiveAt(b.backupRoot,b.installRoot,id)}else if operation=="backups.delete"{err=deleteBackupArchive(b.backupRoot,id)}else{err=errors.New("unsupported backup operation")}
- if err!=nil{b.updateOperation(opID,"failed");b.persistBackupOperation(opID);return}
+ if err!=nil{b.updateOperationFailure(opID,err.Error());_ = b.persistBackupOperation(opID);return}
  b.updateOperation(opID,"succeeded")
  if err:=b.persistBackupOperation(opID);err!=nil{return}
  if operation=="backups.restore" {
@@ -344,12 +344,13 @@ type persistedBackupOperation struct {
  Status string `json:"status"`
  BackupID string `json:"backup_id"`
  Created time.Time `json:"created_at"`
+ Error string `json:"error,omitempty"`
 }
 func (b bridge) persistBackupOperation(id string)error{
  if b.operationFile==""{return errors.New("operation file is not configured")}
  b.operations.mu.Lock();job,ok:=b.operations.jobs[id];b.operations.mu.Unlock()
  if !ok{return errors.New("operation is missing")}
- record:=persistedBackupOperation{ID:job.ID,Status:job.Status,BackupID:job.BackupID,Created:job.Created}
+ record:=persistedBackupOperation{ID:job.ID,Status:job.Status,BackupID:job.BackupID,Created:job.Created,Error:job.Error}
  data,err:=json.Marshal(record);if err!=nil{return err}
  path:=b.operationFile;if !filepath.IsAbs(path)||filepath.Clean(path)!=path{return errors.New("invalid operation file path")}
  parent:=filepath.Dir(path);if err=os.MkdirAll(parent,0755);err!=nil{return err}
