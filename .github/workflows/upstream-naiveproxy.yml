@@ -64,10 +64,14 @@ jobs:
         run: |
           panel_ref=$(sed -n "s/^readonly PANEL_SOURCE_REF='\\([^']*\\)'/\\1/p" naiveproxy-manager.sh)
           [[ "$panel_ref" =~ ^([0-9a-f]{40}|refs/heads/[A-Za-z0-9._/-]+)$ ]]
+          # Test the panel snapshot from this workflow commit. PANEL_SOURCE_REF remains a moving
+          # installer ref, so downloading it here can race with later pushes to the branch.
+          [[ "$panel_ref" == "refs/heads/$GITHUB_REF_NAME" ]]
+          archive_ref="$GITHUB_SHA"
           archive="$RUNNER_TEMP/naiveproxy-panel-source.tar.gz"
           source_root="$RUNNER_TEMP/naiveproxy-panel-source"
           mkdir -p "$source_root"
-          curl -fsSL "https://codeload.github.com/get-rked/NaiveProxy/tar.gz/$panel_ref" -o "$archive"
+          curl -fsSL "https://codeload.github.com/get-rked/NaiveProxy/tar.gz/$archive_ref" -o "$archive"
           tar -xzf "$archive" -C "$source_root"
           source_dir=$(find "$source_root" -mindepth 2 -maxdepth 2 -type d -name panel -print -quit)
           frontend_dir=$(find "$source_root" -mindepth 2 -maxdepth 2 -type d -name frontend -print -quit)
