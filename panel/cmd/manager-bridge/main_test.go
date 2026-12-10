@@ -477,7 +477,7 @@ func TestBridgeIssuesStableSubscriptionAndServesCurrentClientLinks(t *testing.T)
 		} `json:"route"`
 		DNS struct {
 			Final string `json:"final"`
-			Servers []struct { Tag string `json:"tag"`; Address string `json:"address"`; Detour string `json:"detour"` } `json:"servers"`
+			Servers []struct { Type string `json:"type"`; Tag string `json:"tag"`; Server string `json:"server"`; ServerPort int `json:"server_port"`; Detour string `json:"detour"` } `json:"servers"`
 		} `json:"dns"`
 	}
 	if err := json.Unmarshal([]byte(jsonContent.Content), &singBox); err != nil { t.Fatalf("invalid sing-box JSON: %v", err) }
@@ -495,7 +495,7 @@ func TestBridgeIssuesStableSubscriptionAndServesCurrentClientLinks(t *testing.T)
 	if singBox.Route.Final != "naive-out" || len(singBox.Route.Rules) != 1 || singBox.Route.Rules[0].Port != 53 || singBox.Route.Rules[0].Action != "hijack-dns" {
 		t.Fatalf("sing-box route does not direct traffic through NaiveProxy: %+v", singBox.Route)
 	}
-	if singBox.DNS.Final != "remote-dns" || len(singBox.DNS.Servers) != 1 || singBox.DNS.Servers[0].Address != "1.1.1.1" || singBox.DNS.Servers[0].Detour != "naive-out" {
+	if singBox.DNS.Final != "remote-dns" || len(singBox.DNS.Servers) != 1 || singBox.DNS.Servers[0].Type != "udp" || singBox.DNS.Servers[0].Server != "1.1.1.1" || singBox.DNS.Servers[0].ServerPort != 53 || singBox.DNS.Servers[0].Detour != "naive-out" {
 		t.Fatalf("sing-box DNS is not routed through NaiveProxy: %+v", singBox.DNS)
 	}
 	b.invalidateSubscription("alice")
