@@ -85,18 +85,19 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks}:Props){
   {title:"Включён",key:"enabled",width:84,align:"center" as const,render:(_:unknown,r:PanelUser)=><Switch size="small" checked={!r.disabled} onChange={checked=>void updatePolicy(r,{disabled:!checked})}/>},
   {title:"В сети",key:"online",width:92,align:"center" as const,render:(_:unknown,r:PanelUser)=><Tag className={r.online?"user-online-tag":"user-offline-tag"}>{r.online?"В сети":"Не в сети"}</Tag>},
   {title:"Клиент",dataIndex:"username",key:"username",width:180,render:(v:string)=><Typography.Text strong className="user-client-name">{v}</Typography.Text>},
-  {title:"Устройство",key:"device",width:220,render:(_:unknown,r:PanelUser)=>{const device=r.last_user_agent||"Нет данных";return <Tooltip title={device}><Typography.Text ellipsis style={{maxWidth:200}}>{device}</Typography.Text></Tooltip>}},
   {title:"Трафик",key:"traffic",width:270,render:(_:unknown,r:PanelUser)=>{
    const unlimited=!r.traffic_limit_bytes;
    const percent=unlimited?0:Math.min(100,r.used_bytes/r.traffic_limit_bytes*100);
    return <Tooltip placement="top" title={<div className="user-traffic-tooltip"><div>↑ Отправлено: {formatBytes(r.uploaded_bytes||0)}</div><div>↓ Получено: {formatBytes(r.downloaded_bytes||0)}</div></div>}><div className="user-traffic-cell"><div className="user-traffic-total">{formatBytes(r.used_bytes)} <span>/ {unlimited?"∞":formatBytes(r.traffic_limit_bytes)}</span></div><Progress percent={unlimited?100:percent} showInfo={false} size="small" strokeColor="#722ed1" trailColor="#f1edf7"/></div></Tooltip>;
   }},
+  {title:"Скорость",key:"speed",width:160,align:"center" as const,render:()=><div className="user-speed-cell">—</div>},
+  {title:"Устройства",key:"devices",width:120,align:"center" as const,render:(_:unknown,r:PanelUser)=><span className="user-device-value">{r.active_sessions} / Безлимит</span>},
   {title:"Остаток",key:"remaining",width:110,align:"center" as const,render:(_:unknown,r:PanelUser)=><span className="user-metric-pill">{r.traffic_limit_bytes?formatBytes(Math.max(0,r.traffic_limit_bytes-r.used_bytes)):"∞"}</span>},
   {title:"Длительность",key:"duration",width:130,align:"center" as const,render:(_:unknown,r:PanelUser)=><span className="user-metric-pill">{r.expires_at?(()=>{const ms=new Date(r.expires_at).getTime()-Date.now();if(ms<=0)return "Истёк";const days=Math.ceil(ms/86400000);return days+" дн."})():"∞"}</span>}
  ];
  return <>
   <div className="page-heading"><div><Typography.Title level={3}>Пользователи</Typography.Title><Typography.Text type="secondary">Учётные записи, активные сессии, срок действия и лимиты трафика</Typography.Text></div><Button type="primary" icon={<PlusOutlined/>} onClick={()=>setCreateOpen(true)}>Добавить пользователя</Button></div>
-  <Card className="users-table-card"><Table className="users-table" rowKey="username" loading={loading} dataSource={users} pagination={{pageSize:10}} columns={columns} scroll={{x:1360}} locale={{emptyText:"Пользователей пока нет"}}/></Card>
+  <Card className="users-table-card"><Table className="users-table" rowKey="username" loading={loading} dataSource={users} pagination={{pageSize:10}} columns={columns} scroll={{x:1420}} locale={{emptyText:"Пользователей пока нет"}}/></Card>
   <Modal title="Новый пользователь" open={createOpen} onCancel={()=>setCreateOpen(false)} onOk={()=>userForm.submit()} okText="Создать">
    <Form form={userForm} layout="vertical" onFinish={createUser}>
     <Form.Item name="username" label="Логин" rules={[{required:true,pattern:/^[A-Za-z0-9._-]{1,64}$/}]}><Input/></Form.Item>
