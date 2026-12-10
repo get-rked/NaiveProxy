@@ -16,7 +16,7 @@ import (
 
 func TestAccountingStoreMigratesLegacyLastConnectionToDeviceHistory(t *testing.T) {
  path:=filepath.Join(t.TempDir(),"usage.json")
- raw:=`{"users":{"alice":{"used_bytes":89341035,"uploaded_bytes":668765,"downloaded_bytes":6562931,"active_sessions":3,"last_seen":"2026-12-10T03:47:38.02162187Z","last_remote_ip":"195.3.218.25","last_user_agent":"Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2.1 Mobile/15E148 Safari/604.1"}}}`
+ raw:=`{"users":{"alice":{"used_bytes":89341035,"uploaded_bytes":668765,"downloaded_bytes":6562931,"active_sessions":3,"last_seen":"2026-12-10T03:47:38.02162187Z","last_remote_ip":"203.0.113.8","last_user_agent":"Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2.1 Mobile/15E148 Safari/604.1"}}}`
  if err:=os.WriteFile(path,[]byte(raw),0600);err!=nil{t.Fatal(err)}
  store,err:=newAccountingStore(path);if err!=nil{t.Fatal(err)}
  got:=store.usage("alice")
