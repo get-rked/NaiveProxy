@@ -122,11 +122,12 @@ func (s panelServices) UserSubscription(ctx context.Context, username string) (s
 	return result.Token, nil
 }
 
-func (s panelServices) SubscriptionContent(ctx context.Context, token string) (string, error) {
+func (s panelServices) SubscriptionContent(ctx context.Context, token, format string) (string, error) {
 	var result struct {
 		Content string `json:"content"`
 	}
-	if err := s.call(ctx, "subscription.get", map[string]string{"token": token}, &result); err != nil {
+	if format == "" { format = "uri" }
+	if err := s.call(ctx, "subscription.get", map[string]string{"token": token, "format": format}, &result); err != nil {
 		return "", err
 	}
 	if result.Content == "" || len(result.Content) > 16*1024 {
