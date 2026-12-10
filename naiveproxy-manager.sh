@@ -80,6 +80,9 @@ MANAGED_KEY="${CONFIG_DIR}/tls/privkey.pem"
 TRANSACTION_FILE="${STATE_DIR}/transaction.json"
 CADDY_DATA_DIR="${STATE_DIR}/caddy"
 USER_USAGE_FILE="${CADDY_DATA_DIR}/user-usage.json"
+GEOIP_DIR="${STATE_DIR}/geoip"
+GEOIP_CITY_FILE="${GEOIP_DIR}/GeoLite2-City.mmdb"
+GEOIP_ASN_FILE="${GEOIP_DIR}/GeoLite2-ASN.mmdb"
 
 PREPARED_PANEL_CANDIDATE=''
 PREPARED_BRIDGE_CANDIDATE=''
@@ -984,6 +987,8 @@ if users:
     lines.append("        forward_proxy {")
     lines.append(f"            policy_file {q(policy_path)}")
     lines.append(f"            usage_file {q(usage_path)}")
+    lines.append(f"            geoip_city_file {q(str(state_dir / 'geoip/GeoLite2-City.mmdb'))}")
+    lines.append(f"            geoip_asn_file {q(str(state_dir / 'geoip/GeoLite2-ASN.mmdb'))}")
     for username, password in users:
         lines.append(f"            basic_auth {q(username)} {q(password)}")
     if privacy["hide_ip"]:
