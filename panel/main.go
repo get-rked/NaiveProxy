@@ -19,7 +19,50 @@ var webAssets embed.FS
 
 var panelUsernamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 var panelPasswordPattern = regexp.MustCompile(`^[A-Za-z0-9._~!$()*+,=@%/-]{12,128}$`)
-var panelOperationIDPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
+var panelOperationIDPattern = regexp.MustCompile(`^[a-f0-9]{64}package main
+
+import (
+	"context"
+	"embed"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"regexp"
+	"time"
+)
+
+//go:embed web/dist
+var webAssets embed.FS
+
+var panelUsernamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+var panelPasswordPattern = regexp.MustCompile(`^[A-Za-z0-9._~!$()*+,=@%/-]{12,128}$`)
+)
+var subscriptionTokenPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{43}package main
+
+import (
+	"context"
+	"embed"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"regexp"
+	"time"
+)
+
+//go:embed web/dist
+var webAssets embed.FS
+
+var panelUsernamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+var panelPasswordPattern = regexp.MustCompile(`^[A-Za-z0-9._~!$()*+,=@%/-]{12,128}$`)
+)
 
 
 type server struct {
