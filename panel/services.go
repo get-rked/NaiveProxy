@@ -59,6 +59,12 @@ type panelUser struct {
 	DownloadedBytes int64 `json:"downloaded_bytes"`
 	LastRemoteIP string `json:"last_remote_ip,omitempty"`
 	LastUserAgent string `json:"last_user_agent,omitempty"`
+	LastCountryCode string `json:"last_country_code,omitempty"`
+	LastCountry string `json:"last_country,omitempty"`
+	LastRegion string `json:"last_region,omitempty"`
+	LastCity string `json:"last_city,omitempty"`
+	LastASN uint `json:"last_asn,omitempty"`
+	LastASOrganization string `json:"last_as_organization,omitempty"`
 	ActiveDevices int64 `json:"active_devices"`
 	ActiveDeviceDetails []panelActiveDeviceDetails `json:"active_device_details,omitempty"`
 	Disabled bool `json:"disabled"`
@@ -78,6 +84,12 @@ func (s panelServices) ListUsers(ctx context.Context) ([]panelUser, error) {
             DownloadedBytes int64 `json:"downloaded_bytes"`
             LastRemoteIP string `json:"last_remote_ip"`
             LastUserAgent string `json:"last_user_agent"`
+            LastCountryCode string `json:"last_country_code"`
+            LastCountry string `json:"last_country"`
+            LastRegion string `json:"last_region"`
+            LastCity string `json:"last_city"`
+            LastASN uint `json:"last_asn"`
+            LastASOrganization string `json:"last_as_organization"`
             ActiveDevices int64 `json:"active_devices"`
             ActiveDeviceDetails []panelActiveDeviceDetails `json:"active_device_details"`
 			Disabled bool `json:"disabled"`
@@ -90,7 +102,7 @@ func (s panelServices) ListUsers(ctx context.Context) ([]panelUser, error) {
 	users := make([]panelUser, 0, len(result.Users))
 	for _, username := range result.Users {
 		d := result.Details[username]
-		users = append(users, panelUser{Username:username, ExpiresAt:d.ExpiresAt, TrafficLimitBytes:d.TrafficLimitBytes, UsedBytes:d.UsedBytes, UploadedBytes:d.UploadedBytes, DownloadedBytes:d.DownloadedBytes, LastRemoteIP:d.LastRemoteIP, LastUserAgent:d.LastUserAgent, ActiveDevices:d.ActiveDevices, ActiveDeviceDetails:d.ActiveDeviceDetails, Disabled:d.Disabled, ActiveSessions:d.ActiveSessions, LastSeen:d.LastSeen, Online:d.Online})
+		users = append(users, panelUser{Username:username, ExpiresAt:d.ExpiresAt, TrafficLimitBytes:d.TrafficLimitBytes, UsedBytes:d.UsedBytes, UploadedBytes:d.UploadedBytes, DownloadedBytes:d.DownloadedBytes, LastRemoteIP:d.LastRemoteIP, LastUserAgent:d.LastUserAgent, LastCountryCode:d.LastCountryCode, LastCountry:d.LastCountry, LastRegion:d.LastRegion, LastCity:d.LastCity, LastASN:d.LastASN, LastASOrganization:d.LastASOrganization, ActiveDevices:d.ActiveDevices, ActiveDeviceDetails:d.ActiveDeviceDetails, Disabled:d.Disabled, ActiveSessions:d.ActiveSessions, LastSeen:d.LastSeen, Online:d.Online})
 	}
 	return users, nil
 }
