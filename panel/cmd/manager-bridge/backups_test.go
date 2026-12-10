@@ -128,7 +128,9 @@ func TestDeleteBackupArchiveRemovesOnlyValidatedBackup(t *testing.T) {
  root:=filepath.Join(t.TempDir(),"backups")
  if err:=os.Mkdir(root,0700);err!=nil{t.Fatal(err)}
  summary,err:=createBackupArchiveForTargets(root,[]string{source});if err!=nil{t.Fatal(err)}
- if err=deleteBackupArchive(root,summary.ID);err!=nil{t.Fatalf("delete backup: %v",err)}
+ // Even a damaged archive must be removable; validation is required for restore only.
+ if err=os.WriteFile(filepath.Join(root,summary.ID,"snapshot.tar.gz"),[]byte("damaged archive"),0600);err!=nil{t.Fatal(err)}
+ if err=deleteBackupArchive(root,summary.ID);err!=nil{t.Fatalf("delete damaged backup: %v",err)}
  if _,err=os.Lstat(filepath.Join(root,summary.ID));!os.IsNotExist(err){t.Fatalf("backup directory still exists: %v",err)}
  if err=deleteBackupArchive(root,"../outside");err==nil{t.Fatal("invalid backup identifier was accepted")}
 }
