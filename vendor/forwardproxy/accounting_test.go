@@ -13,6 +13,21 @@ import (
 	"time"
 )
 
+
+func TestAccountingStoreMigratesLegacyLastConnectionToDeviceHistory(t *testing.T) {
+ path:=filepath.Join(t.TempDir(),"usage.json")
+ raw:=`{"users":{"alice":{"used_bytes":89341035,"uploaded_bytes":668765,"downloaded_bytes":6562931,"active_sessions":3,"last_seen":"2026-12-10T03:47:38.02162187Z","last_remote_ip":"195.3.218.25","last_user_agent":"Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2.1 Mobile/15E148 Safari/604.1"}}}`
+ if err:=os.WriteFile(path,[]byte(raw),0600);err!=nil{t.Fatal(err)}
+ store,err:=newAccountingStore(path);if err!=nil{t.Fatal(err)}
+ got:=store.usage("alice")
+ if len(got.ActiveDeviceDetails)!=1{t.Fatalf("legacy last connection was not migrated: %+v",got)}
+ d:=got.ActiveDeviceDetails[0]
+ if d.RemoteIP!="195.3.218.25"||d.UserAgent==""||d.ClientApp==""||d.OS!="iOS"||d.Active||d.LastSeen.IsZero(){t.Fatalf("unexpected migrated last-device record: %+v",d)}
+ saved,err:=os.ReadFile(path);if err!=nil{t.Fatal(err)}
+ var doc accountUsageDocument;if err:=json.Unmarshal(saved,&doc);err!=nil{t.Fatal(err)}
+ if len(doc.Users["alice"].ActiveDeviceDetails)!=1{t.Fatalf("migrated device record was not persisted: %s",saved)}
+}
+
 func TestAccountingStorePersistsTrafficAndResetsLiveSessions(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "usage.json")
 	store, err := newAccountingStore(path)
