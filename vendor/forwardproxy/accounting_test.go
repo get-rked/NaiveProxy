@@ -26,6 +26,40 @@ func TestAccountingStorePersistsTrafficAndResetsLiveSessions(t *testing.T) {
 	if got := reloaded.usage("alice"); got.UsedBytes != 12345 || got.ActiveSessions != 0 || got.ActiveDevices != 0 || len(got.ActiveDeviceDetails) != 1 || got.ActiveDeviceDetails[0].Active { t.Fatalf("usage or device history was not safely restored: %+v", got) }
 }
 
+func TestAccountingStorePersistsGeoIPAndDeviceHistory(t *testing.T) {
+ path := filepath.Join(t.TempDir(), "usage.json")
+ store, err := newAccountingStore(path)
+ if err != nil { t.Fatal(err) }
+ server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+  if r.URL.Path != "/8.8.8.8" { t.Errorf("unexpected GeoIP path: %s", r.URL.Path) }
+  _, _ = io.WriteString(w, `{"success":true,"country_code":"US","country":"United States","region":"California","city":"Mountain View","connection":{"asn":"AS15169","org":"Google LLC"}}`)
+ }))
+ defer server.Close()
+ store.geoIP.client = server.Client()
+ store.geoIP.client.Transport = rewriteHostTransport{base: server.Client().Transport, target: server.URL}
+
+ if err := store.session("alice", 1, "8.8.8.8", "ExampleClient/1.0"); err != nil { t.Fatal(err) }
+ if err := store.session("alice", -1, "8.8.8.8", "ExampleClient/1.0"); err != nil { t.Fatal(err) }
+
+ raw, err := os.ReadFile(path)
+ if err != nil { t.Fatal(err) }
+ var doc accountUsageDocument
+ if err := json.Unmarshal(raw, &doc); err != nil { t.Fatal(err) }
+ devices := doc.Users["alice"].ActiveDeviceDetails
+ if len(devices) != 1 { t.Fatalf("device history not persisted: %+v", doc.Users["alice"]) }
+ device := devices[0]
+ if device.Active || device.CountryCode != "US" || device.Country != "United States" || device.Region != "California" || device.City != "Mountain View" || device.ASN != 15169 || device.ASOrganization != "Google LLC" {
+  t.Fatalf("GeoIP/device metadata not persisted after disconnect: %+v", device)
+ }
+
+ reloaded, err := newAccountingStore(path)
+ if err != nil { t.Fatal(err) }
+ restored := reloaded.usage("alice")
+ if restored.ActiveSessions != 0 || restored.ActiveDevices != 0 || len(restored.ActiveDeviceDetails) != 1 || restored.ActiveDeviceDetails[0].City != "Mountain View" || restored.ActiveDeviceDetails[0].ASN != 15169 {
+  t.Fatalf("device history not restored after restart: %+v", restored)
+ }
+}
+
 func TestAccountingStoreCountsUniqueActiveDevicesNotParallelSessions(t *testing.T) {
  store, err := newAccountingStore("")
  if err != nil { t.Fatal(err) }
