@@ -53,6 +53,11 @@ export function usePanelController(){
   return await $("api/users/"+encodeURIComponent(username)+"/clients");
  },[]);
 
+ const loadUserSubscription=useCallback(async(username:string):Promise<string>=>{
+  const result=await $<{url:string}>("api/users/"+encodeURIComponent(username)+"/subscription");
+  return window.location.origin+result.url;
+ },[]);
+
  const checkTLS=useCallback(async()=>{
   try{setDiagnostic(await $("api/connection/diagnostics"))}
   catch(error){toast.error(error instanceof Error?error.message:"Проверка не выполнена")}
@@ -83,5 +88,5 @@ export function usePanelController(){
   location.replace("login");
  },[]);
 
- return {status,users,connections,loading,diagnostic,holder,refresh,mutateUser,loadUserLinks,checkTLS,updateConnection,saveAccount,logout};
+ return {status,users,connections,loading,diagnostic,holder,refresh,mutateUser,loadUserLinks,loadUserSubscription,checkTLS,updateConnection,saveAccount,logout};
 }
