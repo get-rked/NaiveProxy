@@ -486,8 +486,9 @@ func TestBridgeIssuesStableSubscriptionAndServesCurrentClientLinks(t *testing.T)
 	if node.Type != "naive" || node.Tag != "naive-out" || node.Server != "proxy.example.com" || node.ServerPort != 443 || node.Username != "alice" || node.Password != "secret" || node.InsecureConcurrency != 0 || node.QUIC || !node.TLS.Enabled || node.TLS.ServerName != "proxy.example.com" {
 		t.Fatalf("sing-box outbound does not match NaiveProxy HTTP/2 transport: %+v", node)
 	}
-	if len(singBox.Inbounds) != 1 || singBox.Inbounds[0].Type != "tun" || !singBox.Inbounds[0].AutoRoute || !singBox.Inbounds[0].StrictRoute || singBox.Inbounds[0].Stack != "system" || len(singBox.Inbounds[0].Address) != 2 {
-		t.Fatalf("sing-box iOS TUN inbound is incomplete: %+v", singBox.Inbounds)
+	if len(singBox.Inbounds) != 1 || singBox.Inbounds[0].Type != "tun" || singBox.Inbounds[0].Tag != "tun-in" ||
+		singBox.Inbounds[0].AutoRoute || singBox.Inbounds[0].StrictRoute || singBox.Inbounds[0].Stack != "" || len(singBox.Inbounds[0].Address) != 0 {
+		t.Fatalf("sing-box iOS TUN inbound must delegate interface setup to Apple NetworkExtension: %+v", singBox.Inbounds)
 	}
 	if singBox.Route.Final != "naive-out" || len(singBox.Route.Rules) != 1 || singBox.Route.Rules[0].Port != 53 || singBox.Route.Rules[0].Action != "hijack-dns" {
 		t.Fatalf("sing-box route does not direct traffic through NaiveProxy: %+v", singBox.Route)
