@@ -3700,9 +3700,49 @@ collect_expert_configuration() {
   info "Используется сборка Caddy ${CADDY_CORE_VERSION} с локальным модулем forwardproxy."
 }
 
+usage_file_needs_schema_migration() {
+  [[ -f "$USER_USAGE_FILE" && ! -L "$USER_USAGE_FILE" ]] || return 1
+  local python_bin
+  python_bin=$(find_python) || return 0
+  "$python_bin" - "$USER_USAGE_FILE" <<'PY'
+import json
+import sys
+
+try:
+    with open(sys.argv[1], "r", encoding="utf-8") as stream:
+        document = json.load(stream)
+except Exception:
+    # An unreadable or malformed usage file must not be silently accepted
+    # by reusing an old binary; force the normal validated rebuild path.
+    raise SystemExit(0)
+
+if not isinstance(document, dict) or not isinstance(document.get("users"), dict):
+    raise SystemExit(0)
+
+required = {
+    "used_bytes",
+    "uploaded_bytes",
+    "downloaded_bytes",
+    "active_sessions",
+    "last_seen",
+    "last_remote_ip",
+    "last_user_agent",
+}
+for record in document["users"].values():
+    if not isinstance(record, dict) or not required.issubset(record):
+        raise SystemExit(0)
+
+raise SystemExit(1)
+PY
+}
+
 stage_installed_binary() {
   [[ -x "$CADDY_BIN" && ! -L "$CADDY_BIN" ]] || return 1
   caddy_has_forwardproxy "$CADDY_BIN" || return 1
+  # A legacy usage JSON requires the new startup migration code. Do not reuse
+  # the currently installed binary even if it already accepts policy_file
+  # and usage_file; rebuild Caddy from the pinned forwardproxy source instead.
+  usage_file_needs_schema_migration && return 1
   # Force a source rebuild during install/update when the installed binary
   # predates per-user policy and traffic accounting support.
   caddy_has_user_accounting "$CADDY_BIN" || return 1
