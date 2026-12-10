@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
  "strings"
 	"os"
 	"path/filepath"
@@ -135,7 +136,7 @@ type accountingStore struct { mu sync.Mutex; path string; geoIP *geoIPResolver; 
 
 func newAccountingStore(path string) (*accountingStore, error) {
 	geoIP, geoErr := openGeoIPResolver()
-	if geoErr != nil { return nil, fmt.Errorf("open local GeoIP databases: %w", geoErr) }
+	if geoErr != nil { return nil, fmt.Errorf("initialize GeoIP resolver: %w", geoErr) }
 	s := &accountingStore{path:path, geoIP:geoIP, users:make(map[string]accountUsage), activeClients:make(map[string]map[string]int64), reserved:make(map[string]int64), policyLimits:make(map[string]int64), policyKnown:make(map[string]bool), lastPersist:time.Now()}
 	if path == "" { return s, nil }
 	info, err := os.Lstat(path)
