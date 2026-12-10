@@ -96,6 +96,8 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks}:Props){
     <div><b>Устройство {index+1}:</b> {device.client_app||"Неизвестный клиент"}{device.client_version?" "+device.client_version:""}</div>
     <div><b>ОС:</b> {device.os||"Не определена"}</div>
     <div><b>IP:</b> {device.remote_ip||"Не определён"}</div>
+    <div><b>Местоположение:</b> {[device.city,device.region,device.country].filter(Boolean).join(", ")||"Нет данных"}</div>
+    <div><b>ASN / провайдер:</b> {device.asn?`AS${device.asn} ${device.as_organization||""}`.trim():(device.as_organization||"Нет данных")}</div>
     <div><b>Последняя активность:</b> {device.last_seen?new Date(device.last_seen).toLocaleString("ru-RU"):"Нет данных"}</div>
     <div><b>Подключено:</b> {device.first_seen?new Date(device.first_seen).toLocaleString("ru-RU"):"Нет данных"}</div>
     <div><b>User-Agent:</b> {device.user_agent||"Нет данных"}</div>
