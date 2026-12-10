@@ -69,6 +69,16 @@ func (h *Handler) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 			if len(args) != 1 || h.UsageFile != "" || !filepath.IsAbs(args[0]) || filepath.Clean(args[0]) != args[0] { return d.ArgErr() }
 			h.UsageFile = args[0]
 
+		case "geoip_city_file":
+			args := d.RemainingArgs()
+			if len(args) != 1 || h.GeoIPCityFile != "" || !filepath.IsAbs(args[0]) || filepath.Clean(args[0]) != args[0] { return d.ArgErr() }
+			h.GeoIPCityFile = args[0]
+
+		case "geoip_asn_file":
+			args := d.RemainingArgs()
+			if len(args) != 1 || h.GeoIPASNFile != "" || !filepath.IsAbs(args[0]) || filepath.Clean(args[0]) != args[0] { return d.ArgErr() }
+			h.GeoIPASNFile = args[0]
+
 		case "hosts":
 			args := d.RemainingArgs()
 			if len(args) == 0 {
