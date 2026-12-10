@@ -141,3 +141,5 @@ html,body,#root{min-height:100%;margin:0}
 .user-device-tooltip .user-device-popover>*{min-width:0;max-width:100%;overflow-wrap:anywhere;word-break:break-word}
 
 .monitor-ip-address{white-space:pre-line;display:block;overflow-wrap:anywhere;line-height:1.6}
+
+.user-traffic-details{display:flex;flex-direction:column;align-items:stretch;gap:5px;min-width:190px}.user-traffic-total{font-weight:600;color:#20242a}.user-traffic-total span{font-weight:400;color:#667085}.user-traffic-directions{display:flex;gap:12px;font-size:11px;color:#667085;font-variant-numeric:tabular-nums}.user-device-value{display:flex;flex-direction:column;align-items:flex-start;gap:3px;max-width:220px;white-space:normal;overflow-wrap:anywhere}.user-device-value strong{font-size:11px;font-weight:600}.user-device-value small{font-size:10px;color:#1764ad;line-height:1.35;overflow-wrap:anywhere}
