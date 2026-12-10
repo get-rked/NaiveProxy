@@ -2587,6 +2587,10 @@ asn="/opt/NaiveProxy/data/geoip/GeoLite2-ASN.mmdb"
 before="$(sha256sum "$city" "$asn" 2>/dev/null || true)"
 /usr/bin/geoipupdate -f /etc/GeoIP.conf
 after="$(sha256sum "$city" "$asn" 2>/dev/null || true)"
+if [[ -s "$city" && -s "$asn" ]]; then
+  /bin/chown root:naiveproxy "$city" "$asn"
+  /bin/chmod 0640 "$city" "$asn"
+fi
 if [[ -n "$after" && "$before" != "$after" ]]; then
   /bin/systemctl try-restart naiveproxy-caddy.service
 fi
@@ -2626,6 +2630,7 @@ WantedBy=timers.target
 EOF
   install_file_atomically "$service_temp" /etc/systemd/system/naiveproxy-geoip-update.service 0644 root root
   install_file_atomically "$timer_temp" /etc/systemd/system/naiveproxy-geoip-update.timer 0644 root root
+  systemctl daemon-reload
   if [[ -f /etc/GeoIP.conf && ! -L /etc/GeoIP.conf ]] &&
      grep -Eq '^AccountID[[:space:]]+[0-9]+' /etc/GeoIP.conf &&
      grep -Eq '^LicenseKey[[:space:]]+[^[:space:]]+' /etc/GeoIP.conf; then
