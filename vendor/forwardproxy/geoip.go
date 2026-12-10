@@ -107,6 +107,17 @@ func (g *geoIPResolver) lookup(value string) geoIPInfo {
 }
 
 func (g *geoIPResolver) fetch(ip string) (geoIPInfo, bool) {
+	// ipwho.is provides city, region, country and ASN. Use ip-api as a
+	// fallback so temporary provider failures do not leave device metadata empty.
+	if info, ok := g.fetchIPWho(ip); ok && geoIPInfoHasData(info) { return info, true }
+	return g.fetchIPAPI(ip)
+}
+
+func geoIPInfoHasData(info geoIPInfo) bool {
+	return info.Country != "" || info.Region != "" || info.City != "" || info.ASN != 0 || info.ASOrganization != ""
+}
+
+func (g *geoIPResolver) fetchIPWho(ip string) (geoIPInfo, bool) {
 	var result geoIPInfo
 	request, err := http.NewRequest(http.MethodGet, "https://ipwho.is/"+ip, nil)
 	if err != nil { return result, false }
@@ -130,6 +141,40 @@ func (g *geoIPResolver) fetch(ip string) (geoIPInfo, bool) {
 	}
 	result.ASOrganization = strings.TrimSpace(data.Connection.Org)
 	if result.ASOrganization == "" { result.ASOrganization = strings.TrimSpace(data.Connection.ISP) }
-	return result, true
+	return result, geoIPInfoHasData(result)
 }
 
+func (g *geoIPResolver) fetchIPAPI(ip string) (geoIPInfo, bool) {
+	var result geoIPInfo
+	request, err := http.NewRequest(http.MethodGet, "https://ip-api.com/json/"+ip+"?fields=status,message,country,countryCode,regionName,city,as,isp,org", nil)
+	if err != nil { return result, false }
+	request.Header.Set("Accept", "application/json")
+	request.Header.Set("User-Agent", "NaiveProxy-GeoIP/1.0")
+	response, err := g.client.Do(request)
+	if err != nil { return result, false }
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK { return result, false }
+	body, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	if err != nil { return result, false }
+	var data struct {
+		Status string `json:"status"`
+		CountryCode string `json:"countryCode"`
+		Country string `json:"country"`
+		Region string `json:"regionName"`
+		City string `json:"city"`
+		AS string `json:"as"`
+		ISP string `json:"isp"`
+		Org string `json:"org"`
+	}
+	if err := json.Unmarshal(body, &data); err != nil || data.Status != "success" { return result, false }
+	result.CountryCode, result.Country = data.CountryCode, data.Country
+	result.Region, result.City = data.Region, data.City
+	asParts := strings.Fields(data.AS)
+	if len(asParts) > 0 {
+		asn := strings.TrimPrefix(strings.TrimSpace(asParts[0]), "AS")
+		if number, err := strconv.ParseUint(asn, 10, 32); err == nil { result.ASN = uint(number) }
+	}
+	result.ASOrganization = strings.TrimSpace(data.Org)
+	if result.ASOrganization == "" { result.ASOrganization = strings.TrimSpace(data.ISP) }
+	return result, geoIPInfoHasData(result)
+}
