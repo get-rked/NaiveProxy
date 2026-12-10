@@ -214,6 +214,8 @@ caddy_has_user_accounting() {
         forward_proxy {
             policy_file "/tmp/naiveproxy-policy-check.json"
             usage_file "/tmp/naiveproxy-usage-check.json"
+            geoip_city_file "/tmp/GeoLite2-City.mmdb"
+            geoip_asn_file "/tmp/GeoLite2-ASN.mmdb"
         }
     }
 }
@@ -1912,6 +1914,7 @@ install_layout() {
   chmod 0711 "$CONFIG_DIR"
   install -d -m 0750 -o root -g "$SERVICE_GROUP" -- "$STATE_DIR"
   install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_GROUP" -- "$CADDY_DATA_DIR" "$LOG_DIR"
+  install -d -m 0750 -o root -g "$SERVICE_GROUP" -- "$GEOIP_DIR"
   [[ ! -L "$USER_POLICY_FILE" ]] || die "User policy file is a symlink."
   if [[ ! -e "$USER_POLICY_FILE" ]]; then
     local policy_tmp
