@@ -26,6 +26,26 @@ func TestAccountingStorePersistsTrafficAndResetsLiveSessions(t *testing.T) {
 	if got := reloaded.usage("alice"); got.UsedBytes != 12345 || got.ActiveSessions != 0 { t.Fatalf("usage was not safely restored: %+v", got) }
 }
 
+func TestAccountingStoreCountsUniqueActiveDevicesNotParallelSessions(t *testing.T) {
+ store, err := newAccountingStore("")
+ if err != nil { t.Fatal(err) }
+ // Several concurrent proxy streams from one client are one device.
+ for i:=0;i<5;i++ {
+  if err:=store.session("alice",1,"198.51.100.10","ExampleClient/1.0");err!=nil{t.Fatal(err)}
+ }
+ if got:=store.usage("alice");got.ActiveSessions!=5||got.ActiveDevices!=1{t.Fatalf("same client counted incorrectly: %+v",got)}
+ // A different client fingerprint is a second active device.
+ if err:=store.session("alice",1,"198.51.100.11","ExampleClient/1.0");err!=nil{t.Fatal(err)}
+ if got:=store.usage("alice");got.ActiveSessions!=6||got.ActiveDevices!=2{t.Fatalf("second client not counted: %+v",got)}
+ // Closing parallel streams only removes the device after its final stream closes.
+ for i:=0;i<5;i++ {
+  if err:=store.session("alice",-1,"198.51.100.10","ExampleClient/1.0");err!=nil{t.Fatal(err)}
+ }
+ if got:=store.usage("alice");got.ActiveSessions!=1||got.ActiveDevices!=1{t.Fatalf("device count did not follow remaining active clients: %+v",got)}
+ if err:=store.session("alice",-1,"198.51.100.11","ExampleClient/1.0");err!=nil{t.Fatal(err)}
+ if got:=store.usage("alice");got.ActiveSessions!=0||got.ActiveDevices!=0{t.Fatalf("device count did not return to zero: %+v",got)}
+}
+
 func TestAccountingStorePeriodicallyFlushesIdleSessionTraffic(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "usage.json")
 	store, err := newAccountingStore(path)
