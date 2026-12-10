@@ -390,7 +390,7 @@ func (s *accountingStore) session(username string, delta int64, remoteIP, userAg
 			value.ActiveDevices++
 			app, version, osName := parseClientDetails(userAgent)
 			geo := geoIPInfo{}
-			if deviceIndex < 0 || (value.ActiveDeviceDetails[deviceIndex].CountryCode == "" && value.ActiveDeviceDetails[deviceIndex].ASN == 0) {
+			if deviceIndex < 0 || deviceNeedsGeoIP(value.ActiveDeviceDetails[deviceIndex]) {
 				geo = s.geoIP.lookup(remoteIP)
 			}
 			detail := activeDeviceDetails{
