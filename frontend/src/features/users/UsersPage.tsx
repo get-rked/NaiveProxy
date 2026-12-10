@@ -85,6 +85,7 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks}:Props){
   {title:"Включён",key:"enabled",width:84,align:"center" as const,render:(_:unknown,r:PanelUser)=><Switch size="small" checked={!r.disabled} onChange={checked=>void updatePolicy(r,{disabled:!checked})}/>},
   {title:"В сети",key:"online",width:92,align:"center" as const,render:(_:unknown,r:PanelUser)=><Tag className={r.online?"user-online-tag":"user-offline-tag"}>{r.online?"В сети":"Не в сети"}</Tag>},
   {title:"Клиент",dataIndex:"username",key:"username",width:180,render:(v:string)=><Typography.Text strong className="user-client-name">{v}</Typography.Text>},
+  {title:"Устройство",key:"device",width:220,render:(_:unknown,r:PanelUser)=>{const device=r.last_user_agent||"Нет данных";return <Tooltip title={device}><Typography.Text ellipsis style={{maxWidth:200}}>{device}</Typography.Text></Tooltip>}},
   {title:"Трафик",key:"traffic",width:270,render:(_:unknown,r:PanelUser)=>{
    const unlimited=!r.traffic_limit_bytes;
    const percent=unlimited?0:Math.min(100,r.used_bytes/r.traffic_limit_bytes*100);
@@ -95,7 +96,7 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks}:Props){
  ];
  return <>
   <div className="page-heading"><div><Typography.Title level={3}>Пользователи</Typography.Title><Typography.Text type="secondary">Учётные записи, активные сессии, срок действия и лимиты трафика</Typography.Text></div><Button type="primary" icon={<PlusOutlined/>} onClick={()=>setCreateOpen(true)}>Добавить пользователя</Button></div>
-  <Card className="users-table-card"><Table className="users-table" rowKey="username" loading={loading} dataSource={users} pagination={{pageSize:10}} columns={columns} scroll={{x:1140}} locale={{emptyText:"Пользователей пока нет"}}/></Card>
+  <Card className="users-table-card"><Table className="users-table" rowKey="username" loading={loading} dataSource={users} pagination={{pageSize:10}} columns={columns} scroll={{x:1360}} locale={{emptyText:"Пользователей пока нет"}}/></Card>
   <Modal title="Новый пользователь" open={createOpen} onCancel={()=>setCreateOpen(false)} onOk={()=>userForm.submit()} okText="Создать">
    <Form form={userForm} layout="vertical" onFinish={createUser}>
     <Form.Item name="username" label="Логин" rules={[{required:true,pattern:/^[A-Za-z0-9._-]{1,64}$/}]}><Input/></Form.Item>
