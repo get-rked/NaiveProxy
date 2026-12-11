@@ -12,9 +12,9 @@ export const navigation:NavigationItem[]=[
   {key:"diagnostics",label:"Диагностика"},
   {key:"audit",label:"Журнал событий"},
   {key:"backups",label:"Резервные копии"},
+  {key:"notifications",label:"Уведомления"},
   {key:"settings",label:"Настройки"}
- ]},
- {key:"notifications",label:"Уведомления"}
+ ]}
 ];
 
 export function navigationPage(key:string):{key:string;label:string;parent?:string}{
