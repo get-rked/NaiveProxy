@@ -4613,7 +4613,11 @@ show_installation_status() {
 health_item() {
   local label=$1
   shift
-  if ( "$@" ) >/dev/null 2>&1; then
+  # Do not place the check itself inside an if/|| expression: Bash disables
+  # errexit throughout called functions in that context, masking early errors.
+  ( trap - ERR; set -e; "$@" ) >/dev/null 2>&1 &
+  local check_pid=$!
+  if wait "$check_pid"; then
     printf '[ OK ] %s\n' "$label"
   else
     printf '[FAIL] %s\n' "$label"
@@ -4644,13 +4648,13 @@ for i,line in enumerate(open(sys.argv[2])):
 PY
 ) || return 1
   [[ "$index" =~ ^[0-9]+$ ]] || return 125
-  config=$(mktemp "${RUNTIME_DIR}/health-proxy.XXXXXX")
+  config=$(mktemp "${RUNTIME_DIR}/health-proxy.XXXXXX") || return 1
   {
     printf 'proxy = "https://%s:%s"\n' "$DOMAIN" "$LISTEN_PORT"
     printf 'proxy-user = "%s:%s"\n' "${USERNAMES[index]}" "${PASSWORDS[index]}"
     printf 'resolve = "%s:%s:127.0.0.1"\n' "$DOMAIN" "$LISTEN_PORT"
     printf 'url = "https://example.com/"\noutput = "/dev/null"\nnoproxy = ""\nsilent\nshow-error\nfail\nconnect-timeout = 5\nmax-time = 20\n'
-  } >"$config"
+  } >"$config" || { rm -f -- "$config"; return 1; }
   local connect_rc=0
   curl --config "$config" || connect_rc=$?
   rm -f -- "$config"

@@ -1684,5 +1684,17 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         body = source.split("uninstall_flow() {", 1)[1].split("\n}", 1)[0]
         self.assertLess(body.index("commit_transaction"), body.index("remove_managed_service_identities"))
 
+    def test_healthcheck_does_not_mask_early_failed_command(self) -> None:
+        code = (
+            "export NAIVEPROXY_MANAGER_SOURCE_ONLY=1; "
+            f"source {to_msys(SCRIPT)!r}; "
+            "HEALTH_FAILED=0; check_bad(){ false; true; }; "
+            "health_item broken check_bad; health_item good true; "
+            '[[ "$HEALTH_FAILED" == 1 ]]'
+        )
+        result = subprocess.run([str(BASH), "-lc", code], check=True, timeout=30, text=True, capture_output=True)
+        self.assertIn("[FAIL] broken", result.stdout)
+        self.assertIn("[ OK ] good", result.stdout)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
