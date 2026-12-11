@@ -4686,10 +4686,39 @@ PY
   if [[ "$state" == 2 ]]; then CLI_POLICY_FIELDS+=("true"); else CLI_POLICY_FIELDS+=("false"); fi
 }
 
-cli_users_flow() {
-  local action username password new_username choice previous limit
+cli_edit_user_flow() {
+  local username=$1 choice new_username password previous limit
   while true; do
-    cli_bridge users.list || return 1
+    choice=$(menu 'Изменение пользователя' 'Сменить логин' 'Сменить пароль' 'Изменить срок, лимит и статус' 'Сбросить трафик' 'Назад')
+    case "$choice" in
+      1)
+        new_username=$(prompt_value 'Новый логин')
+        if is_valid_username "$new_username"; then
+          if cli_bridge users.rename "$username" "$new_username" ''; then username=$new_username; fi
+        else warn 'Недопустимый логин.'; fi ;;
+      2)
+        password=$(cli_user_password)
+        if cli_bridge users.rotate "$username" "$password"; then printf 'Новый пароль: %s\n' "$password"; fi ;;
+      3)
+        if previous=$(cli_bridge users.policy "$username"); then
+          local -a fields=()
+          mapfile -t fields <<<"$previous"
+          limit=$("$(find_python)" -c 'from decimal import Decimal,getcontext;import sys;getcontext().prec=60;print(format(Decimal(sys.argv[1])/1073741824,"f"))' "${fields[1]}")
+          printf 'Текущий статус: %s\n' "${fields[2]}"
+          cli_user_policy_fields "${fields[0]}" "$limit"
+          cli_bridge users.update "$username" "${CLI_POLICY_FIELDS[@]}" || true
+        fi ;;
+      4)
+        if confirm "Сбросить трафик пользователя $username?" 'no'; then cli_bridge users.reset-traffic "$username" || true; fi ;;
+      5) return 0 ;;
+    esac
+  done
+}
+
+cli_users_flow() {
+  local action username password
+  while true; do
+    cli_bridge users.list || warn 'Не удалось получить список пользователей.'
     action=$(menu 'Управление пользователями' 'Добавить пользователя' 'Удалить пользователя' 'Изменить пользователя' 'Назад')
     [[ "$action" != 4 ]] || return 0
     username=$(prompt_value 'Логин пользователя')
@@ -4706,26 +4735,7 @@ cli_users_flow() {
         if confirm "Удалить пользователя $username?" 'no'; then cli_bridge users.delete "$username" || true; fi
         ;;
       3)
-        choice=$(menu 'Изменение пользователя' 'Сменить логин' 'Сменить пароль' 'Изменить срок, лимит и статус' 'Сбросить трафик' 'Назад')
-        case "$choice" in
-          1)
-            new_username=$(prompt_value 'Новый логин')
-            if is_valid_username "$new_username"; then cli_bridge users.rename "$username" "$new_username" '' || true; else warn 'Недопустимый логин.'; fi ;;
-          2)
-            password=$(cli_user_password)
-            if cli_bridge users.rotate "$username" "$password"; then printf 'Новый пароль: %s\n' "$password"; fi ;;
-          3)
-            if previous=$(cli_bridge users.policy "$username"); then
-              local -a fields=()
-              mapfile -t fields <<<"$previous"
-              limit=$("$(find_python)" -c 'from decimal import Decimal,getcontext;import sys;getcontext().prec=60;print(format(Decimal(sys.argv[1])/1073741824,"f"))' "${fields[1]}")
-              printf 'Текущий статус: %s\n' "${fields[2]}"
-              cli_user_policy_fields "${fields[0]}" "$limit"
-              cli_bridge users.update "$username" "${CLI_POLICY_FIELDS[@]}" || true
-            fi ;;
-          4)
-            if confirm "Сбросить трафик пользователя $username?" 'no'; then cli_bridge users.reset-traffic "$username" || true; fi ;;
-        esac
+        cli_edit_user_flow "$username"
         ;;
     esac
   done
@@ -4858,6 +4868,7 @@ diagnose_installation() {
   printf '\nОшибок: %s\n' "$HEALTH_FAILED"
   if (( HEALTH_FAILED != 0 )); then
     warn 'Подробности: journalctl -u naiveproxy-caddy.service -u naiveproxy-panel.service -u naiveproxy-manager-bridge.service --since today'
+    if [[ "${1:-}" == '--menu' ]]; then return 0; fi
     return 1
   fi
   success 'Healthcheck завершён.'
@@ -4897,7 +4908,7 @@ uninstall_flow() {
   done
   local phrase
   phrase=$(prompt_value 'Для подтверждения введите УДАЛИТЬ NAIVEPROXY')
-  [[ "$phrase" == 'УДАЛИТЬ NAIVEPROXY' ]] || die 'Удаление не выполнено.'
+  [[ "$phrase" == 'УДАЛИТЬ NAIVEPROXY' ]] || { info 'Удаление отменено.'; return 0; }
   confirm_drift_if_needed
   cleanup_managed_garbage
   begin_transaction
@@ -5208,7 +5219,7 @@ change_panel_basepath_flow() {
   new_basepath=$("$python_bin" -c 'import secrets; print(secrets.token_urlsafe(24))')
   [[ "$new_basepath" =~ ^[A-Za-z0-9_-]{32,64}$ ]] || die 'Не удалось создать безопасный basePath.'
   confirm 'Изменить секретный адрес панели? Старый адрес после применения перестанет работать.' 'no' ||
-    die 'Изменение basePath отменено.'
+    { info 'Изменение basePath отменено.'; return 0; }
   candidate=$(mktemp "${RUNTIME_DIR}/panel-auth-basepath.XXXXXX")
   plan_file=$(mktemp "${RUNTIME_DIR}/panel-plan-basepath.XXXXXX")
   users_file=$(mktemp "${RUNTIME_DIR}/panel-users-basepath.XXXXXX")
@@ -5252,7 +5263,7 @@ change_panel_admin_flow() {
   read_panel_basepath
   local candidate old_auth credentials_file python_bin panel_login panel_password panel_url
   confirm 'Сгенерировать новые логин и пароль администратора? Старые данные перестанут работать.' 'no' ||
-    die 'Генерация новых данных администратора отменена.'
+    { info 'Генерация новых данных администратора отменена.'; return 0; }
   candidate=$(mktemp "${RUNTIME_DIR}/panel-auth-admin.XXXXXX")
   old_auth=$(mktemp "${RUNTIME_DIR}/panel-auth-admin-previous.XXXXXX")
   credentials_file=$(mktemp "${RUNTIME_DIR}/panel-admin-credentials.XXXXXX")
@@ -5278,21 +5289,36 @@ change_panel_admin_flow() {
   success 'Данные администратора успешно сгенерированы и применены.'
 }
 
+# Hold the installer lock only for an action, never while browsing menus
+# or sending a user operation to manager bridge (which needs its own lock).
+management_locked_action() {
+  acquire_lock
+  ensure_runtime_dir
+  recover_incomplete_transaction
+  "$@"
+  cleanup_runtime_dir
+  cleanup_build_area
+  if ! is_test_mode; then exec 9>&-; fi
+  LOCK_ACQUIRED=0
+}
+
 panel_settings_flow() {
   local choice
-  choice=$(menu 'Настройки панели' \
-    'Изменить DNS-записи прокси и probe resistance' \
-    'Посмотреть данные панели' \
-    'Изменить basePath' \
-    'Изменить данные администратора' \
-    'Назад')
-  case "$choice" in
-    1) change_panel_domains_flow ;;
-    2) show_panel_credentials ;;
-    3) change_panel_basepath_flow ;;
-    4) change_panel_admin_flow ;;
-    5) return 0 ;;
-  esac
+  while true; do
+    choice=$(menu 'Настройки панели' \
+      'Изменить DNS-записи прокси и probe resistance' \
+      'Посмотреть данные панели' \
+      'Изменить basePath' \
+      'Изменить данные администратора' \
+      'Назад')
+    case "$choice" in
+      1) management_locked_action change_panel_domains_flow ;;
+      2) management_locked_action show_panel_credentials ;;
+      3) management_locked_action change_panel_basepath_flow ;;
+      4) management_locked_action change_panel_admin_flow ;;
+      5) return 0 ;;
+    esac
+  done
 }
 
 interactive_main() {
@@ -5318,28 +5344,30 @@ management_main() {
   require_root
   require_tty
   assert_runtime_paths
-  print_banner
   [[ -f "$SETTINGS_FILE" && -f "$USERS_FILE" ]] || die 'NaiveProxy ещё не установлен. Запустите установочный скрипт.'
   local action
-  action=$(menu 'Управление NaiveProxy' \
-    'Управление пользователями' \
-    'Настройки панели' \
-    'Диагностика' \
-    'Очистка от мусора' \
-    'Удаление')
-  if [[ "$action" == 1 ]]; then
-    cli_users_flow
-    return
-  fi
-  acquire_lock
-  ensure_runtime_dir
-  recover_incomplete_transaction
-  case "$action" in
-    2) panel_settings_flow ;;
-    3) diagnose_installation ;;
-    4) cleanup_managed_garbage ;;
-    5) uninstall_flow ;;
-  esac
+  while true; do
+    action=$(menu 'Управление NaiveProxy' \
+      'Управление пользователями' \
+      'Настройки панели' \
+      'Диагностика' \
+      'Очистка от мусора' \
+      'Удаление' \
+      'Выход')
+    case "$action" in
+      1) cli_users_flow ;;
+      2) panel_settings_flow ;;
+      3) management_locked_action diagnose_installation --menu ;;
+      4) management_locked_action cleanup_managed_garbage ;;
+      5)
+        management_locked_action uninstall_flow
+        # A completed uninstall removes the command and its configuration.
+        # A cancelled uninstall leaves the menu open.
+        if [[ ! -f "$SETTINGS_FILE" ]]; then return 0; fi
+        ;;
+      6) return 0 ;;
+    esac
+  done
 }
 
 main() {

@@ -644,6 +644,9 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("Изменить basePath", source)
         self.assertIn("Изменить данные администратора", source)
         self.assertIn("Удаление", manager)
+        self.assertIn("Выход", manager)
+        self.assertNotIn("print_banner", manager)
+        self.assertIn("print_banner", installer)
         for removed in ("Перенастроить сервер", "Пересоздать клиентские файлы", "Обновить/rebuild Caddy", "Откатить последнюю операцию", "Дополнительные настройки"):
             self.assertNotIn(removed, manager)
         self.assertIn('basename -- "$0")" == \'naiveproxy-manager\'', source)
@@ -1604,7 +1607,12 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         source = SCRIPT.read_text(encoding="utf-8")
         self.assertIn("/usr/local/bin/naiveproxy-manager", source)
         manager = source.split("management_main() {", 1)[1].split("\n}", 1)[0]
-        self.assertLess(manager.index("cli_users_flow"), manager.index("acquire_lock"))
+        self.assertIn("cli_users_flow", manager)
+        self.assertNotIn("acquire_lock", manager)
+        locked = source.split("management_locked_action() {", 1)[1].split("\n}", 1)[0]
+        self.assertLess(locked.index("acquire_lock"), locked.index('"$@"'))
+        self.assertIn("exec 9>&-", locked)
+        self.assertIn("LOCK_ACQUIRED=0", locked)
         self.assertNotIn("add_users_flow()", source)
         self.assertNotIn("rotate_user_flow()", source)
         cleanup = source.split("cleanup_managed_garbage() {", 1)[1].split("\n}", 1)[0]
@@ -1709,6 +1717,55 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         verify = source.split("verify_published_decoy() {", 1)[1].split("\n}", 1)[0]
         self.assertIn("cmp -s", verify)
         self.assertIn("--resolve", verify)
+
+    def test_cli_navigation_returns_to_parent_and_releases_lock(self) -> None:
+        # Use a file-backed menu script since menu runs in a command substitution.
+        # Exercise main -> settings -> DNS -> back -> panel data -> back ->
+        # users -> edit -> back -> users -> back -> diagnostics -> cleanup -> exit.
+        choices = self.temp / "choices"
+        choices.write_text("2\n1\n4\n2\n5\n1\n3\n5\n4\n3\n4\n5\n6\n")
+        trace = self.temp / "trace"
+        code = r'''
+require_root(){ :; }
+require_tty(){ :; }
+assert_runtime_paths(){ :; }
+acquire_lock(){ [[ "$LOCK_ACQUIRED" == 0 ]]; LOCK_ACQUIRED=1; printf 'lock\n' >>"$TRACE"; }
+ensure_runtime_dir(){ :; }
+recover_incomplete_transaction(){ :; }
+cleanup_runtime_dir(){ :; }
+cleanup_build_area(){ :; }
+load_settings(){ DOMAIN=proxy.example.com; PROBE_SECRET=probe.example.com; }
+load_users(){ :; }
+show_panel_credentials(){ [[ "$LOCK_ACQUIRED" == 1 ]]; printf 'credentials\n' >>"$TRACE"; }
+diagnose_installation(){ [[ "$LOCK_ACQUIRED" == 1 && "$1" == --menu ]]; printf 'health\n' >>"$TRACE"; }
+cleanup_managed_garbage(){ [[ "$LOCK_ACQUIRED" == 1 ]]; printf 'cleanup\n' >>"$TRACE"; }
+uninstall_flow(){ [[ "$LOCK_ACQUIRED" == 1 ]]; printf 'cancel uninstall\n' >>"$TRACE"; }
+cli_bridge(){ [[ "$LOCK_ACQUIRED" == 0 && "$1" == users.list ]]; }
+prompt_value(){ printf 'alice'; }
+print_banner(){ printf 'unexpected banner\n' >>"$TRACE"; }
+menu(){
+  local next
+  printf '%s\n' "$1" >>"$TRACE"
+  next=$(head -n1 "$CHOICES")
+  sed -i '1d' "$CHOICES"
+  [[ -n "$next" ]]
+  printf '%s' "$next"
+}
+management_main
+[[ "$LOCK_ACQUIRED" == 0 && ! -s "$CHOICES" ]]
+'''
+        env = dict(os.environ, NAIVEPROXY_MANAGER_SOURCE_ONLY="1", NAIVEPROXY_MANAGER_TEST_MODE="1",
+                   CHOICES=to_msys(choices), TRACE=to_msys(trace))
+        command = f"source {to_msys(SCRIPT)!r}; SETTINGS_FILE={to_msys(self.plan_path)!r}; USERS_FILE={to_msys(self.users_path)!r};\n" + code
+        subprocess.run([str(BASH), "-lc", command], env=env, check=True, timeout=30, capture_output=True)
+        self.assertEqual(trace.read_text().splitlines(), [
+            "Управление NaiveProxy", "Настройки панели", "lock", "DNS-записи",
+            "Настройки панели", "lock", "credentials", "Настройки панели",
+            "Управление NaiveProxy", "Управление пользователями", "Изменение пользователя",
+            "Управление пользователями", "Управление NaiveProxy", "lock", "health",
+            "Управление NaiveProxy", "lock", "cleanup", "Управление NaiveProxy",
+            "lock", "cancel uninstall", "Управление NaiveProxy",
+        ])
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

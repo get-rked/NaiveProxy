@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 
 from test_naiveproxy_manager import SCRIPT, base_plan
 
@@ -97,7 +98,17 @@ ReadWritePaths={root}/data/caddy
                 before_settings = settings.read_bytes()
                 before_users = users.read_bytes()
                 def fetch(domain):
-                    return run("curl", "--noproxy", "*", "-fsS", "--cacert", str(cert), "--resolve", f"{domain}:443:127.0.0.1", f"https://{domain}/", capture_output=True).stdout
+                    # Type=notify can report ready just before the HTTPS listener
+                    # accepts connections. Retry only connection/TLS failures.
+                    for attempt in range(20):
+                        p = subprocess.run(["curl", "--noproxy", "*", "-fsS", "--connect-timeout", "2", "--max-time", "5", "--cacert", str(cert), "--resolve", f"{domain}:443:127.0.0.1", f"https://{domain}/"], text=True, capture_output=True)
+                        if p.returncode == 0:
+                            return p.stdout
+                        if p.returncode not in (7, 28, 35, 52, 56):
+                            break
+                        time.sleep(0.5)
+                    subprocess.run(["journalctl", "-u", SERVICE, "-n", "50", "--no-pager"], check=False)
+                    raise AssertionError(f"HTTPS fetch failed for {domain}: {p.stderr}")
                 def publish(domain, html, failpoint=None):
                     payload = json.dumps({"operation": "decoy.update", "payload": {"domain": domain, "html": html}})
                     call_env = env if failpoint is None else dict(env, NAIVEPROXY_MANAGER_FAILPOINT=failpoint)
