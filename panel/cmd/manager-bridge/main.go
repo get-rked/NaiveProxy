@@ -123,9 +123,14 @@ func (b bridge) handle(req request) response {
 		return response{OK: true, Data: map[string]any{"users": snapshot.Usernames, "details": details}}
 	case "users.clients":
 		return b.userClientBundle(req)
-	case "users.subscription":
+	case "users.subscription", "users.subscription.rotate":
+        subscriptionMutex.Lock();defer subscriptionMutex.Unlock()
 		return b.subscriptionForUser(req)
+ case "audit.list": return b.auditList(req)
+ case "updates.apply": return b.startStableUpdate(req)
+ case "updates.status": return b.updateStatus(req)
 	case "subscription.get":
+        subscriptionMutex.Lock();defer subscriptionMutex.Unlock()
 		return b.subscriptionContent(req)
 	case "routing.get":
 		if len(req.Payload)!=0 && string(req.Payload)!="null" {return response{Error:"unexpected payload"}}
@@ -158,7 +163,7 @@ func (b bridge) handle(req request) response {
 		if result.OK && (req.Operation == "users.create" || req.Operation == "users.delete" || req.Operation == "users.rename") {
 			var payload userChangePayload
 			if json.Unmarshal(req.Payload, &payload) == nil {
-				b.invalidateSubscription(payload.Username)
+				subscriptionMutex.Lock();b.invalidateSubscription(payload.Username);subscriptionMutex.Unlock()
 			}
 		}
 		return result
@@ -448,6 +453,7 @@ func (b bridge) setOperationResult(id, status, message string) {
 	b.operations.jobs[id] = job
 	if status == "succeeded" || status == "failed" {
 		b.operations.active = false
+        b.appendAudit("bridge","operation.finish",job.ID,status)
 	}
 }
 
@@ -828,7 +834,9 @@ func serveConnection(conn net.Conn, b bridge) {
 	if len(line)>maxMessageSize && req.Operation!="decoy.update" {
   _=json.NewEncoder(conn).Encode(response{Error:"invalid request"});return
  }
- _ = json.NewEncoder(conn).Encode(b.handle(req))
+ result:=b.handle(req)
+ b.auditRequest(conn,req,result)
+ _ = json.NewEncoder(conn).Encode(result)
 }
 
 func prepareSocket(path, group string) (net.Listener, error) {

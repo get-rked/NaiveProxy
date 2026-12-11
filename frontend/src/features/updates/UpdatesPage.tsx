@@ -1,0 +1,21 @@
+import React,{useEffect,useState} from "react";
+import {Alert,Button,Card,Descriptions,Form,Input,Modal,Space,Tag,Typography,message} from "antd";
+import {$,post} from "../../shared/api";
+type Release={installed:{commit:string;branch:string;caddy:string;forwardproxy:string};latest:string;available:boolean;relation:string;checked_at:string;error?:string};
+type State={release:Release;job:{status:string;commit?:string;at?:number}};
+export default function UpdatesPage(){
+ const [state,setState]=useState<State>(),[busy,setBusy]=useState(false),[open,setOpen]=useState(false),[error,setError]=useState("");
+ const [form]=Form.useForm();
+ const load=async()=>{try{setState(await $<State>("api/updates"));setError("")}catch(e){setError(e instanceof Error?e.message:"Состояние недоступно")}};
+ useEffect(()=>{void load();const t=window.setInterval(()=>void load(),5000);return()=>window.clearInterval(t)},[]);
+ const check=async()=>{setBusy(true);try{await post("api/updates/check",{});await load()}catch(e){message.error(e instanceof Error?e.message:"Ошибка проверки")}finally{setBusy(false)}};
+ const apply=async(v:{password:string})=>{setBusy(true);try{await post("api/updates/apply",{commit:state?.release.latest,password:v.password});setOpen(false);form.resetFields();message.success("Обновление запущено в системной службе");await load()}catch(e){message.error(e instanceof Error?e.message:"Не удалось запустить обновление")}finally{setBusy(false)}};
+ const r=state?.release,j=state?.job;
+ return <><div className="page-heading"><div><Typography.Title level={3}>Центр обновлений</Typography.Title><Typography.Text type="secondary">Стабильная ветка main · проверка совместимости и транзакционный откат</Typography.Text></div><Button loading={busy} onClick={()=>void check()}>Проверить обновления</Button></div>
+ {error&&<Alert type="warning" showIcon message={error} style={{marginBottom:16}}/>}
+ {r?.error&&<Alert type="warning" showIcon message={r.error} style={{marginBottom:16}}/>}
+ <Card title="Компоненты"><Descriptions bordered column={1} size="small"><Descriptions.Item label="Коммит установленной панели">{r?.installed.commit||"Не определён"}</Descriptions.Item><Descriptions.Item label="Источник">{r?.installed.branch||"Не определён"}</Descriptions.Item><Descriptions.Item label="Caddy (версия сборки)">{r?.installed.caddy||"—"}</Descriptions.Item><Descriptions.Item label="Forwardproxy (коммит сборки)">{r?.installed.forwardproxy||"—"}</Descriptions.Item><Descriptions.Item label="Последний стабильный коммит">{r?.latest||"—"}</Descriptions.Item><Descriptions.Item label="Проверено">{r?.checked_at&&!r.checked_at.startsWith("0001")?new Date(r.checked_at).toLocaleString():"—"}</Descriptions.Item><Descriptions.Item label="Доступность">{r?.available?<Tag color="green">Доступно обновление</Tag>:<Tag>Нет подтверждённого обновления</Tag>}</Descriptions.Item></Descriptions>
+ <Space style={{marginTop:16}}><Button type="primary" disabled={!r?.available||j?.status==="running"||busy} onClick={()=>setOpen(true)}>Установить обновление</Button></Space></Card>
+ <Card title="Последняя операция" style={{marginTop:16}}><Typography.Paragraph>Статус: <Tag color={j?.status==="succeeded"?"green":j?.status==="failed"||j?.status==="interrupted"?"red":"blue"}>{j?.status||"—"}</Tag></Typography.Paragraph>{j?.commit&&<Typography.Paragraph>Коммит: {j.commit}</Typography.Paragraph>}<Alert type="info" showIcon message="Во время обновления панель и прокси могут кратковременно перезапуститься. Установщик создаёт резервную копию перед изменением файлов. Подробный журнал: journalctl -u naiveproxy-stable-update.service"/></Card>
+ <Modal title="Установить стабильное обновление?" open={open} onCancel={()=>{setOpen(false);form.resetFields()}} onOk={()=>form.submit()} confirmLoading={busy} okText="Установить"><Typography.Paragraph>Обновление выполняется только для подтверждённого продолжения установленной версии. Подтвердите пароль администратора.</Typography.Paragraph><Form form={form} layout="vertical" onFinish={apply}><Form.Item name="password" label="Пароль" rules={[{required:true}]}><Input.Password autoComplete="current-password"/></Form.Item></Form></Modal></>;
+}

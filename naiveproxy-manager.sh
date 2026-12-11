@@ -88,6 +88,7 @@ CADDY_DATA_DIR="${STATE_DIR}/caddy"
 USER_USAGE_FILE="${CADDY_DATA_DIR}/user-usage.json"
 
 PREPARED_PANEL_CANDIDATE=''
+PREPARED_PANEL_COMMIT=''
 PREPARED_BRIDGE_CANDIDATE=''
 PANEL_AUTH_CANDIDATE=''
 PANEL_BASEPATH=''
@@ -1830,7 +1831,18 @@ prepare_panel_binary() {
   source_archive="${build_dir}/naiveproxy-source.tar.gz"
   source_root="${build_dir}/source"
   install -d -m 0700 -- "$source_root"
-  download_file "https://codeload.github.com/get-rked/NaiveProxy/tar.gz/${PANEL_SOURCE_REF}" "$source_archive"
+  # Resolve the selected moving branch once; the archive and installed
+  # release metadata refer to the exact same immutable commit.
+  local release_ref release_json
+  release_ref="${NAIVEPROXY_MANAGER_PINNED_RELEASE:-$PANEL_SOURCE_REF}"
+  if [[ "$release_ref" =~ ^[a-f0-9]{40}$ ]]; then
+    PREPARED_PANEL_COMMIT=$release_ref
+  else
+    release_json=$(git ls-remote https://github.com/get-rked/NaiveProxy.git "$release_ref")
+    PREPARED_PANEL_COMMIT=${release_json%%$'\t'*}
+  fi
+  [[ "$PREPARED_PANEL_COMMIT" =~ ^[a-f0-9]{40}$ ]] || die 'Не удалось определить коммит панели.'
+  download_file "https://codeload.github.com/get-rked/NaiveProxy/tar.gz/${PREPARED_PANEL_COMMIT}" "$source_archive"
   tar -xzf "$source_archive" -C "$source_root"
   source_dir=$(find "$source_root" -mindepth 2 -maxdepth 2 -type d -name panel -print -quit)
   frontend_dir=$(find "$source_root" -mindepth 2 -maxdepth 2 -type d -name frontend -print -quit)
@@ -3381,6 +3393,7 @@ apply_installation() {
 
   replace_client_bundle "$plan_file" "$users_file"
   maybe_fail 'client_bundle_written'
+  write_installed_release
   install_manifest
   commit_transaction
   remove_legacy_management_link
@@ -5433,6 +5446,7 @@ cli_usage() {
   panel set-domains [--proxy DOMAIN] [--probe DOMAIN] --yes
   panel rotate-basepath --yes              Сгенерировать новый адрес панели
   panel reset-admin --yes                  Сгенерировать новые данные админа
+  panel reset-totp --yes                   Отключить TOTP (аварийный доступ root)
 
   status                                  Состояние установки
   diagnose                                Healthcheck (код 1 при ошибках)
@@ -5563,11 +5577,11 @@ cli_panel_command() {
       cli_installed_guard
       noninteractive_guard
       if [[ "$action" == show ]]; then show_panel_credentials; else load_settings; printf 'Прокси: %s\nProbe: %s\n' "$DOMAIN" "$PROBE_SECRET"; fi ;;
-    rotate-basepath|reset-admin)
+    rotate-basepath|reset-admin|reset-totp)
       [[ $# == 1 && "$1" == --yes ]] || die 'Подтвердите изменение флагом --yes.'
       cli_installed_guard
       noninteractive_guard
-      if [[ "$action" == rotate-basepath ]]; then change_panel_basepath_flow --yes; else change_panel_admin_flow --yes; fi ;;
+      case "$action" in rotate-basepath) change_panel_basepath_flow --yes ;; reset-admin) change_panel_admin_flow --yes ;; reset-totp) reset_panel_totp ;; esac ;;
     set-domains)
       while (( $# > 0 )); do
         case "$1" in
@@ -5618,6 +5632,65 @@ cli_dispatch() {
   esac
 }
 
+write_installed_release() {
+  [[ "$PREPARED_PANEL_COMMIT" =~ ^[a-f0-9]{40}$ ]] || return 0
+  local temp
+  temp=$(mktemp "${RUNTIME_DIR}/release.XXXXXX")
+  printf '{"commit":"%s","branch":"%s","caddy":"%s","forwardproxy":"%s"}\n' "$PREPARED_PANEL_COMMIT" "$PANEL_SOURCE_REF" "$CADDY_CORE_VERSION" "$FORWARDPROXY_SOURCE_REF" >"$temp"
+  install_file_atomically "$temp" "${PANEL_STATE_DIR}/release.json" 0644 root root
+}
+# Called only by the fixed transient systemd update service. The browser never
+# supplies a URL, shell code, branch, path, or installer arguments.
+run_stable_update() {
+  require_root
+  assert_runtime_paths
+  [[ $# == 1 && "$1" =~ ^[a-f0-9]{40}$ ]] || die 'Недопустимый коммит обновления.'
+  local requested=$1 latest installed compare temp script_file rc=0
+  [[ -f "$SETTINGS_FILE" && -f "$USERS_FILE" && -f "${PANEL_STATE_DIR}/release.json" ]] || die 'Неизвестная версия установки.'
+  installed=$("$(find_python)" -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' "${PANEL_STATE_DIR}/release.json")
+  [[ "$installed" =~ ^[a-f0-9]{40}$ && "$installed" != "$requested" ]] || die 'Обновление не требуется.'
+  # This directory is private and is not part of the installer staging area.
+  temp=$(mktemp -d "${STATE_DIR}/stable-update.XXXXXX")
+  chmod 0700 "$temp"
+  script_file="$temp/naiveproxy-manager.sh"
+  update_status_file() {
+    local state=$1 target="$temp/status.json"
+    printf '{"status":"%s","commit":"%s","at":%s}\n' "$state" "$requested" "$(date +%s)" >"$target"
+    install_file_atomically "$target" "${PANEL_STATE_DIR}/update-status.json" 0644 root root
+  }
+  update_status_file running
+  # Separate strict child shell: failures must not be masked by a conditional
+  # invocation of the installer functions. The existing installer owns flock.
+  (
+    trap - ERR EXIT INT TERM
+    set -Eeuo pipefail
+    latest=$(git ls-remote https://github.com/get-rked/NaiveProxy.git refs/heads/main)
+    latest=${latest%%$'\t'*}
+    [[ "$latest" == "$requested" ]]
+    download_file "https://api.github.com/repos/get-rked/NaiveProxy/compare/${installed}...${requested}" "$temp/compare.json"
+    compare=$("$(find_python)" -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"])' "$temp/compare.json")
+    [[ "$compare" == ahead ]]
+    download_file "https://raw.githubusercontent.com/get-rked/NaiveProxy/${requested}/naiveproxy-manager.sh" "$script_file"
+    chmod 0700 "$script_file"
+    bash -n "$script_file"
+    NAIVEPROXY_MANAGER_PINNED_RELEASE="$requested" bash "$script_file" --apply-manifest "$SETTINGS_FILE" "$USERS_FILE" --yes
+  ) &
+  local child=$!
+  if wait "$child"; then update_status_file succeeded; else rc=$?; update_status_file failed; fi
+  rm -rf -- "$temp"
+  return "$rc"
+}
+reset_panel_totp() {
+  local candidate
+  candidate=$(mktemp "${RUNTIME_DIR}/reset-totp.XXXXXX")
+  cp -- "$PANEL_AUTH_FILE" "$candidate"
+  chmod 0600 "$candidate"
+  "$PANEL_BIN" -auth-file "$candidate" -reset-totp
+  install_file_atomically "$candidate" "$PANEL_AUTH_FILE" 0600 "$PANEL_USER" "$PANEL_GROUP"
+  systemctl restart "$PANEL_SERVICE_NAME"
+  success 'TOTP отключён. Войдите с логином и паролем.'
+}
+
 main() {
   local command=${1:-}
   case "$command" in
@@ -5630,6 +5703,10 @@ main() {
     users|panel|status|diagnose|cleanup|uninstall)
       shift
       cli_dispatch "$command" "$@"
+      ;;
+    --internal-update-stable)
+      shift
+      run_stable_update "$@"
       ;;
     --internal-render-bridge-unit)
       [[ $# == 2 ]] || die 'Укажите путь для временного systemd unit.'

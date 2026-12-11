@@ -6,7 +6,7 @@ export class ApiError extends Error {
 }
 export const $ = async <T = unknown>(url: string, init: RequestInit = {}): Promise<T> => {
   const response = await fetch(url, { credentials: "same-origin", cache: "no-store", ...init });
-  if (response.status === 401) {
+  if (response.status === 401 && url !== "api/login") {
     location.replace("login");
     throw new ApiError("Сессия завершена", response.status);
   }

@@ -14,8 +14,11 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+ "sync"
 	"time"
 )
+
+var subscriptionMutex sync.Mutex
 
 type subscriptionTokenDocument struct {
 	Version int               `json:"version"`
@@ -179,7 +182,7 @@ func (b bridge) subscriptionForUser(req request) response {
 		return response{Error: "subscription storage is unavailable"}
 	}
 	token := doc.Tokens[payload.Username]
-	if token == "" {
+	if token == "" || req.Operation=="users.subscription.rotate" {
 		secret := make([]byte, 32)
 		if _, err := rand.Read(secret); err != nil {
 			return response{Error: "subscription token could not be generated"}

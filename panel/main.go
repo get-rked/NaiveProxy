@@ -30,6 +30,8 @@ type server struct {
 	manager *managerClient
 	metrics metricState
  geo *geoCache
+ history *historyStore
+ updates updateState
 }
 
 func main() {
@@ -44,7 +46,9 @@ func main() {
 	flag.StringVar(&adminRecoveryPublicKey,"admin-recovery-public-key","","public RSA key for administrator recovery")
  showAdmin:=flag.Bool("show-admin",false,"show administrator credentials as root and exit")
  recoveryPrivate:=flag.String("admin-recovery-private-key","","root-only private RSA recovery key")
+ resetTOTP:=flag.Bool("reset-totp",false,"disable TOTP as root and exit")
  flag.Parse()
+ if *resetTOTP { if err:=resetTOTPFile(*authFile);err!=nil{fmt.Fprintln(os.Stderr,err);os.Exit(1)};return }
  if *showAdmin { credentials,err:=showAdminCredentials(*authFile,*recoveryPrivate);if err!=nil{fmt.Fprintln(os.Stderr,err);os.Exit(1)};_ = json.NewEncoder(os.Stdout).Encode(credentials);return }
 	if *initAdmin {
 		credentials, err := initializeAdmin(*authFile)
@@ -79,6 +83,9 @@ func main() {
  s.geo.load()
  go s.geo.run(context.Background())
  go s.runMetricsSampler(context.Background())
+ s.history,err=openHistory(filepath.Join(filepath.Dir(*authFile),"history.sqlite"))
+ if err!=nil {fmt.Fprintln(os.Stderr,"history store unavailable:",err)} else {defer s.history.db.Close();go s.runHistory(context.Background())}
+ go s.runUpdateChecks(context.Background())
 	httpServer := &http.Server{
 		Addr: *listen, Handler: s.routes(),
 		ReadHeaderTimeout: 5 * time.Second,

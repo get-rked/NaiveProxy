@@ -1573,7 +1573,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
     def test_installer_uses_migrated_panel_release_for_install_and_update(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
         self.assertRegex(source, r"readonly PANEL_SOURCE_REF='refs/heads/[A-Za-z0-9._/-]+'")
-        self.assertIn('codeload.github.com/get-rked/NaiveProxy/tar.gz/${PANEL_SOURCE_REF}', source)
+        self.assertIn('codeload.github.com/get-rked/NaiveProxy/tar.gz/${PREPARED_PANEL_COMMIT}', source)
         panel_builder = source.split("prepare_panel_binary() {", 1)[1].split("\n}", 1)[0]
         self.assertIn("PANEL_SOURCE_REF", panel_builder)
         self.assertIn('"$node_bin" "$npm_bin" install', panel_builder)

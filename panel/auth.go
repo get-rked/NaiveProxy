@@ -37,6 +37,8 @@ type authFile struct {
 	Hash string `json:"hash"`
 	BasePath string `json:"base_path"`
  RecoveryCiphertext string `json:"recovery_ciphertext,omitempty"`
+ TOTPSecret string `json:"totp_secret,omitempty"`
+ TOTPLastStep int64 `json:"totp_last_step,omitempty"`
 }
 
 type initialCredentials struct {
@@ -48,6 +50,11 @@ type initialCredentials struct {
 type panelSession struct {
 	CSRF string
 	Expires time.Time
+ Created time.Time
+ IP string
+ Agent string
+ PendingTOTP string
+ PendingUntil time.Time
 }
 
 type loginAttempt struct {
@@ -186,7 +193,9 @@ func clientIP(r *http.Request) string {
 
 func (a *authManager) allowLogin(ip string) bool {
 	a.mu.Lock(); defer a.mu.Unlock()
-	now:=time.Now(); entry:=a.attempts[ip]
+	now:=time.Now(); for key,v:=range a.attempts {if now.After(v.BlockedUntil)&&now.Sub(v.Window)>10*time.Minute{delete(a.attempts,key)}}
+ if len(a.attempts)>=4096 {if _,exists:=a.attempts[ip];!exists{return false}}
+ entry:=a.attempts[ip]
 	if now.Before(entry.BlockedUntil) { return false }
 	if now.Sub(entry.Window)>time.Minute { entry=loginAttempt{Window:now} }
 	entry.Count++
@@ -203,7 +212,7 @@ func (a *authManager) login(w http.ResponseWriter,r *http.Request) {
 	if r.Method!=http.MethodPost { http.Error(w,"method not allowed",http.StatusMethodNotAllowed); return }
 	ip:=clientIP(r); if !a.allowLogin(ip) { http.Error(w,"too many attempts",http.StatusTooManyRequests); return }
 	r.Body=http.MaxBytesReader(w,r.Body,4096)
-	var input struct{ Username string `json:"username"`; Password string `json:"password"` }
+	var input struct{ Username string `json:"username"`; Password string `json:"password"`; Code string `json:"code"` }
 	if json.NewDecoder(r.Body).Decode(&input)!=nil { http.Error(w,"invalid request",http.StatusBadRequest); return }
 	if !a.acquireHashSlot() { http.Error(w,"authentication is busy",http.StatusTooManyRequests); return }
 	defer a.releaseHashSlot()
@@ -221,7 +230,17 @@ func (a *authManager) login(w http.ResponseWriter,r *http.Request) {
 		http.Error(w, "invalid credentials", http.StatusUnauthorized)
 		return
 	}
-	a.sessions[id]=panelSession{CSRF:csrf,Expires:time.Now().Add(12*time.Hour)}
+	if record.TOTPSecret!="" {
+  step,ok:=verifyTOTP(record.TOTPSecret,input.Code,time.Now(),record.TOTPLastStep)
+  if !ok {a.mu.Unlock();http.Error(w,"invalid or missing TOTP code",http.StatusUnauthorized);return}
+  record.TOTPLastStep=step
+  if err:=writeAuthFile(a.path,record);err!=nil{a.mu.Unlock();http.Error(w,"authentication storage unavailable",http.StatusServiceUnavailable);return}
+  a.file=record
+ }
+ now:=time.Now()
+ for key,v:=range a.sessions {if now.After(v.Expires){delete(a.sessions,key)}}
+ if len(a.sessions)>=128 {a.mu.Unlock();http.Error(w,"too many sessions",http.StatusTooManyRequests);return}
+ a.sessions[id]=panelSession{CSRF:csrf,Expires:now.Add(12*time.Hour),Created:now,IP:ip,Agent:boundedText(r.UserAgent(),256)}
 	delete(a.attempts,ip)
 	a.mu.Unlock()
 	http.SetCookie(w,&http.Cookie{Name:authCookieName,Value:id,Path:a.cookiePath(),HttpOnly:true,Secure:true,SameSite:http.SameSiteStrictMode,Expires:time.Now().Add(12*time.Hour),MaxAge:43200})
