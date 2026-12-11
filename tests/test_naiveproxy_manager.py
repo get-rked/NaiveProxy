@@ -1671,6 +1671,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
                         "cli_bridge users.rename alice bob ''; "
                         "cli_bridge users.rotate bob NewPassword12345; "
                         "cli_bridge users.update bob '' 0 false; "
+                        "cli_bridge users.update bob __keep__ __keep__ true; "
                         "cli_bridge users.reset-traffic bob; cli_bridge users.delete bob"
                     )
                     subprocess.run([str(BASH), "-lc", code], check=True, timeout=30, capture_output=True)
@@ -1678,10 +1679,11 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
                     server.shutdown()
                     thread.join(timeout=3)
         ops = [req["operation"] for req in received]
-        self.assertEqual(ops, ["users.create", "operation.status", "users.rename", "operation.status", "users.rotate", "operation.status", "users.update", "users.reset-traffic", "operation.status", "users.delete", "operation.status"])
+        self.assertEqual(ops, ["users.create", "operation.status", "users.rename", "operation.status", "users.rotate", "operation.status", "users.update", "users.update", "users.reset-traffic", "operation.status", "users.delete", "operation.status"])
         self.assertEqual(received[0]["payload"], {"username": "alice", "password": "TestPassword123", "expires_at": "2027-01-01T00:00:00Z", "traffic_limit_bytes": 1073741824, "disabled": True})
         self.assertEqual(received[2]["payload"], {"username": "alice", "new_username": "bob"})
         self.assertEqual(received[6]["payload"], {"username": "bob", "expires_at": "", "traffic_limit_bytes": 0, "disabled": False})
+        self.assertEqual(received[7]["payload"], {"username": "bob", "disabled": True})
 
     def test_uninstall_preserves_service_identity_ids_for_backups(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")

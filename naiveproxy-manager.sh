@@ -5406,6 +5406,8 @@ cli_installed_guard() {
   assert_runtime_paths
   [[ -f "$SETTINGS_FILE" && ! -L "$SETTINGS_FILE" && -f "$USERS_FILE" && ! -L "$USERS_FILE" ]] ||
     die 'NaiveProxy не установлен.'
+  [[ ! -e "$TRANSACTION_FILE" && ! -L "$TRANSACTION_FILE" ]] ||
+    die 'Есть незавершённая транзакция. Запустите менеджер интерактивно для восстановления.'
 }
 
 cli_usage() {
@@ -5598,7 +5600,7 @@ cli_dispatch() {
       noninteractive_guard
       case "$group" in
         status) show_installation_status ;;
-        diagnose) diagnose_installation ;;
+        diagnose) diagnose_installation --cli ;;
         cleanup) cleanup_managed_garbage ;;
       esac ;;
     uninstall)
@@ -5679,7 +5681,7 @@ main() {
       assert_runtime_paths
       acquire_lock
       ensure_runtime_dir
-      diagnose_installation
+      diagnose_installation --cli
       ;;
     --apply-quick)
       shift
