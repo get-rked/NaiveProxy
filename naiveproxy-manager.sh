@@ -291,6 +291,13 @@ assert_runtime_paths() {
     "$PANEL_SERVICE_FILE" "$PANEL_STATUS_FILE"; do
     is_safe_absolute_path "$path" || die "Небезопасный служебный путь: ${path}"
   done
+  # Runtime/build cleanup must never descend into the backup storage.
+  local backup_path temp_path
+  backup_path=$(realpath -m -- "$BACKUP_ROOT")
+  for path in "$RUNTIME_DIR" "$BUILD_ROOT"; do
+    temp_path=$(realpath -m -- "$path")
+    [[ "$backup_path" != "$temp_path" && "$backup_path" != "$temp_path/"* ]] || die "Резервные копии находятся во временном каталоге: $path"
+  done
 }
 
 acquire_lock() {
@@ -1874,32 +1881,92 @@ stage_installed_panel_binary() {
   PREPARED_BRIDGE_CANDIDATE=$BRIDGE_BIN
 }
 
-ensure_service_identity() {
-  if ! getent group "$SERVICE_GROUP" >/dev/null; then
-    groupadd --system "$SERVICE_GROUP"
+# Restore reserved numeric identities from the last successful uninstall so
+# existing root-only archives retain their original file ownership.
+saved_service_identity() {
+  local name=$1 file="$BACKUP_ROOT/service-identities.tsv"
+  [[ -e "$file" || -L "$file" ]] || return 0
+  assert_sensitive_file_security "$file" 'резерв служебных UID/GID'
+  awk -F '\t' -v name="$name" '$1==name { if ($2 !~ /^[1-9][0-9]*$/ || $3 !~ /^[1-9][0-9]*$/ || ++n>1) exit 2; print $2 "\t" $3 }' "$file"
+}
+
+ensure_managed_identity() {
+  local user=$1 group=$2 home=$3 comment=$4 saved uid='' gid='' actual
+  local -a group_args=() user_args=()
+  saved=$(saved_service_identity "$user")
+  if [[ -n "$saved" ]]; then
+    IFS=$'\t' read -r uid gid <<<"$saved"
+    [[ "$uid" =~ ^[1-9][0-9]*$ && "$gid" =~ ^[1-9][0-9]*$ ]] || die 'Повреждён резерв служебных UID/GID.'
   fi
-  if ! id "$SERVICE_USER" >/dev/null 2>&1; then
-    useradd --system \
-      --gid "$SERVICE_GROUP" \
-      --home-dir "$CADDY_DATA_DIR" \
-      --no-create-home \
-      --shell /usr/sbin/nologin \
-      --comment 'NaiveProxy Caddy service' \
-      "$SERVICE_USER"
+  if getent group "$group" >/dev/null; then
+    actual=$(getent group "$group" | cut -d: -f3)
+    [[ -z "$gid" || "$actual" == "$gid" ]] || die "GID группы $group изменился; восстановление бэкапов небезопасно."
+  else
+    if [[ -n "$gid" ]]; then
+      if getent group "$gid" >/dev/null; then die "Сохранённый GID $gid занят другой группой."; fi
+      group_args=(--gid "$gid")
+    fi
+    groupadd --system "${group_args[@]}" "$group"
+  fi
+  if id "$user" >/dev/null 2>&1; then
+    [[ -z "$uid" || "$(id -u "$user")" == "$uid" ]] || die "UID $user изменился; восстановление бэкапов небезопасно."
+  else
+    if [[ -n "$uid" ]]; then
+      if getent passwd "$uid" >/dev/null; then die "Сохранённый UID $uid занят другим пользователем."; fi
+      user_args=(--uid "$uid")
+    fi
+    useradd --system "${user_args[@]}" --gid "$group" --home-dir "$home" --no-create-home --shell /usr/sbin/nologin --comment "$comment" "$user"
   fi
 }
 
+ensure_service_identity() {
+  ensure_managed_identity "$SERVICE_USER" "$SERVICE_GROUP" "$CADDY_DATA_DIR" 'NaiveProxy Caddy service'
+}
+
 ensure_panel_identity() {
-  if ! getent group "$PANEL_GROUP" >/dev/null; then
-    groupadd --system "$PANEL_GROUP"
+  ensure_managed_identity "$PANEL_USER" "$PANEL_GROUP" "$PANEL_STATE_DIR" 'NaiveProxy management panel'
+  usermod --gid "$PANEL_GROUP" --groups '' "$PANEL_USER"
+}
+
+remove_managed_service_identities() {
+  local user group home comment record name uid gid gecos actual_home shell group_record group_gid members ignored
+  local file="$BACKUP_ROOT/service-identities.tsv" temp
+  temp=$(mktemp "$BACKUP_ROOT/.service-identities.XXXXXX")
+  chmod 0600 "$temp"
+  # Preserve earlier reservations if an account is already absent.
+  if [[ -f "$file" && ! -L "$file" ]]; then
+    assert_sensitive_file_security "$file" 'резерв служебных UID/GID'
+    cp -- "$file" "$temp"
   fi
-  if ! id "$PANEL_USER" >/dev/null 2>&1; then
-    useradd --system --gid "$PANEL_GROUP" \
-      --home-dir "$PANEL_STATE_DIR" --no-create-home --shell /usr/sbin/nologin \
-      --comment 'NaiveProxy management panel' "$PANEL_USER"
-  else
-    usermod --gid "$PANEL_GROUP" --groups '' "$PANEL_USER"
-  fi
+  for user in "$SERVICE_USER" "$PANEL_USER"; do
+    if [[ "$user" == "$SERVICE_USER" ]]; then
+      group=$SERVICE_GROUP; home=$CADDY_DATA_DIR; comment='NaiveProxy Caddy service'
+    else
+      group=$PANEL_GROUP; home=$PANEL_STATE_DIR; comment='NaiveProxy management panel'
+    fi
+    record=$(getent passwd "$user") || continue
+    IFS=: read -r name ignored uid gid gecos actual_home shell <<<"$record"
+    group_record=$(getent group "$group") || continue
+    IFS=: read -r ignored ignored group_gid members <<<"$group_record"
+    if [[ "$name" != "$user" || "$gecos" != "$comment" || "$actual_home" != "$home" || "$shell" != '/usr/sbin/nologin' || "$gid" != "$group_gid" || "$uid" == 0 || "$gid" == 0 ]]; then
+      warn "Учётная запись $user не подтверждена как созданная менеджером; оставлена."
+      continue
+    fi
+    # Reserve IDs before userdel. No unrelated home, processes or groups are removed.
+    if ! awk -F '\t' -v name="$user" '$1!=name' "$temp" >"$temp.next"; then rm -f -- "$temp" "$temp.next"; return 1; fi
+    printf '%s\t%s\t%s\n' "$user" "$uid" "$gid" >>"$temp.next"
+    mv -fT -- "$temp.next" "$temp"
+    install_file_atomically "$temp" "$file" 0600 root root
+    if ! userdel "$user"; then warn "Не удалось удалить служебного пользователя $user."; continue; fi
+    if group_record=$(getent group "$group"); then
+      IFS=: read -r ignored ignored group_gid members <<<"$group_record"
+      if [[ "$group_gid" == "$gid" && -z "$members" ]] && ! getent passwd | awk -F: -v gid="$gid" '$4==gid {found=1} END{exit !found}'; then
+        groupdel "$group" || warn "Не удалось удалить служебную группу $group."
+      else warn "Группа $group используется другими учётными записями; оставлена."
+      fi
+    fi
+  done
+  rm -f -- "$temp"
 }
 
 install_layout() {
@@ -2097,7 +2164,7 @@ safe_remove_managed_target() {
   for item in \
     "$CONFIG_DIR" "$CADDY_BIN" "$SERVICE_FILE" "$WEB_ROOT" "$OUTPUT_DIR" \
     "$SELF_INSTALL_PATH" "$MANAGEMENT_COMMAND_PATH" "$CADDY_DATA_DIR" "$LOG_DIR" \
-    "$PANEL_STATE_DIR" "$PANEL_BIN" "$PANEL_SERVICE_FILE" "$BRIDGE_BIN" "$BRIDGE_SERVICE_FILE"; do
+    "$PANEL_STATE_DIR" "$PANEL_BIN" "$PANEL_SERVICE_FILE" "$BRIDGE_BIN" "$BRIDGE_SERVICE_FILE" "$STATE_DIR"; do
     [[ "$target" == "$item" ]] && allowed=1
   done
   (( allowed == 1 )) || die "Отмена удаления: путь не принадлежит NaiveProxy: ${target}"
@@ -2938,8 +3005,13 @@ verify_proxy_connect_if_supported() {
     return 0
   fi
   if can_run_default_proxy_health_check; then
-    verify_proxy_connect
-    success 'Проверочное HTTPS-подключение через прокси успешно.'
+    local result=0
+    health_proxy_connect || result=$?
+    case "$result" in
+      0) success 'Проверочное HTTPS-подключение через прокси успешно.' ;;
+      125) info 'CONNECT smoke пропущен: нет активного пользователя без лимита.' ;;
+      *) die 'Проверочное HTTPS-подключение через прокси не прошло.' ;;
+    esac
   else
     warn 'Полный CONNECT smoke пропущен: выбранные ACL/порты не гарантируют доступ к стандартной контрольной цели. TLS, конфигурация, H2 и listeners всё равно проверены.'
   fi
@@ -4570,14 +4642,14 @@ for i,line in enumerate(open(sys.argv[2])):
     if not p.get("disabled") and (not expiry or datetime.datetime.fromisoformat(expiry.replace("Z","+00:00"))>datetime.datetime.now(datetime.timezone.utc)) and not p.get("traffic_limit_bytes"):
         print(i);break
 PY
-)
+) || return 1
   [[ "$index" =~ ^[0-9]+$ ]] || return 125
   config=$(mktemp "${RUNTIME_DIR}/health-proxy.XXXXXX")
   {
     printf 'proxy = "https://%s:%s"\n' "$DOMAIN" "$LISTEN_PORT"
     printf 'proxy-user = "%s:%s"\n' "${USERNAMES[index]}" "${PASSWORDS[index]}"
     printf 'resolve = "%s:%s:127.0.0.1"\n' "$DOMAIN" "$LISTEN_PORT"
-    printf 'url = "https://example.com/"\noutput = "/dev/null"\nsilent\nshow-error\nfail\nconnect-timeout = 5\nmax-time = 20\n'
+    printf 'url = "https://example.com/"\noutput = "/dev/null"\nnoproxy = ""\nsilent\nshow-error\nfail\nconnect-timeout = 5\nmax-time = 20\n'
   } >"$config"
   local result=0
   curl --config "$config" || result=$?
@@ -4696,13 +4768,15 @@ uninstall_flow() {
   commit_transaction
   remove_legacy_management_link
   rm -f -- /run/lock/naiveproxy-manager-bridge-operations.json
-  rmdir -- "$STATE_DIR" "$(dirname "$CADDY_BIN")" 2>/dev/null || true
+  safe_remove_managed_target "$STATE_DIR"
+  rmdir -- "$(dirname "$CADDY_BIN")" 2>/dev/null || true
   cleanup_runtime_dir
   if [[ -f "$RUNTIME_DIR/.owner" && ! -L "$RUNTIME_DIR/.owner" ]] && grep -Fxq "$APP_ID" "$RUNTIME_DIR/.owner"; then
     rm -f -- "$RUNTIME_DIR/.owner"
     rmdir -- "$RUNTIME_DIR" 2>/dev/null || true
   fi
-  success 'NaiveProxy удалён. Резервные копии сохранены. Общие системные пакеты и служебные UID оставлены для совместимости резервных копий.'
+  remove_managed_service_identities
+  success 'NaiveProxy удалён. Резервные копии сохранены. Общие системные пакеты не удалялись.'
 }
 
 restore_target_from_backup() {

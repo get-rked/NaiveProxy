@@ -7,6 +7,8 @@ import os
 import re
 from pathlib import Path
 import shutil
+import socketserver
+import threading
 import subprocess
 import tarfile
 import tempfile
@@ -1632,6 +1634,55 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
                 '[[ -L "$LEGACY_MANAGEMENT_COMMAND_PATH" ]]'
             )
             subprocess.run([str(BASH), "-lc", code], env=env, check=True, timeout=30)
+
+
+    @unittest.skipUnless(hasattr(socketserver, "UnixStreamServer"), "Unix socket required")
+    def test_cli_uses_same_bridge_operations_and_waits_for_completion(self) -> None:
+        received = []
+        class Handler(socketserver.StreamRequestHandler):
+            def handle(self):
+                req = json.loads(self.rfile.readline())
+                received.append(req)
+                if req["operation"] == "operation.status":
+                    data = {"status": "succeeded"}
+                elif req["operation"] == "users.update":
+                    data = {"status": "updated"}
+                else:
+                    data = {"operation_id": "a" * 64, "status": "accepted"}
+                self.wfile.write((json.dumps({"ok": True, "data": data}) + "\n").encode())
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "bridge.sock")
+            with socketserver.UnixStreamServer(path, Handler) as server:
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    code = (
+                        "export NAIVEPROXY_MANAGER_SOURCE_ONLY=1; "
+                        f"source {to_msys(SCRIPT)!r}; BRIDGE_SOCKET_PATH={path!r}; "
+                        "cli_bridge users.create alice TestPassword123 2027-01-01T00:00:00Z 1073741824 true; "
+                        "cli_bridge users.rename alice bob ''; "
+                        "cli_bridge users.rotate bob NewPassword12345; "
+                        "cli_bridge users.update bob '' 0 false; "
+                        "cli_bridge users.reset-traffic bob; cli_bridge users.delete bob"
+                    )
+                    subprocess.run([str(BASH), "-lc", code], check=True, timeout=30, capture_output=True)
+                finally:
+                    server.shutdown()
+                    thread.join(timeout=3)
+        ops = [req["operation"] for req in received]
+        self.assertEqual(ops, ["users.create", "operation.status", "users.rename", "operation.status", "users.rotate", "operation.status", "users.update", "users.reset-traffic", "operation.status", "users.delete", "operation.status"])
+        self.assertEqual(received[0]["payload"], {"username": "alice", "password": "TestPassword123", "expires_at": "2027-01-01T00:00:00Z", "traffic_limit_bytes": 1073741824, "disabled": True})
+        self.assertEqual(received[2]["payload"], {"username": "alice", "new_username": "bob"})
+        self.assertEqual(received[6]["payload"], {"username": "bob", "expires_at": "", "traffic_limit_bytes": 0, "disabled": False})
+
+    def test_uninstall_preserves_service_identity_ids_for_backups(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("service-identities.tsv", source)
+        self.assertIn('userdel "$user"', source)
+        self.assertIn('groupdel "$group"', source)
+        self.assertIn("ensure_managed_identity", source)
+        body = source.split("uninstall_flow() {", 1)[1].split("\n}", 1)[0]
+        self.assertLess(body.index("commit_transaction"), body.index("remove_managed_service_identities"))
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
