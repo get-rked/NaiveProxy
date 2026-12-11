@@ -9,34 +9,39 @@ import (
  "net/http"
  "strconv"
  "strings"
+ "sync"
  "time"
  "log"
  "path/filepath"
  "os"
  _ "modernc.org/sqlite"
 )
-type historyStore struct{db *sql.DB}
+type historyStore struct{db *sql.DB;path string;maintenanceMu sync.Mutex}
 func openHistory(path string)(*historyStore,error){
  if info,err:=os.Lstat(path);err==nil{if !info.Mode().IsRegular()||!ownedByCurrentUser(info)||info.Mode().Perm()&0077!=0{return nil,fmt.Errorf("unsafe history database")}}else if !os.IsNotExist(err){return nil,err}
  f,err:=os.OpenFile(path,os.O_CREATE|os.O_RDWR,0600);if err!=nil{return nil,err};f.Close()
  db,err:=sql.Open("sqlite",filepath.Clean(path));if err!=nil{return nil,err};db.SetMaxOpenConns(1)
  for _,q:=range []string{"PRAGMA journal_mode=WAL","PRAGMA busy_timeout=5000","PRAGMA synchronous=NORMAL",
+ "CREATE TABLE IF NOT EXISTS statistics_settings (id INTEGER PRIMARY KEY CHECK(id=1),enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),retention_days INTEGER NOT NULL CHECK(retention_days BETWEEN 1 AND 90))",
+ "INSERT OR IGNORE INTO statistics_settings VALUES(1,0,7)",
  "CREATE TABLE IF NOT EXISTS metrics (bucket INTEGER PRIMARY KEY,n INTEGER NOT NULL,cpu REAL NOT NULL,mem REAL NOT NULL,disk REAL NOT NULL,rx REAL NOT NULL,tx REAL NOT NULL,peak INTEGER NOT NULL)",
  "CREATE TABLE IF NOT EXISTS baseline (username TEXT PRIMARY KEY,up INTEGER NOT NULL,down INTEGER NOT NULL)",
  "CREATE TABLE IF NOT EXISTS traffic (bucket INTEGER NOT NULL,username TEXT NOT NULL,up INTEGER NOT NULL,down INTEGER NOT NULL,peak INTEGER NOT NULL,PRIMARY KEY(bucket,username))",
  "CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY,at INTEGER NOT NULL,source TEXT NOT NULL,action TEXT NOT NULL,target TEXT NOT NULL,status TEXT NOT NULL)",
  "CREATE TABLE IF NOT EXISTS notices (key TEXT PRIMARY KEY,title TEXT NOT NULL,detail TEXT NOT NULL,level TEXT NOT NULL,at INTEGER NOT NULL,seen INTEGER NOT NULL DEFAULT 0,active INTEGER NOT NULL DEFAULT 1)"}{
   if _,err=db.Exec(q);err!=nil{db.Close();return nil,err}
- };return &historyStore{db},nil
+ };return &historyStore{db:db,path:filepath.Clean(path)},nil
 }
 func deltaCounter(now,old int64)int64{if now<0{return 0};if now<old{return now};return now-old}
 func(h *historyStore) sample(ctx context.Context,m systemMetrics,users []panelUser,usersOK bool)error{
+ h.maintenanceMu.Lock();defer h.maintenanceMu.Unlock()
  now:=time.Now().UTC().Unix();bucket:=now/900*900
  tx,err:=h.db.BeginTx(ctx,nil);if err!=nil{return err};defer tx.Rollback()
- if !m.SampledAt.IsZero(){
+ cfg,err:=readStatisticsSettings(ctx,tx);if err!=nil{return err}
+ if cfg.Enabled&&!m.SampledAt.IsZero(){
   _,err=tx.ExecContext(ctx,"INSERT INTO metrics VALUES(?,1,?,?,?,?,?,?) ON CONFLICT(bucket) DO UPDATE SET n=n+1,cpu=cpu+excluded.cpu,mem=mem+excluded.mem,disk=disk+excluded.disk,rx=rx+excluded.rx,tx=tx+excluded.tx,peak=max(peak,excluded.peak)",bucket,m.CPUPercent,metricPercent(m.MemoryUsed,m.MemoryTotal),metricPercent(m.DiskUsed,m.DiskTotal),m.RXBytesPerSecond,m.TXBytesPerSecond,m.TCPConnections);if err!=nil{return err}
  }
- if usersOK{
+ if cfg.Enabled&&usersOK{
   current:=map[string]bool{}
   for _,u:=range users{
    if u.UploadedBytes<0||u.DownloadedBytes<0{continue};current[u.Username]=true
@@ -49,8 +54,10 @@ func(h *historyStore) sample(ctx context.Context,m systemMetrics,users []panelUs
   rows,err:=tx.QueryContext(ctx,"SELECT username FROM baseline");if err!=nil{return err};var removed []string;for rows.Next(){var name string;if err=rows.Scan(&name);err!=nil{rows.Close();return err};if !current[name]{removed=append(removed,name)}};err=rows.Err();rows.Close();if err!=nil{return err}
   for _,name:=range removed{if _,err=tx.ExecContext(ctx,"DELETE FROM baseline WHERE username=?",name);err!=nil{return err}}
  }
+ if err=pruneStatistics(ctx,tx,now,cfg.RetentionDays);err!=nil{return err}
+ // Operational event retention is independent of historical metrics.
  cutoff:=now-90*86400
- for _,q:=range []string{"DELETE FROM metrics WHERE bucket<?","DELETE FROM traffic WHERE bucket<?","DELETE FROM audit WHERE at<?","DELETE FROM notices WHERE active=0 AND at<?"}{if _,err=tx.ExecContext(ctx,q,cutoff);err!=nil{return err}}
+ for _,q:=range []string{"DELETE FROM audit WHERE at<?","DELETE FROM notices WHERE active=0 AND at<?"}{if _,err=tx.ExecContext(ctx,q,cutoff);err!=nil{return err}}
  return tx.Commit()
 }
 func(s *server) runHistory(ctx context.Context){
@@ -63,6 +70,7 @@ func(s *server) runHistory(ctx context.Context){
   if e:=s.history.sample(ctx,m,users,err==nil);e!=nil{log.Printf("history sample: %v",e)}
   if err==nil{s.refreshUserNotices(users)}
   count++;if count%5==1{s.refreshHealthNotices(ctx)}
+  if count%60==1{c,cancel:=context.WithTimeout(ctx,35*time.Second);if err:=s.history.compactStatistics(c,false);err!=nil{log.Printf("history maintenance: %v",err)};cancel()}
   select{case <-ctx.Done():return;case <-ticker.C:}
  }
 }
@@ -70,12 +78,15 @@ type historyPoint struct{At int64 `json:"at"`;Up int64 `json:"up"`;Down int64 `j
 type trafficSummary struct{Username string `json:"username"`;Up int64 `json:"up"`;Down int64 `json:"down"`;Peak int64 `json:"peak"`}
 func(s *server) historyAPI(w http.ResponseWriter,r *http.Request){
  if s.history==nil{http.Error(w,"history unavailable",503);return}
+ cfg,err:=readStatisticsSettings(r.Context(),s.history.db);if err!=nil{http.Error(w,"history unavailable",503);return}
  end:=time.Now().UTC().Unix();days:=7
  if raw:=r.URL.Query().Get("days");raw!=""{n,err:=strconv.Atoi(raw);if err!=nil||n<1||n>90{http.Error(w,"invalid period",400);return};days=n}
  start:=end-int64(days)*86400
  if raw:=r.URL.Query().Get("from");raw!=""{t,err:=time.Parse("2006-01-02",raw);if err!=nil{http.Error(w,"invalid date",400);return};start=t.Unix()}
  if raw:=r.URL.Query().Get("to");raw!=""{t,err:=time.Parse("2006-01-02",raw);if err!=nil{http.Error(w,"invalid date",400);return};end=t.Add(24*time.Hour).Unix()}
  if start>=end||end-start>91*86400{http.Error(w,"invalid range",400);return}
+ cutoff:=time.Now().UTC().Unix()-int64(cfg.RetentionDays)*86400
+ if start<cutoff{start=cutoff}
  interval:=int64(86400);if end-start<=2*86400{interval=3600}
  h:=s.history;points:=map[int64]*historyPoint{}
  get:=func(at int64)*historyPoint{if points[at]==nil{points[at]=&historyPoint{At:at}};return points[at]}
@@ -88,7 +99,7 @@ func(s *server) historyAPI(w http.ResponseWriter,r *http.Request){
  rows,err=h.db.QueryContext(r.Context(),"SELECT username,sum(up),sum(down),max(peak) FROM traffic WHERE bucket>=? AND bucket<? AND (?='' OR username=?) GROUP BY username ORDER BY sum(up)+sum(down) DESC LIMIT 500",start,end,username,username);if err!=nil{http.Error(w,"history unavailable",503);return}
  summaries:=[]trafficSummary{};for rows.Next(){var u trafficSummary;if rows.Scan(&u.Username,&u.Up,&u.Down,&u.Peak)==nil{summaries=append(summaries,u)}};rows.Close()
  if r.URL.Query().Get("format")=="csv"{w.Header().Set("Content-Type","text/csv; charset=utf-8");w.Header().Set("Content-Disposition","attachment; filename=statistics.csv");c:=csv.NewWriter(w);_ = c.Write([]string{"utc","uploaded_bytes","downloaded_bytes","cpu_percent","memory_percent","disk_percent","rx_bytes_per_second","tx_bytes_per_second","tcp_peak"});for _,p:=range out{_ = c.Write([]string{time.Unix(p.At,0).UTC().Format(time.RFC3339),strconv.FormatInt(p.Up,10),strconv.FormatInt(p.Down,10),fmt.Sprintf("%.2f",p.CPU),fmt.Sprintf("%.2f",p.Memory),fmt.Sprintf("%.2f",p.Disk),fmt.Sprintf("%.2f",p.RX),fmt.Sprintf("%.2f",p.TX),strconv.FormatInt(p.Peak,10)})};c.Flush();return}
- writeJSON(w,200,map[string]any{"points":out,"users":summaries,"from":start,"to":end})
+ writeJSON(w,200,map[string]any{"points":out,"users":summaries,"from":start,"to":end,"enabled":cfg.Enabled,"retention_days":cfg.RetentionDays})
 }
 type auditEntry struct{At int64 `json:"at"`;Source string `json:"source"`;Action string `json:"action"`;Target string `json:"target"`;Status string `json:"status"`}
 type auditWriter struct{http.ResponseWriter;code int}

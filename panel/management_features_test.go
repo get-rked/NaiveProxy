@@ -17,6 +17,7 @@ func TestHistoryPersistsDeltasAndDoesNotDoubleCount(t *testing.T){
  h,err:=openHistory(path);if err!=nil{t.Fatal(err)}
  sample:=systemMetrics{SampledAt:time.Now(),CPUPercent:30,MemoryUsed:10,MemoryTotal:20,TCPConnections:4}
  ctx:=context.Background()
+ if err=h.configureStatistics(ctx,statisticsSettings{Enabled:true,RetentionDays:7});err!=nil{t.Fatal(err)}
  for _,u:=range []panelUser{{Username:"alice",UploadedBytes:100,DownloadedBytes:200,ActiveSessions:2},{Username:"alice",UploadedBytes:150,DownloadedBytes:230,ActiveSessions:3}}{
   if err=h.sample(ctx,sample,[]panelUser{u},true);err!=nil{t.Fatal(err)}
  }

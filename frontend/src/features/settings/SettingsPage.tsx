@@ -2,6 +2,7 @@ import React,{useEffect,useState} from "react";
 import {Alert,Button,Card,Form,Input,Typography} from "antd";
 import {$} from "../../shared/api";
 import type {AccountUpdate} from "../../shared/models";
+import StatisticsSettings from "./StatisticsSettings";
 
 type Props={onSave:(values:AccountUpdate)=>Promise<void>};
 type UsernameForm={username:string;current_password:string};
@@ -31,7 +32,7 @@ export default function SettingsPage({onSave}:Props){
   finally{setSaving(undefined)}
  };
  return <>
-  <div className="page-heading"><div><Typography.Title level={3}>Настройки</Typography.Title><Typography.Text type="secondary">Учётная запись администратора</Typography.Text></div></div>
+  <div className="page-heading"><div><Typography.Title level={3}>Настройки</Typography.Title><Typography.Text type="secondary">Учётная запись администратора и хранение статистики</Typography.Text></div></div>
   <Card title="Изменение логина администратора">
    {loadError&&<Alert type="warning" showIcon message={loadError} style={{marginBottom:16}}/>}
    <Typography.Paragraph>Текущий логин: <Typography.Text strong>{currentUsername||"—"}</Typography.Text></Typography.Paragraph>
@@ -56,5 +57,6 @@ export default function SettingsPage({onSave}:Props){
    </Form>
   </Card>
   <Alert type="info" showIcon message="После изменения логина или пароля потребуется войти в панель заново." style={{marginTop:16}}/>
+  <StatisticsSettings/>
  </>;
 }
