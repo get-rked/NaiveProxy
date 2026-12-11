@@ -3134,7 +3134,7 @@ panel_state_dir = pathlib.Path(sys.argv[-1])
 resources = {}
 
 def add_resource(path):
-    if path.parent == config_root and (path.name in {"audit.lock", "audit-policy.json", "audit.jsonl"} or path.name.startswith("audit.jsonl.")):
+    if path.parent == config_root and (path.name in {"audit.lock", "audit-policy.json", "audit.jsonl", "audit.jsonl.1"} or path.name.startswith("audit.jsonl.")):
         return
     if path.is_symlink() or not path.exists():
         return
@@ -3256,7 +3256,7 @@ with open(sys.argv[1], "r", encoding="utf-8") as fh:
 bad = []
 for name, expected in manifest.get("resources", {}).items():
     path = pathlib.Path(name)
-    if path.parent == pathlib.Path(sys.argv[2]) and (path.name in {"audit.lock", "audit-policy.json", "audit.jsonl"} or path.name.startswith("audit.jsonl.")):
+    if path.parent == pathlib.Path(sys.argv[2]) and (path.name in {"audit.lock", "audit-policy.json", "audit.jsonl", "audit.jsonl.1"} or path.name.startswith("audit.jsonl.")):
         continue
     expected_kind = expected.get("kind", "file")
     kind_matches = path.is_dir() if expected_kind == "directory" else path.is_file()

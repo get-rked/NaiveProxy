@@ -10,6 +10,7 @@ import shutil
 import socketserver
 import threading
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -1853,6 +1854,54 @@ cli_dispatch "$@"
         for name in ("audit.lock","audit.jsonl","audit.jsonl.1"):
             self.assertIn(name,write)
             self.assertIn(name,verify)
+
+
+    def test_audit_rotation_files_are_excluded_but_normal_config_drift_is_detected(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        def embedded_python(function: str) -> str:
+            body = source.split(function + "() {", 1)[1]
+            return body.split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+
+        config = self.temp / "audit-config"
+        config.mkdir()
+        panel = self.temp / "audit-panel"
+        panel.mkdir()
+        managed = config / "managed.json"
+        managed.write_text("original", encoding="utf-8")
+        names = ("audit.lock", "audit-policy.json", "audit.jsonl",
+                 "audit.jsonl.1", "audit.jsonl.2", "audit.jsonl.32")
+        for name in names:
+            (config / name).write_text("live audit", encoding="utf-8")
+        manifest = self.temp / "audit-manifest.json"
+        subprocess.run(
+            [sys.executable, "-c", embedded_python("write_manifest"),
+             str(manifest), "test", str(config), str(config), str(panel)],
+            check=True, capture_output=True, text=True,
+        )
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        self.assertIn(str(managed), data["resources"])
+        for name in names:
+            path = config / name
+            self.assertNotIn(str(path), data["resources"])
+            # Older manifests may already list these files. Rotation/removal
+            # must not turn them into configuration drift.
+            data["resources"][str(path)] = {"kind": "file"}
+            path.unlink()
+        manifest.write_text(json.dumps(data), encoding="utf-8")
+
+        def verify() -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                [sys.executable, "-c", embedded_python("verify_manifest_drift"),
+                 str(manifest), str(config)],
+                capture_output=True, text=True,
+            )
+
+        result = verify()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        managed.write_text("changed", encoding="utf-8")
+        result = verify()
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn(str(managed), result.stdout)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
