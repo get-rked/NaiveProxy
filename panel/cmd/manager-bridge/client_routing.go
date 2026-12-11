@@ -9,6 +9,7 @@ import (
  "os"
  "path/filepath"
  "regexp"
+ "strconv"
  "strings"
  "syscall"
 )
@@ -41,7 +42,9 @@ func (p *clientRouting) validate() error {
   if *list==nil {*list=[]string{}}
   for i, raw:=range *list {
    v:=strings.ToLower(strings.TrimSpace(raw))
-   if ip,err:=netip.ParseAddr(v);err==nil {
+   if strings.HasPrefix(v,"as") && len(v)>2 && strings.IndexFunc(v[2:],func(r rune) bool { return r < '0' || r > '9' }) == -1 {
+    n,err:=strconv.ParseUint(v[2:],10,32); if err!=nil || n==0 {return errors.New("invalid ASN")}; v="as"+strconv.FormatUint(n,10)
+   } else if ip,err:=netip.ParseAddr(v);err==nil {
     v=netip.PrefixFrom(ip,ip.BitLen()).String()
    } else if ip,err:=netip.ParsePrefix(v);err==nil {
     v=ip.Masked().String()
@@ -104,13 +107,19 @@ func (b bridge) updateClientRouting(req request) response {
  return response{OK:true,Data:p}
 }
 
-func routingMatch(list []string) map[string]any {
- var domains,ips []string
- for _,v:=range list {if strings.Contains(v,"/") {ips=append(ips,v)} else {domains=append(domains,v)}}
- m:=map[string]any{}
- if len(domains)>0 {m["domain_suffix"]=domains}
- if len(ips)>0 {m["ip_cidr"]=ips}
- return m
+func routingMatches(list []string) []map[string]any {
+ var domains,ips,asns []string
+ for _,v:=range list {
+  if strings.Contains(v,"/") {ips=append(ips,v)} else if strings.HasPrefix(v,"as") {
+   if n,err:=strconv.ParseUint(v[2:],10,32);err==nil && n>0 {asns=append(asns,"asn-"+strconv.FormatUint(n,10));continue}
+   domains=append(domains,v)
+  } else {domains=append(domains,v)}
+ }
+ var matches []map[string]any
+ if len(domains)>0 {matches=append(matches,map[string]any{"domain_suffix":domains})}
+ if len(ips)>0 {matches=append(matches,map[string]any{"ip_cidr":ips})}
+ if len(asns)>0 {matches=append(matches,map[string]any{"rule_set":asns})}
+ return matches
 }
 
 func applyClientRouting(config map[string]any,p clientRouting) {
@@ -128,12 +137,21 @@ func applyClientRouting(config map[string]any,p clientRouting) {
   map[string]any{"clash_mode":"Global","network":"udp","action":"reject"},
   map[string]any{"clash_mode":"Global","action":"route","outbound":"naive-out"})
  dnsRules=append(dnsRules,map[string]any{"clash_mode":"Direct","action":"route","server":"bootstrap-dns"},map[string]any{"clash_mode":"Global","action":"route","server":"remote-dns"})
+ var sets []any
+ // Resolve domain destinations before IP/ASN matching; use the configured DNS routing.
+ rules=append(rules,map[string]any{"action":"resolve"})
  addCustom:=func(list []string,out string) {
-  m:=routingMatch(list)
-  if len(m)==0 {return}
+  for _,m:=range routingMatches(list) {
+  if tags,ok:=m["rule_set"].([]string);ok {
+   for _,tag:=range tags {
+    // The public subscription handler replaces this internal placeholder with a
+    // real HTTPS URL on our server, or rejects the profile if the ASN is absent.
+    sets=append(sets,map[string]any{"type":"remote","tag":tag,"format":"source","url":"https://geo.invalid/"+tag+".json","http_client":"rules-http","update_interval":p.Interval})
+   }
+  }
   if out=="reject" {m["action"]="reject"} else {
    m["action"]="route";m["outbound"]=out
-   if out=="naive-out" {reject:=routingMatch(list);reject["network"]="udp";reject["action"]="reject";rules=append(rules,reject)}
+   if out=="naive-out" {reject:=map[string]any{};for k,v:=range m {if k!="action" && k!="outbound" {reject[k]=v}};reject["network"]="udp";reject["action"]="reject";rules=append(rules,reject)}
   }
   rules=append(rules,m)
   if domains,ok:=m["domain_suffix"];ok {
@@ -142,15 +160,16 @@ func applyClientRouting(config map[string]any,p clientRouting) {
     dnsRules=append(dnsRules,map[string]any{"domain_suffix":domains,"action":"route","server":server})
    }
   }
+  }
  }
  addCustom(p.Reject,"reject");addCustom(p.Proxy,"naive-out");addCustom(p.Direct,"direct")
  if p.DirectLAN {
   rules=append(rules,map[string]any{"ip_is_private":true,"action":"route","outbound":"direct"},map[string]any{"domain_suffix":[]string{"local","localhost","home.arpa"},"action":"route","outbound":"direct"})
   if p.SplitDNS {dnsRules=append(dnsRules,map[string]any{"domain_suffix":[]string{"local","localhost","home.arpa"},"action":"route","server":"bootstrap-dns"})}
  }
- var sets []any
  addSet:=func(tag,path string) {
   item:=map[string]any{"type":"remote","tag":tag,"format":"binary","url":"https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/"+path+".srs","update_interval":p.Interval}
+  if tag=="geo-ru" || tag=="geo-by" {item["url"]="https://cdn.jsdelivr.net/gh/Loyalsoldier/geoip@release/srs/"+strings.TrimPrefix(tag,"geo-")+".srs"}
   item["http_client"]="rules-http"
   sets=append(sets,item)
  }

@@ -54,6 +54,8 @@ func (s *server) publicSubscription(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if format == "sing-box" || format == "sing-box-1.14" {
+        content, err = rewriteGeoProfile(content, s.auth.cookiePath(), s.geo)
+        if err != nil { http.Error(w, "geo rules temporarily unavailable", http.StatusServiceUnavailable); return }
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	} else {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")

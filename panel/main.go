@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+ "path/filepath"
 	"regexp"
 	"time"
 )
@@ -28,6 +29,7 @@ type server struct {
 	auth *authManager
 	manager *managerClient
 	metrics metricState
+ geo *geoCache
 }
 
 func main() {
@@ -69,7 +71,9 @@ func main() {
 	auth, err := newAuthManager(*authFile)
 	if err != nil { fmt.Fprintln(os.Stderr, "panel authentication is unavailable:", err); os.Exit(1) }
 	s := &server{statusFile: *statusFile, serviceCheck: systemdServiceStatus, auth: auth, manager: newManagerClient(*managerSocket)}
-	go s.runMetricsSampler(context.Background())
+	s.geo = newGeoCache(filepath.Join(filepath.Dir(*authFile), "geo-cache"))
+ go s.geo.run(context.Background())
+ go s.runMetricsSampler(context.Background())
 	httpServer := &http.Server{
 		Addr: *listen, Handler: s.routes(),
 		ReadHeaderTimeout: 5 * time.Second,
