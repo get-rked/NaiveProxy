@@ -4232,8 +4232,9 @@ rollback_decoy_transaction() {
 apply_panel_decoy_state() {
   DECOY_ERROR_STAGE=41
   verify_decoy_drift
-  [[ -x "$CADDY_BIN" && ! -L "$CADDY_BIN" ]] && caddy_has_forwardproxy "$CADDY_BIN" ||
+  if [[ ! -x "$CADDY_BIN" || -L "$CADDY_BIN" ]] || ! caddy_has_forwardproxy "$CADDY_BIN"; then
     die 'Установленный Caddy не прошёл проверку.'
+  fi
   DECOY_ERROR_STAGE=42
   PANEL_BASEPATH=$("$(find_python)" - "$CADDY_CONFIG" <<'PY'
 import re,sys

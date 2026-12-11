@@ -9,9 +9,8 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
-import time
 
-from test_naiveproxy_manager import PROJECT, SCRIPT, base_plan
+from test_naiveproxy_manager import SCRIPT, base_plan
 
 SERVICE = "naiveproxy-caddy.service"
 UNIT = Path("/etc/systemd/system") / SERVICE
@@ -54,6 +53,10 @@ def main():
             settings, users, config = (root / "config" / n for n in ("settings.json", "users.tsv", "Caddyfile"))
             settings.write_text(json.dumps(base_plan(tls__mode="existing", tls__certificate=str(cert), tls__private_key=str(key), decoy__root=str(root / "www"))))
             users.write_text("alice\tDummyPassword12345\n")
+            policy = root / "config/users-policy.json"
+            policy.write_text('{"users":{}}\n')
+            run("chgrp", "naiveproxy", str(policy))
+            policy.chmod(0o640)
             for p in (settings, users):
                 p.chmod(0o600)
             (root / "www/index.html").write_text("<h1>fallback</h1>")
@@ -110,6 +113,10 @@ ReadWritePaths={root}/data/caddy
                 publish(DOMAINS[0], first)
                 assert fetch(DOMAINS[0]) == first
                 assert fetch(DOMAINS[1]) == "<h1>fallback</h1>"
+                publish(DOMAINS[1], second, failpoint="config_committed")
+                assert fetch(DOMAINS[0]) == first
+                assert fetch(DOMAINS[1]) == "<h1>fallback</h1>"
+                assert not (root / "data/transaction.json").exists(), "Rollback left a transaction marker"
                 publish(DOMAINS[1], second)
                 assert fetch(DOMAINS[1]) == second
                 assert fetch(DOMAINS[0]) == first
