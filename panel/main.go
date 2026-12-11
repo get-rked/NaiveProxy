@@ -30,11 +30,15 @@ type server struct {
 	manager *managerClient
 	metrics metricState
  geo *geoCache
+ history *historyStore
+ updates updateState
+ requestGuard requestGuard
 }
 
 func main() {
 	listen := flag.String("listen", "127.0.0.1:8787", "loopback address for the panel API")
-	statusFile := flag.String("status-file", "/opt/NaiveProxy/panel-data/panel-status.json", "sanitized panel status snapshot")
+	historyFile := flag.String("history-file", "/opt/NaiveProxy/history/history.sqlite", "persistent panel event database")
+ statusFile := flag.String("status-file", "/opt/NaiveProxy/panel-data/panel-status.json", "sanitized panel status snapshot")
 	authFile := flag.String("auth-file", "/opt/NaiveProxy/panel-data/auth/panel-auth.json", "administrator authentication file")
 	initAdmin := flag.Bool("init-admin", false, "create initial administrator credentials and exit")
 	generateAdmin := flag.Bool("generate-admin", false, "generate new administrator credentials and exit")
@@ -44,7 +48,9 @@ func main() {
 	flag.StringVar(&adminRecoveryPublicKey,"admin-recovery-public-key","","public RSA key for administrator recovery")
  showAdmin:=flag.Bool("show-admin",false,"show administrator credentials as root and exit")
  recoveryPrivate:=flag.String("admin-recovery-private-key","","root-only private RSA recovery key")
+ resetTOTP:=flag.Bool("reset-totp",false,"disable TOTP as root and exit")
  flag.Parse()
+ if *resetTOTP { if err:=resetTOTPFile(*authFile);err!=nil{fmt.Fprintln(os.Stderr,err);os.Exit(1)};return }
  if *showAdmin { credentials,err:=showAdminCredentials(*authFile,*recoveryPrivate);if err!=nil{fmt.Fprintln(os.Stderr,err);os.Exit(1)};_ = json.NewEncoder(os.Stdout).Encode(credentials);return }
 	if *initAdmin {
 		credentials, err := initializeAdmin(*authFile)
@@ -79,13 +85,16 @@ func main() {
  s.geo.load()
  go s.geo.run(context.Background())
  go s.runMetricsSampler(context.Background())
+ s.history,err=openHistory(*historyFile)
+ if err!=nil {fmt.Fprintln(os.Stderr,"history store unavailable:",err)} else {defer s.history.db.Close();go s.runEventMaintenance(context.Background())}
+ auth.onLogin=s.requestEntryUpdateCheck
 	httpServer := &http.Server{
 		Addr: *listen, Handler: s.routes(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 10 * time.Second,
 		WriteTimeout: 50 * time.Second,
 		IdleTimeout: 30 * time.Second,
-		MaxHeaderBytes: 1 << 20,
+		MaxHeaderBytes: 32 << 10,
 	}
 	if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		fmt.Fprintln(os.Stderr, err)

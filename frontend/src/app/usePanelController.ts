@@ -75,9 +75,10 @@ export function usePanelController(){
 
  const saveAccount=useCallback(async(values:AccountUpdate)=>{
   try{
-   await post("api/account",values);
+   const {kind,...payload}=values;
+   await post("api/account/"+kind,payload);
    sessionStorage.removeItem("np-csrf-token");
-   message.success("Данные обновлены. Войдите заново.");
+   message.success(values.kind==="username"?"Логин изменён. Войдите заново.":"Пароль изменён. Войдите заново.");
    location.replace("login");
   }catch(error){message.error(error instanceof Error?error.message:"Не удалось обновить учётные данные")}
  },[]);

@@ -507,6 +507,13 @@ func TestBridgeIssuesStableSubscriptionAndServesCurrentClientLinks(t *testing.T)
 	if got := b.handle(request{Operation:"subscription.get", Payload:json.RawMessage(`{"token":"` + tokenResult.Token + `"}`)}); got.OK {
 		t.Fatal("invalidated subscription token was still accepted")
 	}
+ rotated:=b.handle(request{Operation:"users.subscription.rotate",Payload:json.RawMessage(`{"username":"alice"}`)})
+ if !rotated.OK{t.Fatal("subscription rotation failed")}
+ rotatedRaw,_:=json.Marshal(rotated.Data);var rotatedToken struct{Token string `json:"token"`}
+ if json.Unmarshal(rotatedRaw,&rotatedToken)!=nil||len(rotatedToken.Token)!=43||rotatedToken.Token==tokenResult.Token{t.Fatal("subscription token did not change")}
+ if b.handle(request{Operation:"subscription.get",Payload:json.RawMessage(`{"token":"`+tokenResult.Token+`"}`)}).OK{t.Fatal("old subscription still valid")}
+ if !b.handle(request{Operation:"subscription.get",Payload:json.RawMessage(`{"token":"`+rotatedToken.Token+`"}`)}).OK{t.Fatal("new subscription unavailable")}
+
 }
 
 func TestBridgeRejectsSubscriptionForDisabledOrMissingUser(t *testing.T) {
@@ -563,4 +570,10 @@ func TestBridgePartialPolicyUpdatePreservesUnspecifiedFields(t *testing.T) {
  if r:=b.handle(request{Operation:"users.update",Payload:json.RawMessage(`{"username":"alice"}`)});r.OK{t.Fatal("empty patch accepted")}
  if r:=b.handle(request{Operation:"users.update",Payload:json.RawMessage(`{"username":"alice","expires_at":"","disabled":false}`)});!r.OK{t.Fatal("explicit reset failed")}
  p,_,err=b.readUserPolicy("alice");if err!=nil||p.ExpiresAt!=""||p.Disabled{t.Fatalf("reset failed: %+v %v",p,err)}
+}
+
+func TestBridgeRejectsUpdateInstallationRPC(t *testing.T){
+ b:=bridge{operations:newOperationRegistry()}
+ got:=b.handle(request{Operation:"updates.apply",Payload:json.RawMessage(`{"commit":"0123456789abcdef0123456789abcdef01234567"}`)})
+ if got.OK||got.Error!="operation is not enabled"{t.Fatalf("update installation RPC still exposed: %+v",got)}
 }

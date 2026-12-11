@@ -61,9 +61,12 @@ ADMIN_RECOVERY_KEY="${CONFIG_DIR}/admin-recovery.pem"
 ADMIN_RECOVERY_PUBLIC_KEY="${CONFIG_DIR}/admin-recovery.pub.pem"
 ADMIN_RECOVERY_STAGE=""
 CLI_DOMAIN_CHANGE=0
+CLI_AUDIT_ACTION=''
 SERVICE_FILE="${NAIVEPROXY_MANAGER_SERVICE_FILE:-/etc/systemd/system/${SERVICE_NAME}}"
 PANEL_STATE_DIR="${NAIVEPROXY_MANAGER_PANEL_STATE_DIR:-${INSTALL_ROOT}/panel-data}"
 PANEL_AUTH_DIR="${PANEL_STATE_DIR}/auth"
+HISTORY_DIR="${INSTALL_ROOT}/history"
+AUDIT_DIR="${INSTALL_ROOT}/audit"
 PANEL_BIN="${NAIVEPROXY_MANAGER_PANEL_BIN:-${INSTALL_ROOT}/bin/naiveproxy-panel}"
 BRIDGE_BIN="${NAIVEPROXY_MANAGER_BRIDGE_BIN:-${INSTALL_ROOT}/bin/naiveproxy-manager-bridge}"
 BRIDGE_SERVICE_FILE="${NAIVEPROXY_MANAGER_BRIDGE_SERVICE_FILE:-/etc/systemd/system/${BRIDGE_SERVICE_NAME}}"
@@ -88,6 +91,7 @@ CADDY_DATA_DIR="${STATE_DIR}/caddy"
 USER_USAGE_FILE="${CADDY_DATA_DIR}/user-usage.json"
 
 PREPARED_PANEL_CANDIDATE=''
+PREPARED_PANEL_COMMIT=''
 PREPARED_BRIDGE_CANDIDATE=''
 PANEL_AUTH_CANDIDATE=''
 PANEL_BASEPATH=''
@@ -288,7 +292,7 @@ assert_runtime_paths() {
     "$INSTALL_ROOT" "$CONFIG_DIR" "$STATE_DIR" "$BACKUP_ROOT" "$WEB_ROOT" "$LOG_DIR" \
     "$OUTPUT_DIR" "$CADDY_BIN" "$SELF_INSTALL_PATH" "$MANAGEMENT_COMMAND_PATH" "$SERVICE_FILE" \
     "$LOCK_FILE" "$RUNTIME_DIR" "$BUILD_ROOT" "$PANEL_STATE_DIR" "$PANEL_BIN" \
-    "$PANEL_SERVICE_FILE" "$PANEL_STATUS_FILE"; do
+    "$PANEL_SERVICE_FILE" "$PANEL_STATUS_FILE" "$HISTORY_DIR" "$AUDIT_DIR"; do
     is_safe_absolute_path "$path" || die "Небезопасный служебный путь: ${path}"
   done
   # Runtime/build cleanup must never descend into the backup storage.
@@ -971,6 +975,18 @@ if staged_domain and staged_html:
     if not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?", staged_domain):
         raise SystemExit("invalid staged decoy domain")
     decoy_dirs[staged_domain] = decoy_root / staged_domain
+# The decoy shares the panel's hostname; isolate it with an opaque origin.
+def decoy_security_headers():
+    return [
+        "            header {",
+        "                >Content-Security-Policy " + q("sandbox; default-src 'none'; script-src 'none'; connect-src 'none'; style-src 'unsafe-inline' https:; img-src data: https:; font-src data: https:; media-src data: https:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
+        '                >X-Content-Type-Options "nosniff"',
+        '                >Referrer-Policy "no-referrer"',
+        '                >X-Frame-Options "DENY"',
+        '                >Cache-Control "no-store"',
+        "            }",
+    ]
+
 for index, (domain, directory) in enumerate(sorted(decoy_dirs.items())):
     page = directory / "index.html"
     if directory.exists() and (directory.is_symlink() or not directory.is_dir()):
@@ -988,7 +1004,7 @@ for index, (domain, directory) in enumerate(sorted(decoy_dirs.items())):
         "        }",
         f"        handle @decoy_site_{index} {{",
         f"            root * {q(str(directory))}",
-        '            header Cache-Control "no-store"',
+    ] + decoy_security_headers() + [
         "            file_server",
         "        }",
     ])
@@ -1047,11 +1063,13 @@ if users:
 
 mode = decoy["mode"]
 if mode == "static":
+    lines.extend([line[4:] for line in decoy_security_headers()])
     lines.extend([
         f"        root * {q(decoy['root'])}",
         "        file_server",
     ])
 elif mode == "reverse_proxy":
+    lines.extend([line[4:] for line in decoy_security_headers()])
     lines.append(f"        reverse_proxy {q(decoy['upstream'])}")
 elif mode == "redirect":
     lines.append(f"        redir {q(decoy['redirect'])} 302")
@@ -1351,7 +1369,7 @@ install_dependencies() {
   export DEBIAN_FRONTEND=noninteractive
   apt-get -o DPkg::Lock::Timeout=300 update
   apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends \
-    ca-certificates curl dnsutils iproute2 openssl python3 qrencode tar xz-utils util-linux
+    ca-certificates curl dnsutils git iproute2 openssl python3 qrencode tar xz-utils util-linux
   maybe_fail 'dependencies'
 }
 
@@ -1757,6 +1775,7 @@ prepare_source_built_caddy() {
 
 
 prepare_candidate_binary() {
+  update_progress caddy
   ensure_runtime_dir
   ensure_build_root
   PREPARED_CANDIDATE=''
@@ -1777,6 +1796,7 @@ prepare_candidate_binary() {
 }
 
 prepare_panel_binary() {
+  update_progress panel
   ensure_runtime_dir
   ensure_build_root
   PREPARED_PANEL_CANDIDATE=''
@@ -1830,7 +1850,18 @@ prepare_panel_binary() {
   source_archive="${build_dir}/naiveproxy-source.tar.gz"
   source_root="${build_dir}/source"
   install -d -m 0700 -- "$source_root"
-  download_file "https://codeload.github.com/get-rked/NaiveProxy/tar.gz/${PANEL_SOURCE_REF}" "$source_archive"
+  # Resolve the selected moving branch once; the archive and installed
+  # release metadata refer to the exact same immutable commit.
+  local release_ref release_json
+  release_ref="${NAIVEPROXY_MANAGER_PINNED_RELEASE:-$PANEL_SOURCE_REF}"
+  if [[ "$release_ref" =~ ^[a-f0-9]{40}$ ]]; then
+    PREPARED_PANEL_COMMIT=$release_ref
+  else
+    release_json=$(git ls-remote https://github.com/get-rked/NaiveProxy.git "$release_ref")
+    PREPARED_PANEL_COMMIT=${release_json%%$'\t'*}
+  fi
+  [[ "$PREPARED_PANEL_COMMIT" =~ ^[a-f0-9]{40}$ ]] || die 'Не удалось определить коммит панели.'
+  download_file "https://codeload.github.com/get-rked/NaiveProxy/tar.gz/${PREPARED_PANEL_COMMIT}" "$source_archive"
   tar -xzf "$source_archive" -C "$source_root"
   source_dir=$(find "$source_root" -mindepth 2 -maxdepth 2 -type d -name panel -print -quit)
   frontend_dir=$(find "$source_root" -mindepth 2 -maxdepth 2 -type d -name frontend -print -quit)
@@ -2007,6 +2038,10 @@ install_layout() {
   install -d -m 0700 -o "$PANEL_USER" -g "$PANEL_GROUP" -- "$PANEL_AUTH_DIR"
   chown "$PANEL_USER:$PANEL_GROUP" "$PANEL_AUTH_DIR"
   chmod 0700 "$PANEL_AUTH_DIR"
+  [[ ! -L "$HISTORY_DIR" && ( ! -e "$HISTORY_DIR" || -d "$HISTORY_DIR" ) ]] || die 'Небезопасный каталог истории.'
+  install -d -m 0700 -o "$PANEL_USER" -g "$PANEL_GROUP" -- "$HISTORY_DIR"
+  [[ ! -L "$AUDIT_DIR" && ( ! -e "$AUDIT_DIR" || -d "$AUDIT_DIR" ) ]] || die 'Небезопасный каталог аудита.'
+  install -d -m 0700 -o root -g root -- "$AUDIT_DIR"
 }
 
 render_service_unit() {
@@ -2066,7 +2101,7 @@ After=network.target
 Type=simple
 User=${PANEL_USER}
 Group=${PANEL_GROUP}
-ExecStart=${PANEL_BIN} -listen 127.0.0.1:${PANEL_PORT} -status-file ${PANEL_STATUS_FILE} -auth-file ${PANEL_AUTH_FILE} -admin-recovery-public-key ${ADMIN_RECOVERY_PUBLIC_KEY}
+ExecStart=${PANEL_BIN} -listen 127.0.0.1:${PANEL_PORT} -status-file ${PANEL_STATUS_FILE} -auth-file ${PANEL_AUTH_FILE} -admin-recovery-public-key ${ADMIN_RECOVERY_PUBLIC_KEY} -history-file ${HISTORY_DIR}/history.sqlite
 Restart=on-failure
 RestartSec=3s
 TimeoutStopSec=5s
@@ -2075,7 +2110,7 @@ PrivateDevices=true
 ProtectSystem=strict
 ProtectHome=true
 ReadOnlyPaths=${PANEL_STATUS_FILE}
-ReadWritePaths=${PANEL_AUTH_DIR}
+ReadWritePaths=${PANEL_AUTH_DIR} ${HISTORY_DIR}
 NoNewPrivileges=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
@@ -2110,7 +2145,7 @@ Type=simple
 User=root
 Group=${PANEL_GROUP}
 SupplementaryGroups=${SERVICE_GROUP}
-ExecStart=${BRIDGE_BIN} -socket ${BRIDGE_SOCKET_PATH} -status-file ${PANEL_STATUS_FILE} -clients-dir ${OUTPUT_DIR} -subscription-file ${PANEL_STATE_DIR}/subscriptions.json -group ${PANEL_GROUP} -manager-command ${SELF_INSTALL_PATH} -backup-root ${BACKUP_ROOT} -install-root ${INSTALL_ROOT} -lock-file ${LOCK_FILE} -operation-file /run/lock/naiveproxy-manager-bridge-operations.json -policy-file ${USER_POLICY_FILE} -usage-file ${USER_USAGE_FILE}
+ExecStart=${BRIDGE_BIN} -socket ${BRIDGE_SOCKET_PATH} -status-file ${PANEL_STATUS_FILE} -clients-dir ${OUTPUT_DIR} -subscription-file ${PANEL_STATE_DIR}/subscriptions.json -group ${PANEL_GROUP} -panel-user ${PANEL_USER} -audit-dir ${AUDIT_DIR} -audit-legacy-dir ${CONFIG_DIR} -manager-command ${SELF_INSTALL_PATH} -backup-root ${BACKUP_ROOT} -install-root ${INSTALL_ROOT} -lock-file ${LOCK_FILE} -operation-file /run/lock/naiveproxy-manager-bridge-operations.json -policy-file ${USER_POLICY_FILE} -usage-file ${USER_USAGE_FILE}
 Restart=on-failure
 RestartSec=2s
 TimeoutStopSec=90s
@@ -2165,7 +2200,7 @@ safe_remove_managed_target() {
   for item in \
     "$CONFIG_DIR" "$CADDY_BIN" "$SERVICE_FILE" "$WEB_ROOT" "$OUTPUT_DIR" \
     "$SELF_INSTALL_PATH" "$MANAGEMENT_COMMAND_PATH" "$CADDY_DATA_DIR" "$LOG_DIR" \
-    "$PANEL_STATE_DIR" "$PANEL_BIN" "$PANEL_SERVICE_FILE" "$BRIDGE_BIN" "$BRIDGE_SERVICE_FILE" "$STATE_DIR"; do
+    "$PANEL_STATE_DIR" "$PANEL_BIN" "$PANEL_SERVICE_FILE" "$BRIDGE_BIN" "$BRIDGE_SERVICE_FILE" "$STATE_DIR" "$HISTORY_DIR" "$AUDIT_DIR"; do
     [[ "$target" == "$item" ]] && allowed=1
   done
   (( allowed == 1 )) || die "Отмена удаления: путь не принадлежит NaiveProxy: ${target}"
@@ -2455,6 +2490,7 @@ handle_error() {
   trap - ERR
   error "Ошибка на строке ${line}; команда: ${command}."
   rollback_transaction || true
+  if [[ -n "$CLI_AUDIT_ACTION" ]]; then audit_cli "$CLI_AUDIT_ACTION" error || true; fi
   if (( DECOY_ERROR_STAGE != 0 )); then exit "$DECOY_ERROR_STAGE"; fi
   exit "$exit_code"
 }
@@ -3098,6 +3134,8 @@ panel_state_dir = pathlib.Path(sys.argv[-1])
 resources = {}
 
 def add_resource(path):
+    if path.parent == config_root and (path.name in {"audit.lock", "audit-policy.json", "audit.jsonl", "audit.jsonl.1"} or path.name.startswith("audit.jsonl.")):
+        return
     if path.is_symlink() or not path.exists():
         return
     stat = path.stat()
@@ -3206,7 +3244,7 @@ verify_manifest_drift() {
   [[ -f "$MANIFEST_FILE" && ! -L "$MANIFEST_FILE" ]] || return 0
   local python_bin
   python_bin=$(find_python) || die 'Для проверки drift нужен Python 3.'
-  "$python_bin" - "$MANIFEST_FILE" <<'PY'
+  "$python_bin" - "$MANIFEST_FILE" "$CONFIG_DIR" <<'PY'
 import hashlib
 import json
 import os
@@ -3218,6 +3256,8 @@ with open(sys.argv[1], "r", encoding="utf-8") as fh:
 bad = []
 for name, expected in manifest.get("resources", {}).items():
     path = pathlib.Path(name)
+    if path.parent == pathlib.Path(sys.argv[2]) and (path.name in {"audit.lock", "audit-policy.json", "audit.jsonl", "audit.jsonl.1"} or path.name.startswith("audit.jsonl.")):
+        continue
     expected_kind = expected.get("kind", "file")
     kind_matches = path.is_dir() if expected_kind == "directory" else path.is_file()
     if not kind_matches or path.is_symlink():
@@ -3347,10 +3387,12 @@ apply_installation() {
   local users_file=$3
   local caddy_file=$4
 
+  update_progress backup
   # Service identities must exist before transaction snapshots and file installation.
   ensure_service_identity
   ensure_panel_identity
   begin_transaction
+  update_progress apply
   install_layout
   install_admin_recovery_keys
   prepare_tls_assets
@@ -3377,10 +3419,13 @@ apply_installation() {
   systemctl enable "$SERVICE_NAME" >/dev/null
   systemctl restart "$SERVICE_NAME"
   maybe_fail 'service_started'
+  update_progress health
   run_local_health_checks
 
   replace_client_bundle "$plan_file" "$users_file"
   maybe_fail 'client_bundle_written'
+  update_progress commit
+  write_installed_release
   install_manifest
   commit_transaction
   remove_legacy_management_link
@@ -3900,6 +3945,14 @@ stage_installed_binary() {
   # predates per-user policy and traffic accounting support.
   caddy_has_user_accounting "$CADDY_BIN" || return 1
   local installed_version
+  if [[ -f "${PANEL_STATE_DIR}/release.json" ]]; then
+    local installed_forwardproxy
+    installed_forwardproxy=$("$(find_python)" -c 'import json,sys; print(json.load(open(sys.argv[1])).get("forwardproxy",""))' "${PANEL_STATE_DIR}/release.json") || return 1
+    [[ "$installed_forwardproxy" == "$FORWARDPROXY_SOURCE_REF" ]] || return 1
+  else
+    # The legacy installation has no verifiable module revision. Rebuild once.
+    return 1
+  fi
   installed_version=$("$CADDY_BIN" version 2>/dev/null) || return 1
   grep -Fq "${CADDY_CORE_VERSION}" <<<"$installed_version" || return 1
   ensure_runtime_dir
@@ -4921,7 +4974,7 @@ uninstall_flow() {
   warn "Клиентские файлы будут удалены; резервные копии ${BACKUP_ROOT} сохранятся."
   local target backup_path target_path
   backup_path=$(realpath -m -- "$BACKUP_ROOT")
-  for target in "$CONFIG_DIR" "$STATE_DIR" "$WEB_ROOT" "$LOG_DIR" "$OUTPUT_DIR" "$PANEL_STATE_DIR" "$BUILD_ROOT" "$RUNTIME_DIR" "$(dirname "$CADDY_BIN")"; do
+  for target in "$CONFIG_DIR" "$STATE_DIR" "$WEB_ROOT" "$LOG_DIR" "$OUTPUT_DIR" "$PANEL_STATE_DIR" "$BUILD_ROOT" "$RUNTIME_DIR" "$HISTORY_DIR" "$AUDIT_DIR" "$(dirname "$CADDY_BIN")"; do
     target_path=$(realpath -m -- "$target")
     [[ "$backup_path" != "$target_path" && "$backup_path" != "$target_path/"* ]] || die "Резервные копии находятся внутри удаляемого пути: $target"
   done
@@ -4966,6 +5019,8 @@ uninstall_flow() {
   remove_legacy_management_link
   rm -f -- /run/lock/naiveproxy-manager-bridge-operations.json
   safe_remove_managed_target "$STATE_DIR"
+  safe_remove_managed_target "$HISTORY_DIR"
+  safe_remove_managed_target "$AUDIT_DIR"
   rmdir -- "$(dirname "$CADDY_BIN")" 2>/dev/null || true
   cleanup_runtime_dir
   if [[ -f "$RUNTIME_DIR/.owner" && ! -L "$RUNTIME_DIR/.owner" ]] && grep -Fxq "$APP_ID" "$RUNTIME_DIR/.owner"; then
@@ -5159,6 +5214,7 @@ noninteractive_guard() {
 }
 
 apply_noninteractive_loaded_plan() {
+  update_progress dependencies
   validate_settings
   validate_user_arrays || die 'Невалидный набор пользователей.'
   check_supported_platform
@@ -5320,11 +5376,45 @@ change_panel_admin_flow() {
 
 # Hold the installer lock only for an action, never while browsing menus
 # or sending a user operation to manager bridge (which needs its own lock).
+audit_cli() {
+  # Only fixed action labels, never arguments or credentials. Root bridge and
+  # CLI use the same lock and bounded log; the panel has restricted audit RPC access.
+  [[ "$TEST_MODE" != 1 && "$SOURCE_ONLY" != 1 && -d "$CONFIG_DIR" && ! -L "$CONFIG_DIR" ]] || return 0
+  if [[ -x "$BRIDGE_BIN" && ! -L "$BRIDGE_BIN" && $("$BRIDGE_BIN" -h 2>&1) == *"-audit-cli-action"* ]]; then
+    "$BRIDGE_BIN" -install-root "$INSTALL_ROOT" -audit-dir "$AUDIT_DIR" -audit-legacy-dir "$CONFIG_DIR" -audit-cli-action "$1" -audit-cli-status "$2"
+    return
+  fi
+  "$(find_python)" - "$CONFIG_DIR" "$1" "$2" <<'PY'
+import fcntl,json,os,pathlib,stat,sys,time
+root,action,status=sys.argv[1:]
+if not all(c.isascii() and (c.isalnum() or c in "._-") for c in action+status): raise SystemExit(1)
+root=pathlib.Path(root)
+flags=os.O_NOFOLLOW|os.O_CLOEXEC
+def secure(fd):
+    s=os.fstat(fd)
+    if not stat.S_ISREG(s.st_mode) or s.st_uid!=0 or stat.S_IMODE(s.st_mode)!=0o600: raise OSError("unsafe audit file")
+with os.fdopen(os.open(root/"audit.lock",os.O_CREAT|os.O_RDWR|flags,0o600),"r+") as lock:
+    secure(lock.fileno());fcntl.flock(lock,fcntl.LOCK_EX)
+    path=root/"audit.jsonl"
+    if path.exists() or path.is_symlink():
+        s=path.lstat()
+        if not stat.S_ISREG(s.st_mode) or s.st_uid!=0 or stat.S_IMODE(s.st_mode)!=0o600: raise OSError("unsafe audit file")
+        if s.st_size>=2*1024*1024: os.replace(path,root/"audit.jsonl.1")
+    with os.fdopen(os.open(path,os.O_WRONLY|os.O_APPEND|os.O_CREAT|flags,0o600),"a") as out:
+        secure(out.fileno())
+        out.write(json.dumps({"at":int(time.time()),"source":"cli","action":action,"target":"","status":status})+"\n")
+PY
+}
+
 management_locked_action() {
   acquire_lock
   ensure_runtime_dir
   recover_incomplete_transaction
+  CLI_AUDIT_ACTION="cli.$1"
+  audit_cli "$CLI_AUDIT_ACTION" started || true
   "$@"
+  audit_cli "$CLI_AUDIT_ACTION" completed || true
+  CLI_AUDIT_ACTION=''
   cleanup_runtime_dir
   cleanup_build_area
   if ! is_test_mode; then exec 9>&-; fi
@@ -5433,7 +5523,10 @@ cli_usage() {
   panel set-domains [--proxy DOMAIN] [--probe DOMAIN] --yes
   panel rotate-basepath --yes              Сгенерировать новый адрес панели
   panel reset-admin --yes                  Сгенерировать новые данные админа
+  panel reset-totp --yes                   Отключить TOTP (аварийный доступ root)
 
+  update --check                          Проверить обновление из текущей ветки
+  update --yes                            Установить обновление (root)
   status                                  Состояние установки
   diagnose                                Healthcheck (код 1 при ошибках)
   cleanup                                 Очистить временные файлы
@@ -5563,11 +5656,11 @@ cli_panel_command() {
       cli_installed_guard
       noninteractive_guard
       if [[ "$action" == show ]]; then show_panel_credentials; else load_settings; printf 'Прокси: %s\nProbe: %s\n' "$DOMAIN" "$PROBE_SECRET"; fi ;;
-    rotate-basepath|reset-admin)
+    rotate-basepath|reset-admin|reset-totp)
       [[ $# == 1 && "$1" == --yes ]] || die 'Подтвердите изменение флагом --yes.'
       cli_installed_guard
       noninteractive_guard
-      if [[ "$action" == rotate-basepath ]]; then change_panel_basepath_flow --yes; else change_panel_admin_flow --yes; fi ;;
+      case "$action" in rotate-basepath) change_panel_basepath_flow --yes ;; reset-admin) change_panel_admin_flow --yes ;; reset-totp) reset_panel_totp ;; esac ;;
     set-domains)
       while (( $# > 0 )); do
         case "$1" in
@@ -5593,7 +5686,13 @@ cli_dispatch() {
   done
   case "$group" in
     users) cli_users_command "$@" ;;
-    panel) cli_panel_command "$@" ;;
+    update) cli_update_command "$@" ;;
+    panel)
+      case "${1:-}" in set-domains|rotate-basepath|reset-admin|reset-totp) CLI_AUDIT_ACTION="panel.$1" ;; esac
+      if [[ -n "$CLI_AUDIT_ACTION" ]]; then audit_cli "$CLI_AUDIT_ACTION" started || true; fi
+      cli_panel_command "$@"
+      if [[ -n "$CLI_AUDIT_ACTION" ]]; then audit_cli "$CLI_AUDIT_ACTION" succeeded || true; fi
+      CLI_AUDIT_ACTION='' ;;
     status|diagnose|cleanup)
       [[ $# == 0 ]] || die 'Лишние аргументы.'
       cli_installed_guard
@@ -5601,7 +5700,7 @@ cli_dispatch() {
       case "$group" in
         status) show_installation_status ;;
         diagnose) diagnose_installation --cli ;;
-        cleanup) cleanup_managed_garbage ;;
+        cleanup) CLI_AUDIT_ACTION=cli.cleanup; audit_cli "$CLI_AUDIT_ACTION" started || true; cleanup_managed_garbage; audit_cli "$CLI_AUDIT_ACTION" succeeded || true; CLI_AUDIT_ACTION='' ;;
       esac ;;
     uninstall)
       for arg in "$@"; do
@@ -5614,8 +5713,119 @@ cli_dispatch() {
       [[ "$yes" == 1 ]] || die 'Для полного удаления требуется --yes.'
       cli_installed_guard
       noninteractive_guard
-      uninstall_flow --yes "$drift" ;;
+      CLI_AUDIT_ACTION=cli.uninstall
+      audit_cli "$CLI_AUDIT_ACTION" started || true
+      uninstall_flow --yes "$drift"
+      CLI_AUDIT_ACTION='' ;;
   esac
+}
+
+cli_update_command() {
+  [[ $# == 1 && ( "$1" == --check || "$1" == --yes ) ]] ||
+    die 'Использование: naiveproxy-manager update --check | --yes'
+  cli_installed_guard
+  [[ "$PANEL_SOURCE_REF" == refs/heads/main || "$PANEL_SOURCE_REF" == refs/heads/feature/panel-architecture-migration ]] ||
+    die 'Недопустимая ветка обновления.'
+  local installed latest relation
+  [[ -f "${PANEL_STATE_DIR}/release.json" && ! -L "${PANEL_STATE_DIR}/release.json" ]] ||
+    die 'Версия установки неизвестна. Один раз обновитесь обычным установщиком.'
+  installed=$("$(find_python)" -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' "${PANEL_STATE_DIR}/release.json")
+  [[ "$installed" =~ ^[a-f0-9]{40}$ ]] || die 'Версия установки неизвестна.'
+  latest=$(git ls-remote https://github.com/get-rked/NaiveProxy.git "$PANEL_SOURCE_REF")
+  latest=${latest%%$'\t'*}
+  [[ "$latest" =~ ^[a-f0-9]{40}$ ]] || die 'Не удалось определить доступную версию.'
+  printf 'Ветка: %s\nУстановлено: %s\nДоступно: %s\n' "${PANEL_SOURCE_REF#refs/heads/}" "$installed" "$latest"
+  if [[ "$installed" == "$latest" ]]; then info 'Установлена актуальная версия.'; return 0; fi
+  relation=$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 \
+    "https://api.github.com/repos/get-rked/NaiveProxy/compare/${installed}...${latest}" |
+    "$(find_python)" -c 'import json,sys; print(json.load(sys.stdin)["status"])')
+  [[ "$relation" == ahead ]] || die 'Ветка не является продолжением установленной версии; понижение версии запрещено.'
+  if [[ "$1" == --check ]]; then info 'Доступно обновление. Для установки: naiveproxy-manager update --yes'; return 0; fi
+  # The root caller owns the service, which survives the bridge/panel restart.
+  # Do not acquire the installer lock here: the child owns that lock.
+  systemd-run --unit=naiveproxy-stable-update --collect --wait --pipe \
+    --property=Type=exec --property=RuntimeMaxSec=3600 --property=TimeoutStopSec=120 \
+    "$SELF_INSTALL_PATH" --internal-update-stable "$latest"
+}
+
+write_update_status() {
+  local commit=$1 status=$2 stage=$3 temp
+  [[ "$commit" =~ ^[a-f0-9]{40}$ && "$status" =~ ^(running|succeeded|failed)$ && "$stage" =~ ^[a-z_]+$ ]] || return 1
+  [[ -d "$PANEL_STATE_DIR" && ! -L "$PANEL_STATE_DIR" ]] || return 1
+  temp=$(mktemp "${PANEL_STATE_DIR}/.update-status.XXXXXX")
+  printf '{"status":"%s","stage":"%s","commit":"%s","at":%s}\n' "$status" "$stage" "$commit" "$(date +%s)" >"$temp"
+  chmod 0644 "$temp"
+  chown root:root "$temp"
+  mv -fT -- "$temp" "${PANEL_STATE_DIR}/update-status.json"
+}
+
+update_progress() {
+  local commit=${NAIVEPROXY_MANAGER_UPDATE_COMMIT:-}
+  [[ "$commit" =~ ^[a-f0-9]{40}$ ]] || return 0
+  if ! write_update_status "$commit" running "$1"; then warn 'Не удалось сохранить этап обновления.'; fi
+}
+
+write_installed_release() {
+  [[ "$PREPARED_PANEL_COMMIT" =~ ^[a-f0-9]{40}$ ]] || return 0
+  local temp
+  temp=$(mktemp "${RUNTIME_DIR}/release.XXXXXX")
+  printf '{"commit":"%s","branch":"%s","caddy":"%s","forwardproxy":"%s"}\n' "$PREPARED_PANEL_COMMIT" "$PANEL_SOURCE_REF" "$CADDY_CORE_VERSION" "$FORWARDPROXY_SOURCE_REF" >"$temp"
+  install_file_atomically "$temp" "${PANEL_STATE_DIR}/release.json" 0644 root root
+}
+# Root CLI owns the update service. No web or Manager Bridge RPC can start it.
+run_stable_update() {
+  require_root
+  assert_runtime_paths
+  [[ $# == 1 && "$1" =~ ^[a-f0-9]{40}$ ]] || die 'Недопустимый коммит обновления.'
+  local requested=$1 latest installed compare temp script_file rc=0
+  [[ "$PANEL_SOURCE_REF" == refs/heads/main || "$PANEL_SOURCE_REF" == refs/heads/feature/panel-architecture-migration ]] || die 'Недопустимая ветка обновления.'
+  [[ -f "$SETTINGS_FILE" && -f "$USERS_FILE" && -f "${PANEL_STATE_DIR}/release.json" ]] || die 'Неизвестная версия установки.'
+  installed=$("$(find_python)" -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' "${PANEL_STATE_DIR}/release.json")
+  [[ "$installed" =~ ^[a-f0-9]{40}$ && "$installed" != "$requested" ]] || die 'Обновление не требуется.'
+  # This directory is private and is not part of the installer staging area.
+  temp=$(mktemp -d "${STATE_DIR}/stable-update.XXXXXX")
+  chmod 0700 "$temp"
+  script_file="$temp/naiveproxy-manager.sh"
+  write_update_status "$requested" running verify
+  audit_cli update.stable started || true
+  # Separate strict child shell: failures must not be masked by a conditional
+  # invocation of the installer functions. The existing installer owns flock.
+  (
+    trap - ERR EXIT INT TERM
+    set -Eeuo pipefail
+    latest=$(git ls-remote https://github.com/get-rked/NaiveProxy.git "$PANEL_SOURCE_REF")
+    latest=${latest%%$'\t'*}
+    [[ "$latest" == "$requested" ]]
+    download_file "https://api.github.com/repos/get-rked/NaiveProxy/compare/${installed}...${requested}" "$temp/compare.json"
+    compare=$("$(find_python)" -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"])' "$temp/compare.json")
+    [[ "$compare" == ahead ]]
+    write_update_status "$requested" running download
+    download_file "https://raw.githubusercontent.com/get-rked/NaiveProxy/${requested}/naiveproxy-manager.sh" "$script_file"
+    chmod 0700 "$script_file"
+    bash -n "$script_file"
+    NAIVEPROXY_MANAGER_UPDATE_COMMIT="$requested" NAIVEPROXY_MANAGER_PINNED_RELEASE="$requested" bash "$script_file" --apply-manifest "$SETTINGS_FILE" "$USERS_FILE" --yes
+  ) &
+  local child=$!
+  if wait "$child"; then write_update_status "$requested" succeeded complete; audit_cli update.stable succeeded || true; else rc=$?; write_update_status "$requested" failed error; audit_cli update.stable failed || true; fi
+  rm -rf -- "$temp"
+  return "$rc"
+}
+reset_panel_totp() {
+  local candidate
+  candidate=$(mktemp "${RUNTIME_DIR}/reset-totp.XXXXXX")
+  cp -- "$PANEL_AUTH_FILE" "$candidate"
+  chmod 0600 "$candidate"
+  local previous
+  previous=$(mktemp "${RUNTIME_DIR}/reset-totp-previous.XXXXXX")
+  cp -- "$PANEL_AUTH_FILE" "$previous"
+  "$PANEL_BIN" -auth-file "$candidate" -reset-totp
+  install_file_atomically "$candidate" "$PANEL_AUTH_FILE" 0600 "$PANEL_USER" "$PANEL_GROUP"
+  if ! systemctl restart "$PANEL_SERVICE_NAME" || ! systemctl is-active --quiet "$PANEL_SERVICE_NAME"; then
+    install_file_atomically "$previous" "$PANEL_AUTH_FILE" 0600 "$PANEL_USER" "$PANEL_GROUP"
+    systemctl restart "$PANEL_SERVICE_NAME" || true
+    die 'Панель не запустилась. Прежняя конфигурация TOTP восстановлена.'
+  fi
+  success 'TOTP отключён. Войдите с логином и паролем.'
 }
 
 main() {
@@ -5627,9 +5837,13 @@ main() {
     --help | -h)
       if [[ "$(basename -- "$0")" == naiveproxy-manager ]]; then cli_usage; else print_help; cli_usage; fi
       ;;
-    users|panel|status|diagnose|cleanup|uninstall)
+    users|panel|update|status|diagnose|cleanup|uninstall)
       shift
       cli_dispatch "$command" "$@"
+      ;;
+    --internal-update-stable)
+      shift
+      run_stable_update "$@"
       ;;
     --internal-render-bridge-unit)
       [[ $# == 2 ]] || die 'Укажите путь для временного systemd unit.'

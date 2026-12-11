@@ -84,6 +84,7 @@ type operationRegistry struct {
 }
 
 type bridge struct {
+ auditDir string
     policyFile string
     usageFile string
     backupRoot string
@@ -104,6 +105,7 @@ func newOperationRegistry() *operationRegistry {
 }
 
 func (b bridge) handle(req request) response {
+ if stableUpdateMutation(req.Operation)&&b.stableUpdateActive(){return response{Error:"stable update is running; retry after completion"}}
 	switch req.Operation {
 	case "health":
 		if len(req.Payload) != 0 && string(req.Payload) != "null" {
@@ -123,9 +125,14 @@ func (b bridge) handle(req request) response {
 		return response{OK: true, Data: map[string]any{"users": snapshot.Usernames, "details": details}}
 	case "users.clients":
 		return b.userClientBundle(req)
-	case "users.subscription":
+	case "users.subscription", "users.subscription.rotate":
+        subscriptionMutex.Lock();defer subscriptionMutex.Unlock()
 		return b.subscriptionForUser(req)
+ case "audit.list","audit.export": return b.auditList(req)
+ case "audit.policy.get","audit.policy.set","audit.clear": return b.auditManage(req)
+ case "updates.status": return b.updateStatus(req)
 	case "subscription.get":
+        subscriptionMutex.Lock();defer subscriptionMutex.Unlock()
 		return b.subscriptionContent(req)
 	case "routing.get":
 		if len(req.Payload)!=0 && string(req.Payload)!="null" {return response{Error:"unexpected payload"}}
@@ -154,14 +161,7 @@ func (b bridge) handle(req request) response {
 		}
 		return response{OK: true, Data: map[string]any{"rules": rules}}
 	case "users.create", "users.delete", "users.rotate", "users.rename", "users.reset-traffic":
-		result := b.startUserChange(req)
-		if result.OK && (req.Operation == "users.create" || req.Operation == "users.delete" || req.Operation == "users.rename") {
-			var payload userChangePayload
-			if json.Unmarshal(req.Payload, &payload) == nil {
-				b.invalidateSubscription(payload.Username)
-			}
-		}
-		return result
+		return b.startUserChange(req)
 	case "users.update":
 		return b.updateUserPolicy(req)
 	case "connection.update":
@@ -413,6 +413,7 @@ func (b bridge) runUserChange(id, username, operation string, policy accountPoli
 		if hadPreviousPolicy { _ = b.applyUserPolicy(username, "users.update", previousPolicy) } else { _ = b.applyUserPolicy(username, "users.delete", accountPolicy{}) }
 	}
 	if succeeded {
+        if operation=="users.create"||operation=="users.delete"||operation=="users.rename"{subscriptionMutex.Lock();b.invalidateSubscription(username);subscriptionMutex.Unlock()}
 		b.updateOperation(id, "succeeded")
 	} else {
 		failure := "manager command failed; inspect the manager bridge journal"
@@ -448,6 +449,7 @@ func (b bridge) setOperationResult(id, status, message string) {
 	b.operations.jobs[id] = job
 	if status == "succeeded" || status == "failed" {
 		b.operations.active = false
+        b.appendAudit("bridge","operation.finish",job.ID,status)
 	}
 }
 
@@ -828,7 +830,9 @@ func serveConnection(conn net.Conn, b bridge) {
 	if len(line)>maxMessageSize && req.Operation!="decoy.update" {
   _=json.NewEncoder(conn).Encode(response{Error:"invalid request"});return
  }
- _ = json.NewEncoder(conn).Encode(b.handle(req))
+ result:=b.handle(req)
+ b.auditRequest(conn,req,result)
+ _ = json.NewEncoder(conn).Encode(result)
 }
 
 func prepareSocket(path, group string) (net.Listener, error) {
@@ -889,6 +893,7 @@ func main() {
 	clientsDir := flag.String("clients-dir", "/opt/NaiveProxy/clients", "private client export directory")
 	subscriptionFile := flag.String("subscription-file", "/opt/NaiveProxy/panel-data/subscriptions.json", "root-only subscription token storage")
 	group := flag.String("group", "naiveproxy-panel", "panel access group")
+ panelUser := flag.String("panel-user","naiveproxy-panel","only non-root account allowed to use manager RPC")
 	managerCommand := flag.String("manager-command", "/opt/NaiveProxy/bin/naiveproxy-manager", "fixed root manager command for user changes")
 	policyFile := flag.String("policy-file", "/opt/NaiveProxy/config/users-policy.json", "root-owned user policy file")
 	usageFile := flag.String("usage-file", "/opt/NaiveProxy/data/caddy/user-usage.json", "proxy user traffic usage file")
@@ -896,7 +901,22 @@ func main() {
 	installRoot := flag.String("install-root", "/opt/NaiveProxy", "NaiveProxy installation root")
 	operationFile := flag.String("operation-file", "/run/lock/naiveproxy-manager-bridge-operations.json", "persistent backup operation status")
 	lockFile := flag.String("lock-file", "/run/lock/naiveproxy-manager.lock", "manager transaction lock file")
-	flag.Parse()
+ auditDir:=flag.String("audit-dir","","root audit directory (defaults to install-root/audit)")
+ auditLegacyDir:=flag.String("audit-legacy-dir","","legacy config directory (defaults to install-root/config)")
+ auditCLIAction:=flag.String("audit-cli-action","","append fixed CLI event and exit")
+ auditCLIStatus:=flag.String("audit-cli-status","","CLI event result")
+ flag.Parse()
+ if *auditLegacyDir==""{*auditLegacyDir=filepath.Join(*installRoot,"config")}
+ auditBridge:=bridge{installRoot:*installRoot,auditDir:*auditDir}
+ if err:=auditBridge.initializeAudit(*auditLegacyDir);err!=nil{fmt.Fprintln(os.Stderr,"audit initialization:",err);os.Exit(1)}
+ if *auditCLIAction!=""{
+  if os.Geteuid()!=0||len(*auditCLIAction)>100||len(*auditCLIStatus)>32||strings.Trim(*auditCLIAction,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")!=""||*auditCLIStatus==""||strings.Trim(*auditCLIStatus,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")!=""{os.Exit(2)}
+  b:=bridge{installRoot:*installRoot,auditDir:*auditDir}
+  if err:=b.maintainAudit();err!=nil{fmt.Fprintln(os.Stderr,"audit maintenance:",err)}
+  if err:=b.writeAudit("cli",*auditCLIAction,"",*auditCLIStatus);err!=nil{fmt.Fprintln(os.Stderr,"audit append:",err);os.Exit(1)};return
+ }
+ panelUID,err:=resolvePanelUID(*panelUser)
+ if err!=nil{fmt.Fprintln(os.Stderr,"invalid panel service identity:",err);os.Exit(1)}
 
 	listener, err := prepareSocket(*socket, *group)
 	if err != nil {
@@ -912,8 +932,9 @@ func main() {
 		fmt.Fprintln(os.Stderr, "manager command is unavailable or unsafe")
 		os.Exit(1)
 	}
-	bridge := bridge{statusFile: *statusFile, clientsDir: *clientsDir, subscriptionFile: *subscriptionFile, managerCommand: *managerCommand, operations: newOperationRegistry(), startDelay: 2 * time.Second, backupRoot: *backupRoot, installRoot: *installRoot, lockFile: *lockFile, operationFile: *operationFile, policyFile:*policyFile, usageFile:*usageFile}
-	signals := make(chan os.Signal, 1)
+	bridge := bridge{auditDir:*auditDir,statusFile: *statusFile, clientsDir: *clientsDir, subscriptionFile: *subscriptionFile, managerCommand: *managerCommand, operations: newOperationRegistry(), startDelay: 2 * time.Second, backupRoot: *backupRoot, installRoot: *installRoot, lockFile: *lockFile, operationFile: *operationFile, policyFile:*policyFile, usageFile:*usageFile}
+ go func(){ticker:=time.NewTicker(time.Minute);defer ticker.Stop();for{if err:=bridge.maintainAudit();err!=nil{fmt.Fprintln(os.Stderr,"audit maintenance:",err)};<-ticker.C}}()
+ signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
 		<-signals
@@ -930,6 +951,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, "manager bridge accept failed")
 			continue
 		}
+        if !allowedPeer(conn,panelUID){_ = conn.Close();continue}
 		select {
 		case connectionSlots <- struct{}{}:
 			go func() {
@@ -937,6 +959,7 @@ func main() {
 				serveConnection(conn, bridge)
 			}()
 		default:
+			_ = conn.SetWriteDeadline(time.Now().Add(100*time.Millisecond))
 			_ = json.NewEncoder(conn).Encode(response{Error: "manager bridge is busy"})
 			_ = conn.Close()
 		}

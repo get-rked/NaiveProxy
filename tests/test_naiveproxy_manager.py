@@ -10,6 +10,7 @@ import shutil
 import socketserver
 import threading
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -383,6 +384,9 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         )
         config = result.stdout
         self.assertIn("@decoy_site_0", config)
+        self.assertIn("sandbox; default-src", config)
+        self.assertIn("script-src 'none'", config)
+        self.assertIn("form-action 'none'", config)
         self.assertIn("host proxy.example.com", config)
         self.assertIn("not method CONNECT", config)
         self.assertIn(
@@ -1573,7 +1577,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
     def test_installer_uses_migrated_panel_release_for_install_and_update(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
         self.assertRegex(source, r"readonly PANEL_SOURCE_REF='refs/heads/[A-Za-z0-9._/-]+'")
-        self.assertIn('codeload.github.com/get-rked/NaiveProxy/tar.gz/${PANEL_SOURCE_REF}', source)
+        self.assertIn('codeload.github.com/get-rked/NaiveProxy/tar.gz/${PREPARED_PANEL_COMMIT}', source)
         panel_builder = source.split("prepare_panel_binary() {", 1)[1].split("\n}", 1)[0]
         self.assertIn("PANEL_SOURCE_REF", panel_builder)
         self.assertIn('"$node_bin" "$npm_bin" install', panel_builder)
@@ -1783,6 +1787,7 @@ diagnose_installation(){ printf 'diagnose\n'; return 1; }
 cleanup_managed_garbage(){ printf 'cleanup\n'; }
 show_installation_status(){ printf 'status\n'; }
 generate_password(){ printf 'GeneratedPass12345'; }
+cli_update_command(){ printf 'update:%s\n' "$1"; }
 cli_dispatch "$@"
 '''
         def invoke(*args, data=None, check=True):
@@ -1802,6 +1807,8 @@ cli_dispatch "$@"
         self.assertEqual(invoke("uninstall","--yes").stdout.strip(), "uninstall:--yes:")
         self.assertEqual(invoke("uninstall","--accept-drift","--yes").stdout.strip(), "uninstall:--yes:--accept-drift")
         self.assertEqual(invoke("status").stdout.strip(), "status")
+        self.assertEqual(invoke("update","--check").stdout.strip(), "update:--check")
+        self.assertEqual(invoke("update","--yes").stdout.strip(), "update:--yes")
         self.assertEqual(invoke("cleanup").stdout.strip(), "cleanup")
         self.assertEqual(invoke("diagnose",check=False).returncode,1)
         for args in [("users","delete","alice"),("users","update","alice"),("users","update","alice","--limit-gb","-1"),("users","update","alice","--enabled","--disabled"),("panel","set-domains","--proxy","proxy.example.com"),("uninstall",),("cleanup","--unknown")]:
@@ -1809,6 +1816,92 @@ cli_dispatch "$@"
             self.assertNotEqual(p.returncode,0,args)
             self.assertEqual(p.stdout,"",args)
         self.assertIn("users list",invoke("users","--help").stdout)
+
+    def test_stable_update_pins_commit_and_rejects_downgrade(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        runner = source.split("run_stable_update() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("refs/heads/main", runner)
+        self.assertIn('git ls-remote https://github.com/get-rked/NaiveProxy.git "$PANEL_SOURCE_REF"', runner)
+        self.assertIn('[[ "$latest" == "$requested" ]]', runner)
+        self.assertIn('[[ "$compare" == ahead ]]', runner)
+        self.assertLess(runner.index('[[ "$compare" == ahead ]]'), runner.index("raw.githubusercontent.com"))
+        self.assertIn('NAIVEPROXY_MANAGER_PINNED_RELEASE="$requested"', runner)
+        self.assertIn('--apply-manifest "$SETTINGS_FILE" "$USERS_FILE" --yes', runner)
+        self.assertIn('write_update_status "$requested" failed error', runner)
+
+    def test_history_storage_is_separate_from_config_rollback(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        begin = source.split("begin_transaction() {",1)[1].split("\n}",1)[0]
+        self.assertNotIn("HISTORY_DIR",begin)
+        self.assertIn('HISTORY_DIR="${INSTALL_ROOT}/history"', source)
+        self.assertIn('safe_remove_managed_target "$HISTORY_DIR"',source)
+        self.assertIn('ReadWritePaths=${PANEL_AUTH_DIR} ${HISTORY_DIR}',source)
+
+    def test_update_command_is_root_cli_and_preserves_channel(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        cli = source.split("cli_update_command() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("cli_installed_guard", cli)
+        self.assertIn('git ls-remote https://github.com/get-rked/NaiveProxy.git "$PANEL_SOURCE_REF"', cli)
+        self.assertIn('[[ "$relation" == ahead ]]', cli)
+        self.assertLess(cli.index('if [[ "$1" == --check ]]'), cli.index("systemd-run"))
+        self.assertIn('systemd-run --unit=naiveproxy-stable-update --collect --wait --pipe', cli)
+        self.assertIn('"$SELF_INSTALL_PATH" --internal-update-stable "$latest"', cli)
+
+    def test_live_audit_files_are_not_config_drift(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        write = source.split("write_manifest() {",1)[1].split("\n}",1)[0]
+        verify = source.split("verify_manifest_drift() {",1)[1].split("\n}",1)[0]
+        for name in ("audit.lock","audit.jsonl","audit.jsonl.1"):
+            self.assertIn(name,write)
+            self.assertIn(name,verify)
+
+
+    def test_audit_rotation_files_are_excluded_but_normal_config_drift_is_detected(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        def embedded_python(function: str) -> str:
+            body = source.split(function + "() {", 1)[1]
+            return body.split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+
+        config = self.temp / "audit-config"
+        config.mkdir()
+        panel = self.temp / "audit-panel"
+        panel.mkdir()
+        managed = config / "managed.json"
+        managed.write_text("original", encoding="utf-8")
+        names = ("audit.lock", "audit-policy.json", "audit.jsonl",
+                 "audit.jsonl.1", "audit.jsonl.2", "audit.jsonl.32")
+        for name in names:
+            (config / name).write_text("live audit", encoding="utf-8")
+        manifest = self.temp / "audit-manifest.json"
+        subprocess.run(
+            [sys.executable, "-c", embedded_python("write_manifest"),
+             str(manifest), "test", str(config), str(config), str(panel)],
+            check=True, capture_output=True, text=True,
+        )
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        self.assertIn(str(managed), data["resources"])
+        for name in names:
+            path = config / name
+            self.assertNotIn(str(path), data["resources"])
+            # Older manifests may already list these files. Rotation/removal
+            # must not turn them into configuration drift.
+            data["resources"][str(path)] = {"kind": "file"}
+            path.unlink()
+        manifest.write_text(json.dumps(data), encoding="utf-8")
+
+        def verify() -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                [sys.executable, "-c", embedded_python("verify_manifest_drift"),
+                 str(manifest), str(config)],
+                capture_output=True, text=True,
+            )
+
+        result = verify()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        managed.write_text("changed", encoding="utf-8")
+        result = verify()
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn(str(managed), result.stdout)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
