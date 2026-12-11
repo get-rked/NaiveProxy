@@ -113,6 +113,7 @@ ReadWritePaths={root}/data/caddy
                     headers = run("curl", "--noproxy", "*", "-fsS", "--cacert", str(cert), "--resolve", f"{domain}:443:127.0.0.1", "-D", "-", "-o", "/dev/null", f"https://{domain}/", capture_output=True).stdout.lower()
                     policy = next(line for line in headers.splitlines() if line.startswith("content-security-policy:"))
                     assert "sandbox;" in policy and "script-src 'none'" in policy and "connect-src 'none'" in policy and "form-action 'none'" in policy
+                    assert "img-src * data: blob:;" in policy
                     assert "allow-same-origin" not in policy and "allow-scripts" not in policy
                     assert "x-content-type-options: nosniff" in headers
                 def publish(domain, html, failpoint=None):

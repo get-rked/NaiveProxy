@@ -979,7 +979,7 @@ if staged_domain and staged_html:
 def decoy_security_headers():
     return [
         "            header {",
-        "                >Content-Security-Policy " + q("sandbox; default-src 'none'; script-src 'none'; connect-src 'none'; style-src 'unsafe-inline' https:; img-src data: https:; font-src data: https:; media-src data: https:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
+        "                >Content-Security-Policy " + q("sandbox; default-src 'none'; script-src 'none'; connect-src 'none'; style-src 'unsafe-inline' https:; img-src * data: blob:; font-src data: https:; media-src data: https:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
         '                >X-Content-Type-Options "nosniff"',
         '                >Referrer-Policy "no-referrer"',
         '                >X-Frame-Options "DENY"',
