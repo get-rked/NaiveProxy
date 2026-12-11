@@ -35,7 +35,7 @@ export default function RoutingPage(){
  const save=async()=>{if(!cfg)return;setSaving(true);setError("");try{assign(await post<Routing>("api/routing",{...cfg,direct:split(direct),proxy:split(proxy),reject:split(reject)}));message.success("Настройки сохранены. Обновите удалённый профиль sing-box.")}catch{setError("Не удалось сохранить. Проверьте домены, IP/CIDR и отсутствие дубликатов.")}finally{setSaving(false)}};
  return <><div className="page-heading"><div><Typography.Title level={3}>Маршрутизация</Typography.Title><Typography.Text type="secondary">Клиентские правила подключения</Typography.Text></div></div>
  <Tabs items={[{key:"sing-box",label:"sing-box",children:<Space direction="vertical" size="middle" style={{width:"100%"}}>
- <Alert type="info" showIcon message="Только для sing-box" description="Настройки глобальные для JSON-подписок sing-box. На Shadowrocket и серверный ACL они не влияют. По умолчанию новая маршрутизация выключена."/>
+ <Alert type="info" showIcon message="Только для sing-box" description="Настройки глобальные для JSON-подписок sing-box. На Shadowrocket и серверный ACL они не влияют. Маршрутизация включена по умолчанию. Поддерживается sing-box 1.14."/>
  {error&&<Alert type="error" showIcon message={error}/>}
  <Card title="Основные правила" loading={loading} extra={<Button onClick={()=>void load()}>Обновить</Button>}>{cfg&&<Space direction="vertical" style={{width:"100%"}}>
  <Checkbox checked={cfg.enabled} onChange={e=>setCfg({...cfg,enabled:e.target.checked})}>Включить клиентскую маршрутизацию</Checkbox>
@@ -50,6 +50,6 @@ export default function RoutingPage(){
  <Typography.Text strong>Блокировка</Typography.Text><Input.TextArea rows={3} disabled={!cfg.enabled} value={reject} onChange={e=>setReject(e.target.value)}/>
  <Button type="primary" loading={saving} onClick={()=>void save()}>Сохранить</Button>
  </Space>}</Card>
- <Card title="Обновление профиля"><Typography.Paragraph>В разделе «Пользователи» импортируйте удалённую JSON-подписку. Для 1.14+ доступна отдельная ссылка с новым HTTP-клиентом для наборов правил. Включите автообновление удалённого профиля в приложении; интервал и применение конфигурации определяет клиент. Наборы SRS обновляются отдельно и кешируются на устройстве.</Typography.Paragraph></Card>
+ <Card title="Обновление профиля"><Typography.Paragraph>В разделе «Пользователи» импортируйте удалённую JSON-подписку. Профиль для sing-box 1.14 использует новый HTTP-клиент для наборов правил. Включите автообновление удалённого профиля в приложении; интервал и применение конфигурации определяет клиент. Наборы SRS обновляются отдельно и кешируются на устройстве.</Typography.Paragraph></Card>
  </Space>},{key:"shadowrocket",label:"Shadowrocket",children:<Shadowrocket/>}]}/></>
 }

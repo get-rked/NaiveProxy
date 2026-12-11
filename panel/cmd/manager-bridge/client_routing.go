@@ -28,7 +28,7 @@ type clientRouting struct {
 }
 
 func defaultClientRouting() clientRouting {
- return clientRouting{Interval:"24h", Direct:[]string{}, Proxy:[]string{}, Reject:[]string{}, DirectRU:true, DirectBY:true, DirectLAN:true, Sniff:true, SplitDNS:true}
+ return clientRouting{Enabled:true, Interval:"24h", Direct:[]string{}, Proxy:[]string{}, Reject:[]string{}, DirectRU:true, DirectBY:true, DirectLAN:true, Sniff:true, SplitDNS:true}
 }
 
 var routingDomain = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$`)
@@ -113,7 +113,7 @@ func routingMatch(list []string) map[string]any {
  return m
 }
 
-func applyClientRouting(config map[string]any,p clientRouting,modern bool) {
+func applyClientRouting(config map[string]any,p clientRouting) {
  route:=config["route"].(map[string]any)
  route["default_domain_resolver"]="remote-dns"
  if !p.Enabled {return}
@@ -151,7 +151,7 @@ func applyClientRouting(config map[string]any,p clientRouting,modern bool) {
  var sets []any
  addSet:=func(tag,path string) {
   item:=map[string]any{"type":"remote","tag":tag,"format":"binary","url":"https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/"+path+".srs","update_interval":p.Interval}
-  if modern {item["http_client"]="rules-http"} else {item["download_detour"]="naive-out"}
+  item["http_client"]="rules-http"
   sets=append(sets,item)
  }
  if p.BlockAds {addSet("ads","geosite/category-ads-all");rules=append(rules,map[string]any{"rule_set":"ads","action":"reject"});dnsRules=append(dnsRules,map[string]any{"rule_set":"ads","action":"reject"})}
@@ -165,7 +165,7 @@ func applyClientRouting(config map[string]any,p clientRouting,modern bool) {
  if len(tags)>0 {rules=append(rules,map[string]any{"rule_set":tags,"action":"route","outbound":"direct"})}
  if len(sets)>0 {
   route["rule_set"]=sets
-  if modern {config["http_clients"]=[]any{map[string]any{"tag":"rules-http","detour":"naive-out"}};route["default_http_client"]="rules-http"}
+  config["http_clients"]=[]any{map[string]any{"tag":"rules-http","detour":"naive-out"}};route["default_http_client"]="rules-http"
  }
  rules=append(rules,map[string]any{"network":"udp","action":"reject"})
  route["rules"]=rules

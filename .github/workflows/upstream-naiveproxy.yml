@@ -98,27 +98,28 @@ jobs:
           export SING_BOX_TEST_CONFIG_DIR="$RUNNER_TEMP/sing-box-configs"
           mkdir -p "$SING_BOX_TEST_CONFIG_DIR"
           (cd panel && go test ./cmd/manager-bridge -run '^TestClientRoutingSettingsAndProfiles$' -count=1)
-          for version in 1.13.0 1.14.0; do
-            archive="sing-box-$version-linux-amd64.tar.gz"
-            case "$version" in
-              1.13.0) digest=86db0f9df3f822ca2adccde2f7c1c9e21d64e646a77bf258274fde3be399025b; minor=1.13 ;;
-              1.14.0) digest=2375de6999f4f56ab46b4fc5ddf26a6aba1d3e61a0f4e7ddec2f4690457d5f63; minor=1.14 ;;
-            esac
-            curl --fail --location --retry 3 "https://github.com/SagerNet/sing-box/releases/download/v$version/$archive" -o "$RUNNER_TEMP/$archive"
-            echo "$digest  $RUNNER_TEMP/$archive" | sha256sum --check
-            tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
-            core_dir="$RUNNER_TEMP/sing-box-$version-linux-amd64"
-            export LD_LIBRARY_PATH="$core_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-            "$core_dir/sing-box" check -c "$SING_BOX_TEST_CONFIG_DIR/base-routing-$minor.json"
-            "$core_dir/sing-box" check -c "$SING_BOX_TEST_CONFIG_DIR/routing-$minor.json"
+          version=1.14.0
+          archive="sing-box-$version-linux-amd64.tar.gz"
+          digest=2375de6999f4f56ab46b4fc5ddf26a6aba1d3e61a0f4e7ddec2f4690457d5f63
+          curl --fail --location --retry 3 "https://github.com/SagerNet/sing-box/releases/download/v$version/$archive" -o "$RUNNER_TEMP/$archive"
+          echo "$digest  $RUNNER_TEMP/$archive" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
+          core_dir="$RUNNER_TEMP/sing-box-$version-linux-amd64"
+          export LD_LIBRARY_PATH="$core_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          for profile in base-routing routing disabled-routing; do
+            "$core_dir/sing-box" check -c "$SING_BOX_TEST_CONFIG_DIR/$profile-1.14.json"
           done
       - name: Bash syntax
         run: bash -n naiveproxy-manager.sh
       - name: Install ShellCheck and qrencode when missing
         run: |
           if ! command -v shellcheck >/dev/null || ! command -v qrencode >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y shellcheck qrencode
+            ubuntu_sources="$RUNNER_TEMP/naiveproxy-apt-sources"
+            mkdir -p "$ubuntu_sources"
+            cp /etc/apt/sources.list.d/ubuntu.sources "$ubuntu_sources/"
+            apt_options=(-o Dir::Etc::sourcelist=/dev/null -o "Dir::Etc::sourceparts=$ubuntu_sources" -o Acquire::Retries=3)
+            sudo apt-get "${apt_options[@]}" update
+            sudo apt-get "${apt_options[@]}" install -y shellcheck qrencode
           fi
       - name: Unit tests
         env:
