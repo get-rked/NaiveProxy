@@ -245,7 +245,7 @@ func (a *authManager) login(w http.ResponseWriter,r *http.Request) {
  a.sessions[id]=panelSession{CSRF:csrf,Expires:now.Add(12*time.Hour),Created:now,IP:ip,Agent:boundedText(r.UserAgent(),256)}
 	delete(a.attempts,ip)
 	a.mu.Unlock()
-	http.SetCookie(w,&http.Cookie{Name:authCookieName,Value:id,Path:a.cookiePath(),HttpOnly:true,Secure:true,SameSite:http.SameSiteStrictMode,Expires:time.Now().Add(12*time.Hour),MaxAge:43200})
+	http.SetCookie(w,&http.Cookie{Name:authCookieName,Value:id,Path:"/"+record.BasePath+"/",HttpOnly:true,Secure:true,SameSite:http.SameSiteStrictMode,Expires:time.Now().Add(12*time.Hour),MaxAge:43200})
 	writeJSON(w,http.StatusOK,map[string]string{"csrf_token":csrf,"username":record.Username})
 }
 

@@ -5730,9 +5730,16 @@ reset_panel_totp() {
   candidate=$(mktemp "${RUNTIME_DIR}/reset-totp.XXXXXX")
   cp -- "$PANEL_AUTH_FILE" "$candidate"
   chmod 0600 "$candidate"
+  local previous
+  previous=$(mktemp "${RUNTIME_DIR}/reset-totp-previous.XXXXXX")
+  cp -- "$PANEL_AUTH_FILE" "$previous"
   "$PANEL_BIN" -auth-file "$candidate" -reset-totp
   install_file_atomically "$candidate" "$PANEL_AUTH_FILE" 0600 "$PANEL_USER" "$PANEL_GROUP"
-  systemctl restart "$PANEL_SERVICE_NAME"
+  if ! systemctl restart "$PANEL_SERVICE_NAME" || ! systemctl is-active --quiet "$PANEL_SERVICE_NAME"; then
+    install_file_atomically "$previous" "$PANEL_AUTH_FILE" 0600 "$PANEL_USER" "$PANEL_GROUP"
+    systemctl restart "$PANEL_SERVICE_NAME" || true
+    die 'Панель не запустилась. Прежняя конфигурация TOTP восстановлена.'
+  fi
   success 'TOTP отключён. Войдите с логином и паролем.'
 }
 

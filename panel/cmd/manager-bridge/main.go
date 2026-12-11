@@ -282,7 +282,6 @@ func (b bridge) runConnectionChange(id string, encoded []byte) {
 			resultDecoder.Decode(new(any)) == io.EOF && result.OK
 	}
 	if succeeded {
-        if operation=="users.create"||operation=="users.delete"||operation=="users.rename"{subscriptionMutex.Lock();b.invalidateSubscription(username);subscriptionMutex.Unlock()}
 		b.updateOperation(id, "succeeded")
 	} else {
 		b.updateOperation(id, "failed")
@@ -412,6 +411,7 @@ func (b bridge) runUserChange(id, username, operation string, policy accountPoli
 		if hadPreviousPolicy { _ = b.applyUserPolicy(username, "users.update", previousPolicy) } else { _ = b.applyUserPolicy(username, "users.delete", accountPolicy{}) }
 	}
 	if succeeded {
+        if operation=="users.create"||operation=="users.delete"||operation=="users.rename"{subscriptionMutex.Lock();b.invalidateSubscription(username);subscriptionMutex.Unlock()}
 		b.updateOperation(id, "succeeded")
 	} else {
 		failure := "manager command failed; inspect the manager bridge journal"

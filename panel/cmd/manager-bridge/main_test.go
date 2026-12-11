@@ -507,6 +507,13 @@ func TestBridgeIssuesStableSubscriptionAndServesCurrentClientLinks(t *testing.T)
 	if got := b.handle(request{Operation:"subscription.get", Payload:json.RawMessage(`{"token":"` + tokenResult.Token + `"}`)}); got.OK {
 		t.Fatal("invalidated subscription token was still accepted")
 	}
+ rotated:=b.handle(request{Operation:"users.subscription.rotate",Payload:json.RawMessage(`{"username":"alice"}`)})
+ if !rotated.OK{t.Fatal("subscription rotation failed")}
+ rotatedRaw,_:=json.Marshal(rotated.Data);var rotatedToken struct{Token string `json:"token"`}
+ if json.Unmarshal(rotatedRaw,&rotatedToken)!=nil||len(rotatedToken.Token)!=43||rotatedToken.Token==tokenResult.Token{t.Fatal("subscription token did not change")}
+ if b.handle(request{Operation:"subscription.get",Payload:json.RawMessage(`{"token":"`+tokenResult.Token+`"}`)}).OK{t.Fatal("old subscription still valid")}
+ if !b.handle(request{Operation:"subscription.get",Payload:json.RawMessage(`{"token":"`+rotatedToken.Token+`"}`)}).OK{t.Fatal("new subscription unavailable")}
+
 }
 
 func TestBridgeRejectsSubscriptionForDisabledOrMissingUser(t *testing.T) {
