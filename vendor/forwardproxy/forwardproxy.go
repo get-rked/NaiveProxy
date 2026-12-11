@@ -284,7 +284,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 		}
 	}
 	if h.ProbeResistance != nil && len(h.ProbeResistance.Domain) > 0 && reqHost == h.ProbeResistance.Domain {
-		return serveHiddenPage(w, authErr)
+		// The secret domain is also a decoy-site hostname. Let the next Caddy
+		// handlers serve its domain-specific site instead of exposing the
+		// forwardproxy authentication page.
+		return next.ServeHTTP(w, r)
 	}
 	if h.Hosts.Match(r) && (r.Method != http.MethodConnect || authErr != nil) {
 		// Always pass non-CONNECT requests to hostname

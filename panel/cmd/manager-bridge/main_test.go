@@ -410,3 +410,109 @@ func TestBridgeRejectsUnsafeClientArtifactPermissions(t *testing.T) {
 		t.Fatal("world-readable client artifact was accepted")
 	}
 }
+
+
+func TestBridgeIssuesStableSubscriptionAndServesCurrentClientLinks(t *testing.T) {
+	root := t.TempDir()
+	clients := filepath.Join(root, "clients")
+	if err := os.Mkdir(clients, 0700); err != nil { t.Fatal(err) }
+	status := filepath.Join(root, "status.json")
+	if err := os.WriteFile(status, []byte(`{"usernames":["alice"],"connections":[],"server":{"domain":"proxy.example.com","listen_port":443,"http3":false}}`), 0600); err != nil { t.Fatal(err) }
+	policy := filepath.Join(root, "policy.json")
+	if err := os.WriteFile(policy, []byte(`{"users":{}}`), 0600); err != nil { t.Fatal(err) }
+	for name, data := range map[string][]byte{
+		"naive-001-alice.uri": []byte("naive+https://alice:secret@proxy.example.com:443#alice\n"),
+		"shadowrocket-001-alice.uri": []byte("http2://c2VjcmV0#alice\n"),
+		"naive-001-alice.png": append([]byte{137,80,78,71,13,10,26,10}, []byte("naive")...),
+		"shadowrocket-001-alice.png": append([]byte{137,80,78,71,13,10,26,10}, []byte("shadow")...),
+	} {
+		if err := os.WriteFile(filepath.Join(clients, name), data, 0600); err != nil { t.Fatal(err) }
+	}
+	b := bridge{statusFile: status, policyFile: policy, clientsDir: clients, subscriptionFile: filepath.Join(root, "subscriptions.json")}
+	issued := b.handle(request{Operation:"users.subscription", Payload:json.RawMessage(`{"username":"alice"}`)})
+	if !issued.OK { t.Fatalf("subscription token was not issued: %+v", issued) }
+	raw, _ := json.Marshal(issued.Data)
+	var tokenResult struct { Token string `json:"token"` }
+	if err := json.Unmarshal(raw, &tokenResult); err != nil || len(tokenResult.Token) != 43 { t.Fatalf("invalid token response: %s (%v)", raw, err) }
+	again := b.handle(request{Operation:"users.subscription", Payload:json.RawMessage(`{"username":"alice"}`)})
+	againRaw, _ := json.Marshal(again.Data)
+	var againResult struct { Token string `json:"token"` }
+	if err := json.Unmarshal(againRaw, &againResult); err != nil || againResult.Token != tokenResult.Token { t.Fatal("subscription URL token was not stable") }
+	got := b.handle(request{Operation:"subscription.get", Payload:json.RawMessage(`{"token":"` + tokenResult.Token + `"}`)})
+	if !got.OK { t.Fatalf("subscription content was not served: %+v", got) }
+	contentRaw, _ := json.Marshal(got.Data)
+	var content struct { Content string `json:"content"` }
+	if err := json.Unmarshal(contentRaw, &content); err != nil { t.Fatal(err) }
+	if !strings.Contains(content.Content, "naive+https://alice:secret@proxy.example.com:443") || !strings.Contains(content.Content, "http2://c2VjcmV0") {
+		t.Fatalf("subscription does not contain both client URIs: %q", content.Content)
+	}
+	jsonResponse := b.handle(request{Operation:"subscription.get", Payload:json.RawMessage(`{"token":"` + tokenResult.Token + `","format":"sing-box"}`)})
+	if !jsonResponse.OK { t.Fatalf("sing-box subscription was not served: %+v", jsonResponse) }
+	jsonRaw, _ := json.Marshal(jsonResponse.Data)
+	var jsonContent struct { Content string `json:"content"` }
+	if err := json.Unmarshal(jsonRaw, &jsonContent); err != nil { t.Fatal(err) }
+	if strings.Contains(jsonContent.Content, `"inet4_address"`) || strings.Contains(jsonContent.Content, `"inet6_address"`) {
+		t.Fatal("legacy TUN address fields must not be emitted")
+	}
+	var singBox struct {
+		Inbounds []struct {
+			Type string `json:"type"`
+			Tag string `json:"tag"`
+			Address []string `json:"address"`
+			Stack string `json:"stack"`
+			AutoRoute bool `json:"auto_route"`
+		} `json:"inbounds"`
+		Outbounds []struct {
+			Type string `json:"type"`
+			Tag string `json:"tag"`
+			Server string `json:"server"`
+			ServerPort int `json:"server_port"`
+			Username string `json:"username"`
+			Password string `json:"password"`
+			InsecureConcurrency int `json:"insecure_concurrency"`
+			QUIC bool `json:"quic"`
+			DomainResolver string `json:"domain_resolver"`
+			TLS struct { Enabled bool `json:"enabled"`; ServerName string `json:"server_name"` } `json:"tls"`
+		} `json:"outbounds"`
+		Route struct {
+			Final string `json:"final"`
+			Rules []struct { Port int `json:"port"`; Action string `json:"action"`; Network string `json:"network"` } `json:"rules"`
+		} `json:"route"`
+		DNS struct {
+			Final string `json:"final"`
+			Servers []struct { Type string `json:"type"`; Tag string `json:"tag"`; Server string `json:"server"`; ServerPort int `json:"server_port"`; Detour string `json:"detour"`; Path string `json:"path"`; TLS struct { Enabled bool `json:"enabled"`; ServerName string `json:"server_name"` } `json:"tls"` } `json:"servers"`
+		} `json:"dns"`
+	}
+	if err := json.Unmarshal([]byte(jsonContent.Content), &singBox); err != nil { t.Fatalf("invalid sing-box JSON: %v", err) }
+	if len(singBox.Outbounds) != 2 { t.Fatalf("expected Naive and direct outbounds, got %d", len(singBox.Outbounds)) }
+	node := singBox.Outbounds[0]
+	if node.Type != "naive" || node.Tag != "naive-out" || node.Server != "proxy.example.com" || node.ServerPort != 443 || node.Username != "alice" || node.Password != "secret" || node.InsecureConcurrency != 0 || node.QUIC || node.DomainResolver != "bootstrap-dns" || !node.TLS.Enabled || node.TLS.ServerName != "proxy.example.com" {
+		t.Fatalf("sing-box outbound does not match NaiveProxy HTTP/2 transport: %+v", node)
+	}
+	if len(singBox.Inbounds) != 1 || singBox.Inbounds[0].Type != "tun" || singBox.Inbounds[0].Tag != "tun-in" ||
+		!singBox.Inbounds[0].AutoRoute || singBox.Inbounds[0].Stack != "system" ||
+		len(singBox.Inbounds[0].Address) != 2 || singBox.Inbounds[0].Address[0] != "172.19.0.1/30" ||
+		singBox.Inbounds[0].Address[1] != "fdfe:dcba:9876::1/126" {
+		t.Fatalf("sing-box iOS TUN inbound is missing Apple-supported addressing or routing options: %+v", singBox.Inbounds)
+	}
+	if singBox.Route.Final != "naive-out" || len(singBox.Route.Rules) != 2 || singBox.Route.Rules[0].Port != 53 || singBox.Route.Rules[0].Action != "hijack-dns" || singBox.Route.Rules[1].Network != "udp" || singBox.Route.Rules[1].Action != "reject" {
+		t.Fatalf("sing-box route does not direct traffic through NaiveProxy: %+v", singBox.Route)
+	}
+	if singBox.DNS.Final != "remote-dns" || len(singBox.DNS.Servers) != 2 || singBox.DNS.Servers[0].Type != "local" || singBox.DNS.Servers[0].Tag != "bootstrap-dns" || singBox.DNS.Servers[0].Detour != "" || singBox.DNS.Servers[1].Type != "https" || singBox.DNS.Servers[1].Tag != "remote-dns" || singBox.DNS.Servers[1].Server != "1.1.1.1" || singBox.DNS.Servers[1].ServerPort != 443 || singBox.DNS.Servers[1].Detour != "naive-out" || singBox.DNS.Servers[1].Path != "/dns-query" || !singBox.DNS.Servers[1].TLS.Enabled || singBox.DNS.Servers[1].TLS.ServerName != "cloudflare-dns.com" {
+		t.Fatalf("sing-box DNS is not routed through NaiveProxy: %+v", singBox.DNS)
+	}
+	b.invalidateSubscription("alice")
+	if got := b.handle(request{Operation:"subscription.get", Payload:json.RawMessage(`{"token":"` + tokenResult.Token + `"}`)}); got.OK {
+		t.Fatal("invalidated subscription token was still accepted")
+	}
+}
+
+func TestBridgeRejectsSubscriptionForDisabledOrMissingUser(t *testing.T) {
+	root := t.TempDir()
+	status := filepath.Join(root, "status.json")
+	if err := os.WriteFile(status, []byte(`{"usernames":["alice"],"connections":[],"server":{"domain":"proxy.example.com","listen_port":443}}`), 0600); err != nil { t.Fatal(err) }
+	policy := filepath.Join(root, "policy.json")
+	if err := os.WriteFile(policy, []byte(`{"users":{"alice":{"disabled":true}}}`), 0600); err != nil { t.Fatal(err) }
+	b := bridge{statusFile:status, policyFile:policy, subscriptionFile:filepath.Join(root,"subscriptions.json")}
+	if got:=b.handle(request{Operation:"users.subscription",Payload:json.RawMessage(`{"username":"alice"}`)});got.OK { t.Fatal("disabled user received a subscription") }
+}

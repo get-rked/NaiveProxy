@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -15,6 +16,50 @@ func (s *server) users(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"users": users})
+}
+
+func (s *server) userSubscription(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	username := r.PathValue("username")
+	if !panelUsernamePattern.MatchString(username) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid username"})
+		return
+	}
+	token, err := (panelServices{manager: s.manager}).UserSubscription(r.Context(), username)
+	if err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "subscription could not be created"})
+		return
+	}
+	base := strings.TrimSuffix(s.auth.cookiePath(), "/")
+	writeJSON(w, http.StatusOK, map[string]string{"url": base + "/sub/" + token})
+}
+
+func (s *server) publicSubscription(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+	w.Header().Set("Pragma", "no-cache")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	token := r.PathValue("token")
+	if !subscriptionTokenPattern.MatchString(token) {
+		http.NotFound(w, r)
+		return
+	}
+	format := r.URL.Query().Get("format")
+	if format == "" { format = "uri" }
+	if format != "uri" && format != "sing-box" { http.Error(w, "unsupported subscription format", http.StatusBadRequest); return }
+	content, err := (panelServices{manager: s.manager}).SubscriptionContent(r.Context(), token, format)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if format == "sing-box" {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	} else {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(content))
 }
 
 func (s *server) userClientBundle(w http.ResponseWriter, r *http.Request) {

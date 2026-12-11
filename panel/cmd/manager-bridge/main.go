@@ -91,6 +91,7 @@ type bridge struct {
 	operationFile string
 	statusFile string
 	clientsDir string
+	subscriptionFile string
 	managerCommand string
 	operations *operationRegistry
 	startDelay time.Duration
@@ -121,6 +122,10 @@ func (b bridge) handle(req request) response {
 		return response{OK: true, Data: map[string]any{"users": snapshot.Usernames, "details": details}}
 	case "users.clients":
 		return b.userClientBundle(req)
+	case "users.subscription":
+		return b.subscriptionForUser(req)
+	case "subscription.get":
+		return b.subscriptionContent(req)
 	case "decoy.get":
         if len(req.Payload)!=0&&string(req.Payload)!="null"{return response{Error:"operation does not accept a payload"}};cfg,err:=b.readDecoyConfig();if err!=nil{return response{Error:"decoy configuration is unavailable"}};return response{OK:true,Data:cfg}
     case "decoy.update": return b.startDecoyChange(req)
@@ -143,7 +148,14 @@ func (b bridge) handle(req request) response {
 		}
 		return response{OK: true, Data: map[string]any{"rules": rules}}
 	case "users.create", "users.delete", "users.rotate", "users.rename", "users.reset-traffic":
-		return b.startUserChange(req)
+		result := b.startUserChange(req)
+		if result.OK && (req.Operation == "users.create" || req.Operation == "users.delete" || req.Operation == "users.rename") {
+			var payload userChangePayload
+			if json.Unmarshal(req.Payload, &payload) == nil {
+				b.invalidateSubscription(payload.Username)
+			}
+		}
+		return result
 	case "users.update":
 		return b.updateUserPolicy(req)
 	case "connection.update":
@@ -866,6 +878,7 @@ func main() {
 	socket := flag.String("socket", "/run/naiveproxy-manager-panel/panel.sock", "Unix socket path")
 	statusFile := flag.String("status-file", "/opt/NaiveProxy/panel-data/panel-status.json", "sanitized panel status snapshot")
 	clientsDir := flag.String("clients-dir", "/opt/NaiveProxy/clients", "private client export directory")
+	subscriptionFile := flag.String("subscription-file", "/opt/NaiveProxy/panel-data/subscriptions.json", "root-only subscription token storage")
 	group := flag.String("group", "naiveproxy-panel", "panel access group")
 	managerCommand := flag.String("manager-command", "/opt/NaiveProxy/bin/naiveproxy-manager", "fixed root manager command for user changes")
 	policyFile := flag.String("policy-file", "/opt/NaiveProxy/config/users-policy.json", "root-owned user policy file")
@@ -890,7 +903,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "manager command is unavailable or unsafe")
 		os.Exit(1)
 	}
-	bridge := bridge{statusFile: *statusFile, clientsDir: *clientsDir, managerCommand: *managerCommand, operations: newOperationRegistry(), startDelay: 2 * time.Second, backupRoot: *backupRoot, installRoot: *installRoot, lockFile: *lockFile, operationFile: *operationFile, policyFile:*policyFile, usageFile:*usageFile}
+	bridge := bridge{statusFile: *statusFile, clientsDir: *clientsDir, subscriptionFile: *subscriptionFile, managerCommand: *managerCommand, operations: newOperationRegistry(), startDelay: 2 * time.Second, backupRoot: *backupRoot, installRoot: *installRoot, lockFile: *lockFile, operationFile: *operationFile, policyFile:*policyFile, usageFile:*usageFile}
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
 	go func() {

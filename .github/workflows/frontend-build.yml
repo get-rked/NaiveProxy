@@ -7,7 +7,6 @@ on:
       - feature/panel-architecture-migration
     paths:
       - 'frontend/**'
-      - 'panel/**'
       - '.github/workflows/frontend-build.yml'
   workflow_dispatch:
 permissions:
@@ -22,9 +21,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.24'
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm install
@@ -56,12 +52,3 @@ jobs:
           done
           echo "Could not publish embedded frontend assets after 3 attempts."
           exit 1
-      - name: Resolve panel Go dependencies
-        working-directory: panel
-        run: go mod tidy
-      - name: Test panel API
-        working-directory: panel
-        run: go test ./...
-      - name: Build panel with embedded React UI
-        working-directory: panel
-        run: go build -trimpath -o /tmp/naiveproxy-panel .

@@ -23,6 +23,8 @@ var allowedManagerOperations = map[string]bool{
 	"health": true,
 	"users.list": true,
 	"users.clients": true,
+	"users.subscription": true,
+	"subscription.get": true,
 	"connections.list": true,
 	"connection.update": true,
 	"users.create": true,

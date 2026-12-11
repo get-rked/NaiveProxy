@@ -26,6 +26,8 @@ export type Bundle = {
   shadowrocket_qr: string;
 };
 
+export type UserSubscription = { url: string };
+
 export type CertificateSummary = {
   subject: string; issuer: string; serial_number: string; not_before: string; not_after: string;
   dns_names: string[]; signature_algorithm: string; public_key_algorithm: string;
