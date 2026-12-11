@@ -306,8 +306,7 @@ func singBoxSubscription(rawLink string) (string, error) {
 			// sing-box still needs supported TUN addressing and route options.
 			map[string]any{
 				"type": "tun", "tag": "tun-in",
-				"inet4_address": []string{"172.19.0.1/30"},
-				"inet6_address": []string{"fdfe:dcba:9876::1/126"},
+				"address": []string{"172.19.0.1/30", "fdfe:dcba:9876::1/126"},
 				"auto_route": true,
 				"stack": "system",
 			},
