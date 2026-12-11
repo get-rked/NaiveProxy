@@ -1,4 +1,5 @@
-import React,{useEffect,useState} from "react";
+import React,{useEffect,useRef,useState} from "react";
+import {singBoxProfileLinks,commonSubscriptionLink} from "./subscriptionLinks";
 import QRCode from "qrcode";
 import {Button,Card,Collapse,DatePicker,Divider,Form,Input,InputNumber,Modal,Popconfirm,Select,Space,Table,Tag,Typography,message,Tooltip,Popover,Progress,Switch} from "antd";
 import {CopyOutlined,PlusOutlined,LinkOutlined,EditOutlined,DeleteOutlined,ReloadOutlined,InfoCircleOutlined} from "@ant-design/icons";
@@ -54,6 +55,7 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks,onLoadSubs
  const [bundle,setBundle]=useState<Bundle>(),[subscriptionURL,setSubscriptionURL]=useState("");
  const [subscriptionQR,setSubscriptionQR]=useState(""),[singBoxQR,setSingBoxQR]=useState("");
  const [singBoxJSON,setSingBoxJSON]=useState("");
+ const linkRequest=useRef(0);
  const [userForm]=Form.useForm(),[editForm]=Form.useForm();
  async function createUser(v:UserFormValues){
   try{
@@ -73,18 +75,40 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks,onLoadSubs
   setEditUser(undefined);editForm.resetFields();
  }
  async function showLinks(username:string){
+  const request=++linkRequest.current;
   setLinkUser(username);setBundle(undefined);setSubscriptionURL("");setSubscriptionQR("");setSingBoxQR("");setSingBoxJSON("");
-  try{const [nextBundle,nextSubscription]=await Promise.all([onLoadLinks(username),onLoadSubscription(username)]);setBundle(nextBundle);setSubscriptionURL(nextSubscription);const jsonURL=nextSubscription+(nextSubscription.includes("?")?"&":"?")+"format=sing-box";const response=await fetch(jsonURL,{headers:{Accept:"application/json"},credentials:"same-origin"});if(!response.ok)throw new Error("Не удалось загрузить JSON sing-box");const config=await response.json();setSingBoxJSON(JSON.stringify(config,null,2))}
-  catch(e){message.error(e instanceof Error?e.message:"Ссылки недоступны")}
+  try{
+   const [nextBundle,nextSubscription]=await Promise.all([onLoadLinks(username),onLoadSubscription(username)]);
+   if(request!==linkRequest.current)return;
+   const {profileURL}=singBoxProfileLinks(nextSubscription,username);
+   setBundle(nextBundle);setSubscriptionURL(nextSubscription);
+   const response=await fetch(profileURL,{headers:{Accept:"application/json"},credentials:"same-origin",cache:"no-store"});
+   if(!response.ok)throw new Error("Не удалось загрузить JSON sing-box");
+   const config=await response.json();
+   if(request===linkRequest.current)setSingBoxJSON(JSON.stringify(config,null,2));
+  }
+  catch(e){if(request===linkRequest.current)message.error(e instanceof Error?e.message:"Ссылки недоступны")}
  }
  async function copy(value:string){
   try{await navigator.clipboard.writeText(value);message.success("Ссылка скопирована")}
   catch{message.error("Не удалось скопировать ссылку")}
  }
- useEffect(()=>{let active=true;if(subscriptionURL&&bundle&&singBoxJSON){const combined=["NaiveProxy:",bundle.naive_link,"","Shadowrocket:",bundle.shadowrocket_link,"","sing-box JSON:",singBoxJSON].join("\n");QRCode.toDataURL(combined,{width:320,margin:2,errorCorrectionLevel:"L"}).then(value=>{if(active)setSubscriptionQR(value)}).catch(()=>{if(active)setSubscriptionQR("")})}return()=>{active=false}},[subscriptionURL,bundle,singBoxJSON]);
- const singBoxSubscriptionURL=subscriptionURL+(subscriptionURL.includes("?")?"&":"?")+"format=sing-box";
- const singBoxImportURL="sing-box://import-remote-profile?url="+encodeURIComponent(singBoxSubscriptionURL)+"#"+encodeURIComponent("NaiveProxy - "+linkUser);
- useEffect(()=>{let active=true;if(singBoxImportURL&&subscriptionURL){QRCode.toDataURL(singBoxImportURL,{width:320,margin:2,errorCorrectionLevel:"M"}).then(value=>{if(active)setSingBoxQR(value)}).catch(()=>{if(active)setSingBoxQR("")})}return()=>{active=false}},[singBoxImportURL,subscriptionURL]);
+ const {profileURL:singBoxSubscriptionURL,importURL:singBoxImportURL}=singBoxProfileLinks(subscriptionURL,linkUser);
+ const selectedSubscription=commonSubscriptionLink(subscriptionURL,linkUser);
+ useEffect(()=>{
+  let active=true;setSubscriptionQR("");
+  if(selectedSubscription){
+   QRCode.toDataURL(selectedSubscription,{width:320,margin:4,errorCorrectionLevel:"M"}).then(value=>{if(active)setSubscriptionQR(value)}).catch(()=>{if(active)setSubscriptionQR("")});
+  }
+  return()=>{active=false};
+ },[selectedSubscription]);
+ useEffect(()=>{
+  let active=true;setSingBoxQR("");
+  if(singBoxImportURL){
+   QRCode.toDataURL(singBoxImportURL,{width:320,margin:4,errorCorrectionLevel:"M"}).then(value=>{if(active)setSingBoxQR(value)}).catch(()=>{if(active)setSingBoxQR("")});
+  }
+  return()=>{active=false};
+ },[singBoxImportURL]);
  const domain=bundle?.naive_link.match(/@([^:/?]+)/)?.[1]||"—";
  const transport=bundle?.naive_link.startsWith("naive+https://")?"HTTPS / HTTP/2":"—";
  const linkFields=bundle?[{key:"naive",title:"NaiveProxy",value:bundle.naive_link,qr:bundle.naive_qr,hint:"Подключение NaiveProxy по HTTPS / HTTP/2."},{key:"shadowrocket",title:"Shadowrocket",value:bundle.shadowrocket_link,qr:bundle.shadowrocket_qr,hint:"Для Shadowrocket используется HTTPS / HTTP/2."}]:[];
@@ -144,16 +168,16 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks,onLoadSubs
     <div><span>User-Agent</span><b>{connection.user_agent||"Нет данных"}</b></div>
    </div>})():null}
   </Modal>
-  <Modal className="connection-links-modal" title={"Ссылки подключения — "+linkUser} open={!!linkUser} onCancel={()=>{setLinkUser("");setBundle(undefined)}} footer={null} width={500} destroyOnClose>
+  <Modal className="connection-links-modal" title={"Ссылки подключения — "+linkUser} open={!!linkUser} onCancel={()=>{linkRequest.current++;setLinkUser("");setBundle(undefined);setSubscriptionURL("");setSubscriptionQR("");setSingBoxQR("");setSingBoxJSON("")}} footer={null} width={500} destroyOnClose>
    {!bundle?<Typography.Text type="secondary">Загружаем ссылки и QR-коды…</Typography.Text>:<div className="connection-links-content">
     <div className="connection-link-field"><Typography.Text>Домен подключения</Typography.Text><Select disabled value={domain} options={[{value:domain,label:domain}]}/></div>
     <div className="connection-link-field"><Typography.Text>Транспорт NaiveProxy</Typography.Text><Select disabled value={transport} options={[{value:transport,label:transport}]}/></div>
     <Divider/>
-    <div className="connection-link-field"><Typography.Text strong>Единая подписка</Typography.Text><Input readOnly value={subscriptionURL}/><Typography.Text type="secondary" className="connection-link-hint">QR-код содержит обе ссылки подключения (NaiveProxy и Shadowrocket), а также JSON-конфигурацию sing-box. Сам URL общей подписки остаётся ссылкой на текстовый список для совместимых приложений.</Typography.Text>{subscriptionQR?<img className="qr-image subscription-qr" src={subscriptionQR} alt="QR-код единой подписки"/>:<Typography.Text type="secondary">Формируем QR-код…</Typography.Text>}<Button type="primary" block icon={<CopyOutlined/>} onClick={()=>void copy(subscriptionURL)}>Скопировать ссылку подписки</Button></div>
+    <div className="connection-link-field"><Typography.Text strong>Общая подписка</Typography.Text><Input readOnly value={selectedSubscription}/><Typography.Text type="secondary" className="connection-link-hint">Общий QR-код для sing-box и Shadowrocket. При сканировании обычной камерой открывается страница скачивания конфигураций. Отдельные QR-коды приложений доступны ниже.</Typography.Text>{subscriptionQR?<img className="qr-image subscription-qr" src={subscriptionQR} alt="QR-код общей подписки"/>:<Typography.Text type="secondary">QR-код пока недоступен. Можно скопировать ссылку.</Typography.Text>}<Button type="primary" block icon={<CopyOutlined/>} disabled={!selectedSubscription} onClick={()=>void copy(selectedSubscription)}>Скопировать ссылку общей подписки</Button></div>
     <Divider/>
     <Collapse className="connection-link-qr" items={[
      ...linkFields.map(c=>({key:c.key,label:"Подключение "+c.title,children:<div className="connection-link-field"><Input readOnly value={c.value}/><Typography.Text type="secondary" className="connection-link-hint">{c.hint}</Typography.Text><img className="qr-image" src={"data:image/png;base64,"+c.qr} alt={"QR "+c.title}/><Button block icon={<CopyOutlined/>} onClick={()=>void copy(c.value)}>Скопировать ссылку {c.title}</Button></div>})),
-     {key:"sing-box",label:"Подключение sing-box (JSON / HTTP/2)",children:<div className="connection-link-field"><Input readOnly value={singBoxImportURL}/><Typography.Text type="secondary" className="connection-link-hint">QR и ссылка открывают импорт удалённого профиля sing-box. Приложение загрузит JSON-конфигурацию по защищённому адресу подписки. Naive outbound поверх TLS и HTTP/2; QUIC / HTTP/3 отключён. Требуется sing-box 1.13.0 или новее.</Typography.Text>{singBoxQR?<img className="qr-image subscription-qr" src={singBoxQR} alt="QR-код импорта sing-box"/>:<Typography.Text type="secondary">Формируем QR-код импорта…</Typography.Text>}<Button block icon={<CopyOutlined/>} onClick={()=>void copy(singBoxImportURL)}>Скопировать ссылку импорта sing-box</Button><Button block icon={<CopyOutlined/>} onClick={()=>void copy(singBoxSubscriptionURL)}>Скопировать URL JSON sing-box</Button><Button block icon={<CopyOutlined/>} onClick={()=>void copy(singBoxJSON)}>Скопировать JSON sing-box</Button></div>}
+     {key:"sing-box",label:"Подключение sing-box (JSON / HTTP/2)",children:<div className="connection-link-field"><Input readOnly value={singBoxImportURL}/><Typography.Text type="secondary" className="connection-link-hint">QR и ссылка открывают импорт удалённого профиля sing-box. Приложение загрузит JSON-конфигурацию по защищённому адресу подписки. Naive outbound поверх TLS и HTTP/2; QUIC / HTTP/3 отключён. Профиль рассчитан на sing-box 1.14.</Typography.Text>{singBoxQR?<img className="qr-image subscription-qr" src={singBoxQR} alt="QR-код импорта sing-box"/>:<Typography.Text type="secondary">Формируем QR-код импорта…</Typography.Text>}<Button block icon={<CopyOutlined/>} onClick={()=>void copy(singBoxImportURL)}>Скопировать ссылку импорта sing-box</Button><Button block icon={<CopyOutlined/>} onClick={()=>void copy(singBoxSubscriptionURL)}>Скопировать URL JSON sing-box</Button><Button block icon={<CopyOutlined/>} disabled={!singBoxJSON} onClick={()=>void copy(singBoxJSON)}>Скопировать JSON sing-box</Button></div>}
     ]}/>
    </div>}
   </Modal>

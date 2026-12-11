@@ -1,4 +1,5 @@
-import React,{useEffect,useState} from "react";
+import React,{useEffect,useId,useState} from "react";
+import {boundedSparkPath,metricMax,metricY} from "./sparkline";
 import {Button,Card,Col,Row,Space,Spin,Typography} from "antd";
 import {ReloadOutlined,DashboardOutlined,DatabaseOutlined,SwapOutlined,HddOutlined,ArrowUpOutlined,ArrowDownOutlined,GlobalOutlined,ClockCircleOutlined,ApiOutlined} from "@ant-design/icons";
 import {$} from "../../shared/api";
@@ -14,23 +15,16 @@ const formatMetric=(value:number,key:MetricKey)=>key.endsWith("percent")?value.t
 function Spark({points,primary,secondary}:{points:SystemMetricSample[];primary:MetricKey;secondary?:MetricKey}) {
  const [hover,setHover]=useState<{index:number;x:number;y:number}|null>(null);
  const width=600,height=92,pad=3;
+ const clipId=useId();
  const all=points.flatMap(p=>secondary?[p[primary],p[secondary]]:[p[primary]]);
- const max=Math.max(1,...all),min=Math.min(0,...all);
- const path=(key:MetricKey)=>{
-  const coords=points.map((p,i)=>({x:pad+i*(width-2*pad)/Math.max(1,points.length-1),y:height-pad-(p[key]-min)/(max-min||1)*(height-2*pad)}));
-  if(coords.length<3)return coords.map((point,i)=>(i?"L":"M")+point.x.toFixed(1)+" "+point.y.toFixed(1)).join(" ");
-  let d="M"+coords[0].x.toFixed(1)+" "+coords[0].y.toFixed(1);
-  for(let i=0;i<coords.length-1;i++){
-   const p0=coords[Math.max(0,i-1)],p1=coords[i],p2=coords[i+1],p3=coords[Math.min(coords.length-1,i+2)];
-   const c1x=p1.x+(p2.x-p0.x)/6,c1y=p1.y+(p2.y-p0.y)/6;
-   const c2x=p2.x-(p3.x-p1.x)/6,c2y=p2.y-(p3.y-p1.y)/6;
-   d+=" C"+c1x.toFixed(1)+" "+c1y.toFixed(1)+" "+c2x.toFixed(1)+" "+c2y.toFixed(1)+" "+p2.x.toFixed(1)+" "+p2.y.toFixed(1);
-  }
-  return d;
- };
+ const max=metricMax(all);
+ const y=(value:number)=>metricY(value,max,height,pad);
+ const path=(key:MetricKey)=>boundedSparkPath(points.map((p,i)=>({
+  x:pad+i*(width-2*pad)/Math.max(1,points.length-1),y:y(p[key])
+ })));
  const move=(event:React.MouseEvent<SVGSVGElement>)=>{if(!points.length)return;const rect=event.currentTarget.getBoundingClientRect(),x=Math.max(0,Math.min(rect.width,event.clientX-rect.left)),y=Math.max(0,Math.min(rect.height,event.clientY-rect.top));const index=Math.max(0,Math.min(points.length-1,Math.round(x/Math.max(1,rect.width)*(points.length-1))));setHover({index,x:x/Math.max(1,rect.width)*100,y:y/Math.max(1,rect.height)*100})};
  const selected=hover?points[hover.index]:undefined;
- return <div className="overview-chart-wrap"><svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" className="overview-chart" onMouseMove={move} onMouseLeave={()=>setHover(null)}><path d={path(primary)} fill="none" stroke="#1677ff" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke"/>{secondary&&<path d={path(secondary)} fill="none" stroke="#98a2b3" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke"/>}<path d={`M0 ${height-1} H${width}`} stroke="#e8edf3" strokeDasharray="3 5"/>{selected&&<><line x1={hover!.x/100*width} x2={hover!.x/100*width} y1="0" y2={height} stroke="#98a2b3" strokeDasharray="3 3"/><circle cx={hover!.x/100*width} cy={height-pad-(selected[primary]-min)/(max-min||1)*(height-2*pad)} r="3.5" fill="#1677ff"/></>}</svg>{selected&&hover&&<div className="overview-chart-tooltip" style={{left:`${Math.max(2,Math.min(98,hover.x))}%`,top:`${Math.max(2,Math.min(82,hover.y))}%`}}><b>{new Date(selected.sampled_at).toLocaleTimeString("ru-RU")}</b><span>{formatMetric(selected[primary],primary)}</span>{secondary&&<span>{formatMetric(selected[secondary],secondary)}</span>}</div>}</div>;
+ return <div className="overview-chart-wrap"><svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" className="overview-chart" onMouseMove={move} onMouseLeave={()=>setHover(null)}><defs><clipPath id={clipId}><rect x="0" y="0" width={width} height={height-1}/></clipPath></defs><g clipPath={`url(#${clipId})`}><path d={path(primary)} fill="none" stroke="#1677ff" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke"/>{secondary&&<path d={path(secondary)} fill="none" stroke="#98a2b3" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke"/>}</g><path d={`M0 ${height-1} H${width}`} stroke="#e8edf3" strokeDasharray="3 5"/>{selected&&<><line x1={hover!.x/100*width} x2={hover!.x/100*width} y1="0" y2={height} stroke="#98a2b3" strokeDasharray="3 3"/><circle cx={pad+hover!.index*(width-2*pad)/Math.max(1,points.length-1)} cy={y(selected[primary])} r="3.5" fill="#1677ff"/></>}</svg>{selected&&hover&&<div className="overview-chart-tooltip" style={{left:`${Math.max(2,Math.min(98,hover.x))}%`,top:`${Math.max(2,Math.min(82,hover.y))}%`}}><b>{new Date(selected.sampled_at).toLocaleTimeString("ru-RU")}</b><span>{formatMetric(selected[primary],primary)}</span>{secondary&&<span>{formatMetric(selected[secondary],secondary)}</span>}</div>}</div>;
 }
 function MetricCard({title,value,unit,detail,average,peak,icon,points,keyName}:{title:string;value:string;unit:string;detail:string;average:string;peak:string;icon:React.ReactNode;points:SystemMetricSample[];keyName:MetricKey}) {
  return <Card className="monitor-card" bordered><div className="monitor-label">{icon}<span>{title}</span></div><div className="monitor-value">{value}<small>{unit}</small></div><div className="monitor-detail">{detail}</div><div className="monitor-meta"><span>СРЕДНЕЕ {average}</span><span>ПИК {peak}</span></div><Spark points={points} primary={keyName}/></Card>;

@@ -16,6 +16,8 @@ import (
 const (
 	managerSocketDefault = "/run/naiveproxy-manager-panel/panel.sock"
 	managerMessageLimit  = 64 * 1024
+ // Two 48 KiB HTML documents may expand sixfold during JSON escaping.
+ managerDecoyMessageLimit = 640 * 1024
 	managerCallTimeout   = 5 * time.Second
 )
 
@@ -25,7 +27,12 @@ var allowedManagerOperations = map[string]bool{
 	"users.clients": true,
 	"users.subscription": true,
 	"subscription.get": true,
+	"routing.get": true,
+	"routing.update": true,
 	"connections.list": true,
+	"acl.get": true,
+ "decoy.get": true,
+ "decoy.update": true,
 	"connection.update": true,
 	"users.create": true,
 	"users.delete": true,
@@ -69,16 +76,19 @@ func (c *managerClient) call(ctx context.Context, operation string, payload any,
 	if !allowedManagerOperations[operation] {
 		return errors.New("manager operation is not permitted")
 	}
-	var raw json.RawMessage
+	limit:=managerMessageLimit
+ payloadLimit:=managerMessageLimit/2
+ if operation=="decoy.get"||operation=="decoy.update" {limit=managerDecoyMessageLimit;payloadLimit=limit/2}
+ var raw json.RawMessage
 	if payload != nil {
 		encoded, err := json.Marshal(payload)
 		if err != nil { return errors.New("invalid manager request") }
-		if len(encoded) > managerMessageLimit/2 { return errors.New("manager request is too large") }
+		if len(encoded) > payloadLimit { return errors.New("manager request is too large") }
 		raw = encoded
 	}
 	request, err := json.Marshal(managerRequest{Operation: operation, Payload: raw})
 	if err != nil { return errors.New("invalid manager request") }
-	if len(request) > managerMessageLimit { return errors.New("manager request is too large") }
+	if len(request)+1 > limit { return errors.New("manager request is too large") }
 
 	timeout := c.timeout
 	if timeout <= 0 { timeout = managerCallTimeout }
@@ -97,13 +107,13 @@ func (c *managerClient) call(ctx context.Context, operation string, payload any,
 	if _, err := conn.Write(append(request, '\n')); err != nil {
 		return errors.New("manager request could not be sent")
 	}
-	reader := bufio.NewReader(io.LimitReader(conn, managerMessageLimit+1))
+	reader := bufio.NewReader(io.LimitReader(conn, int64(limit)+1))
 	line, err := reader.ReadBytes('\n')
 	if err != nil {
 		if errors.Is(err, io.EOF) { return errors.New("manager bridge closed without a response") }
 		return errors.New("manager response could not be read")
 	}
-	if len(line) > managerMessageLimit { return errors.New("manager response is too large") }
+	if len(line) > limit { return errors.New("manager response is too large") }
 	var response managerResponse
 	decoder := json.NewDecoder(strings.NewReader(string(line)))
 	decoder.DisallowUnknownFields()

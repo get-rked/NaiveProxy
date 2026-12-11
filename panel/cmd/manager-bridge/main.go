@@ -28,6 +28,7 @@ import (
 )
 
 const maxMessageSize = 128 * 1024
+const maxDecoyMessageSize = 640 * 1024
 const maxConcurrentBridgeConnections = 32
 const managerCommandTimeout = 300 * time.Second
 
@@ -126,6 +127,11 @@ func (b bridge) handle(req request) response {
 		return b.subscriptionForUser(req)
 	case "subscription.get":
 		return b.subscriptionContent(req)
+	case "routing.get":
+		if len(req.Payload)!=0 && string(req.Payload)!="null" {return response{Error:"unexpected payload"}}
+		p,err:=b.readClientRouting();if err!=nil{return response{Error:"routing settings unavailable"}};return response{OK:true,Data:p}
+	case "routing.update":
+		return b.updateClientRouting(req)
 	case "decoy.get":
         if len(req.Payload)!=0&&string(req.Payload)!="null"{return response{Error:"operation does not accept a payload"}};cfg,err:=b.readDecoyConfig();if err!=nil{return response{Error:"decoy configuration is unavailable"}};return response{OK:true,Data:cfg}
     case "decoy.update": return b.startDecoyChange(req)
@@ -802,9 +808,9 @@ func resolveDomainIPs(domain string) []string {
 func serveConnection(conn net.Conn, b bridge) {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
-	reader := bufio.NewReader(io.LimitReader(conn, maxMessageSize+1))
+	reader := bufio.NewReader(io.LimitReader(conn, maxDecoyMessageSize+1))
 	line, err := reader.ReadBytes('\n')
-	if err != nil || len(line) > maxMessageSize {
+	if err != nil || len(line) > maxDecoyMessageSize {
 		_ = json.NewEncoder(conn).Encode(response{Error: "invalid request"})
 		return
 	}
@@ -819,7 +825,10 @@ func serveConnection(conn net.Conn, b bridge) {
 		_ = json.NewEncoder(conn).Encode(response{Error: "invalid request"})
 		return
 	}
-	_ = json.NewEncoder(conn).Encode(b.handle(req))
+	if len(line)>maxMessageSize && req.Operation!="decoy.update" {
+  _=json.NewEncoder(conn).Encode(response{Error:"invalid request"});return
+ }
+ _ = json.NewEncoder(conn).Encode(b.handle(req))
 }
 
 func prepareSocket(path, group string) (net.Listener, error) {
@@ -1130,21 +1139,28 @@ func (b bridge) updateUserPolicy(req request) response {
 	defer func(){ b.operations.mu.Lock(); b.operations.active = false; b.operations.mu.Unlock() }()
 	var payload struct {
 		Username string `json:"username"`
-		ExpiresAt string `json:"expires_at"`
-		TrafficLimitBytes int64 `json:"traffic_limit_bytes"`
-		Disabled bool `json:"disabled"`
+		ExpiresAt *string `json:"expires_at"`
+		TrafficLimitBytes *int64 `json:"traffic_limit_bytes"`
+		Disabled *bool `json:"disabled"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(req.Payload)); decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&payload); err != nil || decoder.Decode(new(any)) != io.EOF || !usernamePattern.MatchString(payload.Username) || payload.TrafficLimitBytes < 0 {
+	if err := decoder.Decode(&payload); err != nil || decoder.Decode(new(any)) != io.EOF || !usernamePattern.MatchString(payload.Username) || (payload.TrafficLimitBytes != nil && *payload.TrafficLimitBytes < 0) || (payload.ExpiresAt == nil && payload.TrafficLimitBytes == nil && payload.Disabled == nil) {
 		return response{Error:"invalid user policy"}
 	}
-	if payload.ExpiresAt != "" { if _, err := time.Parse(time.RFC3339, payload.ExpiresAt); err != nil { return response{Error:"invalid user expiry"} } }
+	if payload.ExpiresAt != nil && *payload.ExpiresAt != "" { if _, err := time.Parse(time.RFC3339, *payload.ExpiresAt); err != nil { return response{Error:"invalid user expiry"} } }
 	snapshot, err := b.readSnapshot()
 	if err != nil { return response{Error:"user list is unavailable"} }
 	found := false
 	for _, username := range snapshot.Usernames { if username == payload.Username { found = true; break } }
 	if !found { return response{Error:"user was not found"} }
-	if err := b.applyUserPolicy(payload.Username, "users.update", accountPolicy{ExpiresAt:payload.ExpiresAt, TrafficLimitBytes:payload.TrafficLimitBytes, Disabled:payload.Disabled}); err != nil {
+	// Merge omitted fields under the existing operation lock. Both CLI and
+	// web requests use the same policy store.
+	policy, _, err := b.readUserPolicy(payload.Username)
+	if err != nil { return response{Error:"user policy could not be read"} }
+	if payload.ExpiresAt != nil { policy.ExpiresAt = *payload.ExpiresAt }
+	if payload.TrafficLimitBytes != nil { policy.TrafficLimitBytes = *payload.TrafficLimitBytes }
+	if payload.Disabled != nil { policy.Disabled = *payload.Disabled }
+	if err := b.applyUserPolicy(payload.Username, "users.update", policy); err != nil {
 		return response{Error:"user policy could not be saved"}
 	}
 	return response{OK:true, Data:map[string]string{"status":"updated", "username":payload.Username}}

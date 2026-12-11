@@ -15,7 +15,7 @@ go build -o ../build/naiveproxy-panel .
 ../build/naiveproxy-panel -listen 127.0.0.1:8787 -status-file "$HOME/.local/state/naiveproxy-panel/panel-status.json" -auth-file "$HOME/.local/state/naiveproxy-panel/auth/panel-auth.json"
 ```
 
-The initialization command writes an Argon2id password hash and a random base path, then prints the initial login, password, and base path as JSON. Treat the output as a one-time secret. The password itself is not stored. Do not run initialization again over an existing auth file.
+The initialization command writes an Argon2id password hash and a random base path, then prints the initial login, password, and base path as JSON. Treat the output as a one-time secret. The password is never stored in plaintext. When the installer provisions a root-only recovery key, the auth record also contains RSA-OAEP/SHA-256 ciphertext, recoverable only with the private key. Existing hash-only accounts remain unchanged until the next password rotation. Do not run initialization again over an existing auth file.
 
 The production installer creates the dedicated naiveproxy-panel account, state directories, permissions, systemd unit, and Caddy route. Caddy is the only public entry point; never expose this listener directly to the Internet.
 

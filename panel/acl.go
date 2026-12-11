@@ -2,6 +2,7 @@ package main
 
 import (
  "net/http"
+ "log"
 )
 
 type forwardProxyACLResponse struct {
@@ -11,6 +12,7 @@ type forwardProxyACLResponse struct {
 func (s *server) forwardProxyACL(w http.ResponseWriter, r *http.Request) {
  rules, err := (panelServices{manager:s.manager}).ForwardProxyACL(r.Context())
  if err != nil {
+  log.Printf("read forwardproxy ACL: %v", err)
   writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error":"Не удалось прочитать фактические ACL-правила forwardproxy"})
   return
  }

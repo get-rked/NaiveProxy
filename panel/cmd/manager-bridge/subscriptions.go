@@ -200,7 +200,7 @@ func (b bridge) subscriptionContent(req request) response {
 	}
 	decoder := json.NewDecoder(bytes.NewReader(req.Payload))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&payload) != nil || decoder.Decode(new(any)) != io.EOF || len(payload.Token) != 43 || (payload.Format != "" && payload.Format != "uri" && payload.Format != "sing-box") {
+	if decoder.Decode(&payload) != nil || decoder.Decode(new(any)) != io.EOF || len(payload.Token) != 43 || (payload.Format != "" && payload.Format != "uri" && payload.Format != "sing-box" && payload.Format != "sing-box-1.14") {
 		return response{Error: "invalid subscription token"}
 	}
 	if _, err := base64.RawURLEncoding.DecodeString(payload.Token); err != nil {
@@ -249,8 +249,10 @@ func (b bridge) subscriptionContent(req request) response {
 	if err := json.Unmarshal(raw, &bundle); err != nil || bundle.NaiveLink == "" || bundle.ShadowrocketLink == "" {
 		return response{Error: "subscription is temporarily unavailable"}
 	}
-	if payload.Format == "sing-box" {
-		content, err := singBoxSubscription(bundle.NaiveLink)
+	if payload.Format == "sing-box" || payload.Format == "sing-box-1.14" {
+		policy, err := b.readClientRouting()
+		if err != nil { return response{Error: "routing settings unavailable"} }
+		content, err := singBoxSubscriptionWithRouting(bundle.NaiveLink, policy)
 		if err != nil {
 			return response{Error: "subscription is temporarily unavailable"}
 		}
@@ -260,6 +262,10 @@ func (b bridge) subscriptionContent(req request) response {
 }
 
 func singBoxSubscription(rawLink string) (string, error) {
+	return singBoxSubscriptionWithRouting(rawLink, defaultClientRouting())
+}
+
+func singBoxSubscriptionWithRouting(rawLink string, routing clientRouting) (string, error) {
 	parsed, err := url.Parse(strings.TrimSpace(rawLink))
 	if err != nil || parsed.Scheme != "naive+https" || parsed.User == nil || parsed.Hostname() == "" {
 		return "", errors.New("invalid NaiveProxy URI")
@@ -298,6 +304,7 @@ func singBoxSubscription(rawLink string) (string, error) {
 		"dns": map[string]any{
 			"servers": []any{
 				map[string]any{"type": "local", "tag": "bootstrap-dns"},
+                map[string]any{"type": "udp", "tag": "direct-dns", "server": "77.88.8.8", "server_port": 53},
 				map[string]any{"type": "https", "tag": "remote-dns", "server": "1.1.1.1", "server_port": 443, "path": "/dns-query", "tls": map[string]any{"enabled": true, "server_name": "cloudflare-dns.com"}, "detour": outboundTag},
 			},
 			"final": "remote-dns",
@@ -315,7 +322,7 @@ func singBoxSubscription(rawLink string) (string, error) {
 		},
 		"outbounds": []any{
 			outbound,
-			map[string]any{"type": "direct", "tag": "direct"},
+			map[string]any{"type": "direct", "tag": "direct", "domain_resolver": "direct-dns"},
 		},
 		"route": map[string]any{
 			"auto_detect_interface": true,
@@ -326,6 +333,7 @@ func singBoxSubscription(rawLink string) (string, error) {
 			"final": outboundTag,
 		},
 	}
+	applyClientRouting(result, routing)
 	encoded, err := json.MarshalIndent(result, "", "  ")
 	if err != nil {
 		return "", err

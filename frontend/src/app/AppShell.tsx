@@ -10,12 +10,14 @@ import BackupsPage from "../features/backups/BackupsPage";
 import DiagnosticsPage from "../features/diagnostics/DiagnosticsPage";
 import DecoySitesPage from "../features/connections/DecoySitesPage";
 import ACLPage from "../features/connections/ACLPage";
+import RoutingPage from "../features/routing/RoutingPage";
 const {Header,Sider,Content}=Layout;
 type Props={status?:Status;users:PanelUser[];connections:Conn[];loading:boolean;diagnostic?:ConnectionDiagnostics;holder:React.ReactNode;onRefresh:()=>void;onMutateUser:(mutation:UserMutation)=>Promise<void>;onLoadUserLinks:(username:string)=>Promise<Bundle>;onLoadUserSubscription:(username:string)=>Promise<string>;onCheckTLS:()=>void;onUpdateConnection:(values:ConnectionUpdate)=>void;onSaveAccount:(values:AccountUpdate)=>void;onLogout:()=>void};
 const navigation=[
  {key:"overview",icon:<AppstoreOutlined/>,label:"Обзор"},
  {key:"users",icon:<TeamOutlined/>,label:"Пользователи"},
  {key:"domain-group",icon:<GlobalOutlined/>,label:"Домены и Self-SNI",children:[{key:"connections",label:"Подключения"},{key:"decoys",label:"Decoy-сайты"},{key:"acl",icon:<LockOutlined/>,label:"ACL"}]},
+ {key:"routing",icon:<GlobalOutlined/>,label:"Маршрутизация"},
  {key:"backups",icon:<DatabaseOutlined/>,label:"Резервные копии"},
  {key:"diagnostics",icon:<ToolOutlined/>,label:"Диагностика и аудит"}
 ];
@@ -30,6 +32,7 @@ export default function AppShell(props:Props){
  {active==="connections"&&<ConnectionsPage status={props.status} connections={props.connections} diagnostic={props.diagnostic} onCheckTLS={props.onCheckTLS} onUpdateConnection={props.onUpdateConnection}/>}
  {active==="decoys"&&<DecoySitesPage connections={props.connections}/>}
  {active==="acl"&&<ACLPage/>}
+ {active==="routing"&&<RoutingPage/>}
  {active==="backups"&&<BackupsPage/>}
  {active==="diagnostics"&&<DiagnosticsPage diagnostic={props.diagnostic} onCheckTLS={props.onCheckTLS}/> }
  {active==="settings"&&<SettingsPage onSave={props.onSaveAccount}/>}

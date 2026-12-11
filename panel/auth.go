@@ -2,6 +2,10 @@ package main
 
 import (
 	"crypto/rand"
+ "crypto/rsa"
+ "crypto/sha256"
+ "crypto/x509"
+ "encoding/pem"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
@@ -32,6 +36,7 @@ type authFile struct {
 	Salt string `json:"salt"`
 	Hash string `json:"hash"`
 	BasePath string `json:"base_path"`
+ RecoveryCiphertext string `json:"recovery_ciphertext,omitempty"`
 }
 
 type initialCredentials struct {
@@ -60,6 +65,8 @@ type authManager struct {
 	hashSlots chan struct{}
 }
 
+var adminRecoveryPublicKey string
+
 var basePathPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{32,64}$`)
 
 func randomToken(bytes int) (string, error) {
@@ -77,7 +84,8 @@ func initializeAdmin(path string) (initialCredentials, error) {
 	salt := make([]byte, 16); if _, err := rand.Read(salt); err != nil { return result, err }
 	hash := argon2.IDKey([]byte(password), salt, authIterations, authMemoryKiB, authParallelism, authKeyLength)
 	record := authFile{Username:username, Salt:base64.RawStdEncoding.EncodeToString(salt), Hash:base64.RawStdEncoding.EncodeToString(hash), BasePath:basePath}
-	if err := writeAuthFile(path, record); err != nil { return result, err }
+	if err := setAdminRecovery(&record,password); err != nil { return result,err }
+ if err := writeAuthFile(path, record); err != nil { return result, err }
 	return initialCredentials{Username:username, Password:password, BasePath:basePath}, nil
 }
 
@@ -278,7 +286,8 @@ func (a *authManager) changeCredentials(w http.ResponseWriter,r *http.Request) {
 	}
 	hash:=argon2.IDKey([]byte(input.NewPassword),salt,authIterations,authMemoryKiB,authParallelism,authKeyLength)
 	record.Username=input.Username; record.Salt=base64.RawStdEncoding.EncodeToString(salt); record.Hash=base64.RawStdEncoding.EncodeToString(hash)
-	if err:=writeAuthFile(a.path,record); err!=nil {
+	if err:=setAdminRecovery(&record,input.NewPassword);err!=nil { a.mu.Unlock();http.Error(w,"cannot save credentials",http.StatusInternalServerError);return }
+ if err:=writeAuthFile(a.path,record); err!=nil {
 		a.mu.Unlock()
 		http.Error(w,"cannot save credentials",http.StatusInternalServerError)
 		return
@@ -309,6 +318,7 @@ func updateAdminCredentials(path, username, password string) error {
 	record.Username = username
 	record.Salt = base64.RawStdEncoding.EncodeToString(salt)
 	record.Hash = base64.RawStdEncoding.EncodeToString(hash)
+ if err:=setAdminRecovery(&record,password);err!=nil{return err}
 	return writeAuthFile(path, record)
 }
 
@@ -338,4 +348,40 @@ func generateAdminCredentials(path string) (initialCredentials, error) {
 	if err != nil { return result, err }
 	if err := updateAdminCredentials(path, username, password); err != nil { return result, err }
 	return initialCredentials{Username: username, Password: password, BasePath: record.BasePath}, nil
+}
+
+func setAdminRecovery(record *authFile,password string) error {
+ record.RecoveryCiphertext=""
+ if adminRecoveryPublicKey=="" {return nil}
+ info,err:=os.Lstat(adminRecoveryPublicKey);if err!=nil{return err}
+ stat,ok:=info.Sys().(*syscall.Stat_t)
+ if !info.Mode().IsRegular()||info.Mode().Perm()&0022!=0||!ok||(stat.Uid!=0&&stat.Uid!=uint32(os.Geteuid())){return errors.New("unsafe recovery public key")}
+ raw,err:=os.ReadFile(adminRecoveryPublicKey);if err!=nil{return err}
+ block,_:=pem.Decode(raw);if block==nil{return errors.New("invalid recovery public key")}
+ parsed,err:=x509.ParsePKIXPublicKey(block.Bytes);if err!=nil{return err}
+ key,ok:=parsed.(*rsa.PublicKey);if !ok||key.N.BitLen()<3072{return errors.New("invalid recovery RSA key")}
+ encrypted,err:=rsa.EncryptOAEP(sha256.New(),rand.Reader,key,[]byte(password),[]byte("naiveproxy-admin-recovery-v1"));if err!=nil{return err}
+ record.RecoveryCiphertext=base64.RawStdEncoding.EncodeToString(encrypted)
+ return nil
+}
+
+func showAdminCredentials(path,keyPath string)(initialCredentials,error){
+ var result initialCredentials
+ if os.Geteuid()!=0{return result,errors.New("administrator recovery requires root")}
+ data,err:=os.ReadFile(path);if err!=nil{return result,err}
+ var record authFile
+ if err=json.Unmarshal(data,&record);err!=nil{return result,err}
+ result.Username=record.Username;result.BasePath=record.BasePath
+ if record.RecoveryCiphertext==""{return result,nil}
+ info,err:=os.Lstat(keyPath);if err!=nil{return result,err}
+ if !info.Mode().IsRegular()||info.Mode().Perm()!=0600||!ownedByCurrentUser(info){return result,errors.New("unsafe recovery private key")}
+ raw,err:=os.ReadFile(keyPath);if err!=nil{return result,err}
+ block,_:=pem.Decode(raw);if block==nil{return result,errors.New("invalid recovery private key")}
+ parsed,err:=x509.ParsePKCS8PrivateKey(block.Bytes);if err!=nil{return result,err}
+ key,ok:=parsed.(*rsa.PrivateKey);if !ok{return result,errors.New("invalid recovery RSA key")}
+ encrypted,err:=base64.RawStdEncoding.DecodeString(record.RecoveryCiphertext);if err!=nil{return result,err}
+ password,err:=rsa.DecryptOAEP(sha256.New(),rand.Reader,key,encrypted,[]byte("naiveproxy-admin-recovery-v1"));if err!=nil{return result,err}
+ if !passwordMatchesRecord(record,string(password)){return result,errors.New("recovered password does not match current credentials")}
+ result.Password=string(password)
+ return result,nil
 }

@@ -7,6 +7,8 @@ import os
 import re
 from pathlib import Path
 import shutil
+import socketserver
+import threading
 import subprocess
 import tarfile
 import tempfile
@@ -634,15 +636,20 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("Установка / обновление", installer)
         self.assertIn("Выход", installer)
         self.assertNotIn("Добавить пользователей", installer)
-        self.assertIn("Добавить пользователей", manager)
+        self.assertIn("Управление пользователями", manager)
+        self.assertIn("Очистка от мусора", manager)
+        self.assertNotIn("Добавить пользователей", manager)
         self.assertIn("Диагностика", manager)
         self.assertIn("Настройки панели", manager)
         self.assertIn("Изменить basePath", source)
         self.assertIn("Изменить данные администратора", source)
-        self.assertIn("Удалить управляемую установку", manager)
+        self.assertIn("Удаление", manager)
+        self.assertIn("Выход", manager)
+        self.assertNotIn("print_banner", manager)
+        self.assertIn("print_banner", installer)
         for removed in ("Перенастроить сервер", "Пересоздать клиентские файлы", "Обновить/rebuild Caddy", "Откатить последнюю операцию", "Дополнительные настройки"):
             self.assertNotIn(removed, manager)
-        self.assertIn('basename -- "$0")" == \'get-naiveproxy\'', source)
+        self.assertIn('basename -- "$0")" == \'naiveproxy-manager\'', source)
 
     def test_dns_validation_checks_proxy_and_probe_domains(self) -> None:
         code = (
@@ -1531,6 +1538,8 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("type(http3) is not bool", parser)
         self.assertIn("validate_connection_dns", apply)
         self.assertNotIn("validate_dns", apply)
+        cli = source.split("change_panel_domains_flow() {", 1)[1].split("\n}", 1)[0]
+        self.assertLess(cli.index("validate_dns"), cli.index("apply_panel_connection_state"))
         for required in (
             "verify_manifest_drift",
             "begin_transaction",
@@ -1592,6 +1601,214 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         rollback = source.split("rollback_transaction() {", 1)[1].split("\n}", 1)[0]
         self.assertIn("snapshot_target 'panel-state'", transaction)
         self.assertIn("restore_target 'panel-state'", rollback)
+
+
+    def test_cli_migration_and_cleanup_boundaries(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("/usr/local/bin/naiveproxy-manager", source)
+        manager = source.split("management_main() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("cli_users_flow", manager)
+        self.assertNotIn("acquire_lock", manager)
+        locked = source.split("management_locked_action() {", 1)[1].split("\n}", 1)[0]
+        self.assertLess(locked.index("acquire_lock"), locked.index('"$@"'))
+        self.assertIn("exec 9>&-", locked)
+        self.assertIn("LOCK_ACQUIRED=0", locked)
+        self.assertNotIn("add_users_flow()", source)
+        self.assertNotIn("rotate_user_flow()", source)
+        cleanup = source.split("cleanup_managed_garbage() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("cleanup_build_area", cleanup)
+        self.assertIn("cleanup_runtime_dir", cleanup)
+        self.assertNotIn("BACKUP_ROOT", cleanup)
+        uninstall = source.split("uninstall_flow() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn('safe_remove_managed_target "$OUTPUT_DIR"', uninstall)
+        self.assertNotIn('safe_remove_managed_target "$BACKUP_ROOT"', uninstall)
+        self.assertIn('remove_legacy_management_link', uninstall)
+        health = source.split("diagnose_installation() {", 1)[1].split("\n}", 1)[0]
+        for check in ("validate_dns", "health_tls", "verify_h2_alpn", "verify_listeners", "health_proxy_connect", "cli_bridge health", "api/status 401"):
+            self.assertIn(check, health)
+
+    def test_legacy_cli_link_removed_only_when_managed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ)
+            env["NAIVEPROXY_MANAGER_SOURCE_ONLY"] = "1"
+            env["NAIVEPROXY_MANAGER_LEGACY_MANAGEMENT_PATH"] = to_msys(Path(tmp) / "old")
+            env["NAIVEPROXY_MANAGER_MANAGEMENT_PATH"] = to_msys(Path(tmp) / "new")
+            env["NAIVEPROXY_MANAGER_SELF_PATH"] = to_msys(Path(tmp) / "manager")
+            code = (
+                f"source {to_msys(SCRIPT)!r}; "
+                'touch "$SELF_INSTALL_PATH"; ln -s "$SELF_INSTALL_PATH" "$LEGACY_MANAGEMENT_COMMAND_PATH"; '
+                'remove_legacy_management_link; [[ ! -L "$LEGACY_MANAGEMENT_COMMAND_PATH" ]]; '
+                'ln -s /unrelated "$LEGACY_MANAGEMENT_COMMAND_PATH"; remove_legacy_management_link; '
+                '[[ -L "$LEGACY_MANAGEMENT_COMMAND_PATH" ]]'
+            )
+            subprocess.run([str(BASH), "-lc", code], env=env, check=True, timeout=30)
+
+
+    @unittest.skipUnless(hasattr(socketserver, "UnixStreamServer"), "Unix socket required")
+    def test_cli_uses_same_bridge_operations_and_waits_for_completion(self) -> None:
+        received = []
+        class Handler(socketserver.StreamRequestHandler):
+            def handle(self):
+                req = json.loads(self.rfile.readline())
+                received.append(req)
+                if req["operation"] == "operation.status":
+                    data = {"status": "succeeded"}
+                elif req["operation"] == "users.update":
+                    data = {"status": "updated"}
+                else:
+                    data = {"operation_id": "a" * 64, "status": "accepted"}
+                self.wfile.write((json.dumps({"ok": True, "data": data}) + "\n").encode())
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "bridge.sock")
+            with socketserver.UnixStreamServer(path, Handler) as server:
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    code = (
+                        "export NAIVEPROXY_MANAGER_SOURCE_ONLY=1; "
+                        f"source {to_msys(SCRIPT)!r}; BRIDGE_SOCKET_PATH={path!r}; "
+                        "cli_bridge users.create alice TestPassword123 2027-01-01T00:00:00Z 1073741824 true; "
+                        "cli_bridge users.rename alice bob ''; "
+                        "cli_bridge users.rotate bob NewPassword12345; "
+                        "cli_bridge users.update bob '' 0 false; "
+                        "cli_bridge users.update bob __keep__ __keep__ true; "
+                        "cli_bridge users.reset-traffic bob; cli_bridge users.delete bob"
+                    )
+                    subprocess.run([str(BASH), "-lc", code], check=True, timeout=30, capture_output=True)
+                finally:
+                    server.shutdown()
+                    thread.join(timeout=3)
+        ops = [req["operation"] for req in received]
+        self.assertEqual(ops, ["users.create", "operation.status", "users.rename", "operation.status", "users.rotate", "operation.status", "users.update", "users.update", "users.reset-traffic", "operation.status", "users.delete", "operation.status"])
+        self.assertEqual(received[0]["payload"], {"username": "alice", "password": "TestPassword123", "expires_at": "2027-01-01T00:00:00Z", "traffic_limit_bytes": 1073741824, "disabled": True})
+        self.assertEqual(received[2]["payload"], {"username": "alice", "new_username": "bob"})
+        self.assertEqual(received[6]["payload"], {"username": "bob", "expires_at": "", "traffic_limit_bytes": 0, "disabled": False})
+        self.assertEqual(received[7]["payload"], {"username": "bob", "disabled": True})
+
+    def test_uninstall_preserves_service_identity_ids_for_backups(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("service-identities.tsv", source)
+        self.assertIn('userdel "$user"', source)
+        self.assertIn('groupdel "$group"', source)
+        self.assertIn("ensure_managed_identity", source)
+        body = source.split("uninstall_flow() {", 1)[1].split("\n}", 1)[0]
+        self.assertLess(body.index("commit_transaction"), body.index("remove_managed_service_identities"))
+
+    def test_healthcheck_does_not_mask_early_failed_command(self) -> None:
+        code = (
+            "export NAIVEPROXY_MANAGER_SOURCE_ONLY=1; "
+            f"source {to_msys(SCRIPT)!r}; "
+            "HEALTH_FAILED=0; check_bad(){ false; true; }; "
+            "health_item broken check_bad; health_item good true; "
+            '[[ "$HEALTH_FAILED" == 1 ]]'
+        )
+        result = subprocess.run([str(BASH), "-lc", code], check=True, timeout=30, text=True, capture_output=True)
+        self.assertIn("[FAIL] broken", result.stdout)
+        self.assertIn("[ OK ] good", result.stdout)
+
+    def test_decoy_publication_checked_before_commit(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        apply = source.split("apply_panel_decoy_state() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn('install -d -m 0750 -o root -g "$SERVICE_GROUP" -- "$decoy_root" "$decoy_dir"', apply)
+        for unrelated in ("begin_transaction", "replace_client_bundle", "install_candidate_config", "run_panel_user_health_checks", "verify_manifest_drift"):
+            self.assertNotIn(unrelated, apply)
+        rollback = source.split("rollback_decoy_transaction() {", 1)[1].split("\n}", 1)[0]
+        self.assertNotIn("BRIDGE_SERVICE_NAME", rollback)
+        self.assertNotIn("PANEL_SERVICE_NAME", rollback)
+        self.assertLess(apply.index("verify_published_decoy"), apply.index("commit_transaction"))
+        verify = source.split("verify_published_decoy() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("cmp -s", verify)
+        self.assertIn("--resolve", verify)
+
+    def test_cli_navigation_returns_to_parent_and_releases_lock(self) -> None:
+        # Use a file-backed menu script since menu runs in a command substitution.
+        # Exercise main -> settings -> DNS -> back -> panel data -> back ->
+        # users -> edit -> back -> users -> back -> diagnostics -> cleanup -> exit.
+        choices = self.temp / "choices"
+        choices.write_text("2\n1\n4\n2\n5\n1\n3\n5\n4\n3\n4\n5\n6\n")
+        trace = self.temp / "trace"
+        code = r'''
+require_root(){ :; }
+require_tty(){ :; }
+assert_runtime_paths(){ :; }
+acquire_lock(){ [[ "$LOCK_ACQUIRED" == 0 ]]; LOCK_ACQUIRED=1; printf 'lock\n' >>"$TRACE"; }
+ensure_runtime_dir(){ :; }
+recover_incomplete_transaction(){ :; }
+cleanup_runtime_dir(){ :; }
+cleanup_build_area(){ :; }
+load_settings(){ DOMAIN=proxy.example.com; PROBE_SECRET=probe.example.com; }
+load_users(){ :; }
+show_panel_credentials(){ [[ "$LOCK_ACQUIRED" == 1 ]]; printf 'credentials\n' >>"$TRACE"; }
+diagnose_installation(){ [[ "$LOCK_ACQUIRED" == 1 && "$1" == --menu ]]; printf 'health\n' >>"$TRACE"; }
+cleanup_managed_garbage(){ [[ "$LOCK_ACQUIRED" == 1 ]]; printf 'cleanup\n' >>"$TRACE"; }
+uninstall_flow(){ [[ "$LOCK_ACQUIRED" == 1 ]]; printf 'cancel uninstall\n' >>"$TRACE"; }
+cli_bridge(){ [[ "$LOCK_ACQUIRED" == 0 && "$1" == users.list ]]; }
+prompt_value(){ printf 'alice'; }
+print_banner(){ printf 'unexpected banner\n' >>"$TRACE"; }
+menu(){
+  local next
+  printf '%s\n' "$1" >>"$TRACE"
+  next=$(head -n1 "$CHOICES")
+  sed -i '1d' "$CHOICES"
+  [[ -n "$next" ]]
+  printf '%s' "$next"
+}
+management_main
+[[ "$LOCK_ACQUIRED" == 0 && ! -s "$CHOICES" ]]
+'''
+        env = dict(os.environ, NAIVEPROXY_MANAGER_SOURCE_ONLY="1", NAIVEPROXY_MANAGER_TEST_MODE="1",
+                   CHOICES=to_msys(choices), TRACE=to_msys(trace))
+        command = f"source {to_msys(SCRIPT)!r}; SETTINGS_FILE={to_msys(self.plan_path)!r}; USERS_FILE={to_msys(self.users_path)!r};\n" + code
+        subprocess.run([str(BASH), "-lc", command], env=env, check=True, timeout=30, capture_output=True)
+        self.assertEqual(trace.read_text().splitlines(), [
+            "Управление NaiveProxy", "Настройки панели", "lock", "DNS-записи",
+            "Настройки панели", "lock", "credentials", "Настройки панели",
+            "Управление NaiveProxy", "Управление пользователями", "Изменение пользователя",
+            "Управление пользователями", "Управление NaiveProxy", "lock", "health",
+            "Управление NaiveProxy", "lock", "cleanup", "Управление NaiveProxy",
+            "lock", "cancel uninstall", "Управление NaiveProxy",
+        ])
+
+    def test_public_cli_dispatch_noninteractive(self) -> None:
+        # Run the real argument parser with side effects replaced by recorders.
+        code = r'''
+cli_installed_guard(){ :; }
+noninteractive_guard(){ :; }
+cli_bridge(){ printf '%s\n' "$@"; }
+change_panel_domains_flow(){ printf '%s\n' "$@"; }
+change_panel_basepath_flow(){ printf 'basepath:%s\n' "$1"; }
+change_panel_admin_flow(){ printf 'admin:%s\n' "$1"; }
+uninstall_flow(){ printf 'uninstall:%s:%s\n' "$1" "$2"; }
+diagnose_installation(){ printf 'diagnose\n'; return 1; }
+cleanup_managed_garbage(){ printf 'cleanup\n'; }
+show_installation_status(){ printf 'status\n'; }
+generate_password(){ printf 'GeneratedPass12345'; }
+cli_dispatch "$@"
+'''
+        def invoke(*args, data=None, check=True):
+            cmd = f"export NAIVEPROXY_MANAGER_SOURCE_ONLY=1; source {to_msys(SCRIPT)!r};\n" + code
+            return subprocess.run([str(BASH), "-lc", cmd, "_", *args], input=data, text=True, capture_output=True, check=check, timeout=30)
+        self.assertEqual(invoke("users","update","alice","--limit-gb","1.5").stdout.splitlines(), ["users.update","alice","__keep__","1610612736","__keep__"])
+        self.assertEqual(invoke("users","enable","alice").stdout.splitlines(), ["users.update","alice","__keep__","__keep__","false"])
+        self.assertEqual(invoke("users","update","alice","--expires","none","--disabled").stdout.splitlines(), ["users.update","alice","","__keep__","true"])
+        self.assertEqual(invoke("users","password","alice","--password-stdin",data="NewPassword12345\n").stdout.splitlines(), ["users.rotate","alice","NewPassword12345"])
+        self.assertIn("Пароль: GeneratedPass12345",invoke("users","add","alice").stdout)
+        self.assertEqual(invoke("users","delete","alice","--yes").stdout.splitlines(), ["users.delete","alice"])
+        self.assertEqual(invoke("users","rename","alice","bob").stdout.splitlines(), ["users.rename","alice","bob",""])
+        self.assertEqual(invoke("users","list","--json").stdout.splitlines(), ["users.list","--json"])
+        self.assertEqual(invoke("panel","set-domains","--probe","NEW.example.com","--yes").stdout.splitlines(), ["--yes","","new.example.com"])
+        self.assertEqual(invoke("panel","rotate-basepath","--yes").stdout.strip(), "basepath:--yes")
+        self.assertEqual(invoke("panel","reset-admin","--yes").stdout.strip(), "admin:--yes")
+        self.assertEqual(invoke("uninstall","--yes").stdout.strip(), "uninstall:--yes:")
+        self.assertEqual(invoke("uninstall","--accept-drift","--yes").stdout.strip(), "uninstall:--yes:--accept-drift")
+        self.assertEqual(invoke("status").stdout.strip(), "status")
+        self.assertEqual(invoke("cleanup").stdout.strip(), "cleanup")
+        self.assertEqual(invoke("diagnose",check=False).returncode,1)
+        for args in [("users","delete","alice"),("users","update","alice"),("users","update","alice","--limit-gb","-1"),("users","update","alice","--enabled","--disabled"),("panel","set-domains","--proxy","proxy.example.com"),("uninstall",),("cleanup","--unknown")]:
+            p=invoke(*args,check=False)
+            self.assertNotEqual(p.returncode,0,args)
+            self.assertEqual(p.stdout,"",args)
+        self.assertIn("users list",invoke("users","--help").stdout)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

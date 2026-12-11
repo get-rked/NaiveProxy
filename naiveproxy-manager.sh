@@ -55,7 +55,12 @@ LOG_DIR="${NAIVEPROXY_MANAGER_LOG_DIR:-${INSTALL_ROOT}/logs}"
 OUTPUT_DIR="${NAIVEPROXY_MANAGER_OUTPUT_DIR:-${INSTALL_ROOT}/clients}"
 CADDY_BIN="${NAIVEPROXY_MANAGER_CADDY_BIN:-${INSTALL_ROOT}/bin/caddy}"
 SELF_INSTALL_PATH="${NAIVEPROXY_MANAGER_SELF_PATH:-${INSTALL_ROOT}/bin/naiveproxy-manager}"
-MANAGEMENT_COMMAND_PATH="${NAIVEPROXY_MANAGER_MANAGEMENT_PATH:-/usr/local/bin/get-naiveproxy}"
+MANAGEMENT_COMMAND_PATH="${NAIVEPROXY_MANAGER_MANAGEMENT_PATH:-/usr/local/bin/naiveproxy-manager}"
+LEGACY_MANAGEMENT_COMMAND_PATH="${NAIVEPROXY_MANAGER_LEGACY_MANAGEMENT_PATH:-/usr/local/bin/get-naiveproxy}"
+ADMIN_RECOVERY_KEY="${CONFIG_DIR}/admin-recovery.pem"
+ADMIN_RECOVERY_PUBLIC_KEY="${CONFIG_DIR}/admin-recovery.pub.pem"
+ADMIN_RECOVERY_STAGE=""
+CLI_DOMAIN_CHANGE=0
 SERVICE_FILE="${NAIVEPROXY_MANAGER_SERVICE_FILE:-/etc/systemd/system/${SERVICE_NAME}}"
 PANEL_STATE_DIR="${NAIVEPROXY_MANAGER_PANEL_STATE_DIR:-${INSTALL_ROOT}/panel-data}"
 PANEL_AUTH_DIR="${PANEL_STATE_DIR}/auth"
@@ -92,7 +97,7 @@ PREPARED_USERS_FILE=''
 PREPARED_CADDY_FILE=''
 PANEL_DECOY_DOMAIN=''
 PANEL_DECOY_STAGE_FILE=''
-PANEL_DECOY_ONLY=0
+DECOY_ERROR_STAGE=0
 
 SOURCE_ONLY="${NAIVEPROXY_MANAGER_SOURCE_ONLY:-0}"
 TEST_MODE="${NAIVEPROXY_MANAGER_TEST_MODE:-0}"
@@ -285,6 +290,13 @@ assert_runtime_paths() {
     "$LOCK_FILE" "$RUNTIME_DIR" "$BUILD_ROOT" "$PANEL_STATE_DIR" "$PANEL_BIN" \
     "$PANEL_SERVICE_FILE" "$PANEL_STATUS_FILE"; do
     is_safe_absolute_path "$path" || die "Небезопасный служебный путь: ${path}"
+  done
+  # Runtime/build cleanup must never descend into the backup storage.
+  local backup_path temp_path
+  backup_path=$(realpath -m -- "$BACKUP_ROOT")
+  for path in "$RUNTIME_DIR" "$BUILD_ROOT"; do
+    temp_path=$(realpath -m -- "$path")
+    [[ "$backup_path" != "$temp_path" && "$backup_path" != "$temp_path/"* ]] || die "Резервные копии находятся во временном каталоге: $path"
   done
 }
 
@@ -976,6 +988,7 @@ for index, (domain, directory) in enumerate(sorted(decoy_dirs.items())):
         "        }",
         f"        handle @decoy_site_{index} {{",
         f"            root * {q(str(directory))}",
+        '            header Cache-Control "no-store"',
         "            file_server",
         "        }",
     ])
@@ -1869,32 +1882,92 @@ stage_installed_panel_binary() {
   PREPARED_BRIDGE_CANDIDATE=$BRIDGE_BIN
 }
 
-ensure_service_identity() {
-  if ! getent group "$SERVICE_GROUP" >/dev/null; then
-    groupadd --system "$SERVICE_GROUP"
+# Restore reserved numeric identities from the last successful uninstall so
+# existing root-only archives retain their original file ownership.
+saved_service_identity() {
+  local name=$1 file="$BACKUP_ROOT/service-identities.tsv"
+  [[ -e "$file" || -L "$file" ]] || return 0
+  assert_sensitive_file_security "$file" 'резерв служебных UID/GID'
+  awk -F '\t' -v name="$name" '$1==name { if ($2 !~ /^[1-9][0-9]*$/ || $3 !~ /^[1-9][0-9]*$/ || ++n>1) exit 2; print $2 "\t" $3 }' "$file"
+}
+
+ensure_managed_identity() {
+  local user=$1 group=$2 home=$3 comment=$4 saved uid='' gid='' actual
+  local -a group_args=() user_args=()
+  saved=$(saved_service_identity "$user")
+  if [[ -n "$saved" ]]; then
+    IFS=$'\t' read -r uid gid <<<"$saved"
+    [[ "$uid" =~ ^[1-9][0-9]*$ && "$gid" =~ ^[1-9][0-9]*$ ]] || die 'Повреждён резерв служебных UID/GID.'
   fi
-  if ! id "$SERVICE_USER" >/dev/null 2>&1; then
-    useradd --system \
-      --gid "$SERVICE_GROUP" \
-      --home-dir "$CADDY_DATA_DIR" \
-      --no-create-home \
-      --shell /usr/sbin/nologin \
-      --comment 'NaiveProxy Caddy service' \
-      "$SERVICE_USER"
+  if getent group "$group" >/dev/null; then
+    actual=$(getent group "$group" | cut -d: -f3)
+    [[ -z "$gid" || "$actual" == "$gid" ]] || die "GID группы $group изменился; восстановление бэкапов небезопасно."
+  else
+    if [[ -n "$gid" ]]; then
+      if getent group "$gid" >/dev/null; then die "Сохранённый GID $gid занят другой группой."; fi
+      group_args=(--gid "$gid")
+    fi
+    groupadd --system "${group_args[@]}" "$group"
+  fi
+  if id "$user" >/dev/null 2>&1; then
+    [[ -z "$uid" || "$(id -u "$user")" == "$uid" ]] || die "UID $user изменился; восстановление бэкапов небезопасно."
+  else
+    if [[ -n "$uid" ]]; then
+      if getent passwd "$uid" >/dev/null; then die "Сохранённый UID $uid занят другим пользователем."; fi
+      user_args=(--uid "$uid")
+    fi
+    useradd --system "${user_args[@]}" --gid "$group" --home-dir "$home" --no-create-home --shell /usr/sbin/nologin --comment "$comment" "$user"
   fi
 }
 
+ensure_service_identity() {
+  ensure_managed_identity "$SERVICE_USER" "$SERVICE_GROUP" "$CADDY_DATA_DIR" 'NaiveProxy Caddy service'
+}
+
 ensure_panel_identity() {
-  if ! getent group "$PANEL_GROUP" >/dev/null; then
-    groupadd --system "$PANEL_GROUP"
+  ensure_managed_identity "$PANEL_USER" "$PANEL_GROUP" "$PANEL_STATE_DIR" 'NaiveProxy management panel'
+  usermod --gid "$PANEL_GROUP" --groups '' "$PANEL_USER"
+}
+
+remove_managed_service_identities() {
+  local user group home comment record name uid gid gecos actual_home shell group_record group_gid members
+  local file="$BACKUP_ROOT/service-identities.tsv" temp
+  temp=$(mktemp "$BACKUP_ROOT/.service-identities.XXXXXX")
+  chmod 0600 "$temp"
+  # Preserve earlier reservations if an account is already absent.
+  if [[ -f "$file" && ! -L "$file" ]]; then
+    assert_sensitive_file_security "$file" 'резерв служебных UID/GID'
+    cp -- "$file" "$temp"
   fi
-  if ! id "$PANEL_USER" >/dev/null 2>&1; then
-    useradd --system --gid "$PANEL_GROUP" \
-      --home-dir "$PANEL_STATE_DIR" --no-create-home --shell /usr/sbin/nologin \
-      --comment 'NaiveProxy management panel' "$PANEL_USER"
-  else
-    usermod --gid "$PANEL_GROUP" --groups '' "$PANEL_USER"
-  fi
+  for user in "$SERVICE_USER" "$PANEL_USER"; do
+    if [[ "$user" == "$SERVICE_USER" ]]; then
+      group=$SERVICE_GROUP; home=$CADDY_DATA_DIR; comment='NaiveProxy Caddy service'
+    else
+      group=$PANEL_GROUP; home=$PANEL_STATE_DIR; comment='NaiveProxy management panel'
+    fi
+    record=$(getent passwd "$user") || continue
+    IFS=: read -r name _ uid gid gecos actual_home shell <<<"$record"
+    group_record=$(getent group "$group") || continue
+    IFS=: read -r _ _ group_gid members <<<"$group_record"
+    if [[ "$name" != "$user" || "$gecos" != "$comment" || "$actual_home" != "$home" || "$shell" != '/usr/sbin/nologin' || "$gid" != "$group_gid" || "$uid" == 0 || "$gid" == 0 ]]; then
+      warn "Учётная запись $user не подтверждена как созданная менеджером; оставлена."
+      continue
+    fi
+    # Reserve IDs before userdel. No unrelated home, processes or groups are removed.
+    if ! awk -F '\t' -v name="$user" '$1!=name' "$temp" >"$temp.next"; then rm -f -- "$temp" "$temp.next"; return 1; fi
+    printf '%s\t%s\t%s\n' "$user" "$uid" "$gid" >>"$temp.next"
+    mv -fT -- "$temp.next" "$temp"
+    install_file_atomically "$temp" "$file" 0600 root root
+    if ! userdel "$user"; then warn "Не удалось удалить служебного пользователя $user."; continue; fi
+    if group_record=$(getent group "$group"); then
+      IFS=: read -r _ _ group_gid members <<<"$group_record"
+      if [[ "$group_gid" == "$gid" && -z "$members" ]] && ! getent passwd | awk -F: -v gid="$gid" '$4==gid {found=1} END{exit !found}'; then
+        groupdel "$group" || warn "Не удалось удалить служебную группу $group."
+      else warn "Группа $group используется другими учётными записями; оставлена."
+      fi
+    fi
+  done
+  rm -f -- "$temp"
 }
 
 install_layout() {
@@ -1993,7 +2066,7 @@ After=network.target
 Type=simple
 User=${PANEL_USER}
 Group=${PANEL_GROUP}
-ExecStart=${PANEL_BIN} -listen 127.0.0.1:${PANEL_PORT} -status-file ${PANEL_STATUS_FILE} -auth-file ${PANEL_AUTH_FILE}
+ExecStart=${PANEL_BIN} -listen 127.0.0.1:${PANEL_PORT} -status-file ${PANEL_STATUS_FILE} -auth-file ${PANEL_AUTH_FILE} -admin-recovery-public-key ${ADMIN_RECOVERY_PUBLIC_KEY}
 Restart=on-failure
 RestartSec=3s
 TimeoutStopSec=5s
@@ -2092,7 +2165,7 @@ safe_remove_managed_target() {
   for item in \
     "$CONFIG_DIR" "$CADDY_BIN" "$SERVICE_FILE" "$WEB_ROOT" "$OUTPUT_DIR" \
     "$SELF_INSTALL_PATH" "$MANAGEMENT_COMMAND_PATH" "$CADDY_DATA_DIR" "$LOG_DIR" \
-    "$PANEL_STATE_DIR" "$PANEL_BIN" "$PANEL_SERVICE_FILE" "$BRIDGE_BIN" "$BRIDGE_SERVICE_FILE"; do
+    "$PANEL_STATE_DIR" "$PANEL_BIN" "$PANEL_SERVICE_FILE" "$BRIDGE_BIN" "$BRIDGE_SERVICE_FILE" "$STATE_DIR"; do
     [[ "$target" == "$item" ]] && allowed=1
   done
   (( allowed == 1 )) || die "Отмена удаления: путь не принадлежит NaiveProxy: ${target}"
@@ -2145,7 +2218,7 @@ begin_panel_user_transaction() {
 restore_panel_user_target() {
   local label=$1 target=$2
   case "$label:$target" in
-    "panel-settings:$SETTINGS_FILE"|"panel-users:$USERS_FILE"|"panel-user-policy:$USER_POLICY_FILE"|"panel-user-usage:$USER_USAGE_FILE"|"panel-caddyfile:$CADDY_CONFIG"|"panel-status:$PANEL_STATUS_FILE"|"panel-clients:$OUTPUT_DIR"|"panel-manifest:$MANIFEST_FILE") ;;
+    "panel-settings:$SETTINGS_FILE"|"panel-users:$USERS_FILE"|"panel-user-policy:$USER_POLICY_FILE"|"panel-user-usage:$USER_USAGE_FILE"|"panel-caddyfile:$CADDY_CONFIG"|"panel-status:$PANEL_STATUS_FILE"|"panel-clients:$OUTPUT_DIR"|"panel-manifest:$MANIFEST_FILE"|"decoy-sites:${CONFIG_DIR}/decoys") ;;
     *) return 1 ;;
   esac
   rm -rf -- "$target"
@@ -2284,6 +2357,10 @@ rollback_firewall_rules() {
 }
 
 rollback_transaction() {
+  if [[ "${TRANSACTION_SCOPE:-full}" == 'decoy' ]]; then
+    rollback_decoy_transaction
+    return $?
+  fi
   if [[ "${TRANSACTION_SCOPE:-full}" == 'panel_users' ]]; then
     rollback_panel_user_transaction
     return $?
@@ -2378,6 +2455,7 @@ handle_error() {
   trap - ERR
   error "Ошибка на строке ${line}; команда: ${command}."
   rollback_transaction || true
+  if (( DECOY_ERROR_STAGE != 0 )); then exit "$DECOY_ERROR_STAGE"; fi
   exit "$exit_code"
 }
 
@@ -2933,8 +3011,13 @@ verify_proxy_connect_if_supported() {
     return 0
   fi
   if can_run_default_proxy_health_check; then
-    verify_proxy_connect
-    success 'Проверочное HTTPS-подключение через прокси успешно.'
+    local connect_rc=0
+    health_proxy_connect || connect_rc=$?
+    case "$connect_rc" in
+      0) success 'Проверочное HTTPS-подключение через прокси успешно.' ;;
+      125) info 'CONNECT smoke пропущен: нет активного пользователя без лимита.' ;;
+      *) die 'Проверочное HTTPS-подключение через прокси не прошло.' ;;
+    esac
   else
     warn 'Полный CONNECT smoke пропущен: выбранные ACL/порты не гарантируют доступ к стандартной контрольной цели. TLS, конфигурация, H2 и listeners всё равно проверены.'
   fi
@@ -3159,9 +3242,68 @@ if bad:
 PY
 }
 
+prepare_admin_recovery_keys() {
+  ADMIN_RECOVERY_STAGE=$(mktemp -d "${RUNTIME_DIR}/admin-recovery.XXXXXX")
+  if [[ -e "$ADMIN_RECOVERY_KEY" || -L "$ADMIN_RECOVERY_KEY" || -e "$ADMIN_RECOVERY_PUBLIC_KEY" || -L "$ADMIN_RECOVERY_PUBLIC_KEY" ]]; then
+    assert_sensitive_file_security "$ADMIN_RECOVERY_KEY" 'ключ восстановления администратора'
+    [[ -f "$ADMIN_RECOVERY_PUBLIC_KEY" && ! -L "$ADMIN_RECOVERY_PUBLIC_KEY" ]] || die 'Публичный ключ восстановления отсутствует.'
+    cp -- "$ADMIN_RECOVERY_KEY" "${ADMIN_RECOVERY_STAGE}/private.pem"
+    openssl pkey -in "${ADMIN_RECOVERY_STAGE}/private.pem" -pubout -out "${ADMIN_RECOVERY_STAGE}/public.pem"
+    cmp -s "${ADMIN_RECOVERY_STAGE}/public.pem" "$ADMIN_RECOVERY_PUBLIC_KEY" || die 'Ключи восстановления не совпадают.'
+  else
+    openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "${ADMIN_RECOVERY_STAGE}/private.pem" 2>/dev/null
+    openssl pkey -in "${ADMIN_RECOVERY_STAGE}/private.pem" -pubout -out "${ADMIN_RECOVERY_STAGE}/public.pem"
+  fi
+}
+install_admin_recovery_keys() {
+  install_file_atomically "${ADMIN_RECOVERY_STAGE}/private.pem" "$ADMIN_RECOVERY_KEY" 0600 root root
+  install_file_atomically "${ADMIN_RECOVERY_STAGE}/public.pem" "$ADMIN_RECOVERY_PUBLIC_KEY" 0644 root root
+}
+read_panel_basepath() {
+  PANEL_BASEPATH=$("$(find_python)" -c 'import json,re,sys; v=json.load(open(sys.argv[1]))["base_path"]; assert re.fullmatch(r"[A-Za-z0-9_-]{32,64}",v); print(v)' "$PANEL_AUTH_FILE")
+}
+show_panel_credentials() {
+  load_settings
+  read_panel_basepath
+  printf 'URL: https://%s/%s/login\n' "$DOMAIN" "$PANEL_BASEPATH"
+  "$PANEL_BIN" -auth-file "$PANEL_AUTH_FILE" -admin-recovery-private-key "$ADMIN_RECOVERY_KEY" -show-admin | "$(find_python)" -c 'import json,sys; d=json.load(sys.stdin); print("Логин: "+json.dumps(d["username"],ensure_ascii=False)); print("Пароль: "+json.dumps(d["password"],ensure_ascii=False) if d.get("password") else "Пароль: не сохранён для восстановления. Смените его в панели или сгенерируйте новые данные.")'
+}
+change_panel_domains_flow() {
+  load_settings
+  load_users
+  local old_domain=$DOMAIN old_probe=$PROBE_SECRET choice
+  if [[ "${1:-}" == --yes ]]; then
+    [[ -z "$2" ]] || DOMAIN=${2,,}
+    [[ -z "$3" ]] || PROBE_SECRET=${3,,}
+    validate_settings
+  else
+  choice=$(menu 'DNS-записи' 'Домен прокси и панели' 'Домен probe resistance' 'Оба домена' 'Назад')
+  [[ "$choice" != 4 ]] || return 0
+  if [[ "$choice" == 1 || "$choice" == 3 ]]; then prompt_domain "$old_domain"; fi
+  if [[ "$choice" == 2 || "$choice" == 3 ]]; then prompt_probe_domain "$old_probe"; fi
+  fi
+  [[ "$DOMAIN" != "$PROBE_SECRET" ]] || die 'Домены должны различаться.'
+  if [[ "$DOMAIN" == "$old_domain" && "$PROBE_SECRET" == "$old_probe" ]]; then info 'Домены не изменились.'; return 0; fi
+  if [[ "${1:-}" != --yes ]]; then
+    confirm 'Применить новые DNS-имена? Старые адреса подписок могут перестать работать.' 'no' || return 0
+  fi
+  PREVIOUS_DOMAIN=$old_domain
+  validate_dns
+  CLI_DOMAIN_CHANGE=1
+  apply_panel_connection_state
+  success 'DNS-имена обновлены. Используйте новые ссылки подключения.'
+}
+
+remove_legacy_management_link() {
+  if [[ "$LEGACY_MANAGEMENT_COMMAND_PATH" != "$MANAGEMENT_COMMAND_PATH" && -L "$LEGACY_MANAGEMENT_COMMAND_PATH" && "$(readlink -- "$LEGACY_MANAGEMENT_COMMAND_PATH")" == "$SELF_INSTALL_PATH" ]]; then
+    rm -f -- "$LEGACY_MANAGEMENT_COMMAND_PATH"
+  fi
+}
+
 prepare_panel_auth_candidate() {
   ensure_runtime_dir
   PANEL_CREDENTIALS_FILE=''
+  prepare_admin_recovery_keys
   if [[ -f "$PANEL_AUTH_FILE" && ! -L "$PANEL_AUTH_FILE" ]]; then
     PANEL_AUTH_CANDIDATE=$(mktemp "${RUNTIME_DIR}/panel-auth.XXXXXX")
     install -m 0600 -o root -g root -- "$PANEL_AUTH_FILE" "$PANEL_AUTH_CANDIDATE"
@@ -3174,7 +3316,7 @@ prepare_panel_auth_candidate() {
     PANEL_AUTH_CANDIDATE="${auth_stage_dir}/panel-auth.json"
     PANEL_CREDENTIALS_FILE=$(mktemp "${RUNTIME_DIR}/panel-first-login.XXXXXX")
     chmod 0600 "$PANEL_CREDENTIALS_FILE"
-    "$PREPARED_PANEL_CANDIDATE" -init-admin -auth-file "$PANEL_AUTH_CANDIDATE" >"$PANEL_CREDENTIALS_FILE"
+    "$PREPARED_PANEL_CANDIDATE" -init-admin -auth-file "$PANEL_AUTH_CANDIDATE" -admin-recovery-public-key "${ADMIN_RECOVERY_STAGE}/public.pem" >"$PANEL_CREDENTIALS_FILE"
   fi
   PANEL_BASEPATH=$("$(find_python)" - "$PANEL_AUTH_CANDIDATE" <<'PY'
 import json, re, sys
@@ -3210,6 +3352,7 @@ apply_installation() {
   ensure_panel_identity
   begin_transaction
   install_layout
+  install_admin_recovery_keys
   prepare_tls_assets
   replace_static_site
   install_file_atomically "$candidate_binary" "$CADDY_BIN" 0755 root root
@@ -3240,6 +3383,7 @@ apply_installation() {
   maybe_fail 'client_bundle_written'
   install_manifest
   commit_transaction
+  remove_legacy_management_link
   if [[ -n "$PANEL_CREDENTIALS_FILE" && -f "$PANEL_CREDENTIALS_FILE" ]]; then
     local panel_login panel_password panel_url python_bin
     python_bin=$(find_python)
@@ -3951,9 +4095,7 @@ apply_panel_connection_state() {
   if [[ "$TLS_MODE" == 'existing' ]]; then
     validate_existing_certificate
   fi
-  if [[ "$PANEL_DECOY_ONLY" != '1' ]]; then
-    validate_connection_dns "$PREVIOUS_DOMAIN"
-  fi
+  if [[ "$CLI_DOMAIN_CHANGE" != 1 ]]; then validate_connection_dns "$PREVIOUS_DOMAIN"; fi
   PANEL_BASEPATH=$("$(find_python)" - "$CADDY_CONFIG" <<'PY'
 import re
 import sys
@@ -3972,12 +4114,6 @@ PY
     die 'Не удалось подготовить новую конфигурацию подключения.'
 
   begin_transaction
-  if [[ "$PANEL_DECOY_ONLY" == '1' ]]; then
-    [[ -n "$PANEL_DECOY_DOMAIN" && -s "$PANEL_DECOY_STAGE_FILE" ]] || die 'HTML-заглушка не подготовлена.'
-    local decoy_dir="${CONFIG_DIR}/decoys/${PANEL_DECOY_DOMAIN}"
-    install -d -m 0750 -o root -g "$SERVICE_GROUP" -- "$decoy_dir"
-    install_file_atomically "$PANEL_DECOY_STAGE_FILE" "${decoy_dir}/index.html" 0640 root "$SERVICE_GROUP"
-  fi
   install_candidate_config "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
   replace_static_site
   maybe_fail 'config_committed'
@@ -3985,16 +4121,9 @@ PY
   systemctl restart "$SERVICE_NAME"
   service_is_active || die 'Служба прокси не запустилась после изменения подключения.'
   maybe_fail 'service_started'
-  if [[ "$PANEL_DECOY_ONLY" != '1' ]]; then
-    apply_firewall
-    wait_for_tls_and_decoy
-  elif [[ "$PANEL_DECOY_DOMAIN" == "$PROBE_SECRET" ]]; then
-    if [[ "$TLS_MODE" == 'existing' ]]; then
-      openssl x509 -in "$SOURCE_CERT_PATH" -checkhost "$PANEL_DECOY_DOMAIN" -noout >/dev/null 2>&1 ||
-        die "Сертификат не содержит SAN для ${PANEL_DECOY_DOMAIN}."
-    fi
-    wait_for_decoy_domain_tls "$PANEL_DECOY_DOMAIN"
-  fi
+  apply_firewall
+  wait_for_tls_and_decoy
+  if [[ "$CLI_DOMAIN_CHANGE" == 1 ]]; then wait_for_decoy_domain_tls "$PROBE_SECRET"; fi
   run_panel_user_health_checks
   replace_client_bundle "${artifacts[0]}" "${artifacts[1]}"
   maybe_fail 'client_bundle_written'
@@ -4002,6 +4131,176 @@ PY
   commit_transaction
 }
 
+
+# Decoy changes must not rewrite proxy credentials, client bundles, TLS state,
+# firewall, panel state or the installed bridge. Scope both the integrity check
+# and rollback to the files that this operation actually modifies.
+verify_decoy_drift() {
+  assert_sensitive_file_security "$MANIFEST_FILE" 'manifest.json'
+  "$(find_python)" - "$MANIFEST_FILE" "$SETTINGS_FILE" "$USERS_FILE" "$CADDY_CONFIG" "${CONFIG_DIR}/decoys" <<'PY'
+import hashlib,json,pathlib,stat,sys
+manifest,*paths=sys.argv[1:]
+resources=json.load(open(manifest,encoding="utf-8"))["resources"]
+root=pathlib.Path(paths.pop())
+for raw in paths:
+    p=pathlib.Path(raw)
+    expected=resources.get(raw)
+    st=p.lstat()
+    if not expected or not stat.S_ISREG(st.st_mode) or st.st_uid!=expected.get("uid") or st.st_gid!=expected.get("gid") or oct(stat.S_IMODE(st.st_mode))!=expected.get("mode") or hashlib.sha256(p.read_bytes()).hexdigest()!=expected.get("sha256"):
+        raise SystemExit("managed configuration differs: "+p.name)
+if root.exists() or root.is_symlink():
+    for p in [root,*root.rglob("*")]:
+        st=p.lstat()
+        if st.st_uid!=0 or st.st_mode&0o022 or not (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)):
+            raise SystemExit("unsafe decoy path")
+        expected=resources.get(str(p))
+        if expected and (st.st_uid!=expected.get("uid") or st.st_gid!=expected.get("gid") or oct(stat.S_IMODE(st.st_mode))!=expected.get("mode") or (stat.S_ISREG(st.st_mode) and hashlib.sha256(p.read_bytes()).hexdigest()!=expected.get("sha256"))):
+            raise SystemExit("managed decoy file differs")
+for name in resources:
+    if name==str(root) or name.startswith(str(root)+"/"):
+        if not pathlib.Path(name).exists(): raise SystemExit("managed decoy file is missing")
+PY
+}
+
+install_decoy_manifest() {
+  local temp
+  temp=$(mktemp "${RUNTIME_DIR}/decoy-manifest.XXXXXX")
+  "$(find_python)" - "$MANIFEST_FILE" "$temp" "$CADDY_CONFIG" "${CONFIG_DIR}/decoys" <<'PY'
+import hashlib,json,pathlib,stat,sys
+source,target,caddy,root=sys.argv[1:]
+doc=json.load(open(source,encoding="utf-8"));resources=doc["resources"]
+for name in list(resources):
+    if name==root or name.startswith(root+"/"): del resources[name]
+root=pathlib.Path(root)
+for p in [pathlib.Path(caddy),root,*sorted(root.rglob("*"))]:
+    st=p.lstat()
+    if not (stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode)): raise SystemExit("unsafe decoy manifest path")
+    entry={"kind":"directory" if stat.S_ISDIR(st.st_mode) else "file","uid":st.st_uid,"gid":st.st_gid,"mode":oct(stat.S_IMODE(st.st_mode))}
+    if stat.S_ISREG(st.st_mode):entry["sha256"]=hashlib.sha256(p.read_bytes()).hexdigest()
+    resources[str(p)]=entry
+with open(target,"w",encoding="utf-8") as f:json.dump(doc,f,indent=2,sort_keys=True);f.write("\n")
+PY
+  install_file_atomically "$temp" "$MANIFEST_FILE" 0640 root "$SERVICE_GROUP"
+}
+
+begin_decoy_transaction() {
+  install -d -m 0700 -o root -g root -- "$BACKUP_ROOT"
+  CURRENT_BACKUP=$(mktemp -d "${BACKUP_ROOT}/decoy-transaction-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")
+  chmod 0700 "$CURRENT_BACKUP"
+  install -d -m 0700 -- "${CURRENT_BACKUP}/payload"
+  : >"${CURRENT_BACKUP}/present.list"
+  service_is_active && SERVICE_WAS_ACTIVE=1 || SERVICE_WAS_ACTIVE=0
+  printf 'service_active=%s\n' "$SERVICE_WAS_ACTIVE" >"${CURRENT_BACKUP}/service.state"
+  snapshot_target 'decoy-sites' "${CONFIG_DIR}/decoys"
+  snapshot_target 'panel-caddyfile' "$CADDY_CONFIG"
+  snapshot_target 'panel-manifest' "$MANIFEST_FILE"
+  local marker_tmp
+  marker_tmp=$(mktemp "${STATE_DIR}/.transaction.XXXXXX")
+  printf '{"schema_version":1,"status":"in_progress","scope":"decoy","backup":%s}\n' \
+    "$(printf '%s' "$CURRENT_BACKUP" | "$(find_python)" -c 'import json,sys; print(json.dumps(sys.stdin.read()))')" >"$marker_tmp"
+  chown root:"$SERVICE_GROUP" "$marker_tmp"
+  chmod 0640 "$marker_tmp"
+  mv -fT -- "$marker_tmp" "$TRANSACTION_FILE"
+  TRANSACTION_SCOPE='decoy'
+  TRANSACTION_ARMED=1
+  TRANSACTION_COMMITTED=0
+  maybe_fail 'backup_created'
+}
+
+rollback_decoy_transaction() {
+  (( TRANSACTION_ARMED == 1 && TRANSACTION_COMMITTED == 0 )) || return 0
+  (( ROLLBACK_IN_PROGRESS == 0 )) || return 0
+  ROLLBACK_IN_PROGRESS=1
+  set +e
+  local failed=0
+  systemctl stop "$SERVICE_NAME" >/dev/null 2>&1 || failed=1
+  if service_is_active; then
+    failed=1
+  else
+    restore_panel_user_target 'decoy-sites' "${CONFIG_DIR}/decoys" || failed=1
+    restore_panel_user_target 'panel-caddyfile' "$CADDY_CONFIG" || failed=1
+    restore_panel_user_target 'panel-manifest' "$MANIFEST_FILE" || failed=1
+    if (( SERVICE_WAS_ACTIVE == 1 )); then
+      systemctl start "$SERVICE_NAME" >/dev/null 2>&1 || failed=1
+      service_is_active || failed=1
+    fi
+  fi
+  if (( failed == 0 )); then rm -f -- "$TRANSACTION_FILE" || failed=1; fi
+  set -e
+  ROLLBACK_IN_PROGRESS=0
+  if (( failed != 0 )); then
+    error 'Откат HTML-заглушки не завершён; сохранён маркер транзакции.'
+    return 1
+  fi
+  TRANSACTION_ARMED=0
+  TRANSACTION_SCOPE='full'
+  warn 'Предыдущий HTML и Caddyfile восстановлены.'
+}
+
+apply_panel_decoy_state() {
+  DECOY_ERROR_STAGE=41
+  verify_decoy_drift
+  if [[ ! -x "$CADDY_BIN" || -L "$CADDY_BIN" ]] || ! caddy_has_forwardproxy "$CADDY_BIN"; then
+    die 'Установленный Caddy не прошёл проверку.'
+  fi
+  DECOY_ERROR_STAGE=42
+  PANEL_BASEPATH=$("$(find_python)" - "$CADDY_CONFIG" <<'PY'
+import re,sys
+text=open(sys.argv[1],encoding="utf-8").read()
+match=re.search(r'handle_path "/([A-Za-z0-9_-]{32,64})/\*" \{',text)
+if not match: raise SystemExit("panel base path could not be read")
+print(match.group(1))
+PY
+)
+  local candidate decoy_root decoy_dir
+  candidate=$(mktemp "${RUNTIME_DIR}/decoy-caddy.XXXXXX")
+  render_caddyfile "$SETTINGS_FILE" "$USERS_FILE" "$PANEL_BASEPATH" >"$candidate"
+  "$CADDY_BIN" adapt --config "$candidate" --adapter caddyfile >/dev/null
+  DECOY_ERROR_STAGE=43
+  begin_decoy_transaction
+  decoy_root="${CONFIG_DIR}/decoys"
+  decoy_dir="${decoy_root}/${PANEL_DECOY_DOMAIN}"
+  [[ ! -L "$decoy_root" && ! -L "$decoy_dir" ]] || die 'Небезопасный каталог HTML-заглушки.'
+  install -d -m 0750 -o root -g "$SERVICE_GROUP" -- "$decoy_root" "$decoy_dir"
+  install_file_atomically "$PANEL_DECOY_STAGE_FILE" "${decoy_dir}/index.html" 0640 root "$SERVICE_GROUP"
+  # Replacing an already published page is atomic and does not restart Caddy.
+  # A first publication or changed route does require a restart.
+  DECOY_ERROR_STAGE=44
+  if ! cmp -s -- "$candidate" "$CADDY_CONFIG"; then
+    install_file_atomically "$candidate" "$CADDY_CONFIG" 0640 root "$SERVICE_GROUP"
+    validate_panel_user_candidate
+    maybe_fail 'config_committed'
+    systemctl restart "$SERVICE_NAME"
+  fi
+  service_is_active || die 'Служба Caddy не запущена.'
+  DECOY_ERROR_STAGE=45
+  verify_published_decoy "$PANEL_DECOY_DOMAIN" "$PANEL_DECOY_STAGE_FILE"
+  DECOY_ERROR_STAGE=46
+  install_decoy_manifest
+  commit_transaction
+  TRANSACTION_SCOPE='full'
+  DECOY_ERROR_STAGE=0
+}
+
+# A successful restart is insufficient: check that the selected HTTPS
+# virtual host serves exactly the newly installed HTML, without browser cache.
+verify_published_decoy() {
+  local domain=$1 expected=$2 received
+  received=$(mktemp "${RUNTIME_DIR}/decoy-verify.XXXXXX")
+  local attempt
+  for ((attempt=1; attempt<=10; attempt++)); do
+    if curl --noproxy '*' -fsS --resolve "${domain}:443:127.0.0.1" \
+        --connect-timeout 2 --max-time 5 -H 'Cache-Control: no-cache' \
+        "https://${domain}/" -o "$received" && cmp -s -- "$expected" "$received"; then
+      rm -f -- "$received"
+      success 'Опубликованный HTML совпадает с сохранённым файлом.'
+      return 0
+    fi
+    sleep 1
+  done
+  rm -f -- "$received"
+  die 'Caddy не отдал сохранённый HTML для выбранного домена; выполняется откат.'
+}
 
 parse_panel_decoy_change_request() {
   local parsed
@@ -4040,10 +4339,7 @@ panel_decoy_change_command() {
   printf '%s' "${PANEL_DECOY_REQUEST_FIELDS[1]}" | base64 -d >"$PANEL_DECOY_STAGE_FILE" ||
     die 'Не удалось декодировать HTML-заглушку.'
   chmod 0600 "$PANEL_DECOY_STAGE_FILE"
-  PANEL_DECOY_ONLY=1
-  PREVIOUS_DOMAIN=$DOMAIN
-  apply_panel_connection_state >/dev/null
-  PANEL_DECOY_ONLY=0
+  apply_panel_decoy_state >/dev/null
   rm -f -- "$PANEL_DECOY_STAGE_FILE"
   PANEL_DECOY_STAGE_FILE=''
   printf '{"ok":true}\n'
@@ -4300,65 +4596,168 @@ PY
   printf '{"ok":true,"username":"%s"}\n' "$username"
 }
 
-add_users_flow() {
-  load_settings
-  load_users
-  local choice count prefix
-  choice=$(menu 'Создание учётных записей' \
-    'Создать случайный пароль' \
-    'Задать свой пароль')
-  count=$(prompt_count 'Сколько пользователей добавить' '1')
-  (( ${#USERNAMES[@]} + count <= 500 )) || die 'Итоговое количество превысит 500.'
-  if [[ "$choice" == '1' ]]; then
-    while true; do
-      prefix=$(prompt_value 'Префикс новых логинов' 'user')
-      is_valid_username "$prefix" && break
-      warn 'Недопустимый префикс.'
-    done
-    append_generated_users "$count" "$prefix"
-  else
-    append_manual_users "$count"
-  fi
-  apply_state_change 'Добавить пользователей и перезагрузить конфигурацию'
+# Reuse the same authenticated local transport and operation registry as the
+# web panel. Do not hold the global installer lock while waiting for the bridge:
+# its child manager command acquires that lock for the transaction.
+cli_bridge() {
+  local operation=$1
+  shift
+  printf '%s\n' "$@" | "$(find_python)" -c '
+import json,socket,sys,time
+path,operation=sys.argv[1:3]
+args=sys.stdin.read().splitlines()
+def call(op,payload=None):
+    request={"operation":op}
+    if payload is not None: request["payload"]=payload
+    with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as conn:
+        conn.settimeout(8)
+        conn.connect(path)
+        conn.sendall((json.dumps(request)+"\n").encode())
+        limit=4*1024*1024 if op=="users.list" else 65536
+        raw=conn.makefile("rb").readline(limit+1)
+    if not raw or len(raw)>limit: raise ValueError("invalid bridge response")
+    response=json.loads(raw)
+    if not response.get("ok"): raise ValueError(response.get("error","bridge operation failed"))
+    return response.get("data",{})
+def policy(offset):
+    return {"expires_at":args[offset],"traffic_limit_bytes":int(args[offset+1]),"disabled":args[offset+2]=="true"}
+try:
+    if operation=="health":
+        if call("health").get("status")!="available": raise ValueError("bridge unavailable")
+    elif operation in {"users.list","users.show"}:
+        data=call("users.list")
+        if operation=="users.show":
+            if args[0] not in data.get("users",[]): raise ValueError("user not found")
+            print(json.dumps({"username":args[0],**data.get("details",{}).get(args[0],{})},ensure_ascii=False))
+            sys.exit(0)
+        if args and args[0]=="--json":
+            print(json.dumps(data,ensure_ascii=False))
+            sys.exit(0)
+        for username in data.get("users",[]):
+            p=data.get("details",{}).get(username,{})
+            limit=p.get("traffic_limit_bytes",0)
+            print("{} | {} | срок: {} | трафик: {:.2f} / {} ГБ".format(username,"отключён" if p.get("disabled") else "включён",p.get("expires_at") or "без срока",p.get("used_bytes",0)/1073741824,format(limit/1073741824,".2f") if limit else "∞"))
+    elif operation=="users.policy":
+        p=call("users.list").get("details",{}).get(args[0])
+        if p is None: raise ValueError("user not found")
+        print(p.get("expires_at") or "-")
+        print(p.get("traffic_limit_bytes",0))
+        print("true" if p.get("disabled") else "false")
+    else:
+        p={"username":args[0]}
+        if operation=="users.create": p.update(password=args[1],**policy(2))
+        elif operation=="users.rename":
+            p["new_username"]=args[1]
+            if args[2]: p["password"]=args[2]
+        elif operation=="users.rotate": p["password"]=args[1]
+        elif operation=="users.update":
+            if args[1]!="__keep__": p["expires_at"]=args[1]
+            if args[2]!="__keep__": p["traffic_limit_bytes"]=int(args[2])
+            if args[3]!="__keep__": p["disabled"]=args[3]=="true"
+        elif operation not in {"users.delete","users.reset-traffic"}: raise ValueError("invalid CLI operation")
+        data=call(operation,p)
+        if operation=="users.update":
+            if data.get("status")!="updated": raise ValueError("policy was not updated")
+        else:
+            identifier=data["operation_id"]
+            deadline=time.monotonic()+900
+            while time.monotonic()<deadline:
+                status=call("operation.status",{"id":identifier})
+                if status.get("status")=="succeeded": break
+                if status.get("status")=="failed": raise ValueError(status.get("error") or "operation failed")
+                time.sleep(1)
+            else: raise ValueError("operation still running; check the bridge journal")
+        print("Операция выполнена.")
+except (OSError,ValueError,KeyError,TypeError) as e:
+    print("Ошибка manager bridge: "+str(e),file=sys.stderr)
+    sys.exit(1)
+' "$BRIDGE_SOCKET_PATH" "$operation"
 }
 
-remove_user_flow() {
-  load_settings
-  load_users
-  (( ${#USERNAMES[@]} > 0 )) || die 'Пользователей для удаления нет.'
-  local value index=-1 current
-  value=$(prompt_value 'Точный логин для удаления')
-  for current in "${!USERNAMES[@]}"; do
-    [[ "${USERNAMES[$current]}" == "$value" ]] && index=$current
-  done
-  (( index >= 0 )) || die 'Пользователь не найден.'
-  unset 'USERNAMES[index]' 'PASSWORDS[index]'
-  USERNAMES=("${USERNAMES[@]}")
-  PASSWORDS=("${PASSWORDS[@]}")
-  apply_state_change "Удалить пользователя ${value}"
+cli_user_password() {
+  local choice value
+  choice=$(menu 'Пароль пользователя' 'Сгенерировать' 'Ввести свой')
+  if [[ "$choice" == 1 ]]; then value=$(generate_password); else value=$(prompt_secret 'Новый пароль'); fi
+  is_valid_password "$value" || die 'Пароль не соответствует требованиям.'
+  printf '%s' "$value"
 }
 
-rotate_user_flow() {
-  load_settings
-  load_users
-  local value index=-1 current choice password
-  value=$(prompt_value 'Точный логин для смены пароля')
-  for current in "${!USERNAMES[@]}"; do
-    [[ "${USERNAMES[$current]}" == "$value" ]] && index=$current
+cli_user_policy_fields() {
+  local expiry limit state normalized
+  expiry=$(prompt_value 'Срок действия (RFC3339, например 2027-01-01T00:00:00Z; - без срока)' "$1")
+  limit=$(prompt_value 'Лимит трафика в ГБ (0 — без ограничения)' "$2")
+  state=$(menu 'Статус пользователя' 'Включён' 'Отключён')
+  normalized=$("$(find_python)" - "$expiry" "$limit" <<'PY'
+import datetime,decimal,re,sys
+decimal.getcontext().prec=60
+expiry,limit=sys.argv[1:]
+if expiry=="-": expiry=""
+elif not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)",expiry): raise SystemExit("invalid expiry")
+else: datetime.datetime.fromisoformat(expiry.replace("Z","+00:00"))
+if not re.fullmatch(r"\d{1,12}(?:[.,]\d{1,40})?",limit): raise SystemExit("invalid limit")
+value=int(decimal.Decimal(limit.replace(",","."))*1073741824)
+if value>2**63-1: raise SystemExit("limit is too large")
+print(expiry or "-");print(value)
+PY
+) || die 'Некорректный срок или лимит.'
+  mapfile -t CLI_POLICY_FIELDS <<<"$normalized"
+  [[ "${CLI_POLICY_FIELDS[0]}" != "-" ]] || CLI_POLICY_FIELDS[0]=""
+  if [[ "$state" == 2 ]]; then CLI_POLICY_FIELDS+=("true"); else CLI_POLICY_FIELDS+=("false"); fi
+}
+
+cli_edit_user_flow() {
+  local username=$1 choice new_username password previous limit
+  while true; do
+    choice=$(menu 'Изменение пользователя' 'Сменить логин' 'Сменить пароль' 'Изменить срок, лимит и статус' 'Сбросить трафик' 'Назад')
+    case "$choice" in
+      1)
+        new_username=$(prompt_value 'Новый логин')
+        if is_valid_username "$new_username"; then
+          if cli_bridge users.rename "$username" "$new_username" ''; then username=$new_username; fi
+        else warn 'Недопустимый логин.'; fi ;;
+      2)
+        password=$(cli_user_password)
+        if cli_bridge users.rotate "$username" "$password"; then printf 'Новый пароль: %s\n' "$password"; fi ;;
+      3)
+        if previous=$(cli_bridge users.policy "$username"); then
+          local -a fields=()
+          mapfile -t fields <<<"$previous"
+          limit=$("$(find_python)" -c 'from decimal import Decimal,getcontext;import sys;getcontext().prec=60;print(format(Decimal(sys.argv[1])/1073741824,"f"))' "${fields[1]}")
+          printf 'Текущий статус: %s\n' "${fields[2]}"
+          cli_user_policy_fields "${fields[0]}" "$limit"
+          cli_bridge users.update "$username" "${CLI_POLICY_FIELDS[@]}" || true
+        fi ;;
+      4)
+        if confirm "Сбросить трафик пользователя $username?" 'no'; then cli_bridge users.reset-traffic "$username" || true; fi ;;
+      5) return 0 ;;
+    esac
   done
-  (( index >= 0 )) || die 'Пользователь не найден.'
-  choice=$(menu 'Обновление пароля' 'Создать случайный пароль' 'Задать свой пароль')
-  if [[ "$choice" == '1' ]]; then
-    password=$(generate_password)
-  else
-    while true; do
-      password=$(prompt_secret "Обновление пароля ${value}")
-      is_valid_password "$password" && break
-      warn 'Пароль не соответствует безопасному формату.'
-    done
-  fi
-  PASSWORDS[index]=$password
-  apply_state_change "Сменить пароль пользователя ${value}"
+}
+
+cli_users_flow() {
+  local action username password
+  while true; do
+    cli_bridge users.list || warn 'Не удалось получить список пользователей.'
+    action=$(menu 'Управление пользователями' 'Добавить пользователя' 'Удалить пользователя' 'Изменить пользователя' 'Назад')
+    [[ "$action" != 4 ]] || return 0
+    username=$(prompt_value 'Логин пользователя')
+    is_valid_username "$username" || { warn 'Недопустимый логин.'; continue; }
+    case "$action" in
+      1)
+        password=$(cli_user_password)
+        cli_user_policy_fields '-' '0'
+        if cli_bridge users.create "$username" "$password" "${CLI_POLICY_FIELDS[@]}"; then
+          printf 'Логин: %s\nПароль: %s\n' "$username" "$password"
+        fi
+        ;;
+      2)
+        if confirm "Удалить пользователя $username?" 'no'; then cli_bridge users.delete "$username" || true; fi
+        ;;
+      3)
+        cli_edit_user_flow "$username"
+        ;;
+    esac
+  done
 }
 
 export_clients_flow() {
@@ -4397,21 +4796,118 @@ show_installation_status() {
   fi
 }
 
-diagnose_installation() {
-  show_installation_status
-  if service_is_active; then
-    wait_for_tls_and_decoy
-    verify_h2_alpn
-    verify_listeners
-    verify_proxy_connect_if_supported
-    success 'Проверка сервера завершена успешно.'
+health_item() {
+  local label=$1
+  shift
+  # Do not place the check itself inside an if/|| expression: Bash disables
+  # errexit throughout called functions in that context, masking early errors.
+  ( trap - ERR; set -e; "$@" ) >/dev/null 2>&1 &
+  local check_pid=$!
+  if wait "$check_pid"; then
+    printf '[ OK ] %s\n' "$label"
   else
-    die 'Сервис не активен.'
+    printf '[FAIL] %s\n' "$label"
+    HEALTH_FAILED=$((HEALTH_FAILED+1))
   fi
+}
+health_tls() {
+  local domain=$1
+  timeout 12 openssl s_client -connect "127.0.0.1:${LISTEN_PORT}" -servername "$domain" -verify_hostname "$domain" -verify_return_error </dev/null >/dev/null 2>&1
+}
+health_panel_route() {
+  local code
+  code=$(curl -sS -o /dev/null -w '%{http_code}' --resolve "${DOMAIN}:${LISTEN_PORT}:127.0.0.1" --connect-timeout 3 --max-time 8 "https://${DOMAIN}:${LISTEN_PORT}/${PANEL_BASEPATH}/$1") || return 1
+  [[ "$code" == "$2" ]]
+}
+health_proxy_connect() {
+  local index config
+  index=$("$(find_python)" - "$USER_POLICY_FILE" "$USERS_FILE" <<'PY'
+import datetime,json,sys
+try: users=json.load(open(sys.argv[1])).get("users",{})
+except FileNotFoundError: users={}
+for i,line in enumerate(open(sys.argv[2])):
+    name=line.rstrip("\n").split("\t")[0]
+    p=users.get(name,{})
+    expiry=p.get("expires_at")
+    if not p.get("disabled") and (not expiry or datetime.datetime.fromisoformat(expiry.replace("Z","+00:00"))>datetime.datetime.now(datetime.timezone.utc)) and not p.get("traffic_limit_bytes"):
+        print(i);break
+PY
+) || return 1
+  [[ "$index" =~ ^[0-9]+$ ]] || return 125
+  config=$(mktemp "${RUNTIME_DIR}/health-proxy.XXXXXX") || return 1
+  {
+    printf 'proxy = "https://%s:%s"\n' "$DOMAIN" "$LISTEN_PORT"
+    printf 'proxy-user = "%s:%s"\n' "${USERNAMES[index]}" "${PASSWORDS[index]}"
+    printf 'resolve = "%s:%s:127.0.0.1"\n' "$DOMAIN" "$LISTEN_PORT"
+    printf 'url = "https://example.com/"\noutput = "/dev/null"\nnoproxy = ""\nsilent\nshow-error\nfail\nconnect-timeout = 5\nmax-time = 20\n'
+  } >"$config" || { rm -f -- "$config"; return 1; }
+  local connect_rc=0
+  curl --config "$config" || connect_rc=$?
+  rm -f -- "$config"
+  return "$connect_rc"
+}
+diagnose_installation() {
+  load_settings
+  load_users
+  read_panel_basepath
+  HEALTH_FAILED=0
+  printf '\nHealthcheck NaiveProxy\nПрокси: %s\nProbe: %s\n' "$DOMAIN" "$PROBE_SECRET"
+  local service
+  for service in "$SERVICE_NAME" "$PANEL_SERVICE_NAME" "$BRIDGE_SERVICE_NAME"; do
+    health_item "$service: активен" systemctl is-active --quiet "$service"
+    health_item "$service: автозапуск" systemctl is-enabled --quiet "$service"
+  done
+  health_item 'Наличие manifest.json' test -f "$MANIFEST_FILE"
+  health_item 'Целостность управляемых файлов' verify_manifest_drift
+  health_item 'Модуль forwardproxy' caddy_has_forwardproxy "$CADDY_BIN"
+  health_item 'Конфигурация Caddy (синтаксис)' validate_panel_user_candidate
+  health_item 'Конфигурация Caddy (проверка модулей и TLS)' runuser -u "$SERVICE_USER" -- env "HOME=$CADDY_DATA_DIR" "XDG_DATA_HOME=$CADDY_DATA_DIR" "XDG_CONFIG_HOME=$CADDY_DATA_DIR" "$CADDY_BIN" validate --config "$CADDY_CONFIG" --adapter caddyfile
+  health_item 'DNS A/AAAA обоих доменов' validate_dns
+  health_item 'TLS: домен прокси' health_tls "$DOMAIN"
+  if [[ -n "$PROBE_SECRET" ]]; then health_item 'TLS: домен probe' health_tls "$PROBE_SECRET"; fi
+  health_item 'HTTP/2 ALPN' verify_h2_alpn
+  health_item 'TCP/UDP listeners' verify_listeners
+  health_item 'Панель: локальный HTTP API' curl -fsS --max-time 5 "http://127.0.0.1:${PANEL_PORT}/api/health"
+  health_item 'Manager bridge: Unix socket API' cli_bridge health
+  health_item 'Панель: публичный HTTPS-маршрут' health_panel_route api/health 200
+  health_item 'Панель: защита API от неавторизованных запросов' health_panel_route api/status 401
+  if can_run_default_proxy_health_check && (( ${#USERNAMES[@]} > 0 )); then
+    local connect_rc=0
+    health_proxy_connect >/dev/null 2>&1 || connect_rc=$?
+    case "$connect_rc" in
+      0) printf '[ OK ] Авторизованный HTTPS CONNECT\n' ;;
+      125) printf '[SKIP] Нет активного пользователя без лимита для smoke-теста\n' ;;
+      *) printf '[FAIL] Авторизованный HTTPS CONNECT\n'; HEALTH_FAILED=$((HEALTH_FAILED+1)) ;;
+    esac
+  else printf '[SKIP] CONNECT: нет пользователей или ограничивающая ACL\n'; fi
+  if ufw_is_active && [[ "$MANAGE_UFW" == true ]]; then
+    health_item 'UFW TCP/443' ufw_rule_exists '443/tcp'
+    if [[ "$HTTP3_ENABLED" == true ]]; then health_item 'UFW UDP/443' ufw_rule_exists '443/udp'; fi
+  fi
+  printf '\nОшибок: %s\n' "$HEALTH_FAILED"
+  if (( HEALTH_FAILED != 0 )); then
+    warn 'Подробности: journalctl -u naiveproxy-caddy.service -u naiveproxy-panel.service -u naiveproxy-manager-bridge.service --since today'
+    if [[ "${1:-}" == '--menu' ]]; then return 0; fi
+    return 1
+  fi
+  success 'Healthcheck завершён.'
+}
+
+cleanup_managed_garbage() {
+  if [[ -e "$BUILD_ROOT" || -L "$BUILD_ROOT" ]]; then
+    ensure_build_root
+    cleanup_build_area
+  fi
+  cleanup_runtime_dir
+  # Only aged, known atomic-write remnants; never touch live databases or auth records.
+  if [[ -d "$PANEL_AUTH_DIR/geo-cache" && ! -L "$PANEL_AUTH_DIR" && ! -L "$PANEL_AUTH_DIR/geo-cache" ]]; then
+    find "$PANEL_AUTH_DIR/geo-cache" -maxdepth 1 -type f -name '.geo-*' -mmin +1440 -delete
+  fi
+  success 'Временные файлы сборки и менеджера очищены. Сертификаты, базы, журналы и бэкапы сохранены.'
 }
 
 remove_all_managed_ufw_rules() {
-  ufw_is_active || return 0
+  have ufw || return 0
   local rule
   for rule in '80/tcp' '443/tcp' '443/udp'; do
     remove_managed_ufw_rule "$rule"
@@ -4422,27 +4918,44 @@ uninstall_flow() {
   load_settings
   load_users
   warn 'Будут удалены сервисы Caddy и панели, их конфигурация, сертификаты, binary и сайт, управляемые этим менеджером.'
-  warn "Клиентские файлы ${OUTPUT_DIR} и backup ${BACKUP_ROOT} будут сохранены."
-  local phrase
-  phrase=$(prompt_value 'Для подтверждения введите УДАЛИТЬ NAIVEPROXY')
-  [[ "$phrase" == 'УДАЛИТЬ NAIVEPROXY' ]] || die 'Удаление не выполнено.'
-  confirm_drift_if_needed
+  warn "Клиентские файлы будут удалены; резервные копии ${BACKUP_ROOT} сохранятся."
+  local target backup_path target_path
+  backup_path=$(realpath -m -- "$BACKUP_ROOT")
+  for target in "$CONFIG_DIR" "$STATE_DIR" "$WEB_ROOT" "$LOG_DIR" "$OUTPUT_DIR" "$PANEL_STATE_DIR" "$BUILD_ROOT" "$RUNTIME_DIR" "$(dirname "$CADDY_BIN")"; do
+    target_path=$(realpath -m -- "$target")
+    [[ "$backup_path" != "$target_path" && "$backup_path" != "$target_path/"* ]] || die "Резервные копии находятся внутри удаляемого пути: $target"
+  done
+  if [[ "${1:-}" == --yes ]]; then
+    if [[ "${2:-}" != --accept-drift ]]; then
+      verify_manifest_drift || die 'Обнаружены внешние изменения. Проверьте их перед удалением или явно укажите --accept-drift.'
+    fi
+  else
+    local phrase
+    phrase=$(prompt_value 'Для подтверждения введите УДАЛИТЬ NAIVEPROXY')
+    [[ "$phrase" == 'УДАЛИТЬ NAIVEPROXY' ]] || { info 'Удаление отменено.'; return 0; }
+    confirm_drift_if_needed
+  fi
+  cleanup_managed_garbage
   begin_transaction
-  systemctl stop "$SERVICE_NAME" >/dev/null 2>&1 || true
-  systemctl disable "$SERVICE_NAME" >/dev/null 2>&1 || true
-  systemctl stop "$PANEL_SERVICE_NAME" >/dev/null 2>&1 || true
-  systemctl disable "$PANEL_SERVICE_NAME" >/dev/null 2>&1 || true
+  systemctl stop "$SERVICE_NAME"
+  systemctl disable "$SERVICE_NAME"
+  systemctl stop "$PANEL_SERVICE_NAME"
+  systemctl disable "$PANEL_SERVICE_NAME"
+  systemctl stop "$BRIDGE_SERVICE_NAME"
+  systemctl disable "$BRIDGE_SERVICE_NAME"
+  for target in "$SERVICE_NAME" "$PANEL_SERVICE_NAME" "$BRIDGE_SERVICE_NAME"; do
+    if systemctl is-active --quiet "$target"; then die "Служба не остановлена: $target"; fi
+  done
   safe_remove_managed_target "$PANEL_STATE_DIR"
   safe_remove_managed_target "$PANEL_BIN"
   safe_remove_managed_target "$PANEL_SERVICE_FILE"
-  systemctl stop "$BRIDGE_SERVICE_NAME" >/dev/null 2>&1 || true
-  systemctl disable "$BRIDGE_SERVICE_NAME" >/dev/null 2>&1 || true
   safe_remove_managed_target "$BRIDGE_BIN"
   safe_remove_managed_target "$BRIDGE_SERVICE_FILE"
   safe_remove_managed_target "$CONFIG_DIR"
   safe_remove_managed_target "$CADDY_BIN"
   safe_remove_managed_target "$SERVICE_FILE"
   safe_remove_managed_target "$WEB_ROOT"
+  safe_remove_managed_target "$OUTPUT_DIR"
   safe_remove_managed_target "$SELF_INSTALL_PATH"
   safe_remove_managed_target "$MANAGEMENT_COMMAND_PATH"
   safe_remove_managed_target "$CADDY_DATA_DIR"
@@ -4450,7 +4963,17 @@ uninstall_flow() {
   remove_all_managed_ufw_rules
   systemctl daemon-reload
   commit_transaction
-  success 'NaiveProxy удалён. Резервные копии и файлы подключений сохранены.'
+  remove_legacy_management_link
+  rm -f -- /run/lock/naiveproxy-manager-bridge-operations.json
+  safe_remove_managed_target "$STATE_DIR"
+  rmdir -- "$(dirname "$CADDY_BIN")" 2>/dev/null || true
+  cleanup_runtime_dir
+  if [[ -f "$RUNTIME_DIR/.owner" && ! -L "$RUNTIME_DIR/.owner" ]] && grep -Fxq "$APP_ID" "$RUNTIME_DIR/.owner"; then
+    rm -f -- "$RUNTIME_DIR/.owner"
+    rmdir -- "$RUNTIME_DIR" 2>/dev/null || true
+  fi
+  remove_managed_service_identities
+  success 'NaiveProxy удалён. Резервные копии сохранены. Общие системные пакеты не удалялись.'
 }
 
 restore_target_from_backup() {
@@ -4567,7 +5090,10 @@ with open(sys.argv[1], "r", encoding="utf-8") as fh:
     print(json.load(fh)["backup"])
 ' "$TRANSACTION_FILE")
   scope=$("$python_bin" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("scope", "full"))' "$TRANSACTION_FILE")
-  if [[ "$scope" == 'panel_users' ]]; then
+  if [[ "$scope" == 'decoy' ]]; then
+    [[ "$backup" == "${BACKUP_ROOT}/decoy-transaction-"* && -d "$backup" && ! -L "$backup" ]] ||
+      die 'Найдена повреждённая транзакция HTML-заглушки.'
+  elif [[ "$scope" == 'panel_users' ]]; then
     [[ "$backup" == "${BACKUP_ROOT}/panel-users-transaction-"* && -d "$backup" ]] ||
       die 'Найдена повреждённая transaction пользователей.'
   else
@@ -4603,7 +5129,7 @@ ${APP_NAME} ${APP_VERSION}
   sudo naiveproxy-manager --status
   sudo naiveproxy-manager --diagnose
   sudo naiveproxy-manager --apply-quick PROXY_DOMAIN PROBE_DOMAIN --yes
-  sudo get-naiveproxy
+  sudo naiveproxy-manager
   sudo naiveproxy-manager --apply-manifest SETTINGS_JSON USERS_TSV --yes
   naiveproxy-manager.sh --version
 
@@ -4616,7 +5142,7 @@ ${APP_NAME} ${APP_VERSION}
 Внимание: render-config выводит credentials, а render-clients/render-site записывают файлы.
 
 По умолчанию используется HTTP/2 и отдельный домен для probe resistance.
-Пользователи, диагностика, настройки и удаление доступны в меню get-naiveproxy.
+Пользователи, диагностика, настройки, очистка и удаление доступны в меню naiveproxy-manager.
 Дополнительно поддерживаются ACME/existing TLS, H2/H3,
 несколько пользователей, PAC, decoy site, ACL, destination ports,
 upstream hop, lifecycle-операции, backup и автоматический rollback.
@@ -4717,8 +5243,10 @@ change_panel_basepath_flow() {
   python_bin=$(find_python)
   new_basepath=$("$python_bin" -c 'import secrets; print(secrets.token_urlsafe(24))')
   [[ "$new_basepath" =~ ^[A-Za-z0-9_-]{32,64}$ ]] || die 'Не удалось создать безопасный basePath.'
-  confirm 'Изменить секретный адрес панели? Старый адрес после применения перестанет работать.' 'no' ||
-    die 'Изменение basePath отменено.'
+  if [[ "${1:-}" != --yes ]]; then
+    confirm 'Изменить секретный адрес панели? Старый адрес после применения перестанет работать.' 'no' ||
+      { info 'Изменение basePath отменено.'; return 0; }
+  fi
   candidate=$(mktemp "${RUNTIME_DIR}/panel-auth-basepath.XXXXXX")
   plan_file=$(mktemp "${RUNTIME_DIR}/panel-plan-basepath.XXXXXX")
   users_file=$(mktemp "${RUNTIME_DIR}/panel-users-basepath.XXXXXX")
@@ -4758,16 +5286,20 @@ change_panel_basepath_flow() {
 change_panel_admin_flow() {
   [[ -x "$PANEL_BIN" && -f "$PANEL_AUTH_FILE" && ! -L "$PANEL_AUTH_FILE" ]] ||
     die 'Панель или файл авторизации не найдены.'
+  load_settings
+  read_panel_basepath
   local candidate old_auth credentials_file python_bin panel_login panel_password panel_url
-  confirm 'Сгенерировать новые логин и пароль администратора? Старые данные перестанут работать.' 'no' ||
-    die 'Генерация новых данных администратора отменена.'
+  if [[ "${1:-}" != --yes ]]; then
+    confirm 'Сгенерировать новые логин и пароль администратора? Старые данные перестанут работать.' 'no' ||
+      { info 'Генерация новых данных администратора отменена.'; return 0; }
+  fi
   candidate=$(mktemp "${RUNTIME_DIR}/panel-auth-admin.XXXXXX")
   old_auth=$(mktemp "${RUNTIME_DIR}/panel-auth-admin-previous.XXXXXX")
   credentials_file=$(mktemp "${RUNTIME_DIR}/panel-admin-credentials.XXXXXX")
   cp -- "$PANEL_AUTH_FILE" "$candidate"
   cp -- "$PANEL_AUTH_FILE" "$old_auth"
   chmod 0600 "$candidate" "$old_auth" "$credentials_file"
-  "$PANEL_BIN" -auth-file "$candidate" -generate-admin >"$credentials_file" ||
+  "$PANEL_BIN" -auth-file "$candidate" -admin-recovery-public-key "$ADMIN_RECOVERY_PUBLIC_KEY" -generate-admin >"$credentials_file" ||
     die 'Не удалось сгенерировать новые данные администратора. Текущие данные сохранены.'
   python_bin=$(find_python)
   panel_login=$("$python_bin" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["username"])' "$credentials_file")
@@ -4786,19 +5318,37 @@ change_panel_admin_flow() {
   success 'Данные администратора успешно сгенерированы и применены.'
 }
 
-panel_settings_flow() {
-  local choice
-  choice=$(menu 'Настройки панели' \
-    'Изменить basePath' \
-    'Изменить данные администратора' \
-    'Назад')
-  case "$choice" in
-    1) change_panel_basepath_flow ;;
-    2) change_panel_admin_flow ;;
-    3) return 0 ;;
-  esac
+# Hold the installer lock only for an action, never while browsing menus
+# or sending a user operation to manager bridge (which needs its own lock).
+management_locked_action() {
+  acquire_lock
+  ensure_runtime_dir
+  recover_incomplete_transaction
+  "$@"
+  cleanup_runtime_dir
+  cleanup_build_area
+  if ! is_test_mode; then exec 9>&-; fi
+  LOCK_ACQUIRED=0
 }
 
+panel_settings_flow() {
+  local choice
+  while true; do
+    choice=$(menu 'Настройки панели' \
+      'Изменить DNS-записи прокси и probe resistance' \
+      'Посмотреть данные панели' \
+      'Изменить basePath' \
+      'Изменить данные администратора' \
+      'Назад')
+    case "$choice" in
+      1) management_locked_action change_panel_domains_flow ;;
+      2) management_locked_action show_panel_credentials ;;
+      3) management_locked_action change_panel_basepath_flow ;;
+      4) management_locked_action change_panel_admin_flow ;;
+      5) return 0 ;;
+    esac
+  done
+}
 
 interactive_main() {
   require_root
@@ -4823,30 +5373,249 @@ management_main() {
   require_root
   require_tty
   assert_runtime_paths
-  acquire_lock
-  ensure_runtime_dir
-  recover_incomplete_transaction
-  print_banner
-  if [[ -f "$SETTINGS_FILE" && -f "$USERS_FILE" ]]; then
-    local action
+  [[ -f "$SETTINGS_FILE" && -f "$USERS_FILE" ]] || die 'NaiveProxy ещё не установлен. Запустите установочный скрипт.'
+  local action
+  while true; do
     action=$(menu 'Управление NaiveProxy' \
-      'Добавить пользователей' \
-      'Удалить пользователя' \
-      'Сменить пароль пользователя' \
-      'Диагностика' \
+      'Управление пользователями' \
       'Настройки панели' \
-      'Удалить управляемую установку')
+      'Диагностика' \
+      'Очистка от мусора' \
+      'Удаление' \
+      'Выход')
     case "$action" in
-      1) add_users_flow ;;
-      2) remove_user_flow ;;
-      3) rotate_user_flow ;;
-      4) diagnose_installation ;;
-      5) panel_settings_flow ;;
-      6) uninstall_flow ;;
+      1) cli_users_flow ;;
+      2) panel_settings_flow ;;
+      3) management_locked_action diagnose_installation --menu ;;
+      4) management_locked_action cleanup_managed_garbage ;;
+      5)
+        management_locked_action uninstall_flow
+        # A completed uninstall removes the command and its configuration.
+        # A cancelled uninstall leaves the menu open.
+        if [[ ! -f "$SETTINGS_FILE" ]]; then return 0; fi
+        ;;
+      6) return 0 ;;
     esac
+  done
+}
+
+# Public commands intentionally never acquire the installer lock for user
+# changes: the bridge owns that transaction and waits for the child manager.
+cli_installed_guard() {
+  require_root
+  assert_runtime_paths
+  [[ -f "$SETTINGS_FILE" && ! -L "$SETTINGS_FILE" && -f "$USERS_FILE" && ! -L "$USERS_FILE" ]] ||
+    die 'NaiveProxy не установлен.'
+  [[ ! -e "$TRANSACTION_FILE" && ! -L "$TRANSACTION_FILE" ]] ||
+    die 'Есть незавершённая транзакция. Запустите менеджер интерактивно для восстановления.'
+}
+
+cli_usage() {
+  cat <<'EOF'
+Использование: naiveproxy-manager [команда]
+
+  Без аргументов / --manage              Интерактивное меню
+  users list [--json]                     Список пользователей
+  users show LOGIN                        Данные пользователя (JSON)
+  users add LOGIN [--password-stdin | --generate-password]
+      [--expires RFC3339|none] [--limit-gb N] [--disabled]
+  users delete LOGIN --yes
+  users rename LOGIN NEW_LOGIN
+  users password LOGIN [--password-stdin | --generate-password]
+  users update LOGIN [--expires RFC3339|none] [--limit-gb N]
+      [--enabled | --disabled]
+  users enable LOGIN
+  users disable LOGIN
+  users reset-traffic LOGIN --yes
+
+  panel show                              URL, логин и доступный пароль
+  panel domains                           Текущие DNS-имена
+  panel set-domains [--proxy DOMAIN] [--probe DOMAIN] --yes
+  panel rotate-basepath --yes              Сгенерировать новый адрес панели
+  panel reset-admin --yes                  Сгенерировать новые данные админа
+
+  status                                  Состояние установки
+  diagnose                                Healthcheck (код 1 при ошибках)
+  cleanup                                 Очистить временные файлы
+  uninstall --yes [--accept-drift]         Удалить установку, оставить бэкапы
+  --help                                  Эта справка
+
+Пароль пользователя по умолчанию генерируется и выводится один раз.
+--password-stdin читает одну строку без передачи пароля в аргументах процесса.
+Срок none и лимит 0 снимают соответствующее ограничение.
+При users update неуказанные поля сохраняются. Лимит в ГиБ (1 ГиБ = 2^30 байт).
+Пароль старого администратора, сохранённый только как хеш, невосстановим.
+Все изменения выполняются от root. Команды не требуют TTY.
+EOF
+}
+
+cli_policy_value() {
+  "$(find_python)" - "$1" "$2" <<'PY'
+import datetime,decimal,re,sys
+kind,value=sys.argv[1:]
+if kind=="expiry":
+    if value=="none": print("");sys.exit(0)
+    if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)",value): raise SystemExit("Некорректный срок RFC3339")
+    try: datetime.datetime.fromisoformat(value.replace("Z","+00:00"))
+    except ValueError: raise SystemExit("Некорректная дата")
+    print(value)
+elif kind=="limit":
+    if not re.fullmatch(r"\d{1,12}(?:[.,]\d{1,40})?",value): raise SystemExit("Некорректный лимит")
+    decimal.getcontext().prec=60
+    n=int(decimal.Decimal(value.replace(",","."))*1073741824)
+    if n>2**63-1: raise SystemExit("Слишком большой лимит")
+    print(n)
+else: raise SystemExit("Неизвестный параметр")
+PY
+}
+
+cli_read_password() {
+  local mode=$1 value=''
+  if [[ "$mode" == stdin ]]; then
+    IFS= read -r value || [[ -n "$value" ]] || die 'Не получен пароль из stdin.'
   else
-    die 'NaiveProxy ещё не установлен. Сначала запустите sudo naiveproxy-manager.'
+    value=$(generate_password)
   fi
+  is_valid_password "$value" || die 'Пароль не соответствует требованиям (12–128 допустимых символов).'
+  printf '%s' "$value"
+}
+
+cli_users_command() {
+  local action=${1:-} username password mode='' expiry='__keep__' limit='__keep__' disabled='__keep__' new_username
+  [[ -n "$action" ]] || die 'Укажите действие users. Используйте --help.'
+  shift
+  if [[ "$action" == list ]]; then
+    [[ $# == 0 || ( $# == 1 && "$1" == --json ) ]] || die 'Использование: users list [--json]'
+    cli_installed_guard
+    cli_bridge users.list "$@"
+    return
+  fi
+  [[ $# -ge 1 ]] || die 'Укажите логин пользователя.'
+  username=$1; shift
+  is_valid_username "$username" || die 'Недопустимый логин пользователя.'
+  case "$action" in
+    show|enable|disable)
+      [[ $# == 0 ]] || die 'Лишние аргументы.'
+      cli_installed_guard
+      case "$action" in
+        show) cli_bridge users.show "$username" ;;
+        enable) cli_bridge users.update "$username" '__keep__' '__keep__' false ;;
+        disable) cli_bridge users.update "$username" '__keep__' '__keep__' true ;;
+      esac ;;
+    delete|reset-traffic)
+      [[ $# == 1 && "$1" == --yes ]] || die 'Подтвердите действие флагом --yes.'
+      cli_installed_guard
+      cli_bridge "users.$action" "$username" ;;
+    rename)
+      [[ $# == 1 ]] || die 'Использование: users rename LOGIN NEW_LOGIN'
+      new_username=$1
+      is_valid_username "$new_username" || die 'Недопустимый новый логин.'
+      cli_installed_guard
+      cli_bridge users.rename "$username" "$new_username" '' ;;
+    add|password|update)
+      while (( $# > 0 )); do
+        case "$1" in
+          --password-stdin|--generate-password)
+            [[ "$action" != update && -z "$mode" ]] || die 'Недопустимый или повторный способ ввода пароля.'
+            if [[ "$1" == --password-stdin ]]; then mode=stdin; else mode=generate; fi
+            shift ;;
+          --expires)
+            [[ "$action" != password && $# -ge 2 && "$expiry" == '__keep__' ]] || die 'Укажите срок один раз.'
+            expiry=$(cli_policy_value expiry "$2"); shift 2 ;;
+          --limit-gb)
+            [[ "$action" != password && $# -ge 2 && "$limit" == '__keep__' ]] || die 'Укажите лимит один раз.'
+            limit=$(cli_policy_value limit "$2"); shift 2 ;;
+          --enabled|--disabled)
+            [[ "$action" != password && "$disabled" == '__keep__' ]] || die 'Укажите статус один раз.'
+            if [[ "$1" == --disabled ]]; then disabled=true; else disabled=false; fi
+            shift ;;
+          *) die "Неизвестный параметр users: $1" ;;
+        esac
+      done
+      cli_installed_guard
+      if [[ "$action" == update ]]; then
+        [[ "$expiry" != '__keep__' || "$limit" != '__keep__' || "$disabled" != '__keep__' ]] || die 'Укажите хотя бы один изменяемый параметр.'
+        cli_bridge users.update "$username" "$expiry" "$limit" "$disabled"
+      else
+        mode=${mode:-generate}
+        password=$(cli_read_password "$mode")
+        if [[ "$action" == add ]]; then
+          [[ "$expiry" != '__keep__' ]] || expiry=''
+          [[ "$limit" != '__keep__' ]] || limit=0
+          [[ "$disabled" != '__keep__' ]] || disabled=false
+          cli_bridge users.create "$username" "$password" "$expiry" "$limit" "$disabled"
+        else
+          cli_bridge users.rotate "$username" "$password"
+        fi
+        if [[ "$mode" == generate ]]; then printf 'Логин: %s\nПароль: %s\n' "$username" "$password"; fi
+      fi ;;
+    *) die 'Неизвестное действие users. Используйте --help.' ;;
+  esac
+}
+
+cli_panel_command() {
+  local action=${1:-} proxy='' probe='' yes=0
+  [[ -n "$action" ]] || die 'Укажите действие panel. Используйте --help.'
+  shift
+  case "$action" in
+    show|domains)
+      [[ $# == 0 ]] || die 'Лишние аргументы.'
+      cli_installed_guard
+      noninteractive_guard
+      if [[ "$action" == show ]]; then show_panel_credentials; else load_settings; printf 'Прокси: %s\nProbe: %s\n' "$DOMAIN" "$PROBE_SECRET"; fi ;;
+    rotate-basepath|reset-admin)
+      [[ $# == 1 && "$1" == --yes ]] || die 'Подтвердите изменение флагом --yes.'
+      cli_installed_guard
+      noninteractive_guard
+      if [[ "$action" == rotate-basepath ]]; then change_panel_basepath_flow --yes; else change_panel_admin_flow --yes; fi ;;
+    set-domains)
+      while (( $# > 0 )); do
+        case "$1" in
+          --proxy) [[ $# -ge 2 && -z "$proxy" ]] || die 'Укажите --proxy один раз.'; proxy=${2,,}; is_valid_domain "$proxy" || die 'Недопустимый домен прокси.'; shift 2 ;;
+          --probe) [[ $# -ge 2 && -z "$probe" ]] || die 'Укажите --probe один раз.'; probe=${2,,}; is_valid_domain "$probe" || die 'Недопустимый домен probe.'; shift 2 ;;
+          --yes) [[ "$yes" == 0 ]] || die 'Повторный --yes.'; yes=1; shift ;;
+          *) die "Неизвестный параметр panel: $1" ;;
+        esac
+      done
+      [[ "$yes" == 1 && ( -n "$proxy" || -n "$probe" ) ]] || die 'Укажите --proxy и/или --probe, а также --yes.'
+      cli_installed_guard
+      noninteractive_guard
+      change_panel_domains_flow --yes "$proxy" "$probe" ;;
+    *) die 'Неизвестное действие panel. Используйте --help.' ;;
+  esac
+}
+
+cli_dispatch() {
+  local group=$1 arg yes=0 drift=''
+  shift
+  for arg in "$@"; do
+    if [[ "$arg" == --help || "$arg" == -h ]]; then cli_usage; return 0; fi
+  done
+  case "$group" in
+    users) cli_users_command "$@" ;;
+    panel) cli_panel_command "$@" ;;
+    status|diagnose|cleanup)
+      [[ $# == 0 ]] || die 'Лишние аргументы.'
+      cli_installed_guard
+      noninteractive_guard
+      case "$group" in
+        status) show_installation_status ;;
+        diagnose) diagnose_installation --cli ;;
+        cleanup) cleanup_managed_garbage ;;
+      esac ;;
+    uninstall)
+      for arg in "$@"; do
+        case "$arg" in
+          --yes) [[ "$yes" == 0 ]] || die 'Повторный --yes.'; yes=1 ;;
+          --accept-drift) [[ -z "$drift" ]] || die 'Повторный --accept-drift.'; drift=$arg ;;
+          *) die "Неизвестный параметр удаления: $arg" ;;
+        esac
+      done
+      [[ "$yes" == 1 ]] || die 'Для полного удаления требуется --yes.'
+      cli_installed_guard
+      noninteractive_guard
+      uninstall_flow --yes "$drift" ;;
+  esac
 }
 
 main() {
@@ -4856,7 +5625,11 @@ main() {
       printf '%s %s\n' "$APP_NAME" "$APP_VERSION"
       ;;
     --help | -h)
-      print_help
+      if [[ "$(basename -- "$0")" == naiveproxy-manager ]]; then cli_usage; else print_help; cli_usage; fi
+      ;;
+    users|panel|status|diagnose|cleanup|uninstall)
+      shift
+      cli_dispatch "$command" "$@"
       ;;
     --internal-render-bridge-unit)
       [[ $# == 2 ]] || die 'Укажите путь для временного systemd unit.'
@@ -4908,7 +5681,7 @@ main() {
       assert_runtime_paths
       acquire_lock
       ensure_runtime_dir
-      diagnose_installation
+      diagnose_installation --cli
       ;;
     --apply-quick)
       shift
@@ -4923,7 +5696,7 @@ main() {
       management_main "$@"
       ;;
     '')
-      if [[ "$(basename -- "$0")" == 'get-naiveproxy' ]]; then
+      if [[ "$(basename -- "$0")" == 'naiveproxy-manager' || "$(basename -- "$0")" == 'get-naiveproxy' ]]; then
         management_main
       else
         interactive_main

@@ -32,6 +32,8 @@ jobs:
             --with "github.com/caddyserver/forwardproxy=$GITHUB_WORKSPACE/vendor/forwardproxy"
           "$RUNNER_TEMP/caddy-vendored" list-modules --versions | grep -F 'http.handlers.forward_proxy'
           ! go version -m "$RUNNER_TEMP/caddy-vendored" | grep -F 'github.com/klzgrad/forwardproxy'
+      - name: Test real Decoy publication through Caddy
+        run: sudo env CADDY_TEST_BINARY="$RUNNER_TEMP/caddy-vendored" python3 tests/test_decoy_live.py
       - name: Verify Caddy module uses repository-local forwardproxy
         run: |
           grep -Fq "readonly FORWARDPROXY_DIR='vendor/forwardproxy'" naiveproxy-manager.sh
@@ -92,13 +94,37 @@ jobs:
           go test -race ./...
           go build -o "$RUNNER_TEMP/naiveproxy-panel-pinned" .
           go build -o "$RUNNER_TEMP/naiveproxy-manager-bridge-pinned" ./cmd/manager-bridge
+      - name: Validate generated sing-box profiles with official cores
+        run: |
+          set -euo pipefail
+          export SING_BOX_TEST_CONFIG_DIR="$RUNNER_TEMP/sing-box-configs"
+          mkdir -p "$SING_BOX_TEST_CONFIG_DIR"
+          (cd panel && go test ./cmd/manager-bridge -run '^TestClientRoutingSettingsAndProfiles$' -count=1)
+          version=1.14.0
+          archive="sing-box-$version-linux-amd64.tar.gz"
+          digest=2375de6999f4f56ab46b4fc5ddf26a6aba1d3e61a0f4e7ddec2f4690457d5f63
+          curl --fail --location --retry 3 "https://github.com/SagerNet/sing-box/releases/download/v$version/$archive" -o "$RUNNER_TEMP/$archive"
+          echo "$digest  $RUNNER_TEMP/$archive" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
+          core_dir="$RUNNER_TEMP/sing-box-$version-linux-amd64"
+          export LD_LIBRARY_PATH="$core_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          (cd panel && go mod tidy && go test . -run '^TestGeoProfile$' -count=1)
+          (cd panel && GEO_MMDB_LIVE_TEST=1 go test . -run '^TestGeoLiveSources$' -count=1 -timeout=8m)
+          "$core_dir/sing-box" rule-set compile --output "$RUNNER_TEMP/geo-test.srs" "$SING_BOX_TEST_CONFIG_DIR/geo-test.json"
+          for profile in base-routing routing disabled-routing geo-profile; do
+            "$core_dir/sing-box" check -c "$SING_BOX_TEST_CONFIG_DIR/$profile-1.14.json"
+          done
       - name: Bash syntax
         run: bash -n naiveproxy-manager.sh
       - name: Install ShellCheck and qrencode when missing
         run: |
           if ! command -v shellcheck >/dev/null || ! command -v qrencode >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y shellcheck qrencode
+            ubuntu_sources="$RUNNER_TEMP/naiveproxy-apt-sources"
+            mkdir -p "$ubuntu_sources"
+            cp /etc/apt/sources.list.d/ubuntu.sources "$ubuntu_sources/"
+            apt_options=(-o Dir::Etc::sourcelist=/dev/null -o "Dir::Etc::sourceparts=$ubuntu_sources" -o Acquire::Retries=3)
+            sudo apt-get "${apt_options[@]}" update
+            sudo apt-get "${apt_options[@]}" install -y shellcheck qrencode
           fi
       - name: Unit tests
         env:

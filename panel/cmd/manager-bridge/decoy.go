@@ -62,7 +62,10 @@ func (b bridge) startDecoyChange(req request)response{
  if d.Decode(&payload)!=nil||d.Decode(new(any))!=io.EOF||!validConnectionDomain(payload.Domain)||!validDecoyHTML(payload.HTML){return response{Error:"invalid decoy configuration"}}
  payload.Domain=strings.ToLower(strings.TrimSuffix(payload.Domain,"."))
  if err:=validateManagerCommand(b.managerCommand);err!=nil{return response{Error:"decoy management is unavailable"}}
- encoded,err:=json.Marshal(req);if err!=nil||len(encoded)>maxMessageSize{return response{Error:"invalid decoy configuration"}}
+ cfg,err:=b.readDecoyConfig();if err!=nil{return response{Error:"decoy configuration is unavailable"}}
+ configured:=false;for _,domain:=range cfg.Domains{if domain==payload.Domain{configured=true;break}}
+ if !configured{return response{Error:"domain is not configured"}}
+ encoded,err:=json.Marshal(request{Operation:req.Operation,Payload:req.Payload});if err!=nil||len(encoded)>maxDecoyMessageSize{return response{Error:"invalid decoy configuration"}}
  var token [32]byte;if _,err=rand.Read(token[:]);err!=nil{return response{Error:"decoy management is unavailable"}}
  id:=hex.EncodeToString(token[:]);now:=time.Now()
  b.operations.mu.Lock()
@@ -84,5 +87,8 @@ func (b bridge) runDecoyChange(id string,encoded []byte){
  command.WaitDelay=90*time.Second;command.Stdin=bytes.NewReader(encoded);command.Stderr=os.Stderr
  output,err:=command.Output();succeeded:=err==nil&&ctx.Err()==nil
  if succeeded{var result struct{OK bool `json:"ok"`};d:=json.NewDecoder(bytes.NewReader(output));succeeded=d.Decode(&result)==nil&&d.Decode(new(any))==io.EOF&&result.OK}
- if succeeded{b.updateOperation(id,"succeeded")}else{b.updateOperationFailure(id,"decoy configuration change failed; inspect the manager bridge journal")}
+ if succeeded{b.updateOperation(id,"succeeded");return}
+ reason:="Не удалось применить HTML-заглушку. Проверьте журнал manager bridge."
+ if ctx.Err()!=nil{reason="Истекло время применения HTML-заглушки."}else{var exitErr *exec.ExitError;if errors.As(err,&exitErr){switch exitErr.ExitCode(){case 41:reason="Не пройдена проверка целостности конфигурации Decoy/Caddy.";case 42:reason="Не удалось подготовить конфигурацию Caddy для Decoy.";case 43:reason="Не удалось сохранить HTML или создать резервную копию.";case 44:reason="Не удалось применить конфигурацию Caddy.";case 45:reason="Caddy не вернул новый HTML по HTTPS. Изменение отменено или требуется восстановление.";case 46:reason="Не удалось обновить manifest после публикации."}}}
+ b.updateOperationFailure(id,reason)
 }

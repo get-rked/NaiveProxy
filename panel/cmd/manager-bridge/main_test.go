@@ -476,6 +476,7 @@ func TestBridgeIssuesStableSubscriptionAndServesCurrentClientLinks(t *testing.T)
 		} `json:"outbounds"`
 		Route struct {
 			Final string `json:"final"`
+			DefaultDomainResolver string `json:"default_domain_resolver"`
 			Rules []struct { Port int `json:"port"`; Action string `json:"action"`; Network string `json:"network"` } `json:"rules"`
 		} `json:"route"`
 		DNS struct {
@@ -495,10 +496,11 @@ func TestBridgeIssuesStableSubscriptionAndServesCurrentClientLinks(t *testing.T)
 		singBox.Inbounds[0].Address[1] != "fdfe:dcba:9876::1/126" {
 		t.Fatalf("sing-box iOS TUN inbound is missing Apple-supported addressing or routing options: %+v", singBox.Inbounds)
 	}
-	if singBox.Route.Final != "naive-out" || len(singBox.Route.Rules) != 2 || singBox.Route.Rules[0].Port != 53 || singBox.Route.Rules[0].Action != "hijack-dns" || singBox.Route.Rules[1].Network != "udp" || singBox.Route.Rules[1].Action != "reject" {
+	if singBox.Route.DefaultDomainResolver != "remote-dns" || singBox.Route.Final != "naive-out" || len(singBox.Route.Rules) < 3 || singBox.Route.Rules[0].Action != "sniff" || singBox.Route.Rules[1].Port != 53 || singBox.Route.Rules[1].Action != "hijack-dns" || singBox.Route.Rules[len(singBox.Route.Rules)-1].Network != "udp" || singBox.Route.Rules[len(singBox.Route.Rules)-1].Action != "reject" {
 		t.Fatalf("sing-box route does not direct traffic through NaiveProxy: %+v", singBox.Route)
 	}
-	if singBox.DNS.Final != "remote-dns" || len(singBox.DNS.Servers) != 2 || singBox.DNS.Servers[0].Type != "local" || singBox.DNS.Servers[0].Tag != "bootstrap-dns" || singBox.DNS.Servers[0].Detour != "" || singBox.DNS.Servers[1].Type != "https" || singBox.DNS.Servers[1].Tag != "remote-dns" || singBox.DNS.Servers[1].Server != "1.1.1.1" || singBox.DNS.Servers[1].ServerPort != 443 || singBox.DNS.Servers[1].Detour != "naive-out" || singBox.DNS.Servers[1].Path != "/dns-query" || !singBox.DNS.Servers[1].TLS.Enabled || singBox.DNS.Servers[1].TLS.ServerName != "cloudflare-dns.com" {
+	if !strings.Contains(jsonContent.Content, `"http_clients"`) || !strings.Contains(jsonContent.Content, `"geo-ru"`) || !strings.Contains(jsonContent.Content, `"geo-by"`) || strings.Contains(jsonContent.Content, `"download_detour"`) { t.Fatal("default subscription must use 1.14 routing") }
+	if singBox.DNS.Final != "remote-dns" || len(singBox.DNS.Servers) != 3 || singBox.DNS.Servers[0].Type != "local" || singBox.DNS.Servers[0].Tag != "bootstrap-dns" || singBox.DNS.Servers[0].Detour != "" || singBox.DNS.Servers[1].Type != "udp" || singBox.DNS.Servers[1].Tag != "direct-dns" || singBox.DNS.Servers[1].Server != "77.88.8.8" || singBox.DNS.Servers[1].ServerPort != 53 || singBox.DNS.Servers[1].Detour != "" || singBox.DNS.Servers[2].Type != "https" || singBox.DNS.Servers[2].Tag != "remote-dns" || singBox.DNS.Servers[2].Server != "1.1.1.1" || singBox.DNS.Servers[2].ServerPort != 443 || singBox.DNS.Servers[2].Detour != "naive-out" || singBox.DNS.Servers[2].Path != "/dns-query" || !singBox.DNS.Servers[2].TLS.Enabled || singBox.DNS.Servers[2].TLS.ServerName != "cloudflare-dns.com" {
 		t.Fatalf("sing-box DNS is not routed through NaiveProxy: %+v", singBox.DNS)
 	}
 	b.invalidateSubscription("alice")
@@ -515,4 +517,50 @@ func TestBridgeRejectsSubscriptionForDisabledOrMissingUser(t *testing.T) {
 	if err := os.WriteFile(policy, []byte(`{"users":{"alice":{"disabled":true}}}`), 0600); err != nil { t.Fatal(err) }
 	b := bridge{statusFile:status, policyFile:policy, subscriptionFile:filepath.Join(root,"subscriptions.json")}
 	if got:=b.handle(request{Operation:"users.subscription",Payload:json.RawMessage(`{"username":"alice"}`)});got.OK { t.Fatal("disabled user received a subscription") }
+}
+
+func TestBridgeReadsInstalledForwardProxyACL(t *testing.T) {
+ root:=t.TempDir()
+ dir:=filepath.Join(root,"config")
+ if err:=os.Mkdir(dir,0700);err!=nil{t.Fatal(err)}
+ path:=filepath.Join(dir,"Caddyfile")
+ body:=`:443 {
+    route {
+        forward_proxy {
+            basic_auth alice secret-password
+            acl {
+                deny 127.0.0.0/8 169.254.0.0/16 ::1/128
+                allow all
+            }
+        }
+    }
+}
+`
+ if err:=os.WriteFile(path,[]byte(body),0640);err!=nil{t.Fatal(err)}
+ b:=bridge{installRoot:root}
+ result:=b.handle(request{Operation:"acl.get"})
+ if !result.OK{t.Fatalf("ACL read failed: %+v",result)}
+ raw,err:=json.Marshal(result.Data);if err!=nil{t.Fatal(err)}
+ var got struct{Rules []forwardProxyACLRule `json:"rules"`}
+ if err=json.Unmarshal(raw,&got);err!=nil{t.Fatal(err)}
+ if len(got.Rules)!=2||got.Rules[0].Action!="deny"||strings.Join(got.Rules[0].Subjects," ")!="127.0.0.0/8 169.254.0.0/16 ::1/128"||got.Rules[1].Action!="allow"||strings.Join(got.Rules[1].Subjects," ")!="all"{t.Fatalf("wrong ACL rules or order: %s",raw)}
+ if strings.Contains(string(raw),"secret-password"){t.Fatal("Caddyfile credentials leaked")}
+ if b.handle(request{Operation:"acl.get",Payload:json.RawMessage(`{"path":"/etc/shadow"}`)}).OK{t.Fatal("ACL accepted a payload")}
+ if err=os.Chmod(path,0666);err!=nil{t.Fatal(err)}
+ if b.handle(request{Operation:"acl.get"}).OK{t.Fatal("unsafe ACL file accepted")}
+}
+
+func TestBridgePartialPolicyUpdatePreservesUnspecifiedFields(t *testing.T) {
+ statusPath := writeStatus(t, `{"usernames":["alice"]}`)
+ policyPath:=filepath.Join(t.TempDir(),"users-policy.json")
+ if err:=os.WriteFile(policyPath,[]byte(`{"users":{"alice":{"expires_at":"2030-01-01T00:00:00Z","traffic_limit_bytes":8192,"disabled":false}}}`),0600);err!=nil{t.Fatal(err)}
+ b:=bridge{statusFile:statusPath,policyFile:policyPath,operations:newOperationRegistry()}
+ for _,raw:=range []string{`{"username":"alice","disabled":true}`,`{"username":"alice","traffic_limit_bytes":0}`} {
+  if r:=b.handle(request{Operation:"users.update",Payload:json.RawMessage(raw)});!r.OK{t.Fatalf("patch failed: %+v",r)}
+ }
+ p,_,err:=b.readUserPolicy("alice")
+ if err!=nil||p.ExpiresAt!="2030-01-01T00:00:00Z"||p.TrafficLimitBytes!=0||!p.Disabled{t.Fatalf("wrong policy: %+v %v",p,err)}
+ if r:=b.handle(request{Operation:"users.update",Payload:json.RawMessage(`{"username":"alice"}`)});r.OK{t.Fatal("empty patch accepted")}
+ if r:=b.handle(request{Operation:"users.update",Payload:json.RawMessage(`{"username":"alice","expires_at":"","disabled":false}`)});!r.OK{t.Fatal("explicit reset failed")}
+ p,_,err=b.readUserPolicy("alice");if err!=nil||p.ExpiresAt!=""||p.Disabled{t.Fatalf("reset failed: %+v %v",p,err)}
 }
