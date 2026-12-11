@@ -25,7 +25,7 @@ jobs:
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm install
-      - name: Test chart interpolation
+      - name: Test frontend behavior
         working-directory: frontend
         run: npm test
       - name: Type-check and build Vite frontend
