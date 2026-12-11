@@ -133,7 +133,7 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks,onLoadSubs
   {title:"Трафик",key:"traffic",width:270,render:(_:unknown,r:PanelUser)=>{
    const unlimited=!r.traffic_limit_bytes;
    const percent=unlimited?0:Math.min(100,r.used_bytes/r.traffic_limit_bytes*100);
-   return <Tooltip placement="top" title={<div className="user-traffic-tooltip"><div>↑ Отправлено: {formatBytes(r.uploaded_bytes||0)}</div><div>↓ Получено: {formatBytes(r.downloaded_bytes||0)}</div></div>}><div className="user-traffic-cell"><div className="user-traffic-total">{formatBytes(r.used_bytes)} <span>/ {unlimited?"∞":formatBytes(r.traffic_limit_bytes)}</span></div><Progress percent={unlimited?100:percent} showInfo={false} size="small" strokeColor="#722ed1" trailColor="#f1edf7"/></div></Tooltip>;
+   return <Tooltip placement="top" title={<div className="user-traffic-tooltip"><div>↑ Отправлено: {formatBytes(r.uploaded_bytes||0)}</div><div>↓ Получено: {formatBytes(r.downloaded_bytes||0)}</div></div>}><div className="user-traffic-cell"><div className="user-traffic-total">{formatBytes(r.used_bytes)} <span>/ {unlimited?"∞":formatBytes(r.traffic_limit_bytes)}</span></div><Progress percent={unlimited?100:percent} showInfo={false} size="small" strokeColor="var(--atlas-accent)" trailColor="var(--atlas-line)"/></div></Tooltip>;
   }},
   {title:"Устройство",key:"device",width:140,align:"center" as const,render:(_:unknown,r:PanelUser)=><Button type="link" onClick={()=>setDeviceUser(r)}>Показать</Button>},
   {title:"Остаток",key:"remaining",width:110,align:"center" as const,render:(_:unknown,r:PanelUser)=><span className="user-metric-pill">{r.traffic_limit_bytes?formatBytes(Math.max(0,r.traffic_limit_bytes-r.used_bytes)):"∞"}</span>},

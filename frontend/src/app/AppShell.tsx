@@ -1,6 +1,7 @@
 import React,{useEffect,useState} from "react";
-import {Button,ConfigProvider,Layout,Menu,Space,Tag,Typography,theme,Badge} from "antd";
-import {ApiOutlined,AppstoreOutlined,TeamOutlined,GlobalOutlined,DatabaseOutlined,LogoutOutlined,ToolOutlined,LockOutlined,SafetyCertificateOutlined,HistoryOutlined,CloudDownloadOutlined,BellOutlined,SettingOutlined,DesktopOutlined} from "@ant-design/icons";
+import {Button,Layout,Menu,Space,Tag,Typography,Badge} from "antd";
+import {ThemeControl} from "./PanelTheme";
+import {MenuOutlined,CloseOutlined,AppstoreOutlined,TeamOutlined,GlobalOutlined,DatabaseOutlined,LogoutOutlined,ToolOutlined,LockOutlined,SafetyCertificateOutlined,HistoryOutlined,CloudDownloadOutlined,BellOutlined,SettingOutlined,DesktopOutlined} from "@ant-design/icons";
 import type {Bundle,Conn,Status,UserMutation,ConnectionUpdate,AccountUpdate,ConnectionDiagnostics,PanelUser} from "../shared/models";
 import OverviewPage from "../features/overview/OverviewPage";
 import ConnectionsPage from "../features/connections/ConnectionsPage";
@@ -37,11 +38,14 @@ export default function AppShell(props:Props){
  useEffect(()=>{const onHashChange=()=>setActive(navigationPage(location.hash.slice(1)).key);window.addEventListener("hashchange",onHashChange);return()=>window.removeEventListener("hashchange",onHashChange)},[]);
  useEffect(()=>{setOpenKeys(keys=>expandActiveParent(keys,active))},[active]);
  const [unread,setUnread]=useState(0);
+ const [collapsed,setCollapsed]=useState(()=>window.matchMedia("(max-width: 991px)").matches);
+ const [narrow,setNarrow]=useState(()=>window.matchMedia("(max-width: 991px)").matches);
+ useEffect(()=>{if(!narrow||collapsed)return;const close=(e:KeyboardEvent)=>{if(e.key==="Escape")setCollapsed(true)};window.addEventListener("keydown",close);return()=>window.removeEventListener("keydown",close)},[narrow,collapsed]);
  const refreshNotices=()=>void $<{items:{read:boolean;active:boolean}[]}>("api/notifications").then(v=>setUnread(v.items.filter(i=>!i.read&&i.active).length)).catch(()=>undefined);
  useEffect(()=>{refreshNotices();const timer=window.setInterval(refreshNotices,30000);return()=>window.clearInterval(timer)},[]);
  const current=navigationPage(active).label;
- return <ConfigProvider csp={{nonce:document.querySelector<HTMLMetaElement>('meta[name="csp-nonce"]')?.content||""}} theme={{algorithm:theme.defaultAlgorithm}}>
- {props.holder}<Layout className="shell"><Sider className="panel-sider" theme="light" width={264} breakpoint="lg" collapsedWidth="0"><div className="brand"><span className="brand-icon"><ApiOutlined/></span><span>NaiveProxy<br/><small>MANAGER</small></span></div><Menu className="panel-navigation" mode="inline" inlineIndent={18} selectedKeys={[active]} openKeys={openKeys} onOpenChange={setOpenKeys} items={menuItems} onClick={({key})=>{setActive(key);location.hash=key}}/><div className="sider-bottom"><Tag color="success">API подключено</Tag><span>Администрирование</span></div></Sider><Layout><Header className="topbar"><Typography.Text strong>{current}</Typography.Text><Space><Badge count={unread} size="small"><Button aria-label="Уведомления" icon={<BellOutlined/>} onClick={()=>{setActive("notifications");location.hash="notifications"}}/></Badge><Button icon={<LogoutOutlined/>} onClick={props.onLogout}>Выйти</Button></Space></Header><Content className="content">
+ return <>
+ {props.holder}<Layout className="shell">{narrow&&!collapsed&&<button className="atlas-nav-mask" aria-label="Закрыть боковое меню" onClick={()=>setCollapsed(true)}/>}<Sider className="panel-sider" theme="dark" width={242} breakpoint="lg" collapsedWidth={0} collapsed={collapsed} onBreakpoint={broken=>{setNarrow(broken);setCollapsed(broken)}} trigger={null}><div className="brand"><span className="brand-icon"><SafetyCertificateOutlined/></span><span>Naive<span className="brand-accent">Proxy</span><br/><small>CONTROL PANEL</small></span></div>{narrow&&<Button className="atlas-nav-close" type="text" aria-label="Закрыть боковое меню" icon={<CloseOutlined/>} onClick={()=>setCollapsed(true)}/>}<div className="workspace-label">РАБОЧЕЕ ПРОСТРАНСТВО</div><Menu className="panel-navigation" theme="dark" mode="inline" inlineIndent={18} selectedKeys={[active]} openKeys={openKeys} onOpenChange={setOpenKeys} items={menuItems} onClick={({key})=>{setActive(key);location.hash=key;if(narrow)setCollapsed(true)}}/><div className="sider-bottom"><Tag color="success">API подключено</Tag><span>Администрирование</span></div></Sider><Layout><Header className="topbar"><div className="topbar-breadcrumb"><Button type="text" aria-label="Переключить боковое меню" aria-expanded={!collapsed} icon={<MenuOutlined/>} onClick={()=>setCollapsed(v=>!v)}/><span className="breadcrumb-prefix">Панель управления /</span><Typography.Text strong>{current}</Typography.Text></div><Space wrap className="topbar-actions"><ThemeControl/><Badge count={unread} size="small"><Button aria-label="Уведомления" icon={<BellOutlined/>} onClick={()=>{setActive("notifications");location.hash="notifications"}}/></Badge><Button icon={<LogoutOutlined/>} onClick={props.onLogout}>Выйти</Button></Space></Header><Content className="content">
  {active==="overview"&&<OverviewPage status={props.status} users={props.users.map(user=>user.username)} connections={props.connections} onRefresh={props.onRefresh}/>}
  {active==="users"&&<UsersPage users={props.users} loading={props.loading} onMutate={props.onMutateUser} onLoadLinks={props.onLoadUserLinks} onLoadSubscription={props.onLoadUserSubscription}/>}
  {active==="connections"&&<ConnectionsPage status={props.status} connections={props.connections} diagnostic={props.diagnostic} onCheckTLS={props.onCheckTLS} onUpdateConnection={props.onUpdateConnection}/>}
@@ -55,5 +59,5 @@ export default function AppShell(props:Props){
  {active==="updates"&&<UpdatesPage/>}
  {active==="notifications"&&<NotificationsPage onRead={refreshNotices}/>}
  {active==="settings"&&<SettingsPage onSave={props.onSaveAccount}/>}
- </Content></Layout></Layout></ConfigProvider>;
+ </Content></Layout></Layout></>;
 }
