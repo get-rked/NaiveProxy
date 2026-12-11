@@ -518,3 +518,34 @@ func TestBridgeRejectsSubscriptionForDisabledOrMissingUser(t *testing.T) {
 	b := bridge{statusFile:status, policyFile:policy, subscriptionFile:filepath.Join(root,"subscriptions.json")}
 	if got:=b.handle(request{Operation:"users.subscription",Payload:json.RawMessage(`{"username":"alice"}`)});got.OK { t.Fatal("disabled user received a subscription") }
 }
+
+func TestBridgeReadsInstalledForwardProxyACL(t *testing.T) {
+ root:=t.TempDir()
+ dir:=filepath.Join(root,"config")
+ if err:=os.Mkdir(dir,0700);err!=nil{t.Fatal(err)}
+ path:=filepath.Join(dir,"Caddyfile")
+ body:=`:443 {
+    route {
+        forward_proxy {
+            basic_auth alice secret-password
+            acl {
+                deny 127.0.0.0/8 169.254.0.0/16 ::1/128
+                allow all
+            }
+        }
+    }
+}
+`
+ if err:=os.WriteFile(path,[]byte(body),0640);err!=nil{t.Fatal(err)}
+ b:=bridge{installRoot:root}
+ result:=b.handle(request{Operation:"acl.get"})
+ if !result.OK{t.Fatalf("ACL read failed: %+v",result)}
+ raw,err:=json.Marshal(result.Data);if err!=nil{t.Fatal(err)}
+ var got struct{Rules []forwardProxyACLRule `json:"rules"`}
+ if err=json.Unmarshal(raw,&got);err!=nil{t.Fatal(err)}
+ if len(got.Rules)!=2||got.Rules[0].Action!="deny"||strings.Join(got.Rules[0].Subjects," ")!="127.0.0.0/8 169.254.0.0/16 ::1/128"||got.Rules[1].Action!="allow"||strings.Join(got.Rules[1].Subjects," ")!="all"{t.Fatalf("wrong ACL rules or order: %s",raw)}
+ if strings.Contains(string(raw),"secret-password"){t.Fatal("Caddyfile credentials leaked")}
+ if b.handle(request{Operation:"acl.get",Payload:json.RawMessage(`{"path":"/etc/shadow"}`)}).OK{t.Fatal("ACL accepted a payload")}
+ if err=os.Chmod(path,0666);err!=nil{t.Fatal(err)}
+ if b.handle(request{Operation:"acl.get"}).OK{t.Fatal("unsafe ACL file accepted")}
+}

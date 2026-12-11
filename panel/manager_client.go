@@ -28,6 +28,7 @@ var allowedManagerOperations = map[string]bool{
 	"routing.get": true,
 	"routing.update": true,
 	"connections.list": true,
+	"acl.get": true,
 	"connection.update": true,
 	"users.create": true,
 	"users.delete": true,
