@@ -476,6 +476,7 @@ func TestBridgeIssuesStableSubscriptionAndServesCurrentClientLinks(t *testing.T)
 		} `json:"outbounds"`
 		Route struct {
 			Final string `json:"final"`
+			DefaultDomainResolver string `json:"default_domain_resolver"`
 			Rules []struct { Port int `json:"port"`; Action string `json:"action"`; Network string `json:"network"` } `json:"rules"`
 		} `json:"route"`
 		DNS struct {
@@ -495,7 +496,7 @@ func TestBridgeIssuesStableSubscriptionAndServesCurrentClientLinks(t *testing.T)
 		singBox.Inbounds[0].Address[1] != "fdfe:dcba:9876::1/126" {
 		t.Fatalf("sing-box iOS TUN inbound is missing Apple-supported addressing or routing options: %+v", singBox.Inbounds)
 	}
-	if singBox.Route.Final != "naive-out" || len(singBox.Route.Rules) != 2 || singBox.Route.Rules[0].Port != 53 || singBox.Route.Rules[0].Action != "hijack-dns" || singBox.Route.Rules[1].Network != "udp" || singBox.Route.Rules[1].Action != "reject" {
+	if singBox.Route.DefaultDomainResolver != "remote-dns" || singBox.Route.Final != "naive-out" || len(singBox.Route.Rules) != 2 || singBox.Route.Rules[0].Port != 53 || singBox.Route.Rules[0].Action != "hijack-dns" || singBox.Route.Rules[1].Network != "udp" || singBox.Route.Rules[1].Action != "reject" {
 		t.Fatalf("sing-box route does not direct traffic through NaiveProxy: %+v", singBox.Route)
 	}
 	if singBox.DNS.Final != "remote-dns" || len(singBox.DNS.Servers) != 2 || singBox.DNS.Servers[0].Type != "local" || singBox.DNS.Servers[0].Tag != "bootstrap-dns" || singBox.DNS.Servers[0].Detour != "" || singBox.DNS.Servers[1].Type != "https" || singBox.DNS.Servers[1].Tag != "remote-dns" || singBox.DNS.Servers[1].Server != "1.1.1.1" || singBox.DNS.Servers[1].ServerPort != 443 || singBox.DNS.Servers[1].Detour != "naive-out" || singBox.DNS.Servers[1].Path != "/dns-query" || !singBox.DNS.Servers[1].TLS.Enabled || singBox.DNS.Servers[1].TLS.ServerName != "cloudflare-dns.com" {

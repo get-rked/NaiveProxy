@@ -126,6 +126,11 @@ func (b bridge) handle(req request) response {
 		return b.subscriptionForUser(req)
 	case "subscription.get":
 		return b.subscriptionContent(req)
+	case "routing.get":
+		if len(req.Payload)!=0 && string(req.Payload)!="null" {return response{Error:"unexpected payload"}}
+		p,err:=b.readClientRouting();if err!=nil{return response{Error:"routing settings unavailable"}};return response{OK:true,Data:p}
+	case "routing.update":
+		return b.updateClientRouting(req)
 	case "decoy.get":
         if len(req.Payload)!=0&&string(req.Payload)!="null"{return response{Error:"operation does not accept a payload"}};cfg,err:=b.readDecoyConfig();if err!=nil{return response{Error:"decoy configuration is unavailable"}};return response{OK:true,Data:cfg}
     case "decoy.update": return b.startDecoyChange(req)

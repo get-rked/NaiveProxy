@@ -25,6 +25,8 @@ var allowedManagerOperations = map[string]bool{
 	"users.clients": true,
 	"users.subscription": true,
 	"subscription.get": true,
+	"routing.get": true,
+	"routing.update": true,
 	"connections.list": true,
 	"connection.update": true,
 	"users.create": true,
