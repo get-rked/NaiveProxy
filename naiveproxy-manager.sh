@@ -61,6 +61,7 @@ ADMIN_RECOVERY_KEY="${CONFIG_DIR}/admin-recovery.pem"
 ADMIN_RECOVERY_PUBLIC_KEY="${CONFIG_DIR}/admin-recovery.pub.pem"
 ADMIN_RECOVERY_STAGE=""
 CLI_DOMAIN_CHANGE=0
+CLI_AUDIT_ACTION=''
 SERVICE_FILE="${NAIVEPROXY_MANAGER_SERVICE_FILE:-/etc/systemd/system/${SERVICE_NAME}}"
 PANEL_STATE_DIR="${NAIVEPROXY_MANAGER_PANEL_STATE_DIR:-${INSTALL_ROOT}/panel-data}"
 PANEL_AUTH_DIR="${PANEL_STATE_DIR}/auth"
@@ -1352,7 +1353,7 @@ install_dependencies() {
   export DEBIAN_FRONTEND=noninteractive
   apt-get -o DPkg::Lock::Timeout=300 update
   apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends \
-    ca-certificates curl dnsutils iproute2 openssl python3 qrencode tar xz-utils util-linux
+    ca-certificates curl dnsutils git iproute2 openssl python3 qrencode tar xz-utils util-linux
   maybe_fail 'dependencies'
 }
 
@@ -2467,6 +2468,7 @@ handle_error() {
   trap - ERR
   error "Ошибка на строке ${line}; команда: ${command}."
   rollback_transaction || true
+  if [[ -n "$CLI_AUDIT_ACTION" ]]; then audit_cli "$CLI_AUDIT_ACTION" error || true; fi
   if (( DECOY_ERROR_STAGE != 0 )); then exit "$DECOY_ERROR_STAGE"; fi
   exit "$exit_code"
 }
@@ -3913,6 +3915,11 @@ stage_installed_binary() {
   # predates per-user policy and traffic accounting support.
   caddy_has_user_accounting "$CADDY_BIN" || return 1
   local installed_version
+  if [[ -f "${PANEL_STATE_DIR}/release.json" ]]; then
+    local installed_forwardproxy
+    installed_forwardproxy=$("$(find_python)" -c 'import json,sys; print(json.load(open(sys.argv[1])).get("forwardproxy",""))' "${PANEL_STATE_DIR}/release.json") || return 1
+    [[ "$installed_forwardproxy" == "$FORWARDPROXY_SOURCE_REF" ]] || return 1
+  fi
   installed_version=$("$CADDY_BIN" version 2>/dev/null) || return 1
   grep -Fq "${CADDY_CORE_VERSION}" <<<"$installed_version" || return 1
   ensure_runtime_dir
@@ -5333,11 +5340,41 @@ change_panel_admin_flow() {
 
 # Hold the installer lock only for an action, never while browsing menus
 # or sending a user operation to manager bridge (which needs its own lock).
+audit_cli() {
+  # Only fixed action labels, never arguments or credentials. Root bridge and
+  # CLI use the same lock and bounded log; the panel has read-only RPC access.
+  [[ "$TEST_MODE" != 1 && "$SOURCE_ONLY" != 1 && -d "$CONFIG_DIR" && ! -L "$CONFIG_DIR" ]] || return 0
+  "$(find_python)" - "$CONFIG_DIR" "$1" "$2" <<'PY'
+import fcntl,json,os,pathlib,stat,sys,time
+root,action,status=sys.argv[1:]
+if not all(c.isascii() and (c.isalnum() or c in "._-") for c in action+status): raise SystemExit(1)
+root=pathlib.Path(root)
+flags=os.O_NOFOLLOW|os.O_CLOEXEC
+def secure(fd):
+    s=os.fstat(fd)
+    if not stat.S_ISREG(s.st_mode) or s.st_uid!=0 or stat.S_IMODE(s.st_mode)!=0o600: raise OSError("unsafe audit file")
+with os.fdopen(os.open(root/"audit.lock",os.O_CREAT|os.O_RDWR|flags,0o600),"r+") as lock:
+    secure(lock.fileno());fcntl.flock(lock,fcntl.LOCK_EX)
+    path=root/"audit.jsonl"
+    if path.exists() or path.is_symlink():
+        s=path.lstat()
+        if not stat.S_ISREG(s.st_mode) or s.st_uid!=0 or stat.S_IMODE(s.st_mode)!=0o600: raise OSError("unsafe audit file")
+        if s.st_size>=2*1024*1024: os.replace(path,root/"audit.jsonl.1")
+    with os.fdopen(os.open(path,os.O_WRONLY|os.O_APPEND|os.O_CREAT|flags,0o600),"a") as out:
+        secure(out.fileno())
+        out.write(json.dumps({"at":int(time.time()),"source":"cli","action":action,"target":"","status":status})+"\n")
+PY
+}
+
 management_locked_action() {
   acquire_lock
   ensure_runtime_dir
   recover_incomplete_transaction
+  CLI_AUDIT_ACTION="cli.$1"
+  audit_cli "$CLI_AUDIT_ACTION" started || true
   "$@"
+  audit_cli "$CLI_AUDIT_ACTION" completed || true
+  CLI_AUDIT_ACTION=''
   cleanup_runtime_dir
   cleanup_build_area
   if ! is_test_mode; then exec 9>&-; fi
@@ -5607,7 +5644,12 @@ cli_dispatch() {
   done
   case "$group" in
     users) cli_users_command "$@" ;;
-    panel) cli_panel_command "$@" ;;
+    panel)
+      case "${1:-}" in set-domains|rotate-basepath|reset-admin|reset-totp) CLI_AUDIT_ACTION="panel.$1" ;; esac
+      if [[ -n "$CLI_AUDIT_ACTION" ]]; then audit_cli "$CLI_AUDIT_ACTION" started || true; fi
+      cli_panel_command "$@"
+      if [[ -n "$CLI_AUDIT_ACTION" ]]; then audit_cli "$CLI_AUDIT_ACTION" succeeded || true; fi
+      CLI_AUDIT_ACTION='' ;;
     status|diagnose|cleanup)
       [[ $# == 0 ]] || die 'Лишние аргументы.'
       cli_installed_guard
@@ -5615,7 +5657,7 @@ cli_dispatch() {
       case "$group" in
         status) show_installation_status ;;
         diagnose) diagnose_installation --cli ;;
-        cleanup) cleanup_managed_garbage ;;
+        cleanup) CLI_AUDIT_ACTION=cli.cleanup; audit_cli "$CLI_AUDIT_ACTION" started || true; cleanup_managed_garbage; audit_cli "$CLI_AUDIT_ACTION" succeeded || true; CLI_AUDIT_ACTION='' ;;
       esac ;;
     uninstall)
       for arg in "$@"; do
@@ -5628,7 +5670,10 @@ cli_dispatch() {
       [[ "$yes" == 1 ]] || die 'Для полного удаления требуется --yes.'
       cli_installed_guard
       noninteractive_guard
-      uninstall_flow --yes "$drift" ;;
+      CLI_AUDIT_ACTION=cli.uninstall
+      audit_cli "$CLI_AUDIT_ACTION" started || true
+      uninstall_flow --yes "$drift"
+      CLI_AUDIT_ACTION='' ;;
   esac
 }
 
@@ -5676,7 +5721,7 @@ run_stable_update() {
     NAIVEPROXY_MANAGER_PINNED_RELEASE="$requested" bash "$script_file" --apply-manifest "$SETTINGS_FILE" "$USERS_FILE" --yes
   ) &
   local child=$!
-  if wait "$child"; then update_status_file succeeded; else rc=$?; update_status_file failed; fi
+  if wait "$child"; then update_status_file succeeded; audit_cli update.stable succeeded || true; else rc=$?; update_status_file failed; audit_cli update.stable failed || true; fi
   rm -rf -- "$temp"
   return "$rc"
 }

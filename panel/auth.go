@@ -55,6 +55,7 @@ type panelSession struct {
  Agent string
  PendingTOTP string
  PendingUntil time.Time
+ PendingTries int
 }
 
 type loginAttempt struct {
@@ -205,7 +206,8 @@ func (a *authManager) allowLogin(ip string) bool {
 }
 
 func (a *authManager) cookiePath() string {
-	return "/" + a.file.BasePath + "/"
+	a.mu.Lock();defer a.mu.Unlock()
+ return "/" + a.file.BasePath + "/"
 }
 
 func (a *authManager) login(w http.ResponseWriter,r *http.Request) {

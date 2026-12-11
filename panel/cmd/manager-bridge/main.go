@@ -159,14 +159,7 @@ func (b bridge) handle(req request) response {
 		}
 		return response{OK: true, Data: map[string]any{"rules": rules}}
 	case "users.create", "users.delete", "users.rotate", "users.rename", "users.reset-traffic":
-		result := b.startUserChange(req)
-		if result.OK && (req.Operation == "users.create" || req.Operation == "users.delete" || req.Operation == "users.rename") {
-			var payload userChangePayload
-			if json.Unmarshal(req.Payload, &payload) == nil {
-				subscriptionMutex.Lock();b.invalidateSubscription(payload.Username);subscriptionMutex.Unlock()
-			}
-		}
-		return result
+		return b.startUserChange(req)
 	case "users.update":
 		return b.updateUserPolicy(req)
 	case "connection.update":
@@ -289,6 +282,7 @@ func (b bridge) runConnectionChange(id string, encoded []byte) {
 			resultDecoder.Decode(new(any)) == io.EOF && result.OK
 	}
 	if succeeded {
+        if operation=="users.create"||operation=="users.delete"||operation=="users.rename"{subscriptionMutex.Lock();b.invalidateSubscription(username);subscriptionMutex.Unlock()}
 		b.updateOperation(id, "succeeded")
 	} else {
 		b.updateOperation(id, "failed")

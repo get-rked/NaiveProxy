@@ -4,6 +4,7 @@ import (
  "context"
  "database/sql"
  "encoding/csv"
+ "encoding/json"
  "fmt"
  "net/http"
  "strconv"
@@ -98,11 +99,12 @@ func(s *server) auditHTTP(next http.Handler)http.Handler{
  return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
   if s.history==nil||r.Method!="POST"||!strings.HasPrefix(r.URL.Path,"/api/"){next.ServeHTTP(w,r);return}
   // Only fixed route names; no request body, query, credentials or subscription URLs.
-  route:=r.URL.Path;if len(route)>100{next.ServeHTTP(w,r);return}
   a:=&auditWriter{ResponseWriter:w};next.ServeHTTP(a,r)
+  route:=strings.TrimPrefix(r.Pattern,"POST ");if !strings.HasPrefix(route,"/api/")||strings.ContainsAny(route,"{}")||len(route)>100{return}
   status:="ok";if a.code>=400{status="error"}
   if route=="/api/login"&&status=="error"{s.history.notice("login:"+clientIP(r),"Неудачная авторизация","IP: "+boundedText(clientIP(r),64),"warning")}
   if _,err:=s.history.db.Exec("INSERT INTO audit(at,source,action,target,status) VALUES(?,?,?,?,?)",time.Now().Unix(),"panel",route,boundedText(clientIP(r),64),status);err!=nil{log.Printf("audit insert: %v",err)}
+  _,_=s.history.db.Exec("DELETE FROM audit WHERE id <= (SELECT coalesce(max(id),0)-50000 FROM audit)")
  })
 }
 func(s *server) auditAPI(w http.ResponseWriter,r *http.Request){
@@ -128,8 +130,27 @@ func(s *server)refreshUserNotices(users []panelUser){
 func(s *server)refreshHealthNotices(ctx context.Context){
  c,cancel:=context.WithTimeout(ctx,15*time.Second);defer cancel()
  for _,unit:=range []string{"naiveproxy-caddy.service","naiveproxy-manager-bridge.service"}{key:="service:"+unit;state:=systemdUnitState(c,unit);if state!="active"{s.history.notice(key,"Служба недоступна",unit+": "+state,"error")}else{s.history.resolve(key)}}
+ var cfg settings
+ if raw,err:=os.ReadFile(s.statusFile);err==nil&&json.Unmarshal(raw,&cfg)==nil {
+  for _,domain:=range []string{cfg.Server.Domain,cfg.Privacy.ProbeSecret}{
+   if !validDNSName(domain)||cfg.Server.ListenPort<1||cfg.Server.ListenPort>65535{continue}
+   tctx,tcancel:=context.WithTimeout(ctx,7*time.Second)
+   d:=inspectConnectionTLS(tctx,domain,cfg.Server.ListenPort);tcancel()
+   key:="tls:"+domain
+   if !d.TLSValid{s.history.notice(key,"Проверка TLS",domain+": "+d.Status,"warning")}else if d.DaysRemaining<=14{s.history.notice(key,"Срок TLS-сертификата",fmt.Sprintf("%s: осталось %d дней",domain,d.DaysRemaining),"warning")}else{s.history.resolve(key)}
+  }
+ }
+ var job struct{Status string `json:"status"`;Commit string `json:"commit"`}
+ if s.manager.call(ctx,"updates.status",nil,&job)==nil&&updateSHA.MatchString(job.Commit){
+  if job.Status=="failed"||job.Status=="interrupted"{s.history.notice("update-failed:"+job.Commit,"Ошибка обновления","Коммит "+job.Commit[:8]+": "+job.Status,"error")}else if job.Status=="succeeded"{s.history.resolve("update-failed:"+job.Commit)}
+ }
+ var audit struct{Events []auditEntry `json:"events"`}
+ if s.manager.call(ctx,"audit.list",nil,&audit)==nil{
+  for _,e:=range audit.Events{if e.Status=="failed"&&e.At>=time.Now().Add(-24*time.Hour).Unix(){s.history.notice("operation:"+e.Target,"Ошибка операции",e.Action+" · "+boundedText(e.Target,100),"error")}}
+ }
  // Login alerts expire from the active list after one day.
- _,_=s.history.db.Exec("UPDATE notices SET active=0 WHERE key LIKE 'login:%' AND at<?",time.Now().Add(-24*time.Hour).Unix())
+ _,_=s.history.db.Exec("UPDATE notices SET active=0 WHERE (key LIKE 'login:%' OR key LIKE 'operation:%') AND at<?",time.Now().Add(-24*time.Hour).Unix())
+ _,_=s.history.db.Exec("DELETE FROM notices WHERE key IN (SELECT key FROM notices ORDER BY active DESC,at DESC LIMIT -1 OFFSET 2000)")
 }
 func(s *server)notificationsAPI(w http.ResponseWriter,r *http.Request){
  if s.history==nil{http.Error(w,"notifications unavailable",503);return}

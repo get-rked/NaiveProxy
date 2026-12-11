@@ -43,7 +43,7 @@ func(s *server) checkUpdates(ctx context.Context)updateInfo{
   }
  }
  s.updates.mu.Lock();s.updates.value=v;s.updates.checking=false;s.updates.mu.Unlock()
- if s.history!=nil{if v.Available{s.history.notice("update:"+v.Latest,"Доступно обновление","Стабильная версия "+v.Latest[:8],"info")}else if v.Error==""{_,_=s.history.db.Exec("UPDATE notices SET active=0 WHERE key LIKE 'update:%'")}}
+ if s.history!=nil{if v.Available{_,_=s.history.db.Exec("UPDATE notices SET active=0 WHERE key LIKE 'update:%' AND key<>?","update:"+v.Latest);s.history.notice("update:"+v.Latest,"Доступно обновление","Стабильная версия "+v.Latest[:8],"info")}else if v.Error==""{_,_=s.history.db.Exec("UPDATE notices SET active=0 WHERE key LIKE 'update:%'")}}
  return v
 }
 func(s *server) runUpdateChecks(ctx context.Context){
@@ -62,6 +62,7 @@ func(s *server)checkUpdatesAPI(w http.ResponseWriter,r *http.Request){
 func(s *server)applyUpdateAPI(w http.ResponseWriter,r *http.Request){
  var in struct{Commit string `json:"commit"`;Password string `json:"password"`};if !strictSecurityJSON(w,r,&in){return}
  if !updateSHA.MatchString(in.Commit)||len(in.Password)>256{http.Error(w,"invalid update request",400);return}
+ if !s.auth.allowLogin(clientIP(r)){http.Error(w,"too many attempts",429);return}
  if !s.auth.acquireHashSlot(){http.Error(w,"authentication busy",429);return};ok:=s.auth.passwordMatches(in.Password);s.auth.releaseHashSlot();if !ok{http.Error(w,"invalid password",403);return}
  s.updates.mu.Lock();v:=s.updates.value;s.updates.mu.Unlock()
  if !v.Available||!strings.EqualFold(v.Latest,in.Commit)||time.Since(v.CheckedAt)>6*time.Hour{http.Error(w,"check for updates first",409);return}

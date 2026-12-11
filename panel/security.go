@@ -60,7 +60,7 @@ func (a *authManager) setupTOTP(w http.ResponseWriter,r *http.Request){
  if !passwordMatchesRecord(a.file,in.Password){http.Error(w,"invalid password",403);return}
  session,ok:=a.sessions[id];if !ok{http.Error(w,"session expired",401);return}
  var raw [20]byte;if _,err:=rand.Read(raw[:]);err!=nil{http.Error(w,"TOTP unavailable",500);return}
- secret:=base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(raw[:]);session.PendingTOTP=secret;session.PendingUntil=time.Now().Add(5*time.Minute);a.sessions[id]=session
+ secret:=base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(raw[:]);session.PendingTOTP=secret;session.PendingUntil=time.Now().Add(5*time.Minute);session.PendingTries=0;a.sessions[id]=session
  uri:=url.URL{Scheme:"otpauth",Host:"totp",Path:"/NaiveProxy:"+a.file.Username,RawQuery:url.Values{"secret":{secret},"issuer":{"NaiveProxy"},"algorithm":{"SHA1"},"digits":{"6"},"period":{"30"}}.Encode()}
  writeJSON(w,200,map[string]string{"secret":secret,"uri":uri.String()})
 }
@@ -70,14 +70,16 @@ func (a *authManager) enableTOTP(w http.ResponseWriter,r *http.Request){
  a.mu.Lock();defer a.mu.Unlock()
  session,ok:=a.sessions[id]
  if !ok||a.file.TOTPSecret!=""||session.PendingTOTP==""||time.Now().After(session.PendingUntil){http.Error(w,"TOTP setup expired",409);return}
- step,ok:=verifyTOTP(session.PendingTOTP,in.Code,time.Now(),0);if !ok{http.Error(w,"invalid code",400);return}
+ if session.PendingTries>=5{session.PendingTOTP="";a.sessions[id]=session;http.Error(w,"TOTP setup expired",429);return}
+ step,ok:=verifyTOTP(session.PendingTOTP,in.Code,time.Now(),0);if !ok{session.PendingTries++;a.sessions[id]=session;http.Error(w,"invalid code",400);return}
  next:=a.file;next.TOTPSecret=session.PendingTOTP;next.TOTPLastStep=step
  if err:=writeAuthFile(a.path,next);err!=nil{http.Error(w,"cannot save TOTP",500);return}
- a.file=next;session.PendingTOTP="";session.PendingUntil=time.Time{};a.sessions=map[string]panelSession{id:session}
+ a.file=next;session.PendingTOTP="";session.PendingUntil=time.Time{};session.PendingTries=0;a.sessions=map[string]panelSession{id:session}
  writeJSON(w,200,map[string]bool{"totp_enabled":true})
 }
 func (a *authManager) disableTOTP(w http.ResponseWriter,r *http.Request){
  var in struct{Password string `json:"password"`;Code string `json:"code"`};if !strictSecurityJSON(w,r,&in){return}
+ if !a.allowLogin(clientIP(r)){http.Error(w,"too many attempts",429);return}
  id,_,ok:=a.session(r);if !ok{http.Error(w,"authentication required",401);return}
  if !a.acquireHashSlot(){http.Error(w,"authentication busy",429);return};defer a.releaseHashSlot()
  a.mu.Lock();defer a.mu.Unlock()
