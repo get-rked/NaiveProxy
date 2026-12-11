@@ -1,5 +1,5 @@
 import React,{useEffect,useState} from "react";
-import {Alert,Button,Card,Input,InputNumber,Modal,Space,Typography} from "antd";
+import {Alert,Button,Collapse,Input,InputNumber,Modal,Space,Typography} from "antd";
 import {$,post} from "../../shared/api";
 
 type Policy={retention_days:number;max_mib:number;rotation_mib:number};
@@ -14,7 +14,7 @@ export default function AuditManagement({onChange}:{onChange:()=>void}){
  const save=async()=>{if(!draft||!valid)return;setBusy(true);setError("");setNote("");try{const v=await post<Usage>("api/audit/policy",draft);setUsage(v);setDraft(v.policy);setNote("Настройки сохранены");onChange()}catch(e){setError(errText(e))}finally{setBusy(false)}};
  const clear=async()=>{if(!password)return;setBusy(true);setError("");setNote("");try{const v=await post<Usage>("api/audit/clear",{password});setUsage(v);setConfirm(false);setNote("Журнал очищен. Событие очистки будет записано.");onChange()}catch(e){setError(errText(e))}finally{setPassword("");setBusy(false)}};
  const download=async(format:"csv"|"json")=>{setBusy(true);setError("");try{const response=await fetch("api/audit/export?format="+format,{credentials:"same-origin",cache:"no-store"});if(!response.ok)throw new Error((await response.text()).slice(0,200)||"Ошибка экспорта");const url=URL.createObjectURL(await response.blob());const a=document.createElement("a");a.href=url;a.download="naiveproxy-audit."+format;a.click();window.setTimeout(()=>URL.revokeObjectURL(url),1000)}catch(e){setError(errText(e))}finally{setBusy(false)}};
- return <Card title="Управление журналами" style={{marginBottom:16}}>
+ return <Collapse defaultActiveKey={[]} expandIconPosition="end" style={{marginBottom:16,background:"#fff"}} items={[{key:"audit-management",label:<Typography.Text strong>Управление журналами</Typography.Text>,children:<>
   {error&&<Alert showIcon type="error" message={error} style={{marginBottom:12}}/>}
   {note&&<Alert showIcon type="success" message={note} style={{marginBottom:12}}/>}
   {usage&&<Space wrap style={{marginBottom:16}}><Typography.Text strong>{mib(usage.panel_bytes+usage.root_bytes)} / {usage.policy.max_mib} МиБ</Typography.Text><Typography.Text>{usage.panel_count+usage.root_count} записей</Typography.Text><Typography.Text type="secondary">Панель: {mib(usage.panel_bytes)} · CLI / Bridge: {mib(usage.root_bytes)}</Typography.Text></Space>}
@@ -32,5 +32,5 @@ export default function AuditManagement({onChange}:{onChange:()=>void}){
    <Input.Password autoComplete="current-password" placeholder="Пароль администратора" value={password} onChange={e=>setPassword(e.target.value)}/>
    {error&&<Alert type="error" message={error} style={{marginTop:8}}/>}
   </Modal>
- </Card>
+ </>}]} />
 }
