@@ -1,0 +1,22 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {navigation,navigationPage,expandActiveParent} from "../src/app/navigation.ts";
+test("system groups exactly the six requested sections, without moving notifications",()=>{
+ const group=navigation.find(i=>i.key==="system-group");
+ assert.equal(group.label,"Система");
+ assert.deepEqual(group.children.map(i=>i.key),["security","updates","diagnostics","audit","backups","settings"]);
+ for(const child of group.children){
+  assert.equal(navigationPage(child.key).parent,"system-group");
+  assert.equal(navigationPage(child.key).label,child.label);
+  assert.ok(!navigation.some(i=>i.key===child.key));
+ }
+ assert.equal(navigationPage("notifications").parent,undefined);
+ assert.equal(navigationPage("decoys").parent,"domain-group");
+});
+test("deep links open their own group and unknown or parent hashes fall back to overview",()=>{
+ assert.deepEqual(expandActiveParent(["domain-group"],"settings"),["domain-group","system-group"]);
+ assert.deepEqual(expandActiveParent(["system-group"],"security"),["system-group"]);
+ assert.deepEqual(expandActiveParent([],"acl"),["domain-group"]);
+ assert.equal(navigationPage("system-group").key,"overview");
+ assert.equal(navigationPage("unknown").key,"overview");
+});

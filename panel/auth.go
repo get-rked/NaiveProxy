@@ -281,41 +281,72 @@ func (a *authManager) logout(w http.ResponseWriter,r *http.Request) {
 	writeJSON(w,http.StatusOK,map[string]string{"status":"logged_out"})
 }
 
+// The existing combined route remains compatible with older installed frontends.
+// Each new route accepts exactly its own fields and preserves the other credential.
+func (a *authManager) accountInfo(w http.ResponseWriter,r *http.Request) {
+ a.mu.Lock();username:=a.file.Username;a.mu.Unlock()
+ w.Header().Set("Cache-Control","no-store")
+ writeJSON(w,http.StatusOK,map[string]string{"username":username})
+}
+
 func (a *authManager) changeCredentials(w http.ResponseWriter,r *http.Request) {
-	r.Body=http.MaxBytesReader(w,r.Body,4096)
-	var input struct{ CurrentPassword string `json:"current_password"`; Username string `json:"username"`; NewPassword string `json:"new_password"` }
-	if json.NewDecoder(r.Body).Decode(&input)!=nil { http.Error(w,"invalid request",http.StatusBadRequest); return }
-	if len(input.Username)<3 || len(input.Username)>64 || strings.TrimSpace(input.Username)!=input.Username {
-		http.Error(w,"username must be 3–64 characters",http.StatusBadRequest); return
-	}
-	if len(input.NewPassword)<16 || len(input.NewPassword)>256 {
-		http.Error(w,"new password must be 16–256 characters",http.StatusBadRequest); return
-	}
-	if !a.acquireHashSlot() { http.Error(w,"authentication is busy",http.StatusTooManyRequests); return }
-	defer a.releaseHashSlot()
-	a.mu.Lock()
-	record := a.file
-	if !passwordMatchesRecord(record, input.CurrentPassword) {
-		a.mu.Unlock()
-		http.Error(w,"current password is incorrect",http.StatusUnauthorized)
-		return
-	}
-	salt:=make([]byte,16)
-	if _,err:=rand.Read(salt); err!=nil {
-		a.mu.Unlock()
-		http.Error(w,"cannot update credentials",http.StatusInternalServerError); return
-	}
-	hash:=argon2.IDKey([]byte(input.NewPassword),salt,authIterations,authMemoryKiB,authParallelism,authKeyLength)
-	record.Username=input.Username; record.Salt=base64.RawStdEncoding.EncodeToString(salt); record.Hash=base64.RawStdEncoding.EncodeToString(hash)
-	if err:=setAdminRecovery(&record,input.NewPassword);err!=nil { a.mu.Unlock();http.Error(w,"cannot save credentials",http.StatusInternalServerError);return }
- if err:=writeAuthFile(a.path,record); err!=nil {
-		a.mu.Unlock()
-		http.Error(w,"cannot save credentials",http.StatusInternalServerError)
-		return
-	}
-	a.file=record; a.sessions=map[string]panelSession{}; a.mu.Unlock()
-	http.SetCookie(w,&http.Cookie{Name:authCookieName,Value:"",Path:"/",HttpOnly:true,Secure:true,SameSite:http.SameSiteStrictMode,MaxAge:-1})
-	writeJSON(w,http.StatusOK,map[string]string{"status":"credentials_updated"})
+ var input struct{CurrentPassword string `json:"current_password"`;Username string `json:"username"`;NewPassword string `json:"new_password"`}
+ if !strictSecurityJSON(w,r,&input){return}
+ a.saveCredentials(w,r,input.CurrentPassword,&input.Username,&input.NewPassword)
+}
+func (a *authManager) changeUsername(w http.ResponseWriter,r *http.Request) {
+ var input struct{CurrentPassword string `json:"current_password"`;Username string `json:"username"`}
+ if !strictSecurityJSON(w,r,&input){return}
+ a.saveCredentials(w,r,input.CurrentPassword,&input.Username,nil)
+}
+func (a *authManager) changePassword(w http.ResponseWriter,r *http.Request) {
+ var input struct{CurrentPassword string `json:"current_password"`;NewPassword string `json:"new_password"`}
+ if !strictSecurityJSON(w,r,&input){return}
+ a.saveCredentials(w,r,input.CurrentPassword,nil,&input.NewPassword)
+}
+func (a *authManager) saveCredentials(w http.ResponseWriter,r *http.Request,currentPassword string,username,newPassword *string) {
+ if username==nil&&newPassword==nil {http.Error(w,"no credential change requested",http.StatusBadRequest);return}
+ if username!=nil&&(len(*username)<3||len(*username)>64||strings.TrimSpace(*username)!=*username||strings.IndexFunc(*username,func(c rune)bool{return c<32||c==127})>=0){
+  http.Error(w,"Логин должен содержать от 3 до 64 символов без управляющих символов и крайних пробелов.",http.StatusBadRequest);return
+ }
+ if newPassword!=nil&&(len(*newPassword)<16||len(*newPassword)>256){
+  http.Error(w,"Новый пароль должен содержать от 16 до 256 байт.",http.StatusBadRequest);return
+ }
+ if len(currentPassword)==0||len(currentPassword)>256{
+  http.Error(w,"Введите текущий пароль.",http.StatusBadRequest);return
+ }
+ if !a.allowLogin(clientIP(r)){http.Error(w,"Слишком много попыток. Повторите позже.",http.StatusTooManyRequests);return}
+ if !a.acquireHashSlot(){http.Error(w,"authentication is busy",http.StatusTooManyRequests);return}
+ defer a.releaseHashSlot()
+ a.mu.Lock()
+ defer a.mu.Unlock()
+ // Recheck the session while holding the auth lock. A concurrent credential
+ // change must not let an already revoked session overwrite the new record.
+ cookie,err:=r.Cookie(authCookieName)
+ if err!=nil{http.Error(w,"authentication required",http.StatusUnauthorized);return}
+ session,ok:=a.sessions[cookie.Value]
+ if !ok||time.Now().After(session.Expires){http.Error(w,"authentication required",http.StatusUnauthorized);return}
+ record:=a.file
+ if !passwordMatchesRecord(record,currentPassword){
+  // A wrong confirmation password is not an expired session.
+  http.Error(w,"Текущий пароль указан неверно.",http.StatusBadRequest);return
+ }
+ if username!=nil{record.Username=*username}
+ if newPassword!=nil{
+  salt:=make([]byte,16)
+  if _,err:=rand.Read(salt);err!=nil{http.Error(w,"cannot update credentials",http.StatusInternalServerError);return}
+  hash:=argon2.IDKey([]byte(*newPassword),salt,authIterations,authMemoryKiB,authParallelism,authKeyLength)
+  record.Salt=base64.RawStdEncoding.EncodeToString(salt)
+  record.Hash=base64.RawStdEncoding.EncodeToString(hash)
+  if err:=setAdminRecovery(&record,*newPassword);err!=nil{http.Error(w,"cannot save credentials",http.StatusInternalServerError);return}
+ }
+ // Preserve basePath, TOTP secret and replay counter. A username-only change
+ // must preserve even the exact salt, hash and encrypted recovery password.
+ if err:=writeAuthFile(a.path,record);err!=nil{http.Error(w,"cannot save credentials",http.StatusInternalServerError);return}
+ a.file=record
+ a.sessions=map[string]panelSession{}
+ http.SetCookie(w,&http.Cookie{Name:authCookieName,Value:"",Path:"/"+record.BasePath+"/",HttpOnly:true,Secure:true,SameSite:http.SameSiteStrictMode,MaxAge:-1})
+ writeJSON(w,http.StatusOK,map[string]string{"status":"credentials_updated"})
 }
 
 
