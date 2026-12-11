@@ -974,6 +974,18 @@ if staged_domain and staged_html:
     if not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?", staged_domain):
         raise SystemExit("invalid staged decoy domain")
     decoy_dirs[staged_domain] = decoy_root / staged_domain
+# The decoy shares the panel's hostname; isolate it with an opaque origin.
+def decoy_security_headers():
+    return [
+        "            header {",
+        "                >Content-Security-Policy " + q("sandbox; default-src 'none'; script-src 'none'; connect-src 'none'; style-src 'unsafe-inline' https:; img-src data: https:; font-src data: https:; media-src data: https:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
+        '                >X-Content-Type-Options "nosniff"',
+        '                >Referrer-Policy "no-referrer"',
+        '                >X-Frame-Options "DENY"',
+        '                >Cache-Control "no-store"',
+        "            }",
+    ]
+
 for index, (domain, directory) in enumerate(sorted(decoy_dirs.items())):
     page = directory / "index.html"
     if directory.exists() and (directory.is_symlink() or not directory.is_dir()):
@@ -991,7 +1003,7 @@ for index, (domain, directory) in enumerate(sorted(decoy_dirs.items())):
         "        }",
         f"        handle @decoy_site_{index} {{",
         f"            root * {q(str(directory))}",
-        '            header Cache-Control "no-store"',
+    ] + decoy_security_headers() + [
         "            file_server",
         "        }",
     ])
@@ -1050,11 +1062,13 @@ if users:
 
 mode = decoy["mode"]
 if mode == "static":
+    lines.extend([line[4:] for line in decoy_security_headers()])
     lines.extend([
         f"        root * {q(decoy['root'])}",
         "        file_server",
     ])
 elif mode == "reverse_proxy":
+    lines.extend([line[4:] for line in decoy_security_headers()])
     lines.append(f"        reverse_proxy {q(decoy['upstream'])}")
 elif mode == "redirect":
     lines.append(f"        redir {q(decoy['redirect'])} 302")
@@ -2128,7 +2142,7 @@ Type=simple
 User=root
 Group=${PANEL_GROUP}
 SupplementaryGroups=${SERVICE_GROUP}
-ExecStart=${BRIDGE_BIN} -socket ${BRIDGE_SOCKET_PATH} -status-file ${PANEL_STATUS_FILE} -clients-dir ${OUTPUT_DIR} -subscription-file ${PANEL_STATE_DIR}/subscriptions.json -group ${PANEL_GROUP} -manager-command ${SELF_INSTALL_PATH} -backup-root ${BACKUP_ROOT} -install-root ${INSTALL_ROOT} -lock-file ${LOCK_FILE} -operation-file /run/lock/naiveproxy-manager-bridge-operations.json -policy-file ${USER_POLICY_FILE} -usage-file ${USER_USAGE_FILE}
+ExecStart=${BRIDGE_BIN} -socket ${BRIDGE_SOCKET_PATH} -status-file ${PANEL_STATUS_FILE} -clients-dir ${OUTPUT_DIR} -subscription-file ${PANEL_STATE_DIR}/subscriptions.json -group ${PANEL_GROUP} -panel-user ${PANEL_USER} -manager-command ${SELF_INSTALL_PATH} -backup-root ${BACKUP_ROOT} -install-root ${INSTALL_ROOT} -lock-file ${LOCK_FILE} -operation-file /run/lock/naiveproxy-manager-bridge-operations.json -policy-file ${USER_POLICY_FILE} -usage-file ${USER_USAGE_FILE}
 Restart=on-failure
 RestartSec=2s
 TimeoutStopSec=90s

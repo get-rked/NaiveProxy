@@ -891,6 +891,7 @@ func main() {
 	clientsDir := flag.String("clients-dir", "/opt/NaiveProxy/clients", "private client export directory")
 	subscriptionFile := flag.String("subscription-file", "/opt/NaiveProxy/panel-data/subscriptions.json", "root-only subscription token storage")
 	group := flag.String("group", "naiveproxy-panel", "panel access group")
+ panelUser := flag.String("panel-user","naiveproxy-panel","only non-root account allowed to use manager RPC")
 	managerCommand := flag.String("manager-command", "/opt/NaiveProxy/bin/naiveproxy-manager", "fixed root manager command for user changes")
 	policyFile := flag.String("policy-file", "/opt/NaiveProxy/config/users-policy.json", "root-owned user policy file")
 	usageFile := flag.String("usage-file", "/opt/NaiveProxy/data/caddy/user-usage.json", "proxy user traffic usage file")
@@ -899,6 +900,8 @@ func main() {
 	operationFile := flag.String("operation-file", "/run/lock/naiveproxy-manager-bridge-operations.json", "persistent backup operation status")
 	lockFile := flag.String("lock-file", "/run/lock/naiveproxy-manager.lock", "manager transaction lock file")
 	flag.Parse()
+ panelUID,err:=resolvePanelUID(*panelUser)
+ if err!=nil{fmt.Fprintln(os.Stderr,"invalid panel service identity:",err);os.Exit(1)}
 
 	listener, err := prepareSocket(*socket, *group)
 	if err != nil {
@@ -932,6 +935,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, "manager bridge accept failed")
 			continue
 		}
+        if !allowedPeer(conn,panelUID){_ = conn.Close();continue}
 		select {
 		case connectionSlots <- struct{}{}:
 			go func() {
@@ -939,6 +943,7 @@ func main() {
 				serveConnection(conn, bridge)
 			}()
 		default:
+			_ = conn.SetWriteDeadline(time.Now().Add(100*time.Millisecond))
 			_ = json.NewEncoder(conn).Encode(response{Error: "manager bridge is busy"})
 			_ = conn.Close()
 		}

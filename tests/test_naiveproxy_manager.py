@@ -383,6 +383,9 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         )
         config = result.stdout
         self.assertIn("@decoy_site_0", config)
+        self.assertIn("sandbox; default-src", config)
+        self.assertIn("script-src 'none'", config)
+        self.assertIn("form-action 'none'", config)
         self.assertIn("host proxy.example.com", config)
         self.assertIn("not method CONNECT", config)
         self.assertIn(

@@ -176,7 +176,9 @@ func (a *authManager) passwordMatches(password string) bool {
 
 func clientIP(r *http.Request) string {
 	// Caddy overwrites X-Real-IP from the connection's remote host before proxying.
-	if forwarded := strings.TrimSpace(r.Header.Get("X-Real-IP")); forwarded != "" {
+	peerHost, _, _ := net.SplitHostPort(r.RemoteAddr)
+ if peer:=net.ParseIP(peerHost);peer!=nil&&peer.IsLoopback(){
+ if forwarded := strings.TrimSpace(r.Header.Get("X-Real-IP")); forwarded != "" {
 		if ip := net.ParseIP(forwarded); ip != nil {
 			return ip.String()
 		}
@@ -186,7 +188,8 @@ func clientIP(r *http.Request) string {
 			}
 		}
 	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
+ }
+ host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err == nil {
 		return host
 	}
@@ -214,9 +217,8 @@ func (a *authManager) cookiePath() string {
 func (a *authManager) login(w http.ResponseWriter,r *http.Request) {
 	if r.Method!=http.MethodPost { http.Error(w,"method not allowed",http.StatusMethodNotAllowed); return }
 	ip:=clientIP(r); if !a.allowLogin(ip) { http.Error(w,"too many attempts",http.StatusTooManyRequests); return }
-	r.Body=http.MaxBytesReader(w,r.Body,4096)
 	var input struct{ Username string `json:"username"`; Password string `json:"password"`; Code string `json:"code"` }
-	if json.NewDecoder(r.Body).Decode(&input)!=nil { http.Error(w,"invalid request",http.StatusBadRequest); return }
+	if !strictSecurityJSON(w,r,&input) { return }
 	if !a.acquireHashSlot() { http.Error(w,"authentication is busy",http.StatusTooManyRequests); return }
 	defer a.releaseHashSlot()
 	a.mu.Lock()

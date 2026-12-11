@@ -32,6 +32,7 @@ type server struct {
  geo *geoCache
  history *historyStore
  updates updateState
+ requestGuard requestGuard
 }
 
 func main() {
@@ -93,7 +94,7 @@ func main() {
 		ReadTimeout: 10 * time.Second,
 		WriteTimeout: 50 * time.Second,
 		IdleTimeout: 30 * time.Second,
-		MaxHeaderBytes: 1 << 20,
+		MaxHeaderBytes: 32 << 10,
 	}
 	if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		fmt.Fprintln(os.Stderr, err)

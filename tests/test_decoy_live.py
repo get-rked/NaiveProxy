@@ -109,6 +109,12 @@ ReadWritePaths={root}/data/caddy
                         time.sleep(0.5)
                     subprocess.run(["journalctl", "-u", SERVICE, "-n", "50", "--no-pager"], check=False)
                     raise AssertionError(f"HTTPS fetch failed for {domain}: {p.stderr}")
+                def assert_isolated(domain):
+                    headers = run("curl", "--noproxy", "*", "-fsS", "--cacert", str(cert), "--resolve", f"{domain}:443:127.0.0.1", "-D", "-", "-o", "/dev/null", f"https://{domain}/", capture_output=True).stdout.lower()
+                    policy = next(line for line in headers.splitlines() if line.startswith("content-security-policy:"))
+                    assert "sandbox;" in policy and "script-src 'none'" in policy and "connect-src 'none'" in policy and "form-action 'none'" in policy
+                    assert "allow-same-origin" not in policy and "allow-scripts" not in policy
+                    assert "x-content-type-options: nosniff" in headers
                 def publish(domain, html, failpoint=None):
                     payload = json.dumps({"operation": "decoy.update", "payload": {"domain": domain, "html": html}})
                     call_env = env if failpoint is None else dict(env, NAIVEPROXY_MANAGER_FAILPOINT=failpoint)
@@ -121,8 +127,10 @@ ReadWritePaths={root}/data/caddy
                 first = "<!doctype html><h1>Первый сайт</h1>\n"
                 second = "<!doctype html><h1>Другой сайт</h1>\n"
                 assert fetch(DOMAINS[0]) == "<h1>fallback</h1>"
+                assert_isolated(DOMAINS[0])
                 publish(DOMAINS[0], first)
                 assert fetch(DOMAINS[0]) == first
+                assert_isolated(DOMAINS[0])
                 assert fetch(DOMAINS[1]) == "<h1>fallback</h1>"
                 publish(DOMAINS[1], second, failpoint="config_committed")
                 assert fetch(DOMAINS[0]) == first
