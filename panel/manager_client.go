@@ -41,6 +41,10 @@ var allowedManagerOperations = map[string]bool{
  "users.reset-traffic": true,
  "users.subscription.rotate": true,
  "audit.list": true,
+ "audit.export": true,
+ "audit.policy.get": true,
+ "audit.policy.set": true,
+ "audit.clear": true,
  "updates.status": true,
 	"users.update": true,
 	"operation.status": true,
@@ -85,6 +89,7 @@ func (c *managerClient) call(ctx context.Context, operation string, payload any,
  payloadLimit:=managerMessageLimit/2
  if operation=="decoy.get"||operation=="decoy.update" {limit=managerDecoyMessageLimit;payloadLimit=limit/2}
  if operation=="users.list"||operation=="audit.list" {limit=4*1024*1024}
+ if operation=="audit.export" {limit=40*1024*1024}
  var raw json.RawMessage
 	if payload != nil {
 		encoded, err := json.Marshal(payload)

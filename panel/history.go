@@ -12,19 +12,22 @@ import (
  "log"
  "path/filepath"
  "os"
+ "sync"
  _ "modernc.org/sqlite"
 )
-type historyStore struct{db *sql.DB}
+type historyStore struct{db *sql.DB;path string;auditMu sync.Mutex}
 func openHistory(path string)(*historyStore,error){
  if info,err:=os.Lstat(path);err==nil{if !info.Mode().IsRegular()||!ownedByCurrentUser(info)||info.Mode().Perm()&0077!=0{return nil,fmt.Errorf("unsafe history database")}}else if !os.IsNotExist(err){return nil,err}
  f,err:=os.OpenFile(path,os.O_CREATE|os.O_RDWR,0600);if err!=nil{return nil,err};f.Close()
  db,err:=sql.Open("sqlite",filepath.Clean(path));if err!=nil{return nil,err};db.SetMaxOpenConns(1)
  for _,q:=range []string{"PRAGMA journal_mode=WAL","PRAGMA busy_timeout=5000","PRAGMA synchronous=NORMAL",
  "CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY,at INTEGER NOT NULL,source TEXT NOT NULL,action TEXT NOT NULL,target TEXT NOT NULL,status TEXT NOT NULL)",
+ "CREATE TABLE IF NOT EXISTS audit_settings (id INTEGER PRIMARY KEY CHECK(id=1),retention_days INTEGER NOT NULL,max_mib INTEGER NOT NULL,rotation_mib INTEGER NOT NULL)",
+ "INSERT OR IGNORE INTO audit_settings VALUES(1,30,20,2)",
  "CREATE TABLE IF NOT EXISTS notices (key TEXT PRIMARY KEY,title TEXT NOT NULL,detail TEXT NOT NULL,level TEXT NOT NULL,at INTEGER NOT NULL,seen INTEGER NOT NULL DEFAULT 0,active INTEGER NOT NULL DEFAULT 1)"}{
   if _,err=db.Exec(q);err!=nil{db.Close();return nil,err}
  };
- store:=&historyStore{db:db}
+ store:=&historyStore{db:db,path:path}
  // Stop legacy collection even on installations where it was enabled.
  if err=store.maintainEvents(context.Background(),time.Now().UTC().Unix());err!=nil{db.Close();return nil,err}
  return store,nil
@@ -38,6 +41,7 @@ func legacyTableExists(ctx context.Context,tx *sql.Tx,name string)(bool,error){
  return found!=0,err
 }
 func(h *historyStore) maintainEvents(ctx context.Context,now int64)error{
+ h.auditMu.Lock();defer h.auditMu.Unlock()
  tx,err:=h.db.BeginTx(ctx,nil);if err!=nil{return err};defer tx.Rollback()
  days:=7
  exists,err:=legacyTableExists(ctx,tx,"statistics_settings");if err!=nil{return err}
@@ -57,11 +61,12 @@ func(h *historyStore) maintainEvents(ctx context.Context,now int64)error{
   if _,err=tx.ExecContext(ctx,"DELETE FROM "+table+" WHERE bucket<?",cutoff);err!=nil{return err}
  }
  // Audit and notifications retain their own independent policy.
- cutoff=now-90*86400
- for _,q:=range []string{"DELETE FROM audit WHERE at<?","DELETE FROM notices WHERE active=0 AND at<?"}{
-  if _,err=tx.ExecContext(ctx,q,cutoff);err!=nil{return err}
- }
- return tx.Commit()
+ var auditDays int
+ if err=tx.QueryRowContext(ctx,"SELECT retention_days FROM audit_settings WHERE id=1").Scan(&auditDays);err!=nil{return err}
+ if auditDays<1||auditDays>365{return errors.New("invalid audit retention")}
+ if _,err=tx.ExecContext(ctx,"DELETE FROM audit WHERE at<?",now-int64(auditDays)*86400);err!=nil{return err}
+ if _,err=tx.ExecContext(ctx,"DELETE FROM notices WHERE active=0 AND at<?",now-90*86400);err!=nil{return err}
+ if err=tx.Commit();err!=nil{return err};return h.enforceAuditBudget(ctx)
 }
 func(h *historyStore) compactEvents(ctx context.Context)error{
  var free int64
@@ -79,6 +84,7 @@ func(s *server) runEventMaintenance(ctx context.Context){
  for{
   c,cancel:=context.WithTimeout(ctx,10*time.Second)
   users,err:=(panelServices{manager:s.manager}).ListUsers(c);cancel()
+  if count%5==0{c,cancel:=context.WithTimeout(ctx,5*time.Second);if e:=s.syncAuditPolicy(c);e!=nil{log.Printf("audit policy sync: %v",e)};cancel()}
   if e:=s.history.maintainEvents(ctx,time.Now().UTC().Unix());e!=nil{log.Printf("event maintenance: %v",e)}
   if err==nil{s.refreshUserNotices(users)}
   count++;if count%5==1{s.refreshHealthNotices(ctx)}
@@ -99,8 +105,7 @@ func(s *server) auditHTTP(next http.Handler)http.Handler{
   route:=strings.TrimPrefix(r.Pattern,"POST ");if !strings.HasPrefix(route,"/api/")||strings.ContainsAny(route,"{}")||len(route)>100{return}
   status:="ok";if a.code>=400{status="error"}else if a.code==202{status="accepted"}
   if route=="/api/login"&&status=="error"{s.history.notice("login:"+clientIP(r),"Неудачная авторизация","IP: "+boundedText(clientIP(r),64),"warning")}
-  if _,err:=s.history.db.Exec("INSERT INTO audit(at,source,action,target,status) VALUES(?,?,?,?,?)",time.Now().Unix(),"panel",route,boundedText(clientIP(r),64),status);err!=nil{log.Printf("audit insert: %v",err)}
-  _,_=s.history.db.Exec("DELETE FROM audit WHERE id <= (SELECT coalesce(max(id),0)-50000 FROM audit)")
+  if err:=s.history.appendPanelAudit(auditEntry{time.Now().Unix(),"panel",route,boundedText(clientIP(r),64),status});err!=nil{log.Printf("audit insert/maintenance: %v",err)}
  })
 }
 func(s *server) auditAPI(w http.ResponseWriter,r *http.Request){

@@ -66,6 +66,7 @@ SERVICE_FILE="${NAIVEPROXY_MANAGER_SERVICE_FILE:-/etc/systemd/system/${SERVICE_N
 PANEL_STATE_DIR="${NAIVEPROXY_MANAGER_PANEL_STATE_DIR:-${INSTALL_ROOT}/panel-data}"
 PANEL_AUTH_DIR="${PANEL_STATE_DIR}/auth"
 HISTORY_DIR="${INSTALL_ROOT}/history"
+AUDIT_DIR="${INSTALL_ROOT}/audit"
 PANEL_BIN="${NAIVEPROXY_MANAGER_PANEL_BIN:-${INSTALL_ROOT}/bin/naiveproxy-panel}"
 BRIDGE_BIN="${NAIVEPROXY_MANAGER_BRIDGE_BIN:-${INSTALL_ROOT}/bin/naiveproxy-manager-bridge}"
 BRIDGE_SERVICE_FILE="${NAIVEPROXY_MANAGER_BRIDGE_SERVICE_FILE:-/etc/systemd/system/${BRIDGE_SERVICE_NAME}}"
@@ -291,7 +292,7 @@ assert_runtime_paths() {
     "$INSTALL_ROOT" "$CONFIG_DIR" "$STATE_DIR" "$BACKUP_ROOT" "$WEB_ROOT" "$LOG_DIR" \
     "$OUTPUT_DIR" "$CADDY_BIN" "$SELF_INSTALL_PATH" "$MANAGEMENT_COMMAND_PATH" "$SERVICE_FILE" \
     "$LOCK_FILE" "$RUNTIME_DIR" "$BUILD_ROOT" "$PANEL_STATE_DIR" "$PANEL_BIN" \
-    "$PANEL_SERVICE_FILE" "$PANEL_STATUS_FILE" "$HISTORY_DIR"; do
+    "$PANEL_SERVICE_FILE" "$PANEL_STATUS_FILE" "$HISTORY_DIR" "$AUDIT_DIR"; do
     is_safe_absolute_path "$path" || die "Небезопасный служебный путь: ${path}"
   done
   # Runtime/build cleanup must never descend into the backup storage.
@@ -2039,6 +2040,8 @@ install_layout() {
   chmod 0700 "$PANEL_AUTH_DIR"
   [[ ! -L "$HISTORY_DIR" && ( ! -e "$HISTORY_DIR" || -d "$HISTORY_DIR" ) ]] || die 'Небезопасный каталог истории.'
   install -d -m 0700 -o "$PANEL_USER" -g "$PANEL_GROUP" -- "$HISTORY_DIR"
+  [[ ! -L "$AUDIT_DIR" && ( ! -e "$AUDIT_DIR" || -d "$AUDIT_DIR" ) ]] || die 'Небезопасный каталог аудита.'
+  install -d -m 0700 -o root -g root -- "$AUDIT_DIR"
 }
 
 render_service_unit() {
@@ -2142,7 +2145,7 @@ Type=simple
 User=root
 Group=${PANEL_GROUP}
 SupplementaryGroups=${SERVICE_GROUP}
-ExecStart=${BRIDGE_BIN} -socket ${BRIDGE_SOCKET_PATH} -status-file ${PANEL_STATUS_FILE} -clients-dir ${OUTPUT_DIR} -subscription-file ${PANEL_STATE_DIR}/subscriptions.json -group ${PANEL_GROUP} -panel-user ${PANEL_USER} -manager-command ${SELF_INSTALL_PATH} -backup-root ${BACKUP_ROOT} -install-root ${INSTALL_ROOT} -lock-file ${LOCK_FILE} -operation-file /run/lock/naiveproxy-manager-bridge-operations.json -policy-file ${USER_POLICY_FILE} -usage-file ${USER_USAGE_FILE}
+ExecStart=${BRIDGE_BIN} -socket ${BRIDGE_SOCKET_PATH} -status-file ${PANEL_STATUS_FILE} -clients-dir ${OUTPUT_DIR} -subscription-file ${PANEL_STATE_DIR}/subscriptions.json -group ${PANEL_GROUP} -panel-user ${PANEL_USER} -audit-dir ${AUDIT_DIR} -audit-legacy-dir ${CONFIG_DIR} -manager-command ${SELF_INSTALL_PATH} -backup-root ${BACKUP_ROOT} -install-root ${INSTALL_ROOT} -lock-file ${LOCK_FILE} -operation-file /run/lock/naiveproxy-manager-bridge-operations.json -policy-file ${USER_POLICY_FILE} -usage-file ${USER_USAGE_FILE}
 Restart=on-failure
 RestartSec=2s
 TimeoutStopSec=90s
@@ -2197,7 +2200,7 @@ safe_remove_managed_target() {
   for item in \
     "$CONFIG_DIR" "$CADDY_BIN" "$SERVICE_FILE" "$WEB_ROOT" "$OUTPUT_DIR" \
     "$SELF_INSTALL_PATH" "$MANAGEMENT_COMMAND_PATH" "$CADDY_DATA_DIR" "$LOG_DIR" \
-    "$PANEL_STATE_DIR" "$PANEL_BIN" "$PANEL_SERVICE_FILE" "$BRIDGE_BIN" "$BRIDGE_SERVICE_FILE" "$STATE_DIR" "$HISTORY_DIR"; do
+    "$PANEL_STATE_DIR" "$PANEL_BIN" "$PANEL_SERVICE_FILE" "$BRIDGE_BIN" "$BRIDGE_SERVICE_FILE" "$STATE_DIR" "$HISTORY_DIR" "$AUDIT_DIR"; do
     [[ "$target" == "$item" ]] && allowed=1
   done
   (( allowed == 1 )) || die "Отмена удаления: путь не принадлежит NaiveProxy: ${target}"
@@ -3131,7 +3134,7 @@ panel_state_dir = pathlib.Path(sys.argv[-1])
 resources = {}
 
 def add_resource(path):
-    if path.parent == config_root and path.name in {"audit.lock", "audit.jsonl", "audit.jsonl.1"}:
+    if path.parent == config_root and (path.name in {"audit.lock", "audit-policy.json", "audit.jsonl"} or path.name.startswith("audit.jsonl.")):
         return
     if path.is_symlink() or not path.exists():
         return
@@ -3253,7 +3256,7 @@ with open(sys.argv[1], "r", encoding="utf-8") as fh:
 bad = []
 for name, expected in manifest.get("resources", {}).items():
     path = pathlib.Path(name)
-    if path.parent == pathlib.Path(sys.argv[2]) and path.name in {"audit.lock", "audit.jsonl", "audit.jsonl.1"}:
+    if path.parent == pathlib.Path(sys.argv[2]) and (path.name in {"audit.lock", "audit-policy.json", "audit.jsonl"} or path.name.startswith("audit.jsonl.")):
         continue
     expected_kind = expected.get("kind", "file")
     kind_matches = path.is_dir() if expected_kind == "directory" else path.is_file()
@@ -4971,7 +4974,7 @@ uninstall_flow() {
   warn "Клиентские файлы будут удалены; резервные копии ${BACKUP_ROOT} сохранятся."
   local target backup_path target_path
   backup_path=$(realpath -m -- "$BACKUP_ROOT")
-  for target in "$CONFIG_DIR" "$STATE_DIR" "$WEB_ROOT" "$LOG_DIR" "$OUTPUT_DIR" "$PANEL_STATE_DIR" "$BUILD_ROOT" "$RUNTIME_DIR" "$HISTORY_DIR" "$(dirname "$CADDY_BIN")"; do
+  for target in "$CONFIG_DIR" "$STATE_DIR" "$WEB_ROOT" "$LOG_DIR" "$OUTPUT_DIR" "$PANEL_STATE_DIR" "$BUILD_ROOT" "$RUNTIME_DIR" "$HISTORY_DIR" "$AUDIT_DIR" "$(dirname "$CADDY_BIN")"; do
     target_path=$(realpath -m -- "$target")
     [[ "$backup_path" != "$target_path" && "$backup_path" != "$target_path/"* ]] || die "Резервные копии находятся внутри удаляемого пути: $target"
   done
@@ -5017,6 +5020,7 @@ uninstall_flow() {
   rm -f -- /run/lock/naiveproxy-manager-bridge-operations.json
   safe_remove_managed_target "$STATE_DIR"
   safe_remove_managed_target "$HISTORY_DIR"
+  safe_remove_managed_target "$AUDIT_DIR"
   rmdir -- "$(dirname "$CADDY_BIN")" 2>/dev/null || true
   cleanup_runtime_dir
   if [[ -f "$RUNTIME_DIR/.owner" && ! -L "$RUNTIME_DIR/.owner" ]] && grep -Fxq "$APP_ID" "$RUNTIME_DIR/.owner"; then
@@ -5374,8 +5378,12 @@ change_panel_admin_flow() {
 # or sending a user operation to manager bridge (which needs its own lock).
 audit_cli() {
   # Only fixed action labels, never arguments or credentials. Root bridge and
-  # CLI use the same lock and bounded log; the panel has read-only RPC access.
+  # CLI use the same lock and bounded log; the panel has restricted audit RPC access.
   [[ "$TEST_MODE" != 1 && "$SOURCE_ONLY" != 1 && -d "$CONFIG_DIR" && ! -L "$CONFIG_DIR" ]] || return 0
+  if [[ -x "$BRIDGE_BIN" && ! -L "$BRIDGE_BIN" && $("$BRIDGE_BIN" -h 2>&1) == *"-audit-cli-action"* ]]; then
+    "$BRIDGE_BIN" -install-root "$INSTALL_ROOT" -audit-dir "$AUDIT_DIR" -audit-legacy-dir "$CONFIG_DIR" -audit-cli-action "$1" -audit-cli-status "$2"
+    return
+  fi
   "$(find_python)" - "$CONFIG_DIR" "$1" "$2" <<'PY'
 import fcntl,json,os,pathlib,stat,sys,time
 root,action,status=sys.argv[1:]

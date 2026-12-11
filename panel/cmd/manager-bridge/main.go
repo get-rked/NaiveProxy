@@ -84,6 +84,7 @@ type operationRegistry struct {
 }
 
 type bridge struct {
+ auditDir string
     policyFile string
     usageFile string
     backupRoot string
@@ -127,7 +128,8 @@ func (b bridge) handle(req request) response {
 	case "users.subscription", "users.subscription.rotate":
         subscriptionMutex.Lock();defer subscriptionMutex.Unlock()
 		return b.subscriptionForUser(req)
- case "audit.list": return b.auditList(req)
+ case "audit.list","audit.export": return b.auditList(req)
+ case "audit.policy.get","audit.policy.set","audit.clear": return b.auditManage(req)
  case "updates.status": return b.updateStatus(req)
 	case "subscription.get":
         subscriptionMutex.Lock();defer subscriptionMutex.Unlock()
@@ -899,7 +901,20 @@ func main() {
 	installRoot := flag.String("install-root", "/opt/NaiveProxy", "NaiveProxy installation root")
 	operationFile := flag.String("operation-file", "/run/lock/naiveproxy-manager-bridge-operations.json", "persistent backup operation status")
 	lockFile := flag.String("lock-file", "/run/lock/naiveproxy-manager.lock", "manager transaction lock file")
-	flag.Parse()
+ auditDir:=flag.String("audit-dir","","root audit directory (defaults to install-root/audit)")
+ auditLegacyDir:=flag.String("audit-legacy-dir","","legacy config directory (defaults to install-root/config)")
+ auditCLIAction:=flag.String("audit-cli-action","","append fixed CLI event and exit")
+ auditCLIStatus:=flag.String("audit-cli-status","","CLI event result")
+ flag.Parse()
+ if *auditLegacyDir==""{*auditLegacyDir=filepath.Join(*installRoot,"config")}
+ auditBridge:=bridge{installRoot:*installRoot,auditDir:*auditDir}
+ if err:=auditBridge.initializeAudit(*auditLegacyDir);err!=nil{fmt.Fprintln(os.Stderr,"audit initialization:",err);os.Exit(1)}
+ if *auditCLIAction!=""{
+  if os.Geteuid()!=0||len(*auditCLIAction)>100||len(*auditCLIStatus)>32||strings.Trim(*auditCLIAction,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")!=""||*auditCLIStatus==""||strings.Trim(*auditCLIStatus,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")!=""{os.Exit(2)}
+  b:=bridge{installRoot:*installRoot,auditDir:*auditDir}
+  if err:=b.maintainAudit();err!=nil{fmt.Fprintln(os.Stderr,"audit maintenance:",err)}
+  if err:=b.writeAudit("cli",*auditCLIAction,"",*auditCLIStatus);err!=nil{fmt.Fprintln(os.Stderr,"audit append:",err);os.Exit(1)};return
+ }
  panelUID,err:=resolvePanelUID(*panelUser)
  if err!=nil{fmt.Fprintln(os.Stderr,"invalid panel service identity:",err);os.Exit(1)}
 
@@ -917,8 +932,9 @@ func main() {
 		fmt.Fprintln(os.Stderr, "manager command is unavailable or unsafe")
 		os.Exit(1)
 	}
-	bridge := bridge{statusFile: *statusFile, clientsDir: *clientsDir, subscriptionFile: *subscriptionFile, managerCommand: *managerCommand, operations: newOperationRegistry(), startDelay: 2 * time.Second, backupRoot: *backupRoot, installRoot: *installRoot, lockFile: *lockFile, operationFile: *operationFile, policyFile:*policyFile, usageFile:*usageFile}
-	signals := make(chan os.Signal, 1)
+	bridge := bridge{auditDir:*auditDir,statusFile: *statusFile, clientsDir: *clientsDir, subscriptionFile: *subscriptionFile, managerCommand: *managerCommand, operations: newOperationRegistry(), startDelay: 2 * time.Second, backupRoot: *backupRoot, installRoot: *installRoot, lockFile: *lockFile, operationFile: *operationFile, policyFile:*policyFile, usageFile:*usageFile}
+ go func(){ticker:=time.NewTicker(time.Minute);defer ticker.Stop();for{if err:=bridge.maintainAudit();err!=nil{fmt.Fprintln(os.Stderr,"audit maintenance:",err)};<-ticker.C}}()
+ signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
 		<-signals
