@@ -287,6 +287,7 @@ func singBoxSubscription(rawLink string) (string, error) {
 		"password": password,
 		"insecure_concurrency": 0,
 		"quic": false,
+		"domain_resolver": "bootstrap-dns",
 		"tls": map[string]any{"enabled": true, "server_name": server},
 	}
 	// sing-box GUI clients on iOS need a complete VPN configuration, not
@@ -296,7 +297,8 @@ func singBoxSubscription(rawLink string) (string, error) {
 		"log": map[string]any{"level": "warn", "timestamp": true},
 		"dns": map[string]any{
 			"servers": []any{
-				map[string]any{"type": "udp", "tag": "remote-dns", "server": "1.1.1.1", "server_port": 53, "detour": outboundTag},
+				map[string]any{"type": "local", "tag": "bootstrap-dns"},
+				map[string]any{"type": "https", "tag": "remote-dns", "server": "1.1.1.1", "server_port": 443, "path": "/dns-query", "tls": map[string]any{"enabled": true, "server_name": "cloudflare-dns.com"}, "detour": outboundTag},
 			},
 			"final": "remote-dns",
 			"strategy": "prefer_ipv4",
@@ -314,12 +316,12 @@ func singBoxSubscription(rawLink string) (string, error) {
 		"outbounds": []any{
 			outbound,
 			map[string]any{"type": "direct", "tag": "direct"},
-			map[string]any{"type": "block", "tag": "block"},
 		},
 		"route": map[string]any{
 			"auto_detect_interface": true,
 			"rules": []any{
 				map[string]any{"port": 53, "action": "hijack-dns"},
+				map[string]any{"network": "udp", "action": "reject"},
 			},
 			"final": outboundTag,
 		},
