@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import QRCode from "qrcode";
-import {singBoxProfileLinks,subscriptionPayload} from "../src/features/users/subscriptionLinks.ts";
+import {singBoxProfileLinks,subscriptionPayload,commonSubscriptionLink} from "../src/features/users/subscriptionLinks.ts";
 
 const subscription="https://proxy.example.com:8443/secret-base/sub/"+ "a".repeat(43);
 const bundle={naive_link:"naive+https://alice:dummy-password@proxy.example.com:8443",shadowrocket_link:"http2://YWxpY2U6ZHVtbXktcGFzc3dvcmQ@proxy.example.com:8443"};
@@ -34,4 +34,17 @@ test("each format has exactly one payload and the list URL is unchanged",()=>{
  assert.equal(subscriptionPayload("sing-box","","alice"),"");
  assert.equal(subscriptionPayload("naive",subscription,"alice"),"");
  assert.throws(()=>singBoxProfileLinks("javascript:alert(1)","alice"));
+});
+
+test("common QR contains one HTTPS URL with a nested explicit sing-box profile",async()=>{
+ const payload=commonSubscriptionLink(subscription,"Имя & #");
+ assert.doesNotMatch(payload,/[\x00-\x20\x7f]/);
+ const uri=new URL(payload);
+ assert.equal(uri.protocol,"https:");
+ assert.equal(uri.pathname,new URL(subscription).pathname);
+ assert.equal(uri.searchParams.get("format"),"auto");
+ assert.equal(uri.searchParams.get("url"),subscription+"?format=sing-box");
+ assert.equal(decodeURIComponent(uri.hash.slice(1)),"NaiveProxy - Имя & #");
+ assert.equal(commonSubscriptionLink("","alice"),"");
+ assert.match(await QRCode.toDataURL(payload,{width:320,margin:4,errorCorrectionLevel:"M"}),/^data:image\/png;base64,/);
 });

@@ -21,3 +21,15 @@ export function subscriptionPayload(format:SubscriptionFormat,subscriptionURL:st
   case "uri":return subscriptionURL;
  }
 }
+
+ // The outer HTTPS link is a subscription endpoint; sing-box's QR parser
+ // reads its nested url query parameter as the remote JSON profile.
+ export function commonSubscriptionLink(subscriptionURL:string,username:string):string {
+  if(!subscriptionURL)return "";
+  const {profileURL}=singBoxProfileLinks(subscriptionURL,username);
+  const url=new URL(subscriptionURL);
+  url.searchParams.set("format","auto");
+  url.searchParams.set("url",profileURL);
+  url.hash=encodeURIComponent("NaiveProxy - "+username);
+  return url.href;
+ }

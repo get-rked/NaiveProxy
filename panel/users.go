@@ -47,13 +47,20 @@ func (s *server) publicSubscription(w http.ResponseWriter, r *http.Request) {
 	}
 	format := r.URL.Query().Get("format")
 	if format == "" { format = "uri" }
-	if format != "uri" && format != "sing-box" && format != "sing-box-1.14" { http.Error(w, "unsupported subscription format", http.StatusBadRequest); return }
-	content, err := (panelServices{manager: s.manager}).SubscriptionContent(r.Context(), token, format)
+	if format == "auto" { format = autoSubscriptionFormat(r) }
+ if format != "uri" && format != "sing-box" && format != "sing-box-1.14" && format != "naive" && format != "shadowrocket" && format != "page" { http.Error(w, "unsupported subscription format", http.StatusBadRequest); return }
+ bridgeFormat := format
+ if format == "naive" || format == "shadowrocket" || format == "page" { bridgeFormat = "uri" }
+ content, err := (panelServices{manager: s.manager}).SubscriptionContent(r.Context(), token, bridgeFormat)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
-	if format == "sing-box" || format == "sing-box-1.14" {
+	if format == "naive" || format == "shadowrocket" || format == "page" {
+  s.serveSubscriptionExport(w,r,format,content)
+  return
+ }
+ if format == "sing-box" || format == "sing-box-1.14" {
         content, err = rewriteGeoProfile(content, s.auth.cookiePath(), s.geo)
         if err != nil { http.Error(w, "geo rules temporarily unavailable", http.StatusServiceUnavailable); return }
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")

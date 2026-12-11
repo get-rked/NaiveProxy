@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from "react";
-import {singBoxProfileLinks,subscriptionPayload,type SubscriptionFormat} from "./subscriptionLinks";
+import {singBoxProfileLinks,commonSubscriptionLink} from "./subscriptionLinks";
 import QRCode from "qrcode";
 import {Button,Card,Collapse,DatePicker,Divider,Form,Input,InputNumber,Modal,Popconfirm,Select,Space,Table,Tag,Typography,message,Tooltip,Popover,Progress,Switch} from "antd";
 import {CopyOutlined,PlusOutlined,LinkOutlined,EditOutlined,DeleteOutlined,ReloadOutlined,InfoCircleOutlined} from "@ant-design/icons";
@@ -55,7 +55,6 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks,onLoadSubs
  const [bundle,setBundle]=useState<Bundle>(),[subscriptionURL,setSubscriptionURL]=useState("");
  const [subscriptionQR,setSubscriptionQR]=useState(""),[singBoxQR,setSingBoxQR]=useState("");
  const [singBoxJSON,setSingBoxJSON]=useState("");
- const [subscriptionFormat,setSubscriptionFormat]=useState<SubscriptionFormat>("sing-box");
  const linkRequest=useRef(0);
  const [userForm]=Form.useForm(),[editForm]=Form.useForm();
  async function createUser(v:UserFormValues){
@@ -77,7 +76,7 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks,onLoadSubs
  }
  async function showLinks(username:string){
   const request=++linkRequest.current;
-  setLinkUser(username);setBundle(undefined);setSubscriptionURL("");setSubscriptionQR("");setSingBoxQR("");setSingBoxJSON("");setSubscriptionFormat("sing-box");
+  setLinkUser(username);setBundle(undefined);setSubscriptionURL("");setSubscriptionQR("");setSingBoxQR("");setSingBoxJSON("");
   try{
    const [nextBundle,nextSubscription]=await Promise.all([onLoadLinks(username),onLoadSubscription(username)]);
    if(request!==linkRequest.current)return;
@@ -95,14 +94,14 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks,onLoadSubs
   catch{message.error("Не удалось скопировать ссылку")}
  }
  const {profileURL:singBoxSubscriptionURL,importURL:singBoxImportURL}=singBoxProfileLinks(subscriptionURL,linkUser);
- const selectedSubscription=subscriptionPayload(subscriptionFormat,subscriptionURL,linkUser,bundle);
+ const selectedSubscription=commonSubscriptionLink(subscriptionURL,linkUser);
  useEffect(()=>{
   let active=true;setSubscriptionQR("");
-  if(selectedSubscription&&subscriptionFormat!=="sing-box"){
+  if(selectedSubscription){
    QRCode.toDataURL(selectedSubscription,{width:320,margin:4,errorCorrectionLevel:"M"}).then(value=>{if(active)setSubscriptionQR(value)}).catch(()=>{if(active)setSubscriptionQR("")});
   }
   return()=>{active=false};
- },[selectedSubscription,subscriptionFormat]);
+ },[selectedSubscription]);
  useEffect(()=>{
   let active=true;setSingBoxQR("");
   if(singBoxImportURL){
@@ -110,7 +109,6 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks,onLoadSubs
   }
   return()=>{active=false};
  },[singBoxImportURL]);
- const selectedQR=subscriptionFormat==="sing-box"?singBoxQR:subscriptionQR;
  const domain=bundle?.naive_link.match(/@([^:/?]+)/)?.[1]||"—";
  const transport=bundle?.naive_link.startsWith("naive+https://")?"HTTPS / HTTP/2":"—";
  const linkFields=bundle?[{key:"naive",title:"NaiveProxy",value:bundle.naive_link,qr:bundle.naive_qr,hint:"Подключение NaiveProxy по HTTPS / HTTP/2."},{key:"shadowrocket",title:"Shadowrocket",value:bundle.shadowrocket_link,qr:bundle.shadowrocket_qr,hint:"Для Shadowrocket используется HTTPS / HTTP/2."}]:[];
@@ -175,7 +173,7 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks,onLoadSubs
     <div className="connection-link-field"><Typography.Text>Домен подключения</Typography.Text><Select disabled value={domain} options={[{value:domain,label:domain}]}/></div>
     <div className="connection-link-field"><Typography.Text>Транспорт NaiveProxy</Typography.Text><Select disabled value={transport} options={[{value:transport,label:transport}]}/></div>
     <Divider/>
-    <div className="connection-link-field"><Typography.Text strong>Единая подписка</Typography.Text><Select<SubscriptionFormat> value={subscriptionFormat} onChange={value=>{setSubscriptionQR("");setSubscriptionFormat(value)}} options={[{value:"sing-box",label:"sing-box 1.14 (удалённый профиль)"},{value:"naive",label:"NaiveProxy"},{value:"shadowrocket",label:"Shadowrocket"},{value:"uri",label:"URL списка ссылок"}]}/><Input readOnly value={selectedSubscription}/><Typography.Text type="secondary" className="connection-link-hint">{subscriptionFormat==="sing-box"?"QR содержит одну ссылку импорта удалённого JSON-профиля sing-box 1.14. Сканируйте в приложении sing-box.":subscriptionFormat==="uri"?"URL возвращает текстовый список NaiveProxy и Shadowrocket для приложений, поддерживающих этот формат. Для sing-box выберите удалённый профиль.":"QR содержит одну ссылку подключения для выбранного приложения."}</Typography.Text>{selectedQR?<img className="qr-image subscription-qr" src={selectedQR} alt="QR-код выбранного формата подписки"/>:<Typography.Text type="secondary">QR-код пока недоступен. Можно скопировать ссылку.</Typography.Text>}<Button type="primary" block icon={<CopyOutlined/>} disabled={!selectedSubscription} onClick={()=>void copy(selectedSubscription)}>Скопировать ссылку подписки</Button></div>
+    <div className="connection-link-field"><Typography.Text strong>Единая подписка</Typography.Text><Input readOnly value={selectedSubscription}/><Typography.Text type="secondary" className="connection-link-hint">Экспериментальный общий HTTPS QR: приложение получает подходящий формат, если поддерживает импорт подписок. Обычная камера открывает страницу скачивания конфигураций. Если импорт не поддерживается, используйте отдельный QR приложения ниже.</Typography.Text>{subscriptionQR?<img className="qr-image subscription-qr" src={subscriptionQR} alt="QR-код единой подписки"/>:<Typography.Text type="secondary">QR-код пока недоступен. Можно скопировать ссылку.</Typography.Text>}<Button type="primary" block icon={<CopyOutlined/>} disabled={!selectedSubscription} onClick={()=>void copy(selectedSubscription)}>Скопировать ссылку подписки</Button></div>
     <Divider/>
     <Collapse className="connection-link-qr" items={[
      ...linkFields.map(c=>({key:c.key,label:"Подключение "+c.title,children:<div className="connection-link-field"><Input readOnly value={c.value}/><Typography.Text type="secondary" className="connection-link-hint">{c.hint}</Typography.Text><img className="qr-image" src={"data:image/png;base64,"+c.qr} alt={"QR "+c.title}/><Button block icon={<CopyOutlined/>} onClick={()=>void copy(c.value)}>Скопировать ссылку {c.title}</Button></div>})),
