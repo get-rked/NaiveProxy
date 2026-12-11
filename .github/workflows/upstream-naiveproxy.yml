@@ -32,6 +32,8 @@ jobs:
             --with "github.com/caddyserver/forwardproxy=$GITHUB_WORKSPACE/vendor/forwardproxy"
           "$RUNNER_TEMP/caddy-vendored" list-modules --versions | grep -F 'http.handlers.forward_proxy'
           ! go version -m "$RUNNER_TEMP/caddy-vendored" | grep -F 'github.com/klzgrad/forwardproxy'
+      - name: Test real Decoy publication through Caddy
+        run: sudo env CADDY_TEST_BINARY="$RUNNER_TEMP/caddy-vendored" python3 tests/test_decoy_live.py
       - name: Verify Caddy module uses repository-local forwardproxy
         run: |
           grep -Fq "readonly FORWARDPROXY_DIR='vendor/forwardproxy'" naiveproxy-manager.sh

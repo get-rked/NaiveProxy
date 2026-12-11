@@ -97,7 +97,7 @@ PREPARED_USERS_FILE=''
 PREPARED_CADDY_FILE=''
 PANEL_DECOY_DOMAIN=''
 PANEL_DECOY_STAGE_FILE=''
-PANEL_DECOY_ONLY=0
+DECOY_ERROR_STAGE=0
 
 SOURCE_ONLY="${NAIVEPROXY_MANAGER_SOURCE_ONLY:-0}"
 TEST_MODE="${NAIVEPROXY_MANAGER_TEST_MODE:-0}"
@@ -988,6 +988,7 @@ for index, (domain, directory) in enumerate(sorted(decoy_dirs.items())):
         "        }",
         f"        handle @decoy_site_{index} {{",
         f"            root * {q(str(directory))}",
+        '            header Cache-Control "no-store"',
         "            file_server",
         "        }",
     ])
@@ -2217,7 +2218,7 @@ begin_panel_user_transaction() {
 restore_panel_user_target() {
   local label=$1 target=$2
   case "$label:$target" in
-    "panel-settings:$SETTINGS_FILE"|"panel-users:$USERS_FILE"|"panel-user-policy:$USER_POLICY_FILE"|"panel-user-usage:$USER_USAGE_FILE"|"panel-caddyfile:$CADDY_CONFIG"|"panel-status:$PANEL_STATUS_FILE"|"panel-clients:$OUTPUT_DIR"|"panel-manifest:$MANIFEST_FILE") ;;
+    "panel-settings:$SETTINGS_FILE"|"panel-users:$USERS_FILE"|"panel-user-policy:$USER_POLICY_FILE"|"panel-user-usage:$USER_USAGE_FILE"|"panel-caddyfile:$CADDY_CONFIG"|"panel-status:$PANEL_STATUS_FILE"|"panel-clients:$OUTPUT_DIR"|"panel-manifest:$MANIFEST_FILE"|"decoy-sites:${CONFIG_DIR}/decoys") ;;
     *) return 1 ;;
   esac
   rm -rf -- "$target"
@@ -2356,6 +2357,10 @@ rollback_firewall_rules() {
 }
 
 rollback_transaction() {
+  if [[ "${TRANSACTION_SCOPE:-full}" == 'decoy' ]]; then
+    rollback_decoy_transaction
+    return $?
+  fi
   if [[ "${TRANSACTION_SCOPE:-full}" == 'panel_users' ]]; then
     rollback_panel_user_transaction
     return $?
@@ -2450,6 +2455,7 @@ handle_error() {
   trap - ERR
   error "Ошибка на строке ${line}; команда: ${command}."
   rollback_transaction || true
+  if (( DECOY_ERROR_STAGE != 0 )); then exit "$DECOY_ERROR_STAGE"; fi
   exit "$exit_code"
 }
 
@@ -4081,9 +4087,7 @@ apply_panel_connection_state() {
   if [[ "$TLS_MODE" == 'existing' ]]; then
     validate_existing_certificate
   fi
-  if [[ "$PANEL_DECOY_ONLY" != '1' ]]; then
-    if [[ "$CLI_DOMAIN_CHANGE" != 1 ]]; then validate_connection_dns "$PREVIOUS_DOMAIN"; fi
-  fi
+  if [[ "$CLI_DOMAIN_CHANGE" != 1 ]]; then validate_connection_dns "$PREVIOUS_DOMAIN"; fi
   PANEL_BASEPATH=$("$(find_python)" - "$CADDY_CONFIG" <<'PY'
 import re
 import sys
@@ -4102,14 +4106,6 @@ PY
     die 'Не удалось подготовить новую конфигурацию подключения.'
 
   begin_transaction
-  if [[ "$PANEL_DECOY_ONLY" == '1' ]]; then
-    [[ -n "$PANEL_DECOY_DOMAIN" && -s "$PANEL_DECOY_STAGE_FILE" ]] || die 'HTML-заглушка не подготовлена.'
-    local decoy_root="${CONFIG_DIR}/decoys"
-    local decoy_dir="${decoy_root}/${PANEL_DECOY_DOMAIN}"
-    [[ ! -L "$decoy_root" && ! -L "$decoy_dir" ]] || die 'Небезопасный каталог HTML-заглушки.'
-    install -d -m 0750 -o root -g "$SERVICE_GROUP" -- "$decoy_root" "$decoy_dir"
-    install_file_atomically "$PANEL_DECOY_STAGE_FILE" "${decoy_dir}/index.html" 0640 root "$SERVICE_GROUP"
-  fi
   install_candidate_config "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
   replace_static_site
   maybe_fail 'config_committed'
@@ -4117,19 +4113,10 @@ PY
   systemctl restart "$SERVICE_NAME"
   service_is_active || die 'Служба прокси не запустилась после изменения подключения.'
   maybe_fail 'service_started'
-  if [[ "$PANEL_DECOY_ONLY" != '1' ]]; then
-    apply_firewall
-    wait_for_tls_and_decoy
-    if [[ "$CLI_DOMAIN_CHANGE" == 1 ]]; then wait_for_decoy_domain_tls "$PROBE_SECRET"; fi
-  elif [[ "$PANEL_DECOY_DOMAIN" == "$PROBE_SECRET" ]]; then
-    if [[ "$TLS_MODE" == 'existing' ]]; then
-      openssl x509 -in "$SOURCE_CERT_PATH" -checkhost "$PANEL_DECOY_DOMAIN" -noout >/dev/null 2>&1 ||
-        die "Сертификат не содержит SAN для ${PANEL_DECOY_DOMAIN}."
-    fi
-    wait_for_decoy_domain_tls "$PANEL_DECOY_DOMAIN"
-  fi
+  apply_firewall
+  wait_for_tls_and_decoy
+  if [[ "$CLI_DOMAIN_CHANGE" == 1 ]]; then wait_for_decoy_domain_tls "$PROBE_SECRET"; fi
   run_panel_user_health_checks
-  if [[ "$PANEL_DECOY_ONLY" == 1 ]]; then verify_published_decoy "$PANEL_DECOY_DOMAIN" "$PANEL_DECOY_STAGE_FILE"; fi
   replace_client_bundle "${artifacts[0]}" "${artifacts[1]}"
   maybe_fail 'client_bundle_written'
   install_manifest
@@ -4137,20 +4124,173 @@ PY
 }
 
 
+# Decoy changes must not rewrite proxy credentials, client bundles, TLS state,
+# firewall, panel state or the installed bridge. Scope both the integrity check
+# and rollback to the files that this operation actually modifies.
+verify_decoy_drift() {
+  assert_sensitive_file_security "$MANIFEST_FILE" 'manifest.json'
+  "$(find_python)" - "$MANIFEST_FILE" "$SETTINGS_FILE" "$USERS_FILE" "$CADDY_CONFIG" "${CONFIG_DIR}/decoys" <<'PY'
+import hashlib,json,pathlib,stat,sys
+manifest,*paths=sys.argv[1:]
+resources=json.load(open(manifest,encoding="utf-8"))["resources"]
+root=pathlib.Path(paths.pop())
+for raw in paths:
+    p=pathlib.Path(raw)
+    expected=resources.get(raw)
+    st=p.lstat()
+    if not expected or not stat.S_ISREG(st.st_mode) or st.st_uid!=expected.get("uid") or st.st_gid!=expected.get("gid") or oct(stat.S_IMODE(st.st_mode))!=expected.get("mode") or hashlib.sha256(p.read_bytes()).hexdigest()!=expected.get("sha256"):
+        raise SystemExit("managed configuration differs: "+p.name)
+if root.exists() or root.is_symlink():
+    for p in [root,*root.rglob("*")]:
+        st=p.lstat()
+        if st.st_uid!=0 or st.st_mode&0o022 or not (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)):
+            raise SystemExit("unsafe decoy path")
+        expected=resources.get(str(p))
+        if expected and (st.st_uid!=expected.get("uid") or st.st_gid!=expected.get("gid") or oct(stat.S_IMODE(st.st_mode))!=expected.get("mode") or (stat.S_ISREG(st.st_mode) and hashlib.sha256(p.read_bytes()).hexdigest()!=expected.get("sha256"))):
+            raise SystemExit("managed decoy file differs")
+for name in resources:
+    if name==str(root) or name.startswith(str(root)+"/"):
+        if not pathlib.Path(name).exists(): raise SystemExit("managed decoy file is missing")
+PY
+}
+
+install_decoy_manifest() {
+  local temp
+  temp=$(mktemp "${RUNTIME_DIR}/decoy-manifest.XXXXXX")
+  "$(find_python)" - "$MANIFEST_FILE" "$temp" "$CADDY_CONFIG" "${CONFIG_DIR}/decoys" <<'PY'
+import hashlib,json,pathlib,stat,sys
+source,target,caddy,root=sys.argv[1:]
+doc=json.load(open(source,encoding="utf-8"));resources=doc["resources"]
+for name in list(resources):
+    if name==root or name.startswith(root+"/"): del resources[name]
+root=pathlib.Path(root)
+for p in [pathlib.Path(caddy),root,*sorted(root.rglob("*"))]:
+    st=p.lstat()
+    if not (stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode)): raise SystemExit("unsafe decoy manifest path")
+    entry={"kind":"directory" if stat.S_ISDIR(st.st_mode) else "file","uid":st.st_uid,"gid":st.st_gid,"mode":oct(stat.S_IMODE(st.st_mode))}
+    if stat.S_ISREG(st.st_mode):entry["sha256"]=hashlib.sha256(p.read_bytes()).hexdigest()
+    resources[str(p)]=entry
+with open(target,"w",encoding="utf-8") as f:json.dump(doc,f,indent=2,sort_keys=True);f.write("\n")
+PY
+  install_file_atomically "$temp" "$MANIFEST_FILE" 0640 root "$SERVICE_GROUP"
+}
+
+begin_decoy_transaction() {
+  install -d -m 0700 -o root -g root -- "$BACKUP_ROOT"
+  CURRENT_BACKUP=$(mktemp -d "${BACKUP_ROOT}/decoy-transaction-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")
+  chmod 0700 "$CURRENT_BACKUP"
+  install -d -m 0700 -- "${CURRENT_BACKUP}/payload"
+  : >"${CURRENT_BACKUP}/present.list"
+  service_is_active && SERVICE_WAS_ACTIVE=1 || SERVICE_WAS_ACTIVE=0
+  printf 'service_active=%s\n' "$SERVICE_WAS_ACTIVE" >"${CURRENT_BACKUP}/service.state"
+  snapshot_target 'decoy-sites' "${CONFIG_DIR}/decoys"
+  snapshot_target 'panel-caddyfile' "$CADDY_CONFIG"
+  snapshot_target 'panel-manifest' "$MANIFEST_FILE"
+  local marker_tmp
+  marker_tmp=$(mktemp "${STATE_DIR}/.transaction.XXXXXX")
+  printf '{"schema_version":1,"status":"in_progress","scope":"decoy","backup":%s}\n' \
+    "$(printf '%s' "$CURRENT_BACKUP" | "$(find_python)" -c 'import json,sys; print(json.dumps(sys.stdin.read()))')" >"$marker_tmp"
+  chown root:"$SERVICE_GROUP" "$marker_tmp"
+  chmod 0640 "$marker_tmp"
+  mv -fT -- "$marker_tmp" "$TRANSACTION_FILE"
+  TRANSACTION_SCOPE='decoy'
+  TRANSACTION_ARMED=1
+  TRANSACTION_COMMITTED=0
+  maybe_fail 'backup_created'
+}
+
+rollback_decoy_transaction() {
+  (( TRANSACTION_ARMED == 1 && TRANSACTION_COMMITTED == 0 )) || return 0
+  (( ROLLBACK_IN_PROGRESS == 0 )) || return 0
+  ROLLBACK_IN_PROGRESS=1
+  set +e
+  local failed=0
+  systemctl stop "$SERVICE_NAME" >/dev/null 2>&1 || failed=1
+  if service_is_active; then
+    failed=1
+  else
+    restore_panel_user_target 'decoy-sites' "${CONFIG_DIR}/decoys" || failed=1
+    restore_panel_user_target 'panel-caddyfile' "$CADDY_CONFIG" || failed=1
+    restore_panel_user_target 'panel-manifest' "$MANIFEST_FILE" || failed=1
+    if (( SERVICE_WAS_ACTIVE == 1 )); then
+      systemctl start "$SERVICE_NAME" >/dev/null 2>&1 || failed=1
+      service_is_active || failed=1
+    fi
+  fi
+  if (( failed == 0 )); then rm -f -- "$TRANSACTION_FILE" || failed=1; fi
+  set -e
+  ROLLBACK_IN_PROGRESS=0
+  if (( failed != 0 )); then
+    error 'Откат HTML-заглушки не завершён; сохранён маркер транзакции.'
+    return 1
+  fi
+  TRANSACTION_ARMED=0
+  TRANSACTION_SCOPE='full'
+  warn 'Предыдущий HTML и Caddyfile восстановлены.'
+}
+
+apply_panel_decoy_state() {
+  DECOY_ERROR_STAGE=41
+  verify_decoy_drift
+  [[ -x "$CADDY_BIN" && ! -L "$CADDY_BIN" ]] && caddy_has_forwardproxy "$CADDY_BIN" ||
+    die 'Установленный Caddy не прошёл проверку.'
+  DECOY_ERROR_STAGE=42
+  PANEL_BASEPATH=$("$(find_python)" - "$CADDY_CONFIG" <<'PY'
+import re,sys
+text=open(sys.argv[1],encoding="utf-8").read()
+match=re.search(r'handle_path "/([A-Za-z0-9_-]{32,64})/\*" \{',text)
+if not match: raise SystemExit("panel base path could not be read")
+print(match.group(1))
+PY
+)
+  local candidate decoy_root decoy_dir
+  candidate=$(mktemp "${RUNTIME_DIR}/decoy-caddy.XXXXXX")
+  render_caddyfile "$SETTINGS_FILE" "$USERS_FILE" "$PANEL_BASEPATH" >"$candidate"
+  "$CADDY_BIN" adapt --config "$candidate" --adapter caddyfile >/dev/null
+  DECOY_ERROR_STAGE=43
+  begin_decoy_transaction
+  decoy_root="${CONFIG_DIR}/decoys"
+  decoy_dir="${decoy_root}/${PANEL_DECOY_DOMAIN}"
+  [[ ! -L "$decoy_root" && ! -L "$decoy_dir" ]] || die 'Небезопасный каталог HTML-заглушки.'
+  install -d -m 0750 -o root -g "$SERVICE_GROUP" -- "$decoy_root" "$decoy_dir"
+  install_file_atomically "$PANEL_DECOY_STAGE_FILE" "${decoy_dir}/index.html" 0640 root "$SERVICE_GROUP"
+  # Replacing an already published page is atomic and does not restart Caddy.
+  # A first publication or changed route does require a restart.
+  DECOY_ERROR_STAGE=44
+  if ! cmp -s -- "$candidate" "$CADDY_CONFIG"; then
+    install_file_atomically "$candidate" "$CADDY_CONFIG" 0640 root "$SERVICE_GROUP"
+    validate_panel_user_candidate
+    maybe_fail 'config_committed'
+    systemctl restart "$SERVICE_NAME"
+  fi
+  service_is_active || die 'Служба Caddy не запущена.'
+  DECOY_ERROR_STAGE=45
+  verify_published_decoy "$PANEL_DECOY_DOMAIN" "$PANEL_DECOY_STAGE_FILE"
+  DECOY_ERROR_STAGE=46
+  install_decoy_manifest
+  commit_transaction
+  TRANSACTION_SCOPE='full'
+  DECOY_ERROR_STAGE=0
+}
+
 # A successful restart is insufficient: check that the selected HTTPS
 # virtual host serves exactly the newly installed HTML, without browser cache.
 verify_published_decoy() {
   local domain=$1 expected=$2 received
   received=$(mktemp "${RUNTIME_DIR}/decoy-verify.XXXXXX")
-  if ! curl --noproxy '*' -fsS --resolve "${domain}:443:127.0.0.1" \
-      --connect-timeout 4 --max-time 15 -H 'Cache-Control: no-cache' \
-      "https://${domain}/" -o "$received" || ! cmp -s -- "$expected" "$received"; then
-    rm -f -- "$received"
-    die 'Caddy не отдал сохранённый HTML для выбранного домена; выполняется откат.'
-    return 1
-  fi
+  local attempt
+  for ((attempt=1; attempt<=10; attempt++)); do
+    if curl --noproxy '*' -fsS --resolve "${domain}:443:127.0.0.1" \
+        --connect-timeout 2 --max-time 5 -H 'Cache-Control: no-cache' \
+        "https://${domain}/" -o "$received" && cmp -s -- "$expected" "$received"; then
+      rm -f -- "$received"
+      success 'Опубликованный HTML совпадает с сохранённым файлом.'
+      return 0
+    fi
+    sleep 1
+  done
   rm -f -- "$received"
-  success 'Опубликованный HTML совпадает с сохранённым файлом.'
+  die 'Caddy не отдал сохранённый HTML для выбранного домена; выполняется откат.'
 }
 
 parse_panel_decoy_change_request() {
@@ -4190,10 +4330,7 @@ panel_decoy_change_command() {
   printf '%s' "${PANEL_DECOY_REQUEST_FIELDS[1]}" | base64 -d >"$PANEL_DECOY_STAGE_FILE" ||
     die 'Не удалось декодировать HTML-заглушку.'
   chmod 0600 "$PANEL_DECOY_STAGE_FILE"
-  PANEL_DECOY_ONLY=1
-  PREVIOUS_DOMAIN=$DOMAIN
-  apply_panel_connection_state >/dev/null
-  PANEL_DECOY_ONLY=0
+  apply_panel_decoy_state >/dev/null
   rm -f -- "$PANEL_DECOY_STAGE_FILE"
   PANEL_DECOY_STAGE_FILE=''
   printf '{"ok":true}\n'
@@ -4916,7 +5053,10 @@ with open(sys.argv[1], "r", encoding="utf-8") as fh:
     print(json.load(fh)["backup"])
 ' "$TRANSACTION_FILE")
   scope=$("$python_bin" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("scope", "full"))' "$TRANSACTION_FILE")
-  if [[ "$scope" == 'panel_users' ]]; then
+  if [[ "$scope" == 'decoy' ]]; then
+    [[ "$backup" == "${BACKUP_ROOT}/decoy-transaction-"* && -d "$backup" && ! -L "$backup" ]] ||
+      die 'Найдена повреждённая транзакция HTML-заглушки.'
+  elif [[ "$scope" == 'panel_users' ]]; then
     [[ "$backup" == "${BACKUP_ROOT}/panel-users-transaction-"* && -d "$backup" ]] ||
       die 'Найдена повреждённая transaction пользователей.'
   else

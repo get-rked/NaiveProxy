@@ -1,0 +1,136 @@
+"""Integration test: invoke the actual installed manager, serve HTML with Caddy.
+
+Run only on a disposable Linux CI runner as root; owns its own temporary
+installation and systemd service. Never run on an installed NaiveProxy host.
+"""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+
+from test_naiveproxy_manager import PROJECT, SCRIPT, base_plan
+
+SERVICE = "naiveproxy-caddy.service"
+UNIT = Path("/etc/systemd/system") / SERVICE
+DOMAINS = ("proxy.example.com", "probe.example.com")
+BASE = "a" * 40
+
+
+def run(*args, **kwargs):
+    return subprocess.run(args, check=True, text=True, **kwargs)
+
+
+def main():
+    if os.geteuid() != 0 or UNIT.exists():
+        raise SystemExit("Disposable root CI environment required")
+    caddy = Path(os.environ["CADDY_TEST_BINARY"])
+    if not caddy.is_file():
+        raise SystemExit("Built Caddy not found")
+    if subprocess.run(["getent", "passwd", "naiveproxy"], stdout=subprocess.DEVNULL).returncode == 0:
+        raise SystemExit("Existing NaiveProxy identity")
+    run("groupadd", "--system", "naiveproxy")
+    run("useradd", "--system", "--gid", "naiveproxy", "--no-create-home", "--shell", "/usr/sbin/nologin", "naiveproxy")
+    try:
+        with tempfile.TemporaryDirectory(prefix="np-decoy-ci-", dir="/opt") as tmp:
+            root = Path(tmp)
+            root.chmod(0o755)
+            for name in ("config", "config/tls", "bin", "data", "data/caddy", "www", "clients", "panel-data", "backups"):
+                (root / name).mkdir(parents=True, exist_ok=True)
+            run("chown", "naiveproxy:naiveproxy", str(root / "data/caddy"))
+            run("chgrp", "naiveproxy", str(root / "config"))
+            (root / "config").chmod(0o711)
+            cert, key = root / "config/tls/fullchain.pem", root / "config/tls/privkey.pem"
+            run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
+                "-subj", "/CN=proxy.example.com", "-addext", "subjectAltName=DNS:proxy.example.com,DNS:probe.example.com",
+                "-keyout", str(key), "-out", str(cert), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            run("chgrp", "naiveproxy", str(key))
+            key.chmod(0o640)
+            cert.chmod(0o644)
+            binary = root / "bin/caddy"
+            shutil.copy2(caddy, binary)
+            settings, users, config = (root / "config" / n for n in ("settings.json", "users.tsv", "Caddyfile"))
+            settings.write_text(json.dumps(base_plan(tls__mode="existing", tls__certificate=str(cert), tls__private_key=str(key), decoy__root=str(root / "www"))))
+            users.write_text("alice\tDummyPassword12345\n")
+            for p in (settings, users):
+                p.chmod(0o600)
+            (root / "www/index.html").write_text("<h1>fallback</h1>")
+            stale = root / "clients/old.txt"
+            stale.write_text("old")
+            env = dict(os.environ, NAIVEPROXY_MANAGER_INSTALL_ROOT=str(root),
+                       NAIVEPROXY_MANAGER_RUNTIME_DIR=str(root / "run"),
+                       NAIVEPROXY_MANAGER_LOCK_FILE=str(root / "manager.lock"),
+                       NAIVEPROXY_MANAGER_MANAGEMENT_PATH=str(root / "manager"),
+                       CURL_CA_BUNDLE=str(cert))
+            with config.open("w") as f:
+                run("bash", str(SCRIPT), "--internal-render-config", str(settings), str(users), BASE, env=env, stdout=f)
+            run("chgrp", "naiveproxy", str(config))
+            config.chmod(0o640)
+            UNIT.write_text(f"""[Unit]
+Description=NaiveProxy disposable Decoy integration test
+[Service]
+User=naiveproxy
+Group=naiveproxy
+Type=notify
+Environment=HOME={root}/data/caddy
+Environment=XDG_DATA_HOME={root}/data/caddy
+Environment=XDG_CONFIG_HOME={root}/data/caddy
+ExecStart={binary} run --config {config} --adapter caddyfile
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths={root}/data/caddy
+""")
+            try:
+                run("systemctl", "daemon-reload")
+                run("systemctl", "start", SERVICE)
+                run("bash", "-c", 'export NAIVEPROXY_MANAGER_SOURCE_ONLY=1; source "$1"; write_manifest "$MANIFEST_FILE"; chmod 0600 "$MANIFEST_FILE"', "_", str(SCRIPT), env=env)
+                # Reproduce stale unrelated client artifact: Decoy updates must not
+                # regenerate clients or fail just because this old entry is gone.
+                stale.unlink()
+                before_settings = settings.read_bytes()
+                before_users = users.read_bytes()
+                def fetch(domain):
+                    return run("curl", "--noproxy", "*", "-fsS", "--cacert", str(cert), "--resolve", f"{domain}:443:127.0.0.1", f"https://{domain}/", capture_output=True).stdout
+                def publish(domain, html, failpoint=None):
+                    payload = json.dumps({"operation": "decoy.update", "payload": {"domain": domain, "html": html}})
+                    call_env = env if failpoint is None else dict(env, NAIVEPROXY_MANAGER_FAILPOINT=failpoint)
+                    p = subprocess.run(["bash", str(SCRIPT), "--internal-panel-decoy-change"], input=payload, text=True, capture_output=True, env=call_env, timeout=110)
+                    if failpoint:
+                        assert p.returncode != 0, "Injected failure unexpectedly committed"
+                    else:
+                        assert p.returncode == 0, p.stderr
+                        assert json.loads(p.stdout)["ok"] is True, p.stdout
+                first = "<!doctype html><h1>Первый сайт</h1>\n"
+                second = "<!doctype html><h1>Другой сайт</h1>\n"
+                assert fetch(DOMAINS[0]) == "<h1>fallback</h1>"
+                publish(DOMAINS[0], first)
+                assert fetch(DOMAINS[0]) == first
+                assert fetch(DOMAINS[1]) == "<h1>fallback</h1>"
+                publish(DOMAINS[1], second)
+                assert fetch(DOMAINS[1]) == second
+                assert fetch(DOMAINS[0]) == first
+                pid = run("systemctl", "show", "-p", "MainPID", "--value", SERVICE, capture_output=True).stdout
+                third = "<html><body>updated &amp; verified</body></html>"
+                publish(DOMAINS[0], third)
+                assert fetch(DOMAINS[0]) == third
+                assert fetch(DOMAINS[1]) == second
+                assert run("systemctl", "show", "-p", "MainPID", "--value", SERVICE, capture_output=True).stdout == pid
+                assert settings.read_bytes() == before_settings and users.read_bytes() == before_users
+                assert not stale.exists()
+                assert not (root / "data/transaction.json").exists()
+                print("Verified first publication, both domains, update without restart, and unchanged users/settings.")
+            finally:
+                subprocess.run(["systemctl", "stop", SERVICE], check=False)
+                UNIT.unlink(missing_ok=True)
+                subprocess.run(["systemctl", "daemon-reload"], check=False)
+    finally:
+        subprocess.run(["userdel", "naiveproxy"], check=False)
+        subprocess.run(["groupdel", "naiveproxy"], check=False)
+
+
+if __name__ == "__main__":
+    main()
