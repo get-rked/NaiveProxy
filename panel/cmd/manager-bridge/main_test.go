@@ -451,12 +451,14 @@ func TestBridgeIssuesStableSubscriptionAndServesCurrentClientLinks(t *testing.T)
 	jsonRaw, _ := json.Marshal(jsonResponse.Data)
 	var jsonContent struct { Content string `json:"content"` }
 	if err := json.Unmarshal(jsonRaw, &jsonContent); err != nil { t.Fatal(err) }
+	if strings.Contains(jsonContent.Content, `"inet4_address"`) || strings.Contains(jsonContent.Content, `"inet6_address"`) {
+		t.Fatal("legacy TUN address fields must not be emitted")
+	}
 	var singBox struct {
 		Inbounds []struct {
 			Type string `json:"type"`
 			Tag string `json:"tag"`
-			Inet4Address []string `json:"inet4_address"`
-			Inet6Address []string `json:"inet6_address"`
+			Address []string `json:"address"`
 			Stack string `json:"stack"`
 			AutoRoute bool `json:"auto_route"`
 		} `json:"inbounds"`
@@ -488,8 +490,8 @@ func TestBridgeIssuesStableSubscriptionAndServesCurrentClientLinks(t *testing.T)
 	}
 	if len(singBox.Inbounds) != 1 || singBox.Inbounds[0].Type != "tun" || singBox.Inbounds[0].Tag != "tun-in" ||
 		!singBox.Inbounds[0].AutoRoute || singBox.Inbounds[0].Stack != "system" ||
-		len(singBox.Inbounds[0].Inet4Address) != 1 || singBox.Inbounds[0].Inet4Address[0] != "172.19.0.1/30" ||
-		len(singBox.Inbounds[0].Inet6Address) != 1 || singBox.Inbounds[0].Inet6Address[0] != "fdfe:dcba:9876::1/126" {
+		len(singBox.Inbounds[0].Address) != 2 || singBox.Inbounds[0].Address[0] != "172.19.0.1/30" ||
+		singBox.Inbounds[0].Address[1] != "fdfe:dcba:9876::1/126" {
 		t.Fatalf("sing-box iOS TUN inbound is missing Apple-supported addressing or routing options: %+v", singBox.Inbounds)
 	}
 	if singBox.Route.Final != "naive-out" || len(singBox.Route.Rules) != 1 || singBox.Route.Rules[0].Port != 53 || singBox.Route.Rules[0].Action != "hijack-dns" {
