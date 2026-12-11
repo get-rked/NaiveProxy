@@ -1929,7 +1929,7 @@ ensure_panel_identity() {
 }
 
 remove_managed_service_identities() {
-  local user group home comment record name uid gid gecos actual_home shell group_record group_gid members ignored
+  local user group home comment record name uid gid gecos actual_home shell group_record group_gid members
   local file="$BACKUP_ROOT/service-identities.tsv" temp
   temp=$(mktemp "$BACKUP_ROOT/.service-identities.XXXXXX")
   chmod 0600 "$temp"
@@ -1945,9 +1945,9 @@ remove_managed_service_identities() {
       group=$PANEL_GROUP; home=$PANEL_STATE_DIR; comment='NaiveProxy management panel'
     fi
     record=$(getent passwd "$user") || continue
-    IFS=: read -r name ignored uid gid gecos actual_home shell <<<"$record"
+    IFS=: read -r name _ uid gid gecos actual_home shell <<<"$record"
     group_record=$(getent group "$group") || continue
-    IFS=: read -r ignored ignored group_gid members <<<"$group_record"
+    IFS=: read -r _ _ group_gid members <<<"$group_record"
     if [[ "$name" != "$user" || "$gecos" != "$comment" || "$actual_home" != "$home" || "$shell" != '/usr/sbin/nologin' || "$gid" != "$group_gid" || "$uid" == 0 || "$gid" == 0 ]]; then
       warn "Учётная запись $user не подтверждена как созданная менеджером; оставлена."
       continue
@@ -1959,7 +1959,7 @@ remove_managed_service_identities() {
     install_file_atomically "$temp" "$file" 0600 root root
     if ! userdel "$user"; then warn "Не удалось удалить служебного пользователя $user."; continue; fi
     if group_record=$(getent group "$group"); then
-      IFS=: read -r ignored ignored group_gid members <<<"$group_record"
+      IFS=: read -r _ _ group_gid members <<<"$group_record"
       if [[ "$group_gid" == "$gid" && -z "$members" ]] && ! getent passwd | awk -F: -v gid="$gid" '$4==gid {found=1} END{exit !found}'; then
         groupdel "$group" || warn "Не удалось удалить служебную группу $group."
       else warn "Группа $group используется другими учётными записями; оставлена."
@@ -3005,9 +3005,9 @@ verify_proxy_connect_if_supported() {
     return 0
   fi
   if can_run_default_proxy_health_check; then
-    local result=0
-    health_proxy_connect || result=$?
-    case "$result" in
+    local connect_rc=0
+    health_proxy_connect || connect_rc=$?
+    case "$connect_rc" in
       0) success 'Проверочное HTTPS-подключение через прокси успешно.' ;;
       125) info 'CONNECT smoke пропущен: нет активного пользователя без лимита.' ;;
       *) die 'Проверочное HTTPS-подключение через прокси не прошло.' ;;
@@ -4651,10 +4651,10 @@ PY
     printf 'resolve = "%s:%s:127.0.0.1"\n' "$DOMAIN" "$LISTEN_PORT"
     printf 'url = "https://example.com/"\noutput = "/dev/null"\nnoproxy = ""\nsilent\nshow-error\nfail\nconnect-timeout = 5\nmax-time = 20\n'
   } >"$config"
-  local result=0
-  curl --config "$config" || result=$?
+  local connect_rc=0
+  curl --config "$config" || connect_rc=$?
   rm -f -- "$config"
-  return "$result"
+  return "$connect_rc"
 }
 diagnose_installation() {
   load_settings
@@ -4682,9 +4682,9 @@ diagnose_installation() {
   health_item 'Панель: публичный HTTPS-маршрут' health_panel_route api/health 200
   health_item 'Панель: защита API от неавторизованных запросов' health_panel_route api/status 401
   if can_run_default_proxy_health_check && (( ${#USERNAMES[@]} > 0 )); then
-    local result=0
-    health_proxy_connect >/dev/null 2>&1 || result=$?
-    case "$result" in
+    local connect_rc=0
+    health_proxy_connect >/dev/null 2>&1 || connect_rc=$?
+    case "$connect_rc" in
       0) printf '[ OK ] Авторизованный HTTPS CONNECT\n' ;;
       125) printf '[SKIP] Нет активного пользователя без лимита для smoke-теста\n' ;;
       *) printf '[FAIL] Авторизованный HTTPS CONNECT\n'; HEALTH_FAILED=$((HEALTH_FAILED+1)) ;;
