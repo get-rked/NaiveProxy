@@ -549,3 +549,18 @@ func TestBridgeReadsInstalledForwardProxyACL(t *testing.T) {
  if err=os.Chmod(path,0666);err!=nil{t.Fatal(err)}
  if b.handle(request{Operation:"acl.get"}).OK{t.Fatal("unsafe ACL file accepted")}
 }
+
+func TestBridgePartialPolicyUpdatePreservesUnspecifiedFields(t *testing.T) {
+ statusPath := writeStatus(t, `{"usernames":["alice"]}`)
+ policyPath:=filepath.Join(t.TempDir(),"users-policy.json")
+ if err:=os.WriteFile(policyPath,[]byte(`{"users":{"alice":{"expires_at":"2030-01-01T00:00:00Z","traffic_limit_bytes":8192,"disabled":false}}}`),0600);err!=nil{t.Fatal(err)}
+ b:=bridge{statusFile:statusPath,policyFile:policyPath,operations:newOperationRegistry()}
+ for _,raw:=range []string{`{"username":"alice","disabled":true}`,`{"username":"alice","traffic_limit_bytes":0}`} {
+  if r:=b.handle(request{Operation:"users.update",Payload:json.RawMessage(raw)});!r.OK{t.Fatalf("patch failed: %+v",r)}
+ }
+ p,_,err:=b.readUserPolicy("alice")
+ if err!=nil||p.ExpiresAt!="2030-01-01T00:00:00Z"||p.TrafficLimitBytes!=0||!p.Disabled{t.Fatalf("wrong policy: %+v %v",p,err)}
+ if r:=b.handle(request{Operation:"users.update",Payload:json.RawMessage(`{"username":"alice"}`)});r.OK{t.Fatal("empty patch accepted")}
+ if r:=b.handle(request{Operation:"users.update",Payload:json.RawMessage(`{"username":"alice","expires_at":"","disabled":false}`)});!r.OK{t.Fatal("explicit reset failed")}
+ p,_,err=b.readUserPolicy("alice");if err!=nil||p.ExpiresAt!=""||p.Disabled{t.Fatalf("reset failed: %+v %v",p,err)}
+}

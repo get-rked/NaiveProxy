@@ -1767,5 +1767,46 @@ management_main
             "lock", "cancel uninstall", "Управление NaiveProxy",
         ])
 
+    def test_public_cli_dispatch_noninteractive(self) -> None:
+        # Run the real argument parser with side effects replaced by recorders.
+        code = r'''
+cli_installed_guard(){ :; }
+noninteractive_guard(){ :; }
+cli_bridge(){ printf '%s\n' "$@"; }
+change_panel_domains_flow(){ printf '%s\n' "$@"; }
+change_panel_basepath_flow(){ printf 'basepath:%s\n' "$1"; }
+change_panel_admin_flow(){ printf 'admin:%s\n' "$1"; }
+uninstall_flow(){ printf 'uninstall:%s:%s\n' "$1" "$2"; }
+diagnose_installation(){ printf 'diagnose\n'; return 1; }
+cleanup_managed_garbage(){ printf 'cleanup\n'; }
+show_installation_status(){ printf 'status\n'; }
+generate_password(){ printf 'GeneratedPass12345'; }
+cli_dispatch "$@"
+'''
+        def invoke(*args, data=None, check=True):
+            cmd = f"export NAIVEPROXY_MANAGER_SOURCE_ONLY=1; source {to_msys(SCRIPT)!r};\n" + code
+            return subprocess.run([str(BASH), "-lc", cmd, "_", *args], input=data, text=True, capture_output=True, check=check, timeout=30)
+        self.assertEqual(invoke("users","update","alice","--limit-gb","1.5").stdout.splitlines(), ["users.update","alice","__keep__","1610612736","__keep__"])
+        self.assertEqual(invoke("users","enable","alice").stdout.splitlines(), ["users.update","alice","__keep__","__keep__","false"])
+        self.assertEqual(invoke("users","update","alice","--expires","none","--disabled").stdout.splitlines(), ["users.update","alice","","__keep__","true"])
+        self.assertEqual(invoke("users","password","alice","--password-stdin",data="NewPassword12345\n").stdout.splitlines(), ["users.rotate","alice","NewPassword12345"])
+        self.assertIn("Пароль: GeneratedPass12345",invoke("users","add","alice").stdout)
+        self.assertEqual(invoke("users","delete","alice","--yes").stdout.splitlines(), ["users.delete","alice"])
+        self.assertEqual(invoke("users","rename","alice","bob").stdout.splitlines(), ["users.rename","alice","bob",""])
+        self.assertEqual(invoke("users","list","--json").stdout.splitlines(), ["users.list","--json"])
+        self.assertEqual(invoke("panel","set-domains","--probe","NEW.example.com","--yes").stdout.splitlines(), ["--yes","","new.example.com"])
+        self.assertEqual(invoke("panel","rotate-basepath","--yes").stdout.strip(), "basepath:--yes")
+        self.assertEqual(invoke("panel","reset-admin","--yes").stdout.strip(), "admin:--yes")
+        self.assertEqual(invoke("uninstall","--yes").stdout.strip(), "uninstall:--yes:")
+        self.assertEqual(invoke("uninstall","--accept-drift","--yes").stdout.strip(), "uninstall:--yes:--accept-drift")
+        self.assertEqual(invoke("status").stdout.strip(), "status")
+        self.assertEqual(invoke("cleanup").stdout.strip(), "cleanup")
+        self.assertEqual(invoke("diagnose",check=False).returncode,1)
+        for args in [("users","delete","alice"),("users","update","alice"),("users","update","alice","--limit-gb","-1"),("users","update","alice","--enabled","--disabled"),("panel","set-domains","--proxy","proxy.example.com"),("uninstall",),("cleanup","--unknown")]:
+            p=invoke(*args,check=False)
+            self.assertNotEqual(p.returncode,0,args)
+            self.assertEqual(p.stdout,"",args)
+        self.assertIn("users list",invoke("users","--help").stdout)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -1139,21 +1139,28 @@ func (b bridge) updateUserPolicy(req request) response {
 	defer func(){ b.operations.mu.Lock(); b.operations.active = false; b.operations.mu.Unlock() }()
 	var payload struct {
 		Username string `json:"username"`
-		ExpiresAt string `json:"expires_at"`
-		TrafficLimitBytes int64 `json:"traffic_limit_bytes"`
-		Disabled bool `json:"disabled"`
+		ExpiresAt *string `json:"expires_at"`
+		TrafficLimitBytes *int64 `json:"traffic_limit_bytes"`
+		Disabled *bool `json:"disabled"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(req.Payload)); decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&payload); err != nil || decoder.Decode(new(any)) != io.EOF || !usernamePattern.MatchString(payload.Username) || payload.TrafficLimitBytes < 0 {
+	if err := decoder.Decode(&payload); err != nil || decoder.Decode(new(any)) != io.EOF || !usernamePattern.MatchString(payload.Username) || (payload.TrafficLimitBytes != nil && *payload.TrafficLimitBytes < 0) || (payload.ExpiresAt == nil && payload.TrafficLimitBytes == nil && payload.Disabled == nil) {
 		return response{Error:"invalid user policy"}
 	}
-	if payload.ExpiresAt != "" { if _, err := time.Parse(time.RFC3339, payload.ExpiresAt); err != nil { return response{Error:"invalid user expiry"} } }
+	if payload.ExpiresAt != nil && *payload.ExpiresAt != "" { if _, err := time.Parse(time.RFC3339, *payload.ExpiresAt); err != nil { return response{Error:"invalid user expiry"} } }
 	snapshot, err := b.readSnapshot()
 	if err != nil { return response{Error:"user list is unavailable"} }
 	found := false
 	for _, username := range snapshot.Usernames { if username == payload.Username { found = true; break } }
 	if !found { return response{Error:"user was not found"} }
-	if err := b.applyUserPolicy(payload.Username, "users.update", accountPolicy{ExpiresAt:payload.ExpiresAt, TrafficLimitBytes:payload.TrafficLimitBytes, Disabled:payload.Disabled}); err != nil {
+	// Merge omitted fields under the existing operation lock. Both CLI and
+	// web requests use the same policy store.
+	policy, _, err := b.readUserPolicy(payload.Username)
+	if err != nil { return response{Error:"user policy could not be read"} }
+	if payload.ExpiresAt != nil { policy.ExpiresAt = *payload.ExpiresAt }
+	if payload.TrafficLimitBytes != nil { policy.TrafficLimitBytes = *payload.TrafficLimitBytes }
+	if payload.Disabled != nil { policy.Disabled = *payload.Disabled }
+	if err := b.applyUserPolicy(payload.Username, "users.update", policy); err != nil {
 		return response{Error:"user policy could not be saved"}
 	}
 	return response{OK:true, Data:map[string]string{"status":"updated", "username":payload.Username}}

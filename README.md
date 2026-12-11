@@ -3,3 +3,31 @@
 ## Documentation
 
 - [Local GeoIP and ASN databases](docs/geoip.md) — setup of the offline GeoLite2 City/ASN databases and automatic updates.
+
+## CLI управления
+
+После установки `sudo naiveproxy-manager` открывает интерактивное меню. Те же действия доступны без TTY; полный список — `naiveproxy-manager --help`.
+
+```bash
+sudo naiveproxy-manager users list --json
+sudo naiveproxy-manager users show alice
+sudo naiveproxy-manager users add alice --limit-gb 100 --expires 2027-01-01T00:00:00Z
+sudo naiveproxy-manager users update alice --limit-gb 200
+sudo naiveproxy-manager users disable alice
+sudo naiveproxy-manager users enable alice
+sudo naiveproxy-manager users rename alice bob
+sudo naiveproxy-manager users password bob
+sudo naiveproxy-manager users reset-traffic bob --yes
+sudo naiveproxy-manager users delete bob --yes
+sudo naiveproxy-manager panel domains
+sudo naiveproxy-manager panel show
+sudo naiveproxy-manager panel set-domains --proxy proxy.example.com --probe probe.example.com --yes
+sudo naiveproxy-manager panel rotate-basepath --yes
+sudo naiveproxy-manager panel reset-admin --yes
+sudo naiveproxy-manager status
+sudo naiveproxy-manager diagnose
+sudo naiveproxy-manager cleanup
+sudo naiveproxy-manager uninstall --yes
+```
+
+Команды создания и смены пароля генерируют пароль по умолчанию. Для собственного пароля передайте одну строку через stdin с флагом `--password-stdin`; не передавайте пароль в аргументах или истории команд. Вывод `panel show` и сгенерированные пароли содержат секреты. Изменение срока/лимита/статуса сохраняет неуказанные поля. `--expires none` и `--limit-gb 0` снимают ограничения. Лимиты измеряются в ГиБ. Удаление сохраняет резервные копии; при внешних изменениях файлов оно остановится, если не указан явный `--accept-drift`. Незавершённые транзакции требуют интерактивного восстановления. Healthcheck возвращает ненулевой код при сбое.

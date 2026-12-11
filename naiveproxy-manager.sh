@@ -3272,13 +3272,21 @@ change_panel_domains_flow() {
   load_settings
   load_users
   local old_domain=$DOMAIN old_probe=$PROBE_SECRET choice
+  if [[ "${1:-}" == --yes ]]; then
+    [[ -z "$2" ]] || DOMAIN=${2,,}
+    [[ -z "$3" ]] || PROBE_SECRET=${3,,}
+    validate_settings
+  else
   choice=$(menu 'DNS-записи' 'Домен прокси и панели' 'Домен probe resistance' 'Оба домена' 'Назад')
   [[ "$choice" != 4 ]] || return 0
   if [[ "$choice" == 1 || "$choice" == 3 ]]; then prompt_domain "$old_domain"; fi
   if [[ "$choice" == 2 || "$choice" == 3 ]]; then prompt_probe_domain "$old_probe"; fi
+  fi
   [[ "$DOMAIN" != "$PROBE_SECRET" ]] || die 'Домены должны различаться.'
   if [[ "$DOMAIN" == "$old_domain" && "$PROBE_SECRET" == "$old_probe" ]]; then info 'Домены не изменились.'; return 0; fi
-  confirm 'Применить новые DNS-имена? Старые адреса подписок могут перестать работать.' 'no' || return 0
+  if [[ "${1:-}" != --yes ]]; then
+    confirm 'Применить новые DNS-имена? Старые адреса подписок могут перестать работать.' 'no' || return 0
+  fi
   PREVIOUS_DOMAIN=$old_domain
   validate_dns
   CLI_DOMAIN_CHANGE=1
@@ -4605,8 +4613,9 @@ def call(op,payload=None):
         conn.settimeout(8)
         conn.connect(path)
         conn.sendall((json.dumps(request)+"\n").encode())
-        raw=conn.makefile("rb").readline(65537)
-    if not raw or len(raw)>65536: raise ValueError("invalid bridge response")
+        limit=4*1024*1024 if op=="users.list" else 65536
+        raw=conn.makefile("rb").readline(limit+1)
+    if not raw or len(raw)>limit: raise ValueError("invalid bridge response")
     response=json.loads(raw)
     if not response.get("ok"): raise ValueError(response.get("error","bridge operation failed"))
     return response.get("data",{})
@@ -4615,8 +4624,15 @@ def policy(offset):
 try:
     if operation=="health":
         if call("health").get("status")!="available": raise ValueError("bridge unavailable")
-    elif operation=="users.list":
-        data=call(operation)
+    elif operation in {"users.list","users.show"}:
+        data=call("users.list")
+        if operation=="users.show":
+            if args[0] not in data.get("users",[]): raise ValueError("user not found")
+            print(json.dumps({"username":args[0],**data.get("details",{}).get(args[0],{})},ensure_ascii=False))
+            sys.exit(0)
+        if args and args[0]=="--json":
+            print(json.dumps(data,ensure_ascii=False))
+            sys.exit(0)
         for username in data.get("users",[]):
             p=data.get("details",{}).get(username,{})
             limit=p.get("traffic_limit_bytes",0)
@@ -4634,7 +4650,10 @@ try:
             p["new_username"]=args[1]
             if args[2]: p["password"]=args[2]
         elif operation=="users.rotate": p["password"]=args[1]
-        elif operation=="users.update": p.update(policy(1))
+        elif operation=="users.update":
+            if args[1]!="__keep__": p["expires_at"]=args[1]
+            if args[2]!="__keep__": p["traffic_limit_bytes"]=int(args[2])
+            if args[3]!="__keep__": p["disabled"]=args[3]=="true"
         elif operation not in {"users.delete","users.reset-traffic"}: raise ValueError("invalid CLI operation")
         data=call(operation,p)
         if operation=="users.update":
@@ -4906,10 +4925,16 @@ uninstall_flow() {
     target_path=$(realpath -m -- "$target")
     [[ "$backup_path" != "$target_path" && "$backup_path" != "$target_path/"* ]] || die "Резервные копии находятся внутри удаляемого пути: $target"
   done
-  local phrase
-  phrase=$(prompt_value 'Для подтверждения введите УДАЛИТЬ NAIVEPROXY')
-  [[ "$phrase" == 'УДАЛИТЬ NAIVEPROXY' ]] || { info 'Удаление отменено.'; return 0; }
-  confirm_drift_if_needed
+  if [[ "${1:-}" == --yes ]]; then
+    if [[ "${2:-}" != --accept-drift ]]; then
+      verify_manifest_drift || die 'Обнаружены внешние изменения. Проверьте их перед удалением или явно укажите --accept-drift.'
+    fi
+  else
+    local phrase
+    phrase=$(prompt_value 'Для подтверждения введите УДАЛИТЬ NAIVEPROXY')
+    [[ "$phrase" == 'УДАЛИТЬ NAIVEPROXY' ]] || { info 'Удаление отменено.'; return 0; }
+    confirm_drift_if_needed
+  fi
   cleanup_managed_garbage
   begin_transaction
   systemctl stop "$SERVICE_NAME"
@@ -5218,8 +5243,10 @@ change_panel_basepath_flow() {
   python_bin=$(find_python)
   new_basepath=$("$python_bin" -c 'import secrets; print(secrets.token_urlsafe(24))')
   [[ "$new_basepath" =~ ^[A-Za-z0-9_-]{32,64}$ ]] || die 'Не удалось создать безопасный basePath.'
-  confirm 'Изменить секретный адрес панели? Старый адрес после применения перестанет работать.' 'no' ||
-    { info 'Изменение basePath отменено.'; return 0; }
+  if [[ "${1:-}" != --yes ]]; then
+    confirm 'Изменить секретный адрес панели? Старый адрес после применения перестанет работать.' 'no' ||
+      { info 'Изменение basePath отменено.'; return 0; }
+  fi
   candidate=$(mktemp "${RUNTIME_DIR}/panel-auth-basepath.XXXXXX")
   plan_file=$(mktemp "${RUNTIME_DIR}/panel-plan-basepath.XXXXXX")
   users_file=$(mktemp "${RUNTIME_DIR}/panel-users-basepath.XXXXXX")
@@ -5262,8 +5289,10 @@ change_panel_admin_flow() {
   load_settings
   read_panel_basepath
   local candidate old_auth credentials_file python_bin panel_login panel_password panel_url
-  confirm 'Сгенерировать новые логин и пароль администратора? Старые данные перестанут работать.' 'no' ||
-    { info 'Генерация новых данных администратора отменена.'; return 0; }
+  if [[ "${1:-}" != --yes ]]; then
+    confirm 'Сгенерировать новые логин и пароль администратора? Старые данные перестанут работать.' 'no' ||
+      { info 'Генерация новых данных администратора отменена.'; return 0; }
+  fi
   candidate=$(mktemp "${RUNTIME_DIR}/panel-auth-admin.XXXXXX")
   old_auth=$(mktemp "${RUNTIME_DIR}/panel-auth-admin-previous.XXXXXX")
   credentials_file=$(mktemp "${RUNTIME_DIR}/panel-admin-credentials.XXXXXX")
@@ -5370,6 +5399,223 @@ management_main() {
   done
 }
 
+# Public commands intentionally never acquire the installer lock for user
+# changes: the bridge owns that transaction and waits for the child manager.
+cli_installed_guard() {
+  require_root
+  assert_runtime_paths
+  [[ -f "$SETTINGS_FILE" && ! -L "$SETTINGS_FILE" && -f "$USERS_FILE" && ! -L "$USERS_FILE" ]] ||
+    die 'NaiveProxy не установлен.'
+}
+
+cli_usage() {
+  cat <<'EOF'
+Использование: naiveproxy-manager [команда]
+
+  Без аргументов / --manage              Интерактивное меню
+  users list [--json]                     Список пользователей
+  users show LOGIN                        Данные пользователя (JSON)
+  users add LOGIN [--password-stdin | --generate-password]
+      [--expires RFC3339|none] [--limit-gb N] [--disabled]
+  users delete LOGIN --yes
+  users rename LOGIN NEW_LOGIN
+  users password LOGIN [--password-stdin | --generate-password]
+  users update LOGIN [--expires RFC3339|none] [--limit-gb N]
+      [--enabled | --disabled]
+  users enable LOGIN
+  users disable LOGIN
+  users reset-traffic LOGIN --yes
+
+  panel show                              URL, логин и доступный пароль
+  panel domains                           Текущие DNS-имена
+  panel set-domains [--proxy DOMAIN] [--probe DOMAIN] --yes
+  panel rotate-basepath --yes              Сгенерировать новый адрес панели
+  panel reset-admin --yes                  Сгенерировать новые данные админа
+
+  status                                  Состояние установки
+  diagnose                                Healthcheck (код 1 при ошибках)
+  cleanup                                 Очистить временные файлы
+  uninstall --yes [--accept-drift]         Удалить установку, оставить бэкапы
+  --help                                  Эта справка
+
+Пароль пользователя по умолчанию генерируется и выводится один раз.
+--password-stdin читает одну строку без передачи пароля в аргументах процесса.
+Срок none и лимит 0 снимают соответствующее ограничение.
+При users update неуказанные поля сохраняются. Лимит в ГиБ (1 ГиБ = 2^30 байт).
+Пароль старого администратора, сохранённый только как хеш, невосстановим.
+Все изменения выполняются от root. Команды не требуют TTY.
+EOF
+}
+
+cli_policy_value() {
+  "$(find_python)" - "$1" "$2" <<'PY'
+import datetime,decimal,re,sys
+kind,value=sys.argv[1:]
+if kind=="expiry":
+    if value=="none": print("");sys.exit(0)
+    if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)",value): raise SystemExit("Некорректный срок RFC3339")
+    try: datetime.datetime.fromisoformat(value.replace("Z","+00:00"))
+    except ValueError: raise SystemExit("Некорректная дата")
+    print(value)
+elif kind=="limit":
+    if not re.fullmatch(r"\d{1,12}(?:[.,]\d{1,40})?",value): raise SystemExit("Некорректный лимит")
+    decimal.getcontext().prec=60
+    n=int(decimal.Decimal(value.replace(",","."))*1073741824)
+    if n>2**63-1: raise SystemExit("Слишком большой лимит")
+    print(n)
+else: raise SystemExit("Неизвестный параметр")
+PY
+}
+
+cli_read_password() {
+  local mode=$1 value=''
+  if [[ "$mode" == stdin ]]; then
+    IFS= read -r value || [[ -n "$value" ]] || die 'Не получен пароль из stdin.'
+  else
+    value=$(generate_password)
+  fi
+  is_valid_password "$value" || die 'Пароль не соответствует требованиям (12–128 допустимых символов).'
+  printf '%s' "$value"
+}
+
+cli_users_command() {
+  local action=${1:-} username password mode='' expiry='__keep__' limit='__keep__' disabled='__keep__' new_username
+  [[ -n "$action" ]] || die 'Укажите действие users. Используйте --help.'
+  shift
+  if [[ "$action" == list ]]; then
+    [[ $# == 0 || ( $# == 1 && "$1" == --json ) ]] || die 'Использование: users list [--json]'
+    cli_installed_guard
+    cli_bridge users.list "$@"
+    return
+  fi
+  [[ $# -ge 1 ]] || die 'Укажите логин пользователя.'
+  username=$1; shift
+  is_valid_username "$username" || die 'Недопустимый логин пользователя.'
+  case "$action" in
+    show|enable|disable)
+      [[ $# == 0 ]] || die 'Лишние аргументы.'
+      cli_installed_guard
+      case "$action" in
+        show) cli_bridge users.show "$username" ;;
+        enable) cli_bridge users.update "$username" '__keep__' '__keep__' false ;;
+        disable) cli_bridge users.update "$username" '__keep__' '__keep__' true ;;
+      esac ;;
+    delete|reset-traffic)
+      [[ $# == 1 && "$1" == --yes ]] || die 'Подтвердите действие флагом --yes.'
+      cli_installed_guard
+      cli_bridge "users.$action" "$username" ;;
+    rename)
+      [[ $# == 1 ]] || die 'Использование: users rename LOGIN NEW_LOGIN'
+      new_username=$1
+      is_valid_username "$new_username" || die 'Недопустимый новый логин.'
+      cli_installed_guard
+      cli_bridge users.rename "$username" "$new_username" '' ;;
+    add|password|update)
+      while (( $# > 0 )); do
+        case "$1" in
+          --password-stdin|--generate-password)
+            [[ "$action" != update && -z "$mode" ]] || die 'Недопустимый или повторный способ ввода пароля.'
+            if [[ "$1" == --password-stdin ]]; then mode=stdin; else mode=generate; fi
+            shift ;;
+          --expires)
+            [[ "$action" != password && $# -ge 2 && "$expiry" == '__keep__' ]] || die 'Укажите срок один раз.'
+            expiry=$(cli_policy_value expiry "$2"); shift 2 ;;
+          --limit-gb)
+            [[ "$action" != password && $# -ge 2 && "$limit" == '__keep__' ]] || die 'Укажите лимит один раз.'
+            limit=$(cli_policy_value limit "$2"); shift 2 ;;
+          --enabled|--disabled)
+            [[ "$action" != password && "$disabled" == '__keep__' ]] || die 'Укажите статус один раз.'
+            if [[ "$1" == --disabled ]]; then disabled=true; else disabled=false; fi
+            shift ;;
+          *) die "Неизвестный параметр users: $1" ;;
+        esac
+      done
+      cli_installed_guard
+      if [[ "$action" == update ]]; then
+        [[ "$expiry" != '__keep__' || "$limit" != '__keep__' || "$disabled" != '__keep__' ]] || die 'Укажите хотя бы один изменяемый параметр.'
+        cli_bridge users.update "$username" "$expiry" "$limit" "$disabled"
+      else
+        mode=${mode:-generate}
+        password=$(cli_read_password "$mode")
+        if [[ "$action" == add ]]; then
+          [[ "$expiry" != '__keep__' ]] || expiry=''
+          [[ "$limit" != '__keep__' ]] || limit=0
+          [[ "$disabled" != '__keep__' ]] || disabled=false
+          cli_bridge users.create "$username" "$password" "$expiry" "$limit" "$disabled"
+        else
+          cli_bridge users.rotate "$username" "$password"
+        fi
+        if [[ "$mode" == generate ]]; then printf 'Логин: %s\nПароль: %s\n' "$username" "$password"; fi
+      fi ;;
+    *) die 'Неизвестное действие users. Используйте --help.' ;;
+  esac
+}
+
+cli_panel_command() {
+  local action=${1:-} proxy='' probe='' yes=0
+  [[ -n "$action" ]] || die 'Укажите действие panel. Используйте --help.'
+  shift
+  case "$action" in
+    show|domains)
+      [[ $# == 0 ]] || die 'Лишние аргументы.'
+      cli_installed_guard
+      noninteractive_guard
+      if [[ "$action" == show ]]; then show_panel_credentials; else load_settings; printf 'Прокси: %s\nProbe: %s\n' "$DOMAIN" "$PROBE_SECRET"; fi ;;
+    rotate-basepath|reset-admin)
+      [[ $# == 1 && "$1" == --yes ]] || die 'Подтвердите изменение флагом --yes.'
+      cli_installed_guard
+      noninteractive_guard
+      if [[ "$action" == rotate-basepath ]]; then change_panel_basepath_flow --yes; else change_panel_admin_flow --yes; fi ;;
+    set-domains)
+      while (( $# > 0 )); do
+        case "$1" in
+          --proxy) [[ $# -ge 2 && -z "$proxy" ]] || die 'Укажите --proxy один раз.'; proxy=${2,,}; is_valid_domain "$proxy" || die 'Недопустимый домен прокси.'; shift 2 ;;
+          --probe) [[ $# -ge 2 && -z "$probe" ]] || die 'Укажите --probe один раз.'; probe=${2,,}; is_valid_domain "$probe" || die 'Недопустимый домен probe.'; shift 2 ;;
+          --yes) [[ "$yes" == 0 ]] || die 'Повторный --yes.'; yes=1; shift ;;
+          *) die "Неизвестный параметр panel: $1" ;;
+        esac
+      done
+      [[ "$yes" == 1 && ( -n "$proxy" || -n "$probe" ) ]] || die 'Укажите --proxy и/или --probe, а также --yes.'
+      cli_installed_guard
+      noninteractive_guard
+      change_panel_domains_flow --yes "$proxy" "$probe" ;;
+    *) die 'Неизвестное действие panel. Используйте --help.' ;;
+  esac
+}
+
+cli_dispatch() {
+  local group=$1 arg yes=0 drift=''
+  shift
+  for arg in "$@"; do
+    if [[ "$arg" == --help || "$arg" == -h ]]; then cli_usage; return 0; fi
+  done
+  case "$group" in
+    users) cli_users_command "$@" ;;
+    panel) cli_panel_command "$@" ;;
+    status|diagnose|cleanup)
+      [[ $# == 0 ]] || die 'Лишние аргументы.'
+      cli_installed_guard
+      noninteractive_guard
+      case "$group" in
+        status) show_installation_status ;;
+        diagnose) diagnose_installation ;;
+        cleanup) cleanup_managed_garbage ;;
+      esac ;;
+    uninstall)
+      for arg in "$@"; do
+        case "$arg" in
+          --yes) [[ "$yes" == 0 ]] || die 'Повторный --yes.'; yes=1 ;;
+          --accept-drift) [[ -z "$drift" ]] || die 'Повторный --accept-drift.'; drift=$arg ;;
+          *) die "Неизвестный параметр удаления: $arg" ;;
+        esac
+      done
+      [[ "$yes" == 1 ]] || die 'Для полного удаления требуется --yes.'
+      cli_installed_guard
+      noninteractive_guard
+      uninstall_flow --yes "$drift" ;;
+  esac
+}
+
 main() {
   local command=${1:-}
   case "$command" in
@@ -5377,7 +5623,11 @@ main() {
       printf '%s %s\n' "$APP_NAME" "$APP_VERSION"
       ;;
     --help | -h)
-      print_help
+      if [[ "$(basename -- "$0")" == naiveproxy-manager ]]; then cli_usage; else print_help; cli_usage; fi
+      ;;
+    users|panel|status|diagnose|cleanup|uninstall)
+      shift
+      cli_dispatch "$command" "$@"
       ;;
     --internal-render-bridge-unit)
       [[ $# == 2 ]] || die 'Укажите путь для временного systemd unit.'
