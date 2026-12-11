@@ -471,21 +471,22 @@ func TestBridgeIssuesStableSubscriptionAndServesCurrentClientLinks(t *testing.T)
 			Password string `json:"password"`
 			InsecureConcurrency int `json:"insecure_concurrency"`
 			QUIC bool `json:"quic"`
+			DomainResolver string `json:"domain_resolver"`
 			TLS struct { Enabled bool `json:"enabled"`; ServerName string `json:"server_name"` } `json:"tls"`
 		} `json:"outbounds"`
 		Route struct {
 			Final string `json:"final"`
-			Rules []struct { Port int `json:"port"`; Action string `json:"action"` } `json:"rules"`
+			Rules []struct { Port int `json:"port"`; Action string `json:"action"`; Network string `json:"network"` } `json:"rules"`
 		} `json:"route"`
 		DNS struct {
 			Final string `json:"final"`
-			Servers []struct { Type string `json:"type"`; Tag string `json:"tag"`; Server string `json:"server"`; ServerPort int `json:"server_port"`; Detour string `json:"detour"` } `json:"servers"`
+			Servers []struct { Type string `json:"type"`; Tag string `json:"tag"`; Server string `json:"server"`; ServerPort int `json:"server_port"`; Detour string `json:"detour"`; Path string `json:"path"`; TLS struct { Enabled bool `json:"enabled"`; ServerName string `json:"server_name"` } `json:"tls"` } `json:"servers"`
 		} `json:"dns"`
 	}
 	if err := json.Unmarshal([]byte(jsonContent.Content), &singBox); err != nil { t.Fatalf("invalid sing-box JSON: %v", err) }
-	if len(singBox.Outbounds) != 3 { t.Fatalf("expected Naive, direct and block outbounds, got %d", len(singBox.Outbounds)) }
+	if len(singBox.Outbounds) != 2 { t.Fatalf("expected Naive and direct outbounds, got %d", len(singBox.Outbounds)) }
 	node := singBox.Outbounds[0]
-	if node.Type != "naive" || node.Tag != "naive-out" || node.Server != "proxy.example.com" || node.ServerPort != 443 || node.Username != "alice" || node.Password != "secret" || node.InsecureConcurrency != 0 || node.QUIC || !node.TLS.Enabled || node.TLS.ServerName != "proxy.example.com" {
+	if node.Type != "naive" || node.Tag != "naive-out" || node.Server != "proxy.example.com" || node.ServerPort != 443 || node.Username != "alice" || node.Password != "secret" || node.InsecureConcurrency != 0 || node.QUIC || node.DomainResolver != "bootstrap-dns" || !node.TLS.Enabled || node.TLS.ServerName != "proxy.example.com" {
 		t.Fatalf("sing-box outbound does not match NaiveProxy HTTP/2 transport: %+v", node)
 	}
 	if len(singBox.Inbounds) != 1 || singBox.Inbounds[0].Type != "tun" || singBox.Inbounds[0].Tag != "tun-in" ||
@@ -494,10 +495,10 @@ func TestBridgeIssuesStableSubscriptionAndServesCurrentClientLinks(t *testing.T)
 		singBox.Inbounds[0].Address[1] != "fdfe:dcba:9876::1/126" {
 		t.Fatalf("sing-box iOS TUN inbound is missing Apple-supported addressing or routing options: %+v", singBox.Inbounds)
 	}
-	if singBox.Route.Final != "naive-out" || len(singBox.Route.Rules) != 1 || singBox.Route.Rules[0].Port != 53 || singBox.Route.Rules[0].Action != "hijack-dns" {
+	if singBox.Route.Final != "naive-out" || len(singBox.Route.Rules) != 2 || singBox.Route.Rules[0].Port != 53 || singBox.Route.Rules[0].Action != "hijack-dns" || singBox.Route.Rules[1].Network != "udp" || singBox.Route.Rules[1].Action != "reject" {
 		t.Fatalf("sing-box route does not direct traffic through NaiveProxy: %+v", singBox.Route)
 	}
-	if singBox.DNS.Final != "remote-dns" || len(singBox.DNS.Servers) != 1 || singBox.DNS.Servers[0].Type != "udp" || singBox.DNS.Servers[0].Server != "1.1.1.1" || singBox.DNS.Servers[0].ServerPort != 53 || singBox.DNS.Servers[0].Detour != "naive-out" {
+	if singBox.DNS.Final != "remote-dns" || len(singBox.DNS.Servers) != 2 || singBox.DNS.Servers[0].Type != "local" || singBox.DNS.Servers[0].Tag != "bootstrap-dns" || singBox.DNS.Servers[0].Detour != "" || singBox.DNS.Servers[1].Type != "https" || singBox.DNS.Servers[1].Tag != "remote-dns" || singBox.DNS.Servers[1].Server != "1.1.1.1" || singBox.DNS.Servers[1].ServerPort != 443 || singBox.DNS.Servers[1].Detour != "naive-out" || singBox.DNS.Servers[1].Path != "/dns-query" || !singBox.DNS.Servers[1].TLS.Enabled || singBox.DNS.Servers[1].TLS.ServerName != "cloudflare-dns.com" {
 		t.Fatalf("sing-box DNS is not routed through NaiveProxy: %+v", singBox.DNS)
 	}
 	b.invalidateSubscription("alice")
