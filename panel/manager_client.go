@@ -41,7 +41,6 @@ var allowedManagerOperations = map[string]bool{
  "users.reset-traffic": true,
  "users.subscription.rotate": true,
  "audit.list": true,
- "updates.apply": true,
  "updates.status": true,
 	"users.update": true,
 	"operation.status": true,

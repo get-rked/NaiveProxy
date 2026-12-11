@@ -1783,6 +1783,7 @@ diagnose_installation(){ printf 'diagnose\n'; return 1; }
 cleanup_managed_garbage(){ printf 'cleanup\n'; }
 show_installation_status(){ printf 'status\n'; }
 generate_password(){ printf 'GeneratedPass12345'; }
+cli_update_command(){ printf 'update:%s\n' "$1"; }
 cli_dispatch "$@"
 '''
         def invoke(*args, data=None, check=True):
@@ -1802,6 +1803,8 @@ cli_dispatch "$@"
         self.assertEqual(invoke("uninstall","--yes").stdout.strip(), "uninstall:--yes:")
         self.assertEqual(invoke("uninstall","--accept-drift","--yes").stdout.strip(), "uninstall:--yes:--accept-drift")
         self.assertEqual(invoke("status").stdout.strip(), "status")
+        self.assertEqual(invoke("update","--check").stdout.strip(), "update:--check")
+        self.assertEqual(invoke("update","--yes").stdout.strip(), "update:--yes")
         self.assertEqual(invoke("cleanup").stdout.strip(), "cleanup")
         self.assertEqual(invoke("diagnose",check=False).returncode,1)
         for args in [("users","delete","alice"),("users","update","alice"),("users","update","alice","--limit-gb","-1"),("users","update","alice","--enabled","--disabled"),("panel","set-domains","--proxy","proxy.example.com"),("uninstall",),("cleanup","--unknown")]:
@@ -1814,6 +1817,7 @@ cli_dispatch "$@"
         source = SCRIPT.read_text(encoding="utf-8")
         runner = source.split("run_stable_update() {", 1)[1].split("\n}", 1)[0]
         self.assertIn("refs/heads/main", runner)
+        self.assertIn('git ls-remote https://github.com/get-rked/NaiveProxy.git "$PANEL_SOURCE_REF"', runner)
         self.assertIn('[[ "$latest" == "$requested" ]]', runner)
         self.assertIn('[[ "$compare" == ahead ]]', runner)
         self.assertLess(runner.index('[[ "$compare" == ahead ]]'), runner.index("raw.githubusercontent.com"))
@@ -1828,6 +1832,24 @@ cli_dispatch "$@"
         self.assertIn('HISTORY_DIR="${INSTALL_ROOT}/history"', source)
         self.assertIn('safe_remove_managed_target "$HISTORY_DIR"',source)
         self.assertIn('ReadWritePaths=${PANEL_AUTH_DIR} ${HISTORY_DIR}',source)
+
+    def test_update_command_is_root_cli_and_preserves_channel(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        cli = source.split("cli_update_command() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("cli_installed_guard", cli)
+        self.assertIn('git ls-remote https://github.com/get-rked/NaiveProxy.git "$PANEL_SOURCE_REF"', cli)
+        self.assertIn('[[ "$relation" == ahead ]]', cli)
+        self.assertLess(cli.index('if [[ "$1" == --check ]]'), cli.index("systemd-run"))
+        self.assertIn('systemd-run --unit=naiveproxy-stable-update --collect --wait --pipe', cli)
+        self.assertIn('"$SELF_INSTALL_PATH" --internal-update-stable "$latest"', cli)
+
+    def test_live_audit_files_are_not_config_drift(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        write = source.split("write_manifest() {",1)[1].split("\n}",1)[0]
+        verify = source.split("verify_manifest_drift() {",1)[1].split("\n}",1)[0]
+        for name in ("audit.lock","audit.jsonl","audit.jsonl.1"):
+            self.assertIn(name,write)
+            self.assertIn(name,verify)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

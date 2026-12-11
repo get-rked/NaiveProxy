@@ -63,6 +63,5 @@ func (s *server) routes() http.Handler {
  mux.Handle("POST /api/security/subscription/rotate", s.auth.require(s.auth.csrf(http.HandlerFunc(s.rotateSubscription))))
  mux.Handle("GET /api/updates", s.auth.require(http.HandlerFunc(s.updatesAPI)))
  mux.Handle("POST /api/updates/check", s.auth.require(s.auth.csrf(http.HandlerFunc(s.checkUpdatesAPI))))
- mux.Handle("POST /api/updates/apply", s.auth.require(s.auth.csrf(http.HandlerFunc(s.applyUpdateAPI))))
  return securityHeaders(s.auditHTTP(mux))
 }

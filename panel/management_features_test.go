@@ -92,3 +92,13 @@ func TestNotificationReadAndResolve(t *testing.T){
  h.resolve("quota:alice");h.notice("quota:alice","Limit","80%","warning")
  if err=h.db.QueryRow("SELECT seen FROM notices WHERE key='quota:alice'").Scan(&seen);err!=nil||seen!=0{t.Fatal("reactivated notification not unread")}
 }
+
+func TestUpdateInstallationUnavailableViaPanel(t *testing.T){
+ s,credentials:=testServer(t)
+ cookie,csrf:=loginRequestWithCSRF(t,s,credentials)
+ req:=httptest.NewRequest(http.MethodPost,"/api/updates/apply",strings.NewReader(`{"commit":"0123456789abcdef0123456789abcdef01234567"}`))
+ req.AddCookie(cookie);req.Header.Set("X-CSRF-Token",csrf)
+ w:=httptest.NewRecorder();s.routes().ServeHTTP(w,req)
+ if w.Code!=http.StatusNotFound{t.Fatalf("removed update endpoint returned %d",w.Code)}
+ if allowedManagerOperations["updates.apply"]{t.Fatal("panel RPC still permits update installation")}
+}

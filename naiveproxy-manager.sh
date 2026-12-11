@@ -3117,6 +3117,8 @@ panel_state_dir = pathlib.Path(sys.argv[-1])
 resources = {}
 
 def add_resource(path):
+    if path.parent == config_root and path.name in {"audit.lock", "audit.jsonl", "audit.jsonl.1"}:
+        return
     if path.is_symlink() or not path.exists():
         return
     stat = path.stat()
@@ -3225,7 +3227,7 @@ verify_manifest_drift() {
   [[ -f "$MANIFEST_FILE" && ! -L "$MANIFEST_FILE" ]] || return 0
   local python_bin
   python_bin=$(find_python) || die 'Для проверки drift нужен Python 3.'
-  "$python_bin" - "$MANIFEST_FILE" <<'PY'
+  "$python_bin" - "$MANIFEST_FILE" "$CONFIG_DIR" <<'PY'
 import hashlib
 import json
 import os
@@ -3237,6 +3239,8 @@ with open(sys.argv[1], "r", encoding="utf-8") as fh:
 bad = []
 for name, expected in manifest.get("resources", {}).items():
     path = pathlib.Path(name)
+    if path.parent == pathlib.Path(sys.argv[2]) and path.name in {"audit.lock", "audit.jsonl", "audit.jsonl.1"}:
+        continue
     expected_kind = expected.get("kind", "file")
     kind_matches = path.is_dir() if expected_kind == "directory" else path.is_file()
     if not kind_matches or path.is_symlink():
@@ -5499,6 +5503,8 @@ cli_usage() {
   panel reset-admin --yes                  Сгенерировать новые данные админа
   panel reset-totp --yes                   Отключить TOTP (аварийный доступ root)
 
+  update --check                          Проверить обновление из текущей ветки
+  update --yes                            Установить обновление (root)
   status                                  Состояние установки
   diagnose                                Healthcheck (код 1 при ошибках)
   cleanup                                 Очистить временные файлы
@@ -5658,6 +5664,7 @@ cli_dispatch() {
   done
   case "$group" in
     users) cli_users_command "$@" ;;
+    update) cli_update_command "$@" ;;
     panel)
       case "${1:-}" in set-domains|rotate-basepath|reset-admin|reset-totp) CLI_AUDIT_ACTION="panel.$1" ;; esac
       if [[ -n "$CLI_AUDIT_ACTION" ]]; then audit_cli "$CLI_AUDIT_ACTION" started || true; fi
@@ -5691,6 +5698,34 @@ cli_dispatch() {
   esac
 }
 
+cli_update_command() {
+  [[ $# == 1 && ( "$1" == --check || "$1" == --yes ) ]] ||
+    die 'Использование: naiveproxy-manager update --check | --yes'
+  cli_installed_guard
+  [[ "$PANEL_SOURCE_REF" == refs/heads/main || "$PANEL_SOURCE_REF" == refs/heads/feature/panel-architecture-migration ]] ||
+    die 'Недопустимая ветка обновления.'
+  local installed latest relation
+  [[ -f "${PANEL_STATE_DIR}/release.json" && ! -L "${PANEL_STATE_DIR}/release.json" ]] ||
+    die 'Версия установки неизвестна. Один раз обновитесь обычным установщиком.'
+  installed=$("$(find_python)" -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' "${PANEL_STATE_DIR}/release.json")
+  [[ "$installed" =~ ^[a-f0-9]{40}$ ]] || die 'Версия установки неизвестна.'
+  latest=$(git ls-remote https://github.com/get-rked/NaiveProxy.git "$PANEL_SOURCE_REF")
+  latest=${latest%%$'\t'*}
+  [[ "$latest" =~ ^[a-f0-9]{40}$ ]] || die 'Не удалось определить доступную версию.'
+  printf 'Ветка: %s\nУстановлено: %s\nДоступно: %s\n' "${PANEL_SOURCE_REF#refs/heads/}" "$installed" "$latest"
+  if [[ "$installed" == "$latest" ]]; then info 'Установлена актуальная версия.'; return 0; fi
+  relation=$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 \
+    "https://api.github.com/repos/get-rked/NaiveProxy/compare/${installed}...${latest}" |
+    "$(find_python)" -c 'import json,sys; print(json.load(sys.stdin)["status"])')
+  [[ "$relation" == ahead ]] || die 'Ветка не является продолжением установленной версии; понижение версии запрещено.'
+  if [[ "$1" == --check ]]; then info 'Доступно обновление. Для установки: naiveproxy-manager update --yes'; return 0; fi
+  # The root caller owns the service, which survives the bridge/panel restart.
+  # Do not acquire the installer lock here: the child owns that lock.
+  systemd-run --unit=naiveproxy-stable-update --collect --wait --pipe \
+    --property=Type=exec --property=RuntimeMaxSec=3600 --property=TimeoutStopSec=120 \
+    "$SELF_INSTALL_PATH" --internal-update-stable "$latest"
+}
+
 write_update_status() {
   local commit=$1 status=$2 stage=$3 temp
   [[ "$commit" =~ ^[a-f0-9]{40}$ && "$status" =~ ^(running|succeeded|failed)$ && "$stage" =~ ^[a-z_]+$ ]] || return 1
@@ -5715,13 +5750,13 @@ write_installed_release() {
   printf '{"commit":"%s","branch":"%s","caddy":"%s","forwardproxy":"%s"}\n' "$PREPARED_PANEL_COMMIT" "$PANEL_SOURCE_REF" "$CADDY_CORE_VERSION" "$FORWARDPROXY_SOURCE_REF" >"$temp"
   install_file_atomically "$temp" "${PANEL_STATE_DIR}/release.json" 0644 root root
 }
-# Called only by the fixed transient systemd update service. The browser never
-# supplies a URL, shell code, branch, path, or installer arguments.
+# Root CLI owns the update service. No web or Manager Bridge RPC can start it.
 run_stable_update() {
   require_root
   assert_runtime_paths
   [[ $# == 1 && "$1" =~ ^[a-f0-9]{40}$ ]] || die 'Недопустимый коммит обновления.'
   local requested=$1 latest installed compare temp script_file rc=0
+  [[ "$PANEL_SOURCE_REF" == refs/heads/main || "$PANEL_SOURCE_REF" == refs/heads/feature/panel-architecture-migration ]] || die 'Недопустимая ветка обновления.'
   [[ -f "$SETTINGS_FILE" && -f "$USERS_FILE" && -f "${PANEL_STATE_DIR}/release.json" ]] || die 'Неизвестная версия установки.'
   installed=$("$(find_python)" -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' "${PANEL_STATE_DIR}/release.json")
   [[ "$installed" =~ ^[a-f0-9]{40}$ && "$installed" != "$requested" ]] || die 'Обновление не требуется.'
@@ -5730,12 +5765,13 @@ run_stable_update() {
   chmod 0700 "$temp"
   script_file="$temp/naiveproxy-manager.sh"
   write_update_status "$requested" running verify
+  audit_cli update.stable started || true
   # Separate strict child shell: failures must not be masked by a conditional
   # invocation of the installer functions. The existing installer owns flock.
   (
     trap - ERR EXIT INT TERM
     set -Eeuo pipefail
-    latest=$(git ls-remote https://github.com/get-rked/NaiveProxy.git refs/heads/main)
+    latest=$(git ls-remote https://github.com/get-rked/NaiveProxy.git "$PANEL_SOURCE_REF")
     latest=${latest%%$'\t'*}
     [[ "$latest" == "$requested" ]]
     download_file "https://api.github.com/repos/get-rked/NaiveProxy/compare/${installed}...${requested}" "$temp/compare.json"
@@ -5779,7 +5815,7 @@ main() {
     --help | -h)
       if [[ "$(basename -- "$0")" == naiveproxy-manager ]]; then cli_usage; else print_help; cli_usage; fi
       ;;
-    users|panel|status|diagnose|cleanup|uninstall)
+    users|panel|update|status|diagnose|cleanup|uninstall)
       shift
       cli_dispatch "$command" "$@"
       ;;

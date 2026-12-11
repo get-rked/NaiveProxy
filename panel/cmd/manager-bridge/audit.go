@@ -27,7 +27,7 @@ func(b bridge) appendAudit(source,action,target,status string){
  _=json.NewEncoder(f).Encode(auditEvent{time.Now().Unix(),source,action,target,status})
 }
 func(b bridge) auditRequest(conn net.Conn,req request,result response){
- switch req.Operation{case "users.create","users.delete","users.rename","users.rotate","users.update","users.reset-traffic","users.subscription.rotate","routing.update","decoy.update","connection.update","backups.create","backups.delete","backups.restore","updates.apply":default:return}
+ switch req.Operation{case "users.create","users.delete","users.rename","users.rotate","users.update","users.reset-traffic","users.subscription.rotate","routing.update","decoy.update","connection.update","backups.create","backups.delete","backups.restore":default:return}
  source:="panel"
  if c,ok:=conn.(*net.UnixConn);ok{if raw,e:=c.SyscallConn();e==nil{_=raw.Control(func(fd uintptr){if cred,e:=syscall.GetsockoptUcred(int(fd),syscall.SOL_SOCKET,syscall.SO_PEERCRED);e==nil&&cred.Uid==0{source="cli"}})}}
  target:="";var payload struct{Username string `json:"username"`};if json.Unmarshal(req.Payload,&payload)==nil&&usernamePattern.MatchString(payload.Username){target=payload.Username}

@@ -128,7 +128,6 @@ func (b bridge) handle(req request) response {
         subscriptionMutex.Lock();defer subscriptionMutex.Unlock()
 		return b.subscriptionForUser(req)
  case "audit.list": return b.auditList(req)
- case "updates.apply": return b.startStableUpdate(req)
  case "updates.status": return b.updateStatus(req)
 	case "subscription.get":
         subscriptionMutex.Lock();defer subscriptionMutex.Unlock()

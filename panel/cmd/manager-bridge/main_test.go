@@ -571,3 +571,9 @@ func TestBridgePartialPolicyUpdatePreservesUnspecifiedFields(t *testing.T) {
  if r:=b.handle(request{Operation:"users.update",Payload:json.RawMessage(`{"username":"alice","expires_at":"","disabled":false}`)});!r.OK{t.Fatal("explicit reset failed")}
  p,_,err=b.readUserPolicy("alice");if err!=nil||p.ExpiresAt!=""||p.Disabled{t.Fatalf("reset failed: %+v %v",p,err)}
 }
+
+func TestBridgeRejectsUpdateInstallationRPC(t *testing.T){
+ b:=bridge{operations:newOperationRegistry()}
+ got:=b.handle(request{Operation:"updates.apply",Payload:json.RawMessage(`{"commit":"0123456789abcdef0123456789abcdef01234567"}`)})
+ if got.OK||got.Error!="operation is not enabled"{t.Fatalf("update installation RPC still exposed: %+v",got)}
+}
