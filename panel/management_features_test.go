@@ -2,7 +2,6 @@ package main
 
 import (
  "bytes"
- "context"
  "encoding/json"
  "net/http"
  "net/http/httptest"
@@ -11,31 +10,6 @@ import (
  "testing"
  "time"
 )
-
-func TestHistoryPersistsDeltasAndDoesNotDoubleCount(t *testing.T){
- path:=filepath.Join(t.TempDir(),"history.sqlite")
- h,err:=openHistory(path);if err!=nil{t.Fatal(err)}
- sample:=systemMetrics{SampledAt:time.Now(),CPUPercent:30,MemoryUsed:10,MemoryTotal:20,TCPConnections:4}
- ctx:=context.Background()
- if err=h.configureStatistics(ctx,statisticsSettings{Enabled:true,RetentionDays:7});err!=nil{t.Fatal(err)}
- for _,u:=range []panelUser{{Username:"alice",UploadedBytes:100,DownloadedBytes:200,ActiveSessions:2},{Username:"alice",UploadedBytes:150,DownloadedBytes:230,ActiveSessions:3}}{
-  if err=h.sample(ctx,sample,[]panelUser{u},true);err!=nil{t.Fatal(err)}
- }
- if err=h.db.Close();err!=nil{t.Fatal(err)}
- h,err=openHistory(path);if err!=nil{t.Fatal(err)};defer h.db.Close()
- // A temporarily unavailable bridge must not reset the stored baseline.
- if err=h.sample(ctx,sample,nil,false);err!=nil{t.Fatal(err)}
- if err=h.sample(ctx,sample,[]panelUser{{Username:"alice",UploadedBytes:160,DownloadedBytes:240}},true);err!=nil{t.Fatal(err)}
- // Counter reset: count only traffic observed in the new counter.
- if err=h.sample(ctx,sample,[]panelUser{{Username:"alice",UploadedBytes:5,DownloadedBytes:7}},true);err!=nil{t.Fatal(err)}
- var up,down,peak int64
- if err=h.db.QueryRow("SELECT sum(up),sum(down),max(peak) FROM traffic WHERE username='alice'").Scan(&up,&down,&peak);err!=nil||up!=65||down!=47||peak!=3{t.Fatalf("history: %d %d %d %v",up,down,peak,err)}
- s:=&server{history:h}
- w:=httptest.NewRecorder();s.historyAPI(w,httptest.NewRequest("GET","/api/history?days=1&user=alice",nil))
- if w.Code!=200||!strings.Contains(w.Body.String(),`"username":"alice"`){t.Fatalf("history API: %d %s",w.Code,w.Body.String())}
- w=httptest.NewRecorder();s.historyAPI(w,httptest.NewRequest("GET","/api/history?days=1&format=csv",nil))
- if w.Code!=200||!strings.Contains(w.Body.String(),"uploaded_bytes"){t.Fatal("CSV export failed")}
-}
 
 func TestTOTPVectorReplayAndSecurityEndpoints(t *testing.T){
  // RFC 6238 SHA1 secret with the standard six-digit truncation.

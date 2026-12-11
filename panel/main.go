@@ -36,7 +36,7 @@ type server struct {
 
 func main() {
 	listen := flag.String("listen", "127.0.0.1:8787", "loopback address for the panel API")
-	historyFile := flag.String("history-file", "/opt/NaiveProxy/history/history.sqlite", "persistent statistics and panel event database")
+	historyFile := flag.String("history-file", "/opt/NaiveProxy/history/history.sqlite", "persistent panel event database")
  statusFile := flag.String("status-file", "/opt/NaiveProxy/panel-data/panel-status.json", "sanitized panel status snapshot")
 	authFile := flag.String("auth-file", "/opt/NaiveProxy/panel-data/auth/panel-auth.json", "administrator authentication file")
 	initAdmin := flag.Bool("init-admin", false, "create initial administrator credentials and exit")
@@ -85,7 +85,7 @@ func main() {
  go s.geo.run(context.Background())
  go s.runMetricsSampler(context.Background())
  s.history,err=openHistory(*historyFile)
- if err!=nil {fmt.Fprintln(os.Stderr,"history store unavailable:",err)} else {defer s.history.db.Close();go s.runHistory(context.Background())}
+ if err!=nil {fmt.Fprintln(os.Stderr,"history store unavailable:",err)} else {defer s.history.db.Close();go s.runEventMaintenance(context.Background())}
  go s.runUpdateChecks(context.Background())
 	httpServer := &http.Server{
 		Addr: *listen, Handler: s.routes(),

@@ -2,7 +2,6 @@ export type NavigationItem={key:string;label:string;children?:NavigationItem[]};
 
 export const navigation:NavigationItem[]=[
  {key:"overview",label:"Обзор"},
- {key:"history",label:"Статистика"},
  {key:"users",label:"Пользователи"},
  {key:"domain-group",label:"Домены и Self-SNI",children:[{key:"connections",label:"Подключения"},{key:"decoys",label:"Decoy-сайты"},{key:"acl",label:"ACL"}]},
  {key:"routing",label:"Маршрутизация"},

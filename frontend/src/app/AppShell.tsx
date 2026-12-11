@@ -1,6 +1,6 @@
 import React,{useEffect,useState} from "react";
 import {Button,ConfigProvider,Layout,Menu,Space,Tag,Typography,theme,Badge} from "antd";
-import {ApiOutlined,AppstoreOutlined,TeamOutlined,GlobalOutlined,DatabaseOutlined,LogoutOutlined,ToolOutlined,LockOutlined,BarChartOutlined,SafetyCertificateOutlined,HistoryOutlined,CloudDownloadOutlined,BellOutlined,SettingOutlined,DesktopOutlined} from "@ant-design/icons";
+import {ApiOutlined,AppstoreOutlined,TeamOutlined,GlobalOutlined,DatabaseOutlined,LogoutOutlined,ToolOutlined,LockOutlined,SafetyCertificateOutlined,HistoryOutlined,CloudDownloadOutlined,BellOutlined,SettingOutlined,DesktopOutlined} from "@ant-design/icons";
 import type {Bundle,Conn,Status,UserMutation,ConnectionUpdate,AccountUpdate,ConnectionDiagnostics,PanelUser} from "../shared/models";
 import OverviewPage from "../features/overview/OverviewPage";
 import ConnectionsPage from "../features/connections/ConnectionsPage";
@@ -11,7 +11,6 @@ import DiagnosticsPage from "../features/diagnostics/DiagnosticsPage";
 import DecoySitesPage from "../features/connections/DecoySitesPage";
 import ACLPage from "../features/connections/ACLPage";
 import RoutingPage from "../features/routing/RoutingPage";
-import HistoryPage from "../features/history/HistoryPage";
 import SecurityPage from "../features/security/SecurityPage";
 import AuditPage from "../features/audit/AuditPage";
 import UpdatesPage from "../features/updates/UpdatesPage";
@@ -22,7 +21,7 @@ import type {MenuProps} from "antd";
 const {Header,Sider,Content}=Layout;
 type Props={status?:Status;users:PanelUser[];connections:Conn[];loading:boolean;diagnostic?:ConnectionDiagnostics;holder:React.ReactNode;onRefresh:()=>void;onMutateUser:(mutation:UserMutation)=>Promise<void>;onLoadUserLinks:(username:string)=>Promise<Bundle>;onLoadUserSubscription:(username:string)=>Promise<string>;onCheckTLS:()=>void;onUpdateConnection:(values:ConnectionUpdate)=>void;onSaveAccount:(values:AccountUpdate)=>Promise<void>;onLogout:()=>void};
 const menuIcons:Record<string,React.ReactNode>={
- overview:<AppstoreOutlined/>,history:<BarChartOutlined/>,users:<TeamOutlined/>,
+ overview:<AppstoreOutlined/>,users:<TeamOutlined/>,
  "domain-group":<GlobalOutlined/>,acl:<LockOutlined/>,routing:<GlobalOutlined/>,
  "system-group":<DesktopOutlined/>,security:<SafetyCertificateOutlined/>,updates:<CloudDownloadOutlined/>,
  diagnostics:<ToolOutlined/>,audit:<HistoryOutlined/>,backups:<DatabaseOutlined/>,settings:<SettingOutlined/>,
@@ -51,7 +50,6 @@ export default function AppShell(props:Props){
  {active==="routing"&&<RoutingPage/>}
  {active==="backups"&&<BackupsPage/>}
  {active==="diagnostics"&&<DiagnosticsPage diagnostic={props.diagnostic} onCheckTLS={props.onCheckTLS}/> }
- {active==="history"&&<HistoryPage users={props.users}/>}
  {active==="security"&&<SecurityPage users={props.users}/>}
  {active==="audit"&&<AuditPage/>}
  {active==="updates"&&<UpdatesPage/>}

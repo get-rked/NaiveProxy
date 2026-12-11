@@ -21,3 +21,8 @@ test("deep links open their own group and unknown or parent hashes fall back to 
  assert.equal(navigationPage("system-group").key,"overview");
  assert.equal(navigationPage("unknown").key,"overview");
 });
+
+test("retired statistics page is not in navigation",()=>{
+ assert.ok(!navigation.some(i=>i.key==="history"||i.children?.some(c=>c.key==="history")));
+ assert.equal(navigationPage("history").key,"overview");
+});
