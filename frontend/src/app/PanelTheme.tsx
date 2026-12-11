@@ -1,6 +1,6 @@
 import React,{createContext,useContext,useEffect,useLayoutEffect,useState} from "react";
 import {ConfigProvider,theme} from "antd";
-import {parseThemeMode,resolveTheme,THEME_STORAGE_KEY,type ThemeMode} from "./themeMode";
+import {parseThemeMode,resolveTheme,nextThemeMode,THEME_STORAGE_KEY,type ThemeMode} from "./themeMode";
 const ThemeContext=createContext<{mode:ThemeMode;setMode:(mode:ThemeMode)=>void}>({mode:"light",setMode:()=>{}});
 function readMode():ThemeMode {try{return parseThemeMode(localStorage.getItem(THEME_STORAGE_KEY))}catch{return "light"}}
 function systemDark(){return typeof window.matchMedia==="function"&&window.matchMedia("(prefers-color-scheme: dark)").matches}
@@ -23,7 +23,20 @@ export function PanelTheme({children,nonce}:{children:React.ReactNode;nonce:stri
   components:{Menu:{darkItemBg:dark?"#191d24":"#19273b",darkSubMenuItemBg:dark?"#191d24":"#19273b",darkItemColor:dark?"#b1bac8":"#b7c4d5",darkItemSelectedBg:dark?"#2b354d":"#334766",darkItemSelectedColor:"#ffffff",darkItemHoverBg:dark?"#252c36":"#293a53"},Button:{primaryColor:dark?"#151c30":"#ffffff"}}
  }}>{children}</ConfigProvider></ThemeContext.Provider>
 }
+const themeLabels:Record<ThemeMode,string>={light:"Светлая",system:"Системная",dark:"Тёмная"};
 export function ThemeControl(){
  const {mode,setMode}=useContext(ThemeContext);
- return <label className="theme-control"><span aria-hidden="true">{mode==="light"?"☀":mode==="dark"?"☾":"◐"}</span><select aria-label="Тема оформления" value={mode} onChange={event=>setMode(parseThemeMode(event.target.value))}><option value="light">Светлая</option><option value="dark">Тёмная</option><option value="system">Системная</option></select></label>
+ const maskId=React.useId();
+ const next=nextThemeMode(mode);
+ const label="Тема: "+themeLabels[mode]+". Переключить на "+themeLabels[next].toLowerCase();
+ return <button type="button" className="theme-control" data-mode={mode} title={label} aria-label={label} onClick={()=>setMode(next)}>
+  <svg className="theme-glyph" viewBox="0 0 32 32" width="23" height="23" aria-hidden="true" focusable="false">
+   <defs><mask id={maskId} x="0" y="0" width="32" height="32" maskUnits="userSpaceOnUse"><rect width="32" height="32" fill="#fff"/><circle className="theme-cutout" cx="16" cy="16" r="8" fill="#000"/></mask></defs>
+   <g className="theme-main" mask={`url(#${maskId})`}><circle className="theme-orb" cx="16" cy="16" r="8" fill="currentColor"/></g>
+   <g className="theme-rays" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round">
+    {Array.from({length:8},(_,i)=><path className={i>=2&&i<=4?"theme-ray theme-ray-right":"theme-ray"} key={i} d="M16 3.2v3.2" transform={`rotate(${i*45-45} 16 16)`}/>)}
+   </g>
+   <g className="theme-system-symbol" fill="currentColor"><path d="M14.7 8.2a7.8 7.8 0 0 0 0 15.6Z"/><path d="M17.3 7.5a8.6 8.6 0 0 1 0 17 10.1 10.1 0 0 0 0-17Z"/></g>
+  </svg>
+ </button>
 }

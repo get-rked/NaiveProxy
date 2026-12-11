@@ -6,3 +6,8 @@ export function parseThemeMode(value: unknown): ThemeMode {
 export function resolveTheme(mode: ThemeMode, systemDark: boolean): "light" | "dark" {
  return mode === "dark" || (mode === "system" && systemDark) ? "dark" : "light";
 }
+
+// Follow the approved sun → combined system symbol → moon cycle.
+export function nextThemeMode(mode: ThemeMode): ThemeMode {
+ return mode === "light" ? "system" : mode === "system" ? "dark" : "light";
+}
