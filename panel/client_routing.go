@@ -15,6 +15,7 @@ func (s *server) clientRouting(w http.ResponseWriter,r *http.Request) {
   var payload json.RawMessage
   d:=json.NewDecoder(r.Body)
   if d.Decode(&payload)!=nil || d.Decode(new(any))!=io.EOF {writeJSON(w,http.StatusBadRequest,map[string]string{"error":"invalid routing settings"});return}
+  if err:=validateGeoASNSettings(payload,s.geo);err!=nil {writeJSON(w,http.StatusBadRequest,map[string]string{"error":err.Error()});return}
   input=payload;op="routing.update"
  }
  var result json.RawMessage

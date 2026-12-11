@@ -28,6 +28,7 @@ const geoLimit = 64 << 20
 
 var geoFiles = []string{"Country-without-asn.mmdb", "GeoLite2-ASN.mmdb"}
 var geoASNTag = regexp.MustCompile(`^asn-[1-9][0-9]{0,9}$`)
+var geoASNInput = regexp.MustCompile(`^as[0-9]+$`)
 
 type geoDB struct {
  prefixes map[string][]string
@@ -162,7 +163,6 @@ func (g *geoCache) beginRefresh(ctx context.Context) bool {
 }
 
 func (g *geoCache) run(ctx context.Context) {
- g.load()
  g.beginRefresh(ctx)
  ticker:=time.NewTicker(24*time.Hour);defer ticker.Stop()
  for {select{case <-ctx.Done():return;case <-ticker.C:g.beginRefresh(ctx)}}
@@ -175,6 +175,23 @@ func (g *geoCache) rule(tag string) ([]string,bool) {
  g.mu.RLock();defer g.mu.RUnlock()
  values,ok:=g.db[name].prefixes[tag]
  return values,ok&&len(values)>0
+}
+
+// Reject unknown ASNs before committing global routing settings. A typo must
+// not make every user's remote profile unavailable.
+func validateGeoASNSettings(payload []byte,g *geoCache) error {
+ var p struct {Direct []string;Proxy []string;Reject []string}
+ if err:=json.Unmarshal(payload,&p);err!=nil{return errors.New("invalid routing settings")}
+ for _,list:=range [][]string{p.Direct,p.Proxy,p.Reject} {
+  for _,value:=range list {
+   v:=strings.TrimPrefix(strings.ToLower(strings.TrimSpace(value)),".")
+   if !geoASNInput.MatchString(v){continue}
+   n,err:=strconv.ParseUint(v[2:],10,32)
+   if err!=nil||n==0{return errors.New("invalid ASN")}
+   if _,ok:=g.rule("asn-"+strconv.FormatUint(n,10));!ok{return fmt.Errorf("AS%d отсутствует в кеше GeoLite2-ASN; обновите базу и проверьте номер",n)}
+  }
+ }
+ return nil
 }
 
 func encodeGeoRule(prefixes []string) ([]byte,error) {
@@ -249,9 +266,9 @@ func rewriteGeoProfile(content,base string,g *geoCache) (string,error) {
  }
  if !changed{return content,nil}
  clients,_:=profile["http_clients"].([]any)
- // Direct downloads from our own server avoid trying to CONNECT back through
- // the same forward proxy; the existing direct outbound resolves via bootstrap DNS.
- profile["http_clients"]=append(clients,map[string]any{"tag":"geo-http","detour":"direct"})
+ // A native direct HTTP dialer with bootstrap DNS avoids both a proxy loop
+ // and sing-box 1.14 restrictions on detouring to empty direct outbounds.
+ profile["http_clients"]=append(clients,map[string]any{"tag":"geo-http","domain_resolver":"bootstrap-dns"})
  body,err:=json.MarshalIndent(profile,"","  ");if err!=nil{return "",err}
  return string(body)+"\n",nil
 }

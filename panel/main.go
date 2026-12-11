@@ -72,6 +72,7 @@ func main() {
 	if err != nil { fmt.Fprintln(os.Stderr, "panel authentication is unavailable:", err); os.Exit(1) }
 	s := &server{statusFile: *statusFile, serviceCheck: systemdServiceStatus, auth: auth, manager: newManagerClient(*managerSocket)}
 	s.geo = newGeoCache(filepath.Join(filepath.Dir(*authFile), "geo-cache"))
+ s.geo.load()
  go s.geo.run(context.Background())
  go s.runMetricsSampler(context.Background())
 	httpServer := &http.Server{
