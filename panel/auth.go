@@ -71,6 +71,7 @@ type authManager struct {
 	sessions map[string]panelSession
 	attempts map[string]loginAttempt
 	hashSlots chan struct{}
+ onLogin func()
 }
 
 var adminRecoveryPublicKey string
@@ -247,6 +248,7 @@ func (a *authManager) login(w http.ResponseWriter,r *http.Request) {
 	a.mu.Unlock()
 	http.SetCookie(w,&http.Cookie{Name:authCookieName,Value:id,Path:"/"+record.BasePath+"/",HttpOnly:true,Secure:true,SameSite:http.SameSiteStrictMode,Expires:time.Now().Add(12*time.Hour),MaxAge:43200})
 	writeJSON(w,http.StatusOK,map[string]string{"csrf_token":csrf,"username":record.Username})
+ if a.onLogin!=nil{a.onLogin()}
 }
 
 func (a *authManager) session(r *http.Request) (string,panelSession,bool) {

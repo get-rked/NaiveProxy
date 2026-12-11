@@ -86,7 +86,7 @@ func main() {
  go s.runMetricsSampler(context.Background())
  s.history,err=openHistory(*historyFile)
  if err!=nil {fmt.Fprintln(os.Stderr,"history store unavailable:",err)} else {defer s.history.db.Close();go s.runEventMaintenance(context.Background())}
- go s.runUpdateChecks(context.Background())
+ auth.onLogin=s.requestEntryUpdateCheck
 	httpServer := &http.Server{
 		Addr: *listen, Handler: s.routes(),
 		ReadHeaderTimeout: 5 * time.Second,

@@ -11,6 +11,7 @@ func (s *server) homePage(w http.ResponseWriter, r *http.Request) {
   w.WriteHeader(http.StatusSeeOther)
   return
  }
+ if s.auth.onLogin!=nil{s.auth.onLogin()}
  s.serveFrontend(w, r)
 }
 

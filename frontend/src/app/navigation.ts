@@ -28,3 +28,7 @@ export function expandActiveParent(keys:string[],active:string):string[]{
  const parent=navigationPage(active).parent;
  return parent&&!keys.includes(parent)?[...keys,parent]:keys;
 }
+
+export function initialOpenKeys(active:string):string[]{
+ return expandActiveParent([],active);
+}

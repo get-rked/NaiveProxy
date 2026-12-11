@@ -16,7 +16,7 @@ import AuditPage from "../features/audit/AuditPage";
 import UpdatesPage from "../features/updates/UpdatesPage";
 import NotificationsPage from "../features/notifications/NotificationsPage";
 import {$} from "../shared/api";
-import {navigation,navigationPage,expandActiveParent} from "./navigation";
+import {navigation,navigationPage,expandActiveParent,initialOpenKeys} from "./navigation";
 import type {MenuProps} from "antd";
 const {Header,Sider,Content}=Layout;
 type Props={status?:Status;users:PanelUser[];connections:Conn[];loading:boolean;diagnostic?:ConnectionDiagnostics;holder:React.ReactNode;onRefresh:()=>void;onMutateUser:(mutation:UserMutation)=>Promise<void>;onLoadUserLinks:(username:string)=>Promise<Bundle>;onLoadUserSubscription:(username:string)=>Promise<string>;onCheckTLS:()=>void;onUpdateConnection:(values:ConnectionUpdate)=>void;onSaveAccount:(values:AccountUpdate)=>Promise<void>;onLogout:()=>void};
@@ -33,7 +33,7 @@ const menuItems:MenuProps["items"]=navigation.map(item=>({
 }));
 export default function AppShell(props:Props){
  const [active,setActive]=useState(()=>navigationPage(location.hash.slice(1)).key);
- const [openKeys,setOpenKeys]=useState(()=>expandActiveParent(["domain-group"],active));
+ const [openKeys,setOpenKeys]=useState(()=>initialOpenKeys(active));
  useEffect(()=>{const onHashChange=()=>setActive(navigationPage(location.hash.slice(1)).key);window.addEventListener("hashchange",onHashChange);return()=>window.removeEventListener("hashchange",onHashChange)},[]);
  useEffect(()=>{setOpenKeys(keys=>expandActiveParent(keys,active))},[active]);
  const [unread,setUnread]=useState(0);
@@ -41,7 +41,7 @@ export default function AppShell(props:Props){
  useEffect(()=>{refreshNotices();const timer=window.setInterval(refreshNotices,30000);return()=>window.clearInterval(timer)},[]);
  const current=navigationPage(active).label;
  return <ConfigProvider csp={{nonce:document.querySelector<HTMLMetaElement>('meta[name="csp-nonce"]')?.content||""}} theme={{algorithm:theme.defaultAlgorithm}}>
- {props.holder}<Layout className="shell"><Sider theme="light" breakpoint="lg" collapsedWidth="0"><div className="brand"><span className="brand-icon"><ApiOutlined/></span><span>NaiveProxy<br/><small>MANAGER</small></span></div><Menu mode="inline" selectedKeys={[active]} openKeys={openKeys} onOpenChange={setOpenKeys} items={menuItems} onClick={({key})=>{setActive(key);location.hash=key}}/><div className="sider-bottom"><Tag color="success">API подключено</Tag><span>Администрирование</span></div></Sider><Layout><Header className="topbar"><Typography.Text strong>{current}</Typography.Text><Space><Badge count={unread} size="small"><Button aria-label="Уведомления" icon={<BellOutlined/>} onClick={()=>{setActive("notifications");location.hash="notifications"}}/></Badge><Button icon={<LogoutOutlined/>} onClick={props.onLogout}>Выйти</Button></Space></Header><Content className="content">
+ {props.holder}<Layout className="shell"><Sider className="panel-sider" theme="light" width={264} breakpoint="lg" collapsedWidth="0"><div className="brand"><span className="brand-icon"><ApiOutlined/></span><span>NaiveProxy<br/><small>MANAGER</small></span></div><Menu className="panel-navigation" mode="inline" inlineIndent={18} selectedKeys={[active]} openKeys={openKeys} onOpenChange={setOpenKeys} items={menuItems} onClick={({key})=>{setActive(key);location.hash=key}}/><div className="sider-bottom"><Tag color="success">API подключено</Tag><span>Администрирование</span></div></Sider><Layout><Header className="topbar"><Typography.Text strong>{current}</Typography.Text><Space><Badge count={unread} size="small"><Button aria-label="Уведомления" icon={<BellOutlined/>} onClick={()=>{setActive("notifications");location.hash="notifications"}}/></Badge><Button icon={<LogoutOutlined/>} onClick={props.onLogout}>Выйти</Button></Space></Header><Content className="content">
  {active==="overview"&&<OverviewPage status={props.status} users={props.users.map(user=>user.username)} connections={props.connections} onRefresh={props.onRefresh}/>}
  {active==="users"&&<UsersPage users={props.users} loading={props.loading} onMutate={props.onMutateUser} onLoadLinks={props.onLoadUserLinks} onLoadSubscription={props.onLoadUserSubscription}/>}
  {active==="connections"&&<ConnectionsPage status={props.status} connections={props.connections} diagnostic={props.diagnostic} onCheckTLS={props.onCheckTLS} onUpdateConnection={props.onUpdateConnection}/>}

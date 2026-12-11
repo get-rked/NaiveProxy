@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {navigation,navigationPage,expandActiveParent} from "../src/app/navigation.ts";
+import {navigation,navigationPage,expandActiveParent,initialOpenKeys} from "../src/app/navigation.ts";
 test("system groups all seven requested sections including notifications",()=>{
  const group=navigation.find(i=>i.key==="system-group");
  assert.equal(group.label,"Система");
@@ -25,4 +25,12 @@ test("deep links open their own group and unknown or parent hashes fall back to 
 test("retired statistics page is not in navigation",()=>{
  assert.ok(!navigation.some(i=>i.key==="history"||i.children?.some(c=>c.key==="history")));
  assert.equal(navigationPage("history").key,"overview");
+});
+
+test("both menu groups start collapsed except the parent of a directly opened page",()=>{
+ assert.deepEqual(initialOpenKeys("overview"),[]);
+ assert.deepEqual(initialOpenKeys("users"),[]);
+ assert.deepEqual(initialOpenKeys("routing"),[]);
+ assert.deepEqual(initialOpenKeys("connections"),["domain-group"]);
+ assert.deepEqual(initialOpenKeys("audit"),["system-group"]);
 });
