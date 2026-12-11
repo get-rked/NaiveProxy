@@ -1533,6 +1533,8 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("type(http3) is not bool", parser)
         self.assertIn("validate_connection_dns", apply)
         self.assertNotIn("validate_dns", apply)
+        cli = source.split("change_panel_domains_flow() {", 1)[1].split("\n}", 1)[0]
+        self.assertLess(cli.index("validate_dns"), cli.index("apply_panel_connection_state"))
         for required in (
             "verify_manifest_drift",
             "begin_transaction",

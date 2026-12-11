@@ -2,7 +2,7 @@
 
 ## Authentication and secret handling
 
-- Administrator passwords are stored only as Argon2id hashes with independent random salts. The initial password is generated with a cryptographically secure random source and shown only by the explicit one-time initialization command.
+- Administrator authentication uses Argon2id hashes with independent random salts. The installer provisions a 3072-bit RSA public key for OAEP/SHA-256 password recovery; the private key is root-owned, mode 0600, in the configuration directory. Only explicit root CLI recovery can decrypt the ciphertext, which is verified against the current Argon2id hash. No HTTP endpoint exposes it. Existing hash-only accounts cannot be recovered until rotated. Protect backups containing the key and ciphertext as credentials.
 - The auth file must be a regular, non-symlink file and must not be world-readable. Production installation stores it in a dedicated auth subdirectory owned by the unprivileged panel service account (directory mode 0700, file mode 0600). The sanitized status snapshot is separate, root-owned, and readable only by the panel group.
 - The random base path is routing obscurity only; it is not an authentication factor. Every dashboard and API route still requires a valid session.
 - Session cookies are HttpOnly, Secure, and SameSite=Strict. Session IDs and CSRF tokens are generated from cryptographic randomness. Mutating requests require the CSRF header.

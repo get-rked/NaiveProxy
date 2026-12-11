@@ -3,6 +3,8 @@ package main
 import (
  "crypto/rand"
  "crypto/rsa"
+ "crypto/sha256"
+ "encoding/base64"
  "crypto/x509"
  "encoding/json"
  "encoding/pem"
@@ -35,6 +37,8 @@ func TestAdminRecoveryEncryptionAndRotation(t *testing.T) {
  var record authFile
  if err=json.Unmarshal(raw,&record);err!=nil{t.Fatal(err)}
  if record.RecoveryCiphertext==""||strings.Contains(string(raw),pass)||!passwordMatchesRecord(record,pass){t.Fatal("unsafe or missing recovery record")}
+ encrypted,err:=base64.RawStdEncoding.DecodeString(record.RecoveryCiphertext);if err!=nil{t.Fatal(err)}
+ decoded,err:=rsa.DecryptOAEP(sha256.New(),rand.Reader,key,encrypted,[]byte("naiveproxy-admin-recovery-v1"));if err!=nil||string(decoded)!=pass{t.Fatal("ciphertext cannot be recovered")}
  if os.Geteuid()!=0 {
   if _,err=showAdminCredentials(authPath,priv);err==nil{t.Fatal("non-root recovery allowed")}
   return

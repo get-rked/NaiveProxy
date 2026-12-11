@@ -3202,6 +3202,7 @@ change_panel_domains_flow() {
   if [[ "$DOMAIN" == "$old_domain" && "$PROBE_SECRET" == "$old_probe" ]]; then info 'Домены не изменились.'; return 0; fi
   confirm 'Применить новые DNS-имена? Старые адреса подписок могут перестать работать.' 'no' || return 0
   PREVIOUS_DOMAIN=$old_domain
+  validate_dns
   CLI_DOMAIN_CHANGE=1
   apply_panel_connection_state
   success 'DNS-имена обновлены. Используйте новые ссылки подключения.'
@@ -4009,7 +4010,7 @@ apply_panel_connection_state() {
     validate_existing_certificate
   fi
   if [[ "$PANEL_DECOY_ONLY" != '1' ]]; then
-    if [[ "$CLI_DOMAIN_CHANGE" == 1 ]]; then validate_dns; else validate_connection_dns "$PREVIOUS_DOMAIN"; fi
+    if [[ "$CLI_DOMAIN_CHANGE" != 1 ]]; then validate_connection_dns "$PREVIOUS_DOMAIN"; fi
   fi
   PANEL_BASEPATH=$("$(find_python)" - "$CADDY_CONFIG" <<'PY'
 import re
@@ -4443,7 +4444,7 @@ import datetime,decimal,re,sys
 decimal.getcontext().prec=60
 expiry,limit=sys.argv[1:]
 if expiry=="-": expiry=""
-elif not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:Z|[+-]\d\d:\d\d)",expiry): raise SystemExit("invalid expiry")
+elif not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)",expiry): raise SystemExit("invalid expiry")
 else: datetime.datetime.fromisoformat(expiry.replace("Z","+00:00"))
 if not re.fullmatch(r"\d{1,12}(?:[.,]\d{1,40})?",limit): raise SystemExit("invalid limit")
 value=int(decimal.Decimal(limit.replace(",","."))*1073741824)
@@ -4570,7 +4571,7 @@ for i,line in enumerate(open(sys.argv[2])):
         print(i);break
 PY
 )
-  [[ "$index" =~ ^[0-9]+$ ]] || return 2
+  [[ "$index" =~ ^[0-9]+$ ]] || return 125
   config=$(mktemp "${RUNTIME_DIR}/health-proxy.XXXXXX")
   {
     printf 'proxy = "https://%s:%s"\n' "$DOMAIN" "$LISTEN_PORT"
@@ -4594,6 +4595,7 @@ diagnose_installation() {
     health_item "$service: активен" systemctl is-active --quiet "$service"
     health_item "$service: автозапуск" systemctl is-enabled --quiet "$service"
   done
+  health_item 'Наличие manifest.json' test -f "$MANIFEST_FILE"
   health_item 'Целостность управляемых файлов' verify_manifest_drift
   health_item 'Модуль forwardproxy' caddy_has_forwardproxy "$CADDY_BIN"
   health_item 'Конфигурация Caddy (синтаксис)' validate_panel_user_candidate
@@ -4612,7 +4614,7 @@ diagnose_installation() {
     health_proxy_connect >/dev/null 2>&1 || result=$?
     case "$result" in
       0) printf '[ OK ] Авторизованный HTTPS CONNECT\n' ;;
-      2) printf '[SKIP] Нет активного пользователя без лимита для smoke-теста\n' ;;
+      125) printf '[SKIP] Нет активного пользователя без лимита для smoke-теста\n' ;;
       *) printf '[FAIL] Авторизованный HTTPS CONNECT\n'; HEALTH_FAILED=$((HEALTH_FAILED+1)) ;;
     esac
   else printf '[SKIP] CONNECT: нет пользователей или ограничивающая ACL\n'; fi
