@@ -4,7 +4,7 @@ import {$,post} from "../../shared/api";
 type GeoStatus={refreshing:boolean;databases:{name:string;ready:boolean;updated_at?:string;database_at?:string;size:number;error?:string}[]};
 type Routing={enabled:boolean;direct_ru:boolean;direct_by:boolean;direct_lan:boolean;block_ads:boolean;split_dns:boolean;sniff:boolean;interval:string;direct:string[];proxy:string[];reject:string[]};
 const flags:{key:"direct_ru"|"direct_by"|"direct_lan"|"block_ads"|"split_dns"|"sniff";label:string}[]=[
- {key:"direct_ru",label:"Россия: домены и GeoIP напрямую"},{key:"direct_by",label:"Беларусь: домены и GeoIP напрямую"},{key:"direct_lan",label:"Локальная сеть напрямую"},{key:"block_ads",label:"Блокировка рекламы и известных рекламных трекеров"},{key:"split_dns",label:"Раздельный DNS для прямых доменных правил"},{key:"sniff",label:"Определение домена и протокола (Sniffing)"}];
+ {key:"direct_ru",label:"Россия: домены и GeoIP напрямую"},{key:"direct_by",label:"Беларусь: домены и GeoIP напрямую"},{key:"direct_lan",label:"Локальная сеть напрямую"},{key:"block_ads",label:"Блокировка рекламы и известных рекламных трекеров"},{key:"split_dns",label:"Раздельный DNS для Direct (77.88.8.8) и Proxy (1.1.1.1)"},{key:"sniff",label:"Определение домена и протокола (Sniffing)"}];
 const base="https://cdn.jsdelivr.net/gh/misha-tgshv/shadowrocket-configuration-file@main/";
 const sources=[
  {name:"Основная конфигурация sr_ru_geo.conf",url:base+"conf/sr_ru_geo.conf"},
@@ -44,6 +44,7 @@ export default function RoutingPage(){
  <Card title="Основные правила" loading={loading} extra={<Button onClick={()=>void load()}>Обновить</Button>}>{cfg&&<Space direction="vertical" style={{width:"100%"}}>
  <Checkbox checked={cfg.enabled} onChange={e=>setCfg({...cfg,enabled:e.target.checked})}>Включить клиентскую маршрутизацию</Checkbox>
  {flags.map(f=><Checkbox key={f.key} disabled={!cfg.enabled} checked={cfg[f.key]} onChange={e=>setCfg({...cfg,[f.key]:e.target.checked})}>{f.label}</Checkbox>)}
+ <Typography.Text type="secondary">Direct: Яндекс DNS 77.88.8.8 напрямую (UDP/53). Proxy: Cloudflare 1.1.1.1 (DNS-over-HTTPS через NaiveProxy). Для GeoIP/ASN неизвестные домены сначала проверяются через Cloudflare; при совпадении с Direct выполняется запрос к Яндексу. Системный DNS используется для запуска прокси и локальных имён.</Typography.Text>
  <Typography.Text>Обновление удалённых наборов правил средствами клиента</Typography.Text><Select style={{width:200}} value={cfg.interval} disabled={!cfg.enabled} onChange={interval=>setCfg({...cfg,interval})} options={["1h","6h","12h","24h","48h"].map(v=>({value:v,label:v.replace("h"," ч")}))}/>
  <Alert type="warning" message="UDP через NaiveProxy не поддерживается" description="UDP для прямых правил разрешён; остальные UDP-пакеты отклоняются. Режимы Rule, Global и Direct доступны в совместимых клиентах. В режиме Direct весь трафик идёт напрямую."/>
  </Space>}</Card>

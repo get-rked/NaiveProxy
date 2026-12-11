@@ -136,7 +136,13 @@ func applyClientRouting(config map[string]any,p clientRouting) {
   map[string]any{"clash_mode":"Direct","action":"route","outbound":"direct"},
   map[string]any{"clash_mode":"Global","network":"udp","action":"reject"},
   map[string]any{"clash_mode":"Global","action":"route","outbound":"naive-out"})
- dnsRules=append(dnsRules,map[string]any{"clash_mode":"Direct","action":"route","server":"bootstrap-dns"},map[string]any{"clash_mode":"Global","action":"route","server":"remote-dns"})
+ // Global always uses encrypted DNS through Naive. Direct uses Yandex,
+ // except local names which can only be resolved by the local network.
+ dnsRules=append(dnsRules,map[string]any{"clash_mode":"Global","action":"route","server":"remote-dns"})
+ localSuffixes:=[]string{"local","localhost","home.arpa"}
+ if p.DirectLAN {dnsRules=append(dnsRules,map[string]any{"clash_mode":"Direct","domain_suffix":localSuffixes,"action":"route","server":"bootstrap-dns"})}
+ dnsRules=append(dnsRules,map[string]any{"clash_mode":"Direct","action":"route","server":"direct-dns"})
+ var addressDNSRules []any
  var sets []any
  // Resolve domain destinations before IP/ASN matching; use the configured DNS routing.
  rules=append(rules,map[string]any{"action":"resolve"})
@@ -156,9 +162,15 @@ func applyClientRouting(config map[string]any,p clientRouting) {
   rules=append(rules,m)
   if domains,ok:=m["domain_suffix"];ok {
    if out=="reject" {dnsRules=append(dnsRules,map[string]any{"domain_suffix":domains,"action":"reject"})} else if out=="naive-out" || p.SplitDNS {
-    server:="remote-dns";if out=="direct" {server="bootstrap-dns"}
+    server:="remote-dns";if out=="direct" {server="direct-dns"}
     dnsRules=append(dnsRules,map[string]any{"domain_suffix":domains,"action":"route","server":server})
    }
+  } else if p.SplitDNS {
+   // Address-only rules require a DNS response before they can be matched.
+   match:=map[string]any{"match_response":true}
+   for _,key:=range []string{"ip_cidr","rule_set"} {if value,ok:=m[key];ok {match[key]=value}}
+   switch out {case "reject":match["action"]="reject";case "naive-out":match["action"]="respond";case "direct":match["action"]="route";match["server"]="direct-dns"}
+   addressDNSRules=append(addressDNSRules,match)
   }
   }
  }
@@ -179,9 +191,22 @@ func applyClientRouting(config map[string]any,p clientRouting) {
  if p.DirectBY {suffixes=append(suffixes,"by","xn--90ais");tags=append(tags,"geo-by");addSet("geo-by","geoip/by")}
  if len(suffixes)>0 {
   rules=append(rules,map[string]any{"domain_suffix":suffixes,"action":"route","outbound":"direct"})
-  if p.SplitDNS {dnsRules=append(dnsRules,map[string]any{"domain_suffix":suffixes,"action":"route","server":"bootstrap-dns"})}
+  if p.SplitDNS {dnsRules=append(dnsRules,map[string]any{"domain_suffix":suffixes,"action":"route","server":"direct-dns"})}
  }
- if len(tags)>0 {rules=append(rules,map[string]any{"rule_set":tags,"action":"route","outbound":"direct"})}
+ if len(tags)>0 {
+  rules=append(rules,map[string]any{"rule_set":tags,"action":"route","outbound":"direct"})
+  if p.SplitDNS {addressDNSRules=append(addressDNSRules,map[string]any{"match_response":true,"rule_set":tags,"action":"route","server":"direct-dns"})}
+ }
+ if p.SplitDNS && len(addressDNSRules)>0 {
+  // Unknown names are queried through Cloudflare first. Only addresses
+  // selected for Direct are looked up again using Yandex DNS.
+  dnsRules=append(dnsRules,map[string]any{"query_type":[]string{"A","AAAA"},"action":"evaluate","server":"remote-dns"})
+  for _,rule:=range addressDNSRules {
+   rule.(map[string]any)["query_type"]=[]string{"A","AAAA"}
+   dnsRules=append(dnsRules,rule)
+  }
+  dnsRules=append(dnsRules,map[string]any{"query_type":[]string{"A","AAAA"},"match_response":true,"action":"respond"})
+ }
  if len(sets)>0 {
   route["rule_set"]=sets
   config["http_clients"]=[]any{map[string]any{"tag":"rules-http","detour":"naive-out"}};route["default_http_client"]="rules-http"

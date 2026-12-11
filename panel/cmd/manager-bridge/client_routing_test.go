@@ -55,3 +55,37 @@ func TestASNRouting(t *testing.T) {
  p.Reject=[]string{"AS4294967296"};if p.validate()==nil{t.Fatal("invalid 32-bit ASN accepted")}
  p.Reject=[]string{"AS13335"};if p.validate()==nil{t.Fatal("duplicate ASN accepted")}
 }
+
+func TestSplitDNSRouting(t *testing.T) {
+ p:=defaultClientRouting()
+ p.Direct=[]string{"example.org","192.0.2.0/24","as13335"}
+ p.Proxy=[]string{"example.com","198.51.100.0/24","as15169"}
+ p.Reject=[]string{"ads.example.net","203.0.113.0/24","as64500"}
+ raw,err:=singBoxSubscriptionWithRouting("naive+https://alice:dummy-password@proxy.example.com:443",p)
+ if err!=nil{t.Fatal(err)}
+ var config struct {
+  DNS struct {Final string;Rules []struct {Action string;Server string;DomainSuffix []string `json:"domain_suffix"`;ClashMode string `json:"clash_mode"`;MatchResponse bool `json:"match_response"`;RuleSet []string `json:"rule_set"`;IPCIDR []string `json:"ip_cidr"`}}
+ }
+ if err=json.Unmarshal([]byte(raw),&config);err!=nil{t.Fatal(err)}
+ if config.DNS.Final!="remote-dns"{t.Fatal("default DNS must use proxy")}
+ domains:=map[string]string{}
+ modes:=map[string]string{}
+ geo:=map[string]string{}
+ cidrs:=map[string]string{}
+ evaluated:=false
+ for _,r:=range config.DNS.Rules {
+  if r.Action=="evaluate"{if r.Server!="remote-dns"{t.Fatal("unexpected preliminary DNS")};evaluated=true}
+  if r.MatchResponse&&!evaluated{t.Fatal("response match precedes evaluate")}
+  for _,d:=range r.DomainSuffix {if r.ClashMode==""{domains[d]=r.Server}}
+  if r.ClashMode!=""&&len(r.DomainSuffix)==0 {modes[r.ClashMode]=r.Server}
+  for _,tag:=range r.RuleSet {if !r.MatchResponse{t.Fatal("geo DNS rule must match response")};geo[tag]=r.Action+":"+r.Server}
+  for _,cidr:=range r.IPCIDR {cidrs[cidr]=r.Action+":"+r.Server}
+ }
+ for d,want:=range map[string]string{"ru":"direct-dns","by":"direct-dns","example.org":"direct-dns","example.com":"remote-dns","local":"bootstrap-dns"}{if domains[d]!=want{t.Fatalf("%s DNS = %s; want %s",d,domains[d],want)}}
+ if modes["Direct"]!="direct-dns"||modes["Global"]!="remote-dns"{t.Fatal("invalid DNS modes")}
+ for tag,want:=range map[string]string{"geo-ru":"route:direct-dns","geo-by":"route:direct-dns","asn-13335":"route:direct-dns","asn-15169":"respond:","asn-64500":"reject:"}{if geo[tag]!=want{t.Fatalf("%s DNS = %s; want %s",tag,geo[tag],want)}}
+ for cidr,want:=range map[string]string{"192.0.2.0/24":"route:direct-dns","198.51.100.0/24":"respond:","203.0.113.0/24":"reject:"}{if cidrs[cidr]!=want{t.Fatalf("%s DNS = %s; want %s",cidr,cidrs[cidr],want)}}
+ p.SplitDNS=false
+ off,err:=singBoxSubscriptionWithRouting("naive+https://alice:dummy-password@proxy.example.com:443",p);if err!=nil{t.Fatal(err)}
+ if strings.Contains(off,`"action": "evaluate"`){t.Fatal("split DNS disabled but evaluation is enabled")}
+}
