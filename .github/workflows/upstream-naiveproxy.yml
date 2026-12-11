@@ -3,6 +3,7 @@ name: NaiveProxy Manager CI
 on:
   push:
     branches:
+      - main
       - feature/embedded-forwardproxy
       - feature/panel-architecture-migration
   workflow_dispatch:

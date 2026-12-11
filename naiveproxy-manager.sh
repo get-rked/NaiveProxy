@@ -44,7 +44,7 @@ readonly PANEL_GROUP='naiveproxy-panel'
 readonly PANEL_PORT='8787'
 # Immutable panel source snapshot; advance this ref when publishing panel changes.
 # Track the active development branch so panel updates do not require manually advancing a pinned commit.
-readonly PANEL_SOURCE_REF='refs/heads/feature/panel-architecture-migration'
+readonly PANEL_SOURCE_REF='refs/heads/main'
 
 INSTALL_ROOT="${NAIVEPROXY_MANAGER_INSTALL_ROOT:-/opt/NaiveProxy}"
 CONFIG_DIR="${NAIVEPROXY_MANAGER_CONFIG_DIR:-${INSTALL_ROOT}/config}"
