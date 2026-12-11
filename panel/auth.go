@@ -354,7 +354,8 @@ func setAdminRecovery(record *authFile,password string) error {
  record.RecoveryCiphertext=""
  if adminRecoveryPublicKey=="" {return nil}
  info,err:=os.Lstat(adminRecoveryPublicKey);if err!=nil{return err}
- if !info.Mode().IsRegular()||info.Mode().Perm()&0022!=0{return errors.New("unsafe recovery public key")}
+ stat,ok:=info.Sys().(*syscall.Stat_t)
+ if !info.Mode().IsRegular()||info.Mode().Perm()&0022!=0||!ok||(stat.Uid!=0&&stat.Uid!=uint32(os.Geteuid())){return errors.New("unsafe recovery public key")}
  raw,err:=os.ReadFile(adminRecoveryPublicKey);if err!=nil{return err}
  block,_:=pem.Decode(raw);if block==nil{return errors.New("invalid recovery public key")}
  parsed,err:=x509.ParsePKIXPublicKey(block.Bytes);if err!=nil{return err}

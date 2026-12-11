@@ -56,7 +56,7 @@ OUTPUT_DIR="${NAIVEPROXY_MANAGER_OUTPUT_DIR:-${INSTALL_ROOT}/clients}"
 CADDY_BIN="${NAIVEPROXY_MANAGER_CADDY_BIN:-${INSTALL_ROOT}/bin/caddy}"
 SELF_INSTALL_PATH="${NAIVEPROXY_MANAGER_SELF_PATH:-${INSTALL_ROOT}/bin/naiveproxy-manager}"
 MANAGEMENT_COMMAND_PATH="${NAIVEPROXY_MANAGER_MANAGEMENT_PATH:-/usr/local/bin/naiveproxy-manager}"
-LEGACY_MANAGEMENT_COMMAND_PATH="/usr/local/bin/get-naiveproxy"
+LEGACY_MANAGEMENT_COMMAND_PATH="${NAIVEPROXY_MANAGER_LEGACY_MANAGEMENT_PATH:-/usr/local/bin/get-naiveproxy}"
 ADMIN_RECOVERY_KEY="${CONFIG_DIR}/admin-recovery.pem"
 ADMIN_RECOVERY_PUBLIC_KEY="${CONFIG_DIR}/admin-recovery.pub.pem"
 ADMIN_RECOVERY_STAGE=""
@@ -3208,7 +3208,7 @@ change_panel_domains_flow() {
 }
 
 remove_legacy_management_link() {
-  if [[ -L "$LEGACY_MANAGEMENT_COMMAND_PATH" && "$(readlink -- "$LEGACY_MANAGEMENT_COMMAND_PATH")" == "$SELF_INSTALL_PATH" ]]; then
+  if [[ "$LEGACY_MANAGEMENT_COMMAND_PATH" != "$MANAGEMENT_COMMAND_PATH" && -L "$LEGACY_MANAGEMENT_COMMAND_PATH" && "$(readlink -- "$LEGACY_MANAGEMENT_COMMAND_PATH")" == "$SELF_INSTALL_PATH" ]]; then
     rm -f -- "$LEGACY_MANAGEMENT_COMMAND_PATH"
   fi
 }
@@ -4440,11 +4440,12 @@ cli_user_policy_fields() {
   state=$(menu 'Статус пользователя' 'Включён' 'Отключён')
   normalized=$("$(find_python)" - "$expiry" "$limit" <<'PY'
 import datetime,decimal,re,sys
+decimal.getcontext().prec=60
 expiry,limit=sys.argv[1:]
 if expiry=="-": expiry=""
 elif not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:Z|[+-]\d\d:\d\d)",expiry): raise SystemExit("invalid expiry")
 else: datetime.datetime.fromisoformat(expiry.replace("Z","+00:00"))
-if not re.fullmatch(r"\d{1,12}(?:[.,]\d{1,9})?",limit): raise SystemExit("invalid limit")
+if not re.fullmatch(r"\d{1,12}(?:[.,]\d{1,40})?",limit): raise SystemExit("invalid limit")
 value=int(decimal.Decimal(limit.replace(",","."))*1073741824)
 if value>2**63-1: raise SystemExit("limit is too large")
 print(expiry or "-");print(value)
@@ -4487,7 +4488,7 @@ cli_users_flow() {
             if previous=$(cli_bridge users.policy "$username"); then
               local -a fields=()
               mapfile -t fields <<<"$previous"
-              limit=$("$(find_python)" -c 'from decimal import Decimal;import sys;print(Decimal(sys.argv[1])/1073741824)' "${fields[1]}")
+              limit=$("$(find_python)" -c 'from decimal import Decimal,getcontext;import sys;getcontext().prec=60;print(format(Decimal(sys.argv[1])/1073741824,"f"))' "${fields[1]}")
               printf 'Текущий статус: %s\n' "${fields[2]}"
               cli_user_policy_fields "${fields[0]}" "$limit"
               cli_bridge users.update "$username" "${CLI_POLICY_FIELDS[@]}" || true
@@ -4595,10 +4596,11 @@ diagnose_installation() {
   done
   health_item 'Целостность управляемых файлов' verify_manifest_drift
   health_item 'Модуль forwardproxy' caddy_has_forwardproxy "$CADDY_BIN"
-  health_item 'Конфигурация Caddy' validate_panel_user_candidate
+  health_item 'Конфигурация Caddy (синтаксис)' validate_panel_user_candidate
+  health_item 'Конфигурация Caddy (проверка модулей и TLS)' runuser -u "$SERVICE_USER" -- env "HOME=$CADDY_DATA_DIR" "XDG_DATA_HOME=$CADDY_DATA_DIR" "XDG_CONFIG_HOME=$CADDY_DATA_DIR" "$CADDY_BIN" validate --config "$CADDY_CONFIG" --adapter caddyfile
   health_item 'DNS A/AAAA обоих доменов' validate_dns
   health_item 'TLS: домен прокси' health_tls "$DOMAIN"
-  health_item 'TLS: домен probe' health_tls "$PROBE_SECRET"
+  if [[ -n "$PROBE_SECRET" ]]; then health_item 'TLS: домен probe' health_tls "$PROBE_SECRET"; fi
   health_item 'HTTP/2 ALPN' verify_h2_alpn
   health_item 'TCP/UDP listeners' verify_listeners
   health_item 'Панель: локальный HTTP API' curl -fsS --max-time 5 "http://127.0.0.1:${PANEL_PORT}/api/health"
@@ -4632,6 +4634,10 @@ cleanup_managed_garbage() {
     cleanup_build_area
   fi
   cleanup_runtime_dir
+  # Only aged, known atomic-write remnants; never touch live databases or auth records.
+  if [[ -d "$PANEL_AUTH_DIR/geo-cache" && ! -L "$PANEL_AUTH_DIR" && ! -L "$PANEL_AUTH_DIR/geo-cache" ]]; then
+    find "$PANEL_AUTH_DIR/geo-cache" -maxdepth 1 -type f -name '.geo-*' -mmin +1440 -delete
+  fi
   success 'Временные файлы сборки и менеджера очищены. Сертификаты, базы, журналы и бэкапы сохранены.'
 }
 
@@ -4648,9 +4654,11 @@ uninstall_flow() {
   load_users
   warn 'Будут удалены сервисы Caddy и панели, их конфигурация, сертификаты, binary и сайт, управляемые этим менеджером.'
   warn "Клиентские файлы будут удалены; резервные копии ${BACKUP_ROOT} сохранятся."
-  local target
+  local target backup_path target_path
+  backup_path=$(realpath -m -- "$BACKUP_ROOT")
   for target in "$CONFIG_DIR" "$STATE_DIR" "$WEB_ROOT" "$LOG_DIR" "$OUTPUT_DIR" "$PANEL_STATE_DIR" "$BUILD_ROOT" "$RUNTIME_DIR" "$(dirname "$CADDY_BIN")"; do
-    [[ "$BACKUP_ROOT" != "$target" && "$BACKUP_ROOT" != "$target/"* ]] || die "Резервные копии находятся внутри удаляемого пути: $target"
+    target_path=$(realpath -m -- "$target")
+    [[ "$backup_path" != "$target_path" && "$backup_path" != "$target_path/"* ]] || die "Резервные копии находятся внутри удаляемого пути: $target"
   done
   local phrase
   phrase=$(prompt_value 'Для подтверждения введите УДАЛИТЬ NAIVEPROXY')
@@ -4664,6 +4672,9 @@ uninstall_flow() {
   systemctl disable "$PANEL_SERVICE_NAME"
   systemctl stop "$BRIDGE_SERVICE_NAME"
   systemctl disable "$BRIDGE_SERVICE_NAME"
+  for target in "$SERVICE_NAME" "$PANEL_SERVICE_NAME" "$BRIDGE_SERVICE_NAME"; do
+    if systemctl is-active --quiet "$target"; then die "Служба не остановлена: $target"; fi
+  done
   safe_remove_managed_target "$PANEL_STATE_DIR"
   safe_remove_managed_target "$PANEL_BIN"
   safe_remove_managed_target "$PANEL_SERVICE_FILE"

@@ -1595,5 +1595,41 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("snapshot_target 'panel-state'", transaction)
         self.assertIn("restore_target 'panel-state'", rollback)
 
+
+    def test_cli_migration_and_cleanup_boundaries(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("/usr/local/bin/naiveproxy-manager", source)
+        manager = source.split("management_main() {", 1)[1].split("\n}", 1)[0]
+        self.assertLess(manager.index("cli_users_flow"), manager.index("acquire_lock"))
+        self.assertNotIn("add_users_flow()", source)
+        self.assertNotIn("rotate_user_flow()", source)
+        cleanup = source.split("cleanup_managed_garbage() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("cleanup_build_area", cleanup)
+        self.assertIn("cleanup_runtime_dir", cleanup)
+        self.assertNotIn("BACKUP_ROOT", cleanup)
+        uninstall = source.split("uninstall_flow() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn('safe_remove_managed_target "$OUTPUT_DIR"', uninstall)
+        self.assertNotIn('safe_remove_managed_target "$BACKUP_ROOT"', uninstall)
+        self.assertIn('remove_legacy_management_link', uninstall)
+        health = source.split("diagnose_installation() {", 1)[1].split("\n}", 1)[0]
+        for check in ("validate_dns", "health_tls", "verify_h2_alpn", "verify_listeners", "health_proxy_connect", "cli_bridge health", "api/status 401"):
+            self.assertIn(check, health)
+
+    def test_legacy_cli_link_removed_only_when_managed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ)
+            env["NAIVEPROXY_MANAGER_SOURCE_ONLY"] = "1"
+            env["NAIVEPROXY_MANAGER_LEGACY_MANAGEMENT_PATH"] = to_msys(Path(tmp) / "old")
+            env["NAIVEPROXY_MANAGER_MANAGEMENT_PATH"] = to_msys(Path(tmp) / "new")
+            env["NAIVEPROXY_MANAGER_SELF_PATH"] = to_msys(Path(tmp) / "manager")
+            code = (
+                f"source {to_msys(SCRIPT)!r}; "
+                'touch "$SELF_INSTALL_PATH"; ln -s "$SELF_INSTALL_PATH" "$LEGACY_MANAGEMENT_COMMAND_PATH"; '
+                'remove_legacy_management_link; [[ ! -L "$LEGACY_MANAGEMENT_COMMAND_PATH" ]]; '
+                'ln -s /unrelated "$LEGACY_MANAGEMENT_COMMAND_PATH"; remove_legacy_management_link; '
+                '[[ -L "$LEGACY_MANAGEMENT_COMMAND_PATH" ]]'
+            )
+            subprocess.run([str(BASH), "-lc", code], env=env, check=True, timeout=30)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
