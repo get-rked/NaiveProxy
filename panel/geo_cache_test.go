@@ -1,6 +1,7 @@
 package main
 
 import (
+ "context"
  "encoding/json"
  "net/http/httptest"
  "os"
@@ -35,4 +36,19 @@ func TestGeoProfile(t *testing.T) {
 }
 func TestGeoRejectInvalidDatabase(t *testing.T){
  if _,err:=decodeGeoDB(geoFiles[0],[]byte("not an mmdb"));err==nil{t.Fatal("invalid database accepted")}
+}
+
+func TestGeoLiveSources(t *testing.T) {
+ if os.Getenv("GEO_MMDB_LIVE_TEST")!="1" {t.Skip("live sources not requested")}
+ g:=newGeoCache(t.TempDir())
+ for _,name:=range geoFiles {
+  data,err:=g.verified(context.Background(),name);if err!=nil{t.Fatalf("%s: %v",name,err)}
+  db,err:=decodeGeoDB(name,data);if err!=nil{t.Fatalf("%s: %v",name,err)}
+  if len(db.prefixes)==0{t.Fatalf("%s has no prefixes",name)}
+  if err=g.persist(name,data);err!=nil{t.Fatal(err)}
+ }
+ g.load()
+ if _,ok:=g.rule("geo-ru");!ok{t.Fatal("RU missing from persistent cache")}
+ if _,ok:=g.rule("geo-by");!ok{t.Fatal("BY missing from persistent cache")}
+ if _,ok:=g.rule("asn-13335");!ok{t.Fatal("AS13335 missing from persistent cache")}
 }

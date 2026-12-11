@@ -39,3 +39,19 @@ func TestClientRoutingSettingsAndProfiles(t *testing.T) {
  p.Proxy=[]string{"https://example.com"};payload,_=json.Marshal(p)
  if r:=b.updateClientRouting(request{Payload:payload});r.OK {t.Fatal("URL accepted as a domain")}
 }
+
+func TestASNRouting(t *testing.T) {
+ p:=defaultClientRouting()
+ p.Direct=[]string{"Example.ORG","AS013335","192.0.2.0/24"}
+ p.Proxy=[]string{"AS15169"}
+ p.Reject=[]string{"AS64500"}
+ if err:=p.validate();err!=nil{t.Fatal(err)}
+ if p.Direct[1]!="as13335"{t.Fatal("ASN not canonicalized")}
+ result,err:=singBoxSubscriptionWithRouting("naive+https://alice:dummy-password@proxy.example.com:443",p)
+ if err!=nil{t.Fatal(err)}
+ for _,v:=range []string{"asn-13335","asn-15169","asn-64500","resolve","geo-ru","Loyalsoldier/geoip"} {if !strings.Contains(result,v){t.Fatalf("missing %s",v)}}
+ for _,m:=range routingMatches(p.Direct){if len(m)!=1{t.Fatal("different match types must be separate rules")}}
+ p.Reject=[]string{"AS0"};if p.validate()==nil{t.Fatal("AS0 accepted")}
+ p.Reject=[]string{"AS4294967296"};if p.validate()==nil{t.Fatal("invalid 32-bit ASN accepted")}
+ p.Reject=[]string{"AS13335"};if p.validate()==nil{t.Fatal("duplicate ASN accepted")}
+}

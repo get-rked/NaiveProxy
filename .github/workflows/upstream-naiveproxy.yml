@@ -106,42 +106,8 @@ jobs:
           tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
           core_dir="$RUNNER_TEMP/sing-box-$version-linux-amd64"
           export LD_LIBRARY_PATH="$core_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-          (cd panel && go test . -run '^TestGeoProfile
-            "$core_dir/sing-box" check -c "$SING_BOX_TEST_CONFIG_DIR/$profile-1.14.json"
-          done
-      - name: Bash syntax
-        run: bash -n naiveproxy-manager.sh
-      - name: Install ShellCheck and qrencode when missing
-        run: |
-          if ! command -v shellcheck >/dev/null || ! command -v qrencode >/dev/null; then
-            ubuntu_sources="$RUNNER_TEMP/naiveproxy-apt-sources"
-            mkdir -p "$ubuntu_sources"
-            cp /etc/apt/sources.list.d/ubuntu.sources "$ubuntu_sources/"
-            apt_options=(-o Dir::Etc::sourcelist=/dev/null -o "Dir::Etc::sourceparts=$ubuntu_sources" -o Acquire::Retries=3)
-            sudo apt-get "${apt_options[@]}" update
-            sudo apt-get "${apt_options[@]}" install -y shellcheck qrencode
-          fi
-      - name: Unit tests
-        env:
-          BASH_BIN: /usr/bin/bash
-        run: python3 tests/test_naiveproxy_manager.py
-      - name: Verify privileged bridge systemd unit
-        run: |
-          command -v systemd-analyze
-          sudo groupadd --system naiveproxy-panel || true
-          layout="$RUNNER_TEMP/naiveproxy-unit-layout"
-          mkdir -p "$layout/config" "$layout/data/caddy" "$layout/backups" "$layout/clients" "$layout/panel-data/auth" "$layout/run"
-          touch "$layout/panel-data/auth/panel-auth.json"
-          unit="$RUNNER_TEMP/naiveproxy-manager-bridge.service"
-          NAIVEPROXY_MANAGER_INSTALL_ROOT="$layout" \
-          NAIVEPROXY_MANAGER_RUNTIME_DIR="$layout/run" \
-          NAIVEPROXY_MANAGER_SELF_PATH=/usr/bin/true \
-          NAIVEPROXY_MANAGER_BRIDGE_BIN=/usr/bin/true \
-            bash naiveproxy-manager.sh --internal-render-bridge-unit "$unit"
-          systemd-analyze verify "$unit"
-      - name: ShellCheck
-        run: shellcheck -x naiveproxy-manager.sh
- -count=1)
+          (cd panel && go mod tidy && go test . -run '^TestGeoProfile$' -count=1)
+          (cd panel && GEO_MMDB_LIVE_TEST=1 go test . -run '^TestGeoLiveSources$' -count=1 -timeout=8m)
           "$core_dir/sing-box" rule-set compile --output "$RUNNER_TEMP/geo-test.srs" "$SING_BOX_TEST_CONFIG_DIR/geo-test.json"
           for profile in base-routing routing disabled-routing geo-profile; do
             "$core_dir/sing-box" check -c "$SING_BOX_TEST_CONFIG_DIR/$profile-1.14.json"
