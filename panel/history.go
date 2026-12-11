@@ -129,6 +129,8 @@ func(s *server)refreshUserNotices(users []panelUser){
 }
 func(s *server)refreshHealthNotices(ctx context.Context){
  c,cancel:=context.WithTimeout(ctx,30*time.Second);defer cancel()
+ s.metrics.mu.Lock();m:=s.metrics.latest;s.metrics.mu.Unlock()
+ if !m.SampledAt.IsZero(){if metricPercent(m.DiskUsed,m.DiskTotal)>=90{s.history.notice("disk:high","Диск заполнен","Занято не менее 90% диска","warning")}else{s.history.resolve("disk:high")}}
  for _,unit:=range []string{"naiveproxy-caddy.service","naiveproxy-manager-bridge.service"}{key:="service:"+unit;state:=systemdUnitState(c,unit);if state!="active"{s.history.notice(key,"Служба недоступна",unit+": "+state,"error")}else{s.history.resolve(key)}}
  var cfg settings
  if raw,err:=os.ReadFile(s.statusFile);err==nil&&json.Unmarshal(raw,&cfg)==nil {

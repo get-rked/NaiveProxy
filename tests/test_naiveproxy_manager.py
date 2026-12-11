@@ -1810,5 +1810,24 @@ cli_dispatch "$@"
             self.assertEqual(p.stdout,"",args)
         self.assertIn("users list",invoke("users","--help").stdout)
 
+    def test_stable_update_pins_commit_and_rejects_downgrade(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        runner = source.split("run_stable_update() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("refs/heads/main", runner)
+        self.assertIn('[[ "$latest" == "$requested" ]]', runner)
+        self.assertIn('[[ "$compare" == ahead ]]', runner)
+        self.assertLess(runner.index('[[ "$compare" == ahead ]]'), runner.index("raw.githubusercontent.com"))
+        self.assertIn('NAIVEPROXY_MANAGER_PINNED_RELEASE="$requested"', runner)
+        self.assertIn('--apply-manifest "$SETTINGS_FILE" "$USERS_FILE" --yes', runner)
+        self.assertIn('write_update_status "$requested" failed error', runner)
+
+    def test_history_storage_is_separate_from_config_rollback(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        begin = source.split("begin_transaction() {",1)[1].split("\n}",1)[0]
+        self.assertNotIn("HISTORY_DIR",begin)
+        self.assertIn('HISTORY_DIR="${INSTALL_ROOT}/history"', source)
+        self.assertIn('safe_remove_managed_target "$HISTORY_DIR"',source)
+        self.assertIn('ReadWritePaths=${PANEL_AUTH_DIR} ${HISTORY_DIR}',source)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -65,6 +65,7 @@ CLI_AUDIT_ACTION=''
 SERVICE_FILE="${NAIVEPROXY_MANAGER_SERVICE_FILE:-/etc/systemd/system/${SERVICE_NAME}}"
 PANEL_STATE_DIR="${NAIVEPROXY_MANAGER_PANEL_STATE_DIR:-${INSTALL_ROOT}/panel-data}"
 PANEL_AUTH_DIR="${PANEL_STATE_DIR}/auth"
+HISTORY_DIR="${INSTALL_ROOT}/history"
 PANEL_BIN="${NAIVEPROXY_MANAGER_PANEL_BIN:-${INSTALL_ROOT}/bin/naiveproxy-panel}"
 BRIDGE_BIN="${NAIVEPROXY_MANAGER_BRIDGE_BIN:-${INSTALL_ROOT}/bin/naiveproxy-manager-bridge}"
 BRIDGE_SERVICE_FILE="${NAIVEPROXY_MANAGER_BRIDGE_SERVICE_FILE:-/etc/systemd/system/${BRIDGE_SERVICE_NAME}}"
@@ -290,7 +291,7 @@ assert_runtime_paths() {
     "$INSTALL_ROOT" "$CONFIG_DIR" "$STATE_DIR" "$BACKUP_ROOT" "$WEB_ROOT" "$LOG_DIR" \
     "$OUTPUT_DIR" "$CADDY_BIN" "$SELF_INSTALL_PATH" "$MANAGEMENT_COMMAND_PATH" "$SERVICE_FILE" \
     "$LOCK_FILE" "$RUNTIME_DIR" "$BUILD_ROOT" "$PANEL_STATE_DIR" "$PANEL_BIN" \
-    "$PANEL_SERVICE_FILE" "$PANEL_STATUS_FILE"; do
+    "$PANEL_SERVICE_FILE" "$PANEL_STATUS_FILE" "$HISTORY_DIR"; do
     is_safe_absolute_path "$path" || die "Небезопасный служебный путь: ${path}"
   done
   # Runtime/build cleanup must never descend into the backup storage.
@@ -1759,6 +1760,7 @@ prepare_source_built_caddy() {
 
 
 prepare_candidate_binary() {
+  update_progress caddy
   ensure_runtime_dir
   ensure_build_root
   PREPARED_CANDIDATE=''
@@ -1779,6 +1781,7 @@ prepare_candidate_binary() {
 }
 
 prepare_panel_binary() {
+  update_progress panel
   ensure_runtime_dir
   ensure_build_root
   PREPARED_PANEL_CANDIDATE=''
@@ -2020,6 +2023,8 @@ install_layout() {
   install -d -m 0700 -o "$PANEL_USER" -g "$PANEL_GROUP" -- "$PANEL_AUTH_DIR"
   chown "$PANEL_USER:$PANEL_GROUP" "$PANEL_AUTH_DIR"
   chmod 0700 "$PANEL_AUTH_DIR"
+  [[ ! -L "$HISTORY_DIR" && ( ! -e "$HISTORY_DIR" || -d "$HISTORY_DIR" ) ]] || die 'Небезопасный каталог истории.'
+  install -d -m 0700 -o "$PANEL_USER" -g "$PANEL_GROUP" -- "$HISTORY_DIR"
 }
 
 render_service_unit() {
@@ -2079,7 +2084,7 @@ After=network.target
 Type=simple
 User=${PANEL_USER}
 Group=${PANEL_GROUP}
-ExecStart=${PANEL_BIN} -listen 127.0.0.1:${PANEL_PORT} -status-file ${PANEL_STATUS_FILE} -auth-file ${PANEL_AUTH_FILE} -admin-recovery-public-key ${ADMIN_RECOVERY_PUBLIC_KEY}
+ExecStart=${PANEL_BIN} -listen 127.0.0.1:${PANEL_PORT} -status-file ${PANEL_STATUS_FILE} -auth-file ${PANEL_AUTH_FILE} -admin-recovery-public-key ${ADMIN_RECOVERY_PUBLIC_KEY} -history-file ${HISTORY_DIR}/history.sqlite
 Restart=on-failure
 RestartSec=3s
 TimeoutStopSec=5s
@@ -2088,7 +2093,7 @@ PrivateDevices=true
 ProtectSystem=strict
 ProtectHome=true
 ReadOnlyPaths=${PANEL_STATUS_FILE}
-ReadWritePaths=${PANEL_AUTH_DIR}
+ReadWritePaths=${PANEL_AUTH_DIR} ${HISTORY_DIR}
 NoNewPrivileges=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
@@ -2178,7 +2183,7 @@ safe_remove_managed_target() {
   for item in \
     "$CONFIG_DIR" "$CADDY_BIN" "$SERVICE_FILE" "$WEB_ROOT" "$OUTPUT_DIR" \
     "$SELF_INSTALL_PATH" "$MANAGEMENT_COMMAND_PATH" "$CADDY_DATA_DIR" "$LOG_DIR" \
-    "$PANEL_STATE_DIR" "$PANEL_BIN" "$PANEL_SERVICE_FILE" "$BRIDGE_BIN" "$BRIDGE_SERVICE_FILE" "$STATE_DIR"; do
+    "$PANEL_STATE_DIR" "$PANEL_BIN" "$PANEL_SERVICE_FILE" "$BRIDGE_BIN" "$BRIDGE_SERVICE_FILE" "$STATE_DIR" "$HISTORY_DIR"; do
     [[ "$target" == "$item" ]] && allowed=1
   done
   (( allowed == 1 )) || die "Отмена удаления: путь не принадлежит NaiveProxy: ${target}"
@@ -3361,10 +3366,12 @@ apply_installation() {
   local users_file=$3
   local caddy_file=$4
 
+  update_progress backup
   # Service identities must exist before transaction snapshots and file installation.
   ensure_service_identity
   ensure_panel_identity
   begin_transaction
+  update_progress apply
   install_layout
   install_admin_recovery_keys
   prepare_tls_assets
@@ -3391,10 +3398,12 @@ apply_installation() {
   systemctl enable "$SERVICE_NAME" >/dev/null
   systemctl restart "$SERVICE_NAME"
   maybe_fail 'service_started'
+  update_progress health
   run_local_health_checks
 
   replace_client_bundle "$plan_file" "$users_file"
   maybe_fail 'client_bundle_written'
+  update_progress commit
   write_installed_release
   install_manifest
   commit_transaction
@@ -3919,6 +3928,9 @@ stage_installed_binary() {
     local installed_forwardproxy
     installed_forwardproxy=$("$(find_python)" -c 'import json,sys; print(json.load(open(sys.argv[1])).get("forwardproxy",""))' "${PANEL_STATE_DIR}/release.json") || return 1
     [[ "$installed_forwardproxy" == "$FORWARDPROXY_SOURCE_REF" ]] || return 1
+  else
+    # The legacy installation has no verifiable module revision. Rebuild once.
+    return 1
   fi
   installed_version=$("$CADDY_BIN" version 2>/dev/null) || return 1
   grep -Fq "${CADDY_CORE_VERSION}" <<<"$installed_version" || return 1
@@ -4941,7 +4953,7 @@ uninstall_flow() {
   warn "Клиентские файлы будут удалены; резервные копии ${BACKUP_ROOT} сохранятся."
   local target backup_path target_path
   backup_path=$(realpath -m -- "$BACKUP_ROOT")
-  for target in "$CONFIG_DIR" "$STATE_DIR" "$WEB_ROOT" "$LOG_DIR" "$OUTPUT_DIR" "$PANEL_STATE_DIR" "$BUILD_ROOT" "$RUNTIME_DIR" "$(dirname "$CADDY_BIN")"; do
+  for target in "$CONFIG_DIR" "$STATE_DIR" "$WEB_ROOT" "$LOG_DIR" "$OUTPUT_DIR" "$PANEL_STATE_DIR" "$BUILD_ROOT" "$RUNTIME_DIR" "$HISTORY_DIR" "$(dirname "$CADDY_BIN")"; do
     target_path=$(realpath -m -- "$target")
     [[ "$backup_path" != "$target_path" && "$backup_path" != "$target_path/"* ]] || die "Резервные копии находятся внутри удаляемого пути: $target"
   done
@@ -4986,6 +4998,7 @@ uninstall_flow() {
   remove_legacy_management_link
   rm -f -- /run/lock/naiveproxy-manager-bridge-operations.json
   safe_remove_managed_target "$STATE_DIR"
+  safe_remove_managed_target "$HISTORY_DIR"
   rmdir -- "$(dirname "$CADDY_BIN")" 2>/dev/null || true
   cleanup_runtime_dir
   if [[ -f "$RUNTIME_DIR/.owner" && ! -L "$RUNTIME_DIR/.owner" ]] && grep -Fxq "$APP_ID" "$RUNTIME_DIR/.owner"; then
@@ -5179,6 +5192,7 @@ noninteractive_guard() {
 }
 
 apply_noninteractive_loaded_plan() {
+  update_progress dependencies
   validate_settings
   validate_user_arrays || die 'Невалидный набор пользователей.'
   check_supported_platform
@@ -5677,6 +5691,23 @@ cli_dispatch() {
   esac
 }
 
+write_update_status() {
+  local commit=$1 status=$2 stage=$3 temp
+  [[ "$commit" =~ ^[a-f0-9]{40}$ && "$status" =~ ^(running|succeeded|failed)$ && "$stage" =~ ^[a-z_]+$ ]] || return 1
+  [[ -d "$PANEL_STATE_DIR" && ! -L "$PANEL_STATE_DIR" ]] || return 1
+  temp=$(mktemp "${PANEL_STATE_DIR}/.update-status.XXXXXX")
+  printf '{"status":"%s","stage":"%s","commit":"%s","at":%s}\n' "$status" "$stage" "$commit" "$(date +%s)" >"$temp"
+  chmod 0644 "$temp"
+  chown root:root "$temp"
+  mv -fT -- "$temp" "${PANEL_STATE_DIR}/update-status.json"
+}
+
+update_progress() {
+  local commit=${NAIVEPROXY_MANAGER_UPDATE_COMMIT:-}
+  [[ "$commit" =~ ^[a-f0-9]{40}$ ]] || return 0
+  if ! write_update_status "$commit" running "$1"; then warn 'Не удалось сохранить этап обновления.'; fi
+}
+
 write_installed_release() {
   [[ "$PREPARED_PANEL_COMMIT" =~ ^[a-f0-9]{40}$ ]] || return 0
   local temp
@@ -5698,12 +5729,7 @@ run_stable_update() {
   temp=$(mktemp -d "${STATE_DIR}/stable-update.XXXXXX")
   chmod 0700 "$temp"
   script_file="$temp/naiveproxy-manager.sh"
-  update_status_file() {
-    local state=$1 target="$temp/status.json"
-    printf '{"status":"%s","commit":"%s","at":%s}\n' "$state" "$requested" "$(date +%s)" >"$target"
-    install_file_atomically "$target" "${PANEL_STATE_DIR}/update-status.json" 0644 root root
-  }
-  update_status_file running
+  write_update_status "$requested" running verify
   # Separate strict child shell: failures must not be masked by a conditional
   # invocation of the installer functions. The existing installer owns flock.
   (
@@ -5715,13 +5741,14 @@ run_stable_update() {
     download_file "https://api.github.com/repos/get-rked/NaiveProxy/compare/${installed}...${requested}" "$temp/compare.json"
     compare=$("$(find_python)" -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"])' "$temp/compare.json")
     [[ "$compare" == ahead ]]
+    write_update_status "$requested" running download
     download_file "https://raw.githubusercontent.com/get-rked/NaiveProxy/${requested}/naiveproxy-manager.sh" "$script_file"
     chmod 0700 "$script_file"
     bash -n "$script_file"
-    NAIVEPROXY_MANAGER_PINNED_RELEASE="$requested" bash "$script_file" --apply-manifest "$SETTINGS_FILE" "$USERS_FILE" --yes
+    NAIVEPROXY_MANAGER_UPDATE_COMMIT="$requested" NAIVEPROXY_MANAGER_PINNED_RELEASE="$requested" bash "$script_file" --apply-manifest "$SETTINGS_FILE" "$USERS_FILE" --yes
   ) &
   local child=$!
-  if wait "$child"; then update_status_file succeeded; audit_cli update.stable succeeded || true; else rc=$?; update_status_file failed; audit_cli update.stable failed || true; fi
+  if wait "$child"; then write_update_status "$requested" succeeded complete; audit_cli update.stable succeeded || true; else rc=$?; write_update_status "$requested" failed error; audit_cli update.stable failed || true; fi
   rm -rf -- "$temp"
   return "$rc"
 }

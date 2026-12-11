@@ -53,6 +53,7 @@ func strictSecurityJSON(w http.ResponseWriter,r *http.Request,out any)bool{
 }
 func (a *authManager) setupTOTP(w http.ResponseWriter,r *http.Request){
  var in struct{Password string `json:"password"`};if !strictSecurityJSON(w,r,&in){return}
+ if !a.allowLogin(clientIP(r)){http.Error(w,"too many attempts",429);return}
  id,_,ok:=a.session(r);if !ok{http.Error(w,"authentication required",401);return}
  if !a.acquireHashSlot(){http.Error(w,"authentication busy",429);return};defer a.releaseHashSlot()
  a.mu.Lock();defer a.mu.Unlock()

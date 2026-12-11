@@ -104,6 +104,7 @@ func newOperationRegistry() *operationRegistry {
 }
 
 func (b bridge) handle(req request) response {
+ if stableUpdateMutation(req.Operation)&&b.stableUpdateActive(){return response{Error:"stable update is running; retry after completion"}}
 	switch req.Operation {
 	case "health":
 		if len(req.Payload) != 0 && string(req.Payload) != "null" {

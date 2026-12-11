@@ -69,9 +69,9 @@ func TestTOTPVectorReplayAndSecurityEndpoints(t *testing.T){
 
 func TestRenameAndResetRoutesReachBridge(t *testing.T){
  s,credentials:=testServer(t);cookie,csrf:=loginRequestWithCSRF(t,s,credentials)
- var called []string
+ called:=make(chan string,2)
  path:=startManagerTestSocket(t,func(req managerRequest)managerResponse{
-  called=append(called,req.Operation)
+  called<-req.Operation
   return managerResponse{OK:true,Data:json.RawMessage(`{"operation_id":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","status":"accepted","username":"alice"}`)}
  })
  s.manager=newManagerClient(path)
@@ -79,7 +79,7 @@ func TestRenameAndResetRoutesReachBridge(t *testing.T){
   req:=httptest.NewRequest(http.MethodPost,"/api/users/"+x.path,bytes.NewBufferString(x.body));req.AddCookie(cookie);req.Header.Set("X-CSRF-Token",csrf)
   w:=httptest.NewRecorder();s.routes().ServeHTTP(w,req);if w.Code!=202{t.Fatalf("%s: %d %s",x.path,w.Code,w.Body.String())}
  }
- if strings.Join(called,",")!="users.rename,users.reset-traffic"{t.Fatal(called)}
+ if first,second:=<-called,<-called;first!="users.rename"||second!="users.reset-traffic"{t.Fatal(first,second)}
 }
 
 func TestNotificationReadAndResolve(t *testing.T){
