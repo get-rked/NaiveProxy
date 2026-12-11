@@ -1696,5 +1696,14 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("[FAIL] broken", result.stdout)
         self.assertIn("[ OK ] good", result.stdout)
 
+    def test_decoy_publication_checked_before_commit(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        apply = source.split("apply_panel_connection_state() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn('install -d -m 0750 -o root -g "$SERVICE_GROUP" -- "$decoy_root" "$decoy_dir"', apply)
+        self.assertLess(apply.index("verify_published_decoy"), apply.index("commit_transaction"))
+        verify = source.split("verify_published_decoy() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("cmp -s", verify)
+        self.assertIn("--resolve", verify)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

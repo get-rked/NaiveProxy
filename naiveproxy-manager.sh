@@ -4104,8 +4104,10 @@ PY
   begin_transaction
   if [[ "$PANEL_DECOY_ONLY" == '1' ]]; then
     [[ -n "$PANEL_DECOY_DOMAIN" && -s "$PANEL_DECOY_STAGE_FILE" ]] || die 'HTML-заглушка не подготовлена.'
-    local decoy_dir="${CONFIG_DIR}/decoys/${PANEL_DECOY_DOMAIN}"
-    install -d -m 0750 -o root -g "$SERVICE_GROUP" -- "$decoy_dir"
+    local decoy_root="${CONFIG_DIR}/decoys"
+    local decoy_dir="${decoy_root}/${PANEL_DECOY_DOMAIN}"
+    [[ ! -L "$decoy_root" && ! -L "$decoy_dir" ]] || die 'Небезопасный каталог HTML-заглушки.'
+    install -d -m 0750 -o root -g "$SERVICE_GROUP" -- "$decoy_root" "$decoy_dir"
     install_file_atomically "$PANEL_DECOY_STAGE_FILE" "${decoy_dir}/index.html" 0640 root "$SERVICE_GROUP"
   fi
   install_candidate_config "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
@@ -4127,12 +4129,29 @@ PY
     wait_for_decoy_domain_tls "$PANEL_DECOY_DOMAIN"
   fi
   run_panel_user_health_checks
+  if [[ "$PANEL_DECOY_ONLY" == 1 ]]; then verify_published_decoy "$PANEL_DECOY_DOMAIN" "$PANEL_DECOY_STAGE_FILE"; fi
   replace_client_bundle "${artifacts[0]}" "${artifacts[1]}"
   maybe_fail 'client_bundle_written'
   install_manifest
   commit_transaction
 }
 
+
+# A successful restart is insufficient: check that the selected HTTPS
+# virtual host serves exactly the newly installed HTML, without browser cache.
+verify_published_decoy() {
+  local domain=$1 expected=$2 received
+  received=$(mktemp "${RUNTIME_DIR}/decoy-verify.XXXXXX")
+  if ! curl --noproxy '*' -fsS --resolve "${domain}:443:127.0.0.1" \
+      --connect-timeout 4 --max-time 15 -H 'Cache-Control: no-cache' \
+      "https://${domain}/" -o "$received" || ! cmp -s -- "$expected" "$received"; then
+    rm -f -- "$received"
+    die 'Caddy не отдал сохранённый HTML для выбранного домена; выполняется откат.'
+    return 1
+  fi
+  rm -f -- "$received"
+  success 'Опубликованный HTML совпадает с сохранённым файлом.'
+}
 
 parse_panel_decoy_change_request() {
   local parsed

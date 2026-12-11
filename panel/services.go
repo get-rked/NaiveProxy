@@ -252,8 +252,10 @@ func (s panelServices) ValidateCaddyConfig(ctx context.Context)error{
 type panelDecoyConfig struct {
  Domains []string `json:"domains"`
  Sites map[string]string `json:"sites"`
- Domain string `json:"domain,omitempty"`
- HTML string `json:"html,omitempty"`
+}
+type panelDecoyUpdate struct {
+ Domain string `json:"domain"`
+ HTML string `json:"html"`
 }
 func (s panelServices) DecoyConfig(ctx context.Context)(panelDecoyConfig,error){
  var result panelDecoyConfig
@@ -262,7 +264,7 @@ func (s panelServices) DecoyConfig(ctx context.Context)(panelDecoyConfig,error){
  if result.Sites==nil {result.Sites=map[string]string{}}
  return result,nil
 }
-func (s panelServices) UpdateDecoy(ctx context.Context,value panelDecoyConfig)(acceptedOperation,error){
+func (s panelServices) UpdateDecoy(ctx context.Context,value panelDecoyUpdate)(acceptedOperation,error){
  var result acceptedOperation
  if err:=s.call(ctx,"decoy.update",value,&result);err!=nil{return acceptedOperation{},err}
  if !panelOperationIDPattern.MatchString(result.OperationID)||result.Status!="accepted"{return acceptedOperation{},errors.New("manager returned invalid decoy operation")}

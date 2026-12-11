@@ -28,6 +28,7 @@ import (
 )
 
 const maxMessageSize = 128 * 1024
+const maxDecoyMessageSize = 640 * 1024
 const maxConcurrentBridgeConnections = 32
 const managerCommandTimeout = 300 * time.Second
 
@@ -807,9 +808,9 @@ func resolveDomainIPs(domain string) []string {
 func serveConnection(conn net.Conn, b bridge) {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
-	reader := bufio.NewReader(io.LimitReader(conn, maxMessageSize+1))
+	reader := bufio.NewReader(io.LimitReader(conn, maxDecoyMessageSize+1))
 	line, err := reader.ReadBytes('\n')
-	if err != nil || len(line) > maxMessageSize {
+	if err != nil || len(line) > maxDecoyMessageSize {
 		_ = json.NewEncoder(conn).Encode(response{Error: "invalid request"})
 		return
 	}
@@ -824,7 +825,10 @@ func serveConnection(conn net.Conn, b bridge) {
 		_ = json.NewEncoder(conn).Encode(response{Error: "invalid request"})
 		return
 	}
-	_ = json.NewEncoder(conn).Encode(b.handle(req))
+	if len(line)>maxMessageSize && req.Operation!="decoy.update" {
+  _=json.NewEncoder(conn).Encode(response{Error:"invalid request"});return
+ }
+ _ = json.NewEncoder(conn).Encode(b.handle(req))
 }
 
 func prepareSocket(path, group string) (net.Listener, error) {

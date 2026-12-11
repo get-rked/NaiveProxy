@@ -62,7 +62,10 @@ func (b bridge) startDecoyChange(req request)response{
  if d.Decode(&payload)!=nil||d.Decode(new(any))!=io.EOF||!validConnectionDomain(payload.Domain)||!validDecoyHTML(payload.HTML){return response{Error:"invalid decoy configuration"}}
  payload.Domain=strings.ToLower(strings.TrimSuffix(payload.Domain,"."))
  if err:=validateManagerCommand(b.managerCommand);err!=nil{return response{Error:"decoy management is unavailable"}}
- encoded,err:=json.Marshal(req);if err!=nil||len(encoded)>maxMessageSize{return response{Error:"invalid decoy configuration"}}
+ cfg,err:=b.readDecoyConfig();if err!=nil{return response{Error:"decoy configuration is unavailable"}}
+ configured:=false;for _,domain:=range cfg.Domains{if domain==payload.Domain{configured=true;break}}
+ if !configured{return response{Error:"domain is not configured"}}
+ encoded,err:=json.Marshal(request{Operation:req.Operation,Payload:req.Payload});if err!=nil||len(encoded)>maxDecoyMessageSize{return response{Error:"invalid decoy configuration"}}
  var token [32]byte;if _,err=rand.Read(token[:]);err!=nil{return response{Error:"decoy management is unavailable"}}
  id:=hex.EncodeToString(token[:]);now:=time.Now()
  b.operations.mu.Lock()
