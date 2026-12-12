@@ -24,19 +24,23 @@ export function PanelTheme({children,nonce}:{children:React.ReactNode;nonce:stri
  }}>{children}</ConfigProvider></ThemeContext.Provider>
 }
 const themeLabels:Record<ThemeMode,string>={light:"Светлая",system:"Системная",dark:"Тёмная"};
+const nextThemeLabels:Record<ThemeMode,string>={light:"светлую",system:"системную",dark:"тёмную"};
 export function ThemeControl(){
  const {mode,setMode}=useContext(ThemeContext);
- const maskId=React.useId();
  const next=nextThemeMode(mode);
- const label="Тема: "+themeLabels[mode]+". Переключить на "+themeLabels[next].toLowerCase();
+ const label="Тема: "+themeLabels[mode]+". Переключить на "+nextThemeLabels[next];
  return <button type="button" className="theme-control" data-mode={mode} title={label} aria-label={label} onClick={()=>setMode(next)}>
-  <svg className="theme-glyph" viewBox="0 0 32 32" width="23" height="23" aria-hidden="true" focusable="false">
-   <defs><mask id={maskId} x="0" y="0" width="32" height="32" maskUnits="userSpaceOnUse"><rect width="32" height="32" fill="#fff"/><circle className="theme-cutout" cx="16" cy="16" r="8" fill="#000"/></mask></defs>
-   <g className="theme-main" mask={`url(#${maskId})`}><circle className="theme-orb" cx="16" cy="16" r="8" fill="currentColor"/></g>
-   <g className="theme-rays" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round">
-    {Array.from({length:8},(_,i)=><path className={i>=2&&i<=4?"theme-ray theme-ray-right":"theme-ray"} key={i} d="M16 3.2v3.2" transform={`rotate(${i*45-45} 16 16)`}/>)}
+  <svg className="theme-glyph" viewBox="0 0 32 32" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+   <g className="theme-symbol theme-sun">
+    <circle cx="16" cy="16" r="6"/>
+    {Array.from({length:8},(_,i)=><path key={i} d="M16 3.5v3" transform={`rotate(${i*45} 16 16)`}/>)}
    </g>
-   <g className="theme-system-symbol" fill="currentColor"><path d="M14.7 8.2a7.8 7.8 0 0 0 0 15.6Z"/><path d="M17.3 7.5a8.6 8.6 0 0 1 0 17 10.1 10.1 0 0 0 0-17Z"/></g>
+   <g className="theme-symbol theme-system">
+    <path d="M13.5 9.5a7 7 0 0 0 0 13M16 3.5v3M7.2 7.2l2.2 2.2M3.5 16h3M7.2 24.8l2.2-2.2M16 25.5v3M19 6a10.5 10.5 0 0 1 0 20"/>
+   </g>
+   <g className="theme-symbol theme-moon">
+    <path d="M18 5.2A11 11 0 1 0 26.8 19 9 9 0 0 1 18 5.2Z"/>
+   </g>
   </svg>
  </button>
 }

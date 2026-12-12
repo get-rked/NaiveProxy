@@ -197,25 +197,17 @@ html,body,#root{min-height:100%;margin:0}
 .topbar-breadcrumb{display:flex;align-items:center;gap:10px;min-width:0;flex-wrap:wrap}
 .breadcrumb-prefix{color:var(--atlas-muted);font-size:12px}
 .topbar-actions{margin-left:auto}
-/* Circular theme control: animated vector artwork, no dropdown or image assets. */
-.theme-control{box-sizing:border-box;display:inline-grid;place-items:center;vertical-align:middle;flex:none;width:36px;height:36px;min-width:36px;padding:0;border:1px solid #1977d4;border-radius:50%;background:radial-gradient(ellipse at 29% 15%,#69caff 0%,#2798f2 31%,#0877df 69%,#0060bd 100%);color:#fff;box-shadow:inset 0 1px 2px #ffffff65,0 2px 6px #0968c433;cursor:pointer;touch-action:manipulation;transition:box-shadow .22s ease,filter .22s ease,transform .18s ease}
-.theme-control:hover{filter:brightness(1.09);box-shadow:inset 0 1px 2px #ffffff80,0 3px 9px #0968c455}
-.theme-control:active{transform:scale(.94)}
+/* Atlas toolbar theme control — approved neutral circular variant. */
+.theme-control{box-sizing:border-box;display:inline-grid;place-items:center;vertical-align:middle;flex:none;width:36px;height:36px;min-width:36px;padding:0;border:1px solid var(--atlas-line);border-radius:50%;background:var(--atlas-card);color:var(--atlas-text);box-shadow:0 1px 3px rgba(16,24,40,.09);cursor:pointer;touch-action:manipulation;transition:background .22s ease,color .22s ease,border-color .22s ease,box-shadow .22s ease,transform .18s ease}
+.theme-control:hover{background:var(--atlas-hover);color:var(--atlas-accent);border-color:var(--atlas-accent);box-shadow:0 2px 5px rgba(16,24,40,.1)}
+.theme-control:active{transform:scale(.94);box-shadow:none}
 .theme-control:focus-visible{outline:2px solid var(--atlas-accent);outline-offset:3px}
-.theme-glyph{display:block;overflow:visible}
-.theme-glyph .theme-orb,.theme-glyph .theme-cutout,.theme-glyph .theme-rays,.theme-glyph .theme-ray-right,.theme-glyph .theme-main,.theme-glyph .theme-system-symbol{transform-origin:16px 16px;transition:transform .42s cubic-bezier(.22,.75,.22,1),opacity .3s ease}
-.theme-glyph .theme-orb{transform:scale(.67)}
-.theme-glyph .theme-cutout{transform:translate(17px,-17px)}
-.theme-glyph .theme-rays{opacity:1;transform:rotate(0deg) scale(1)}
-.theme-glyph .theme-system-symbol{opacity:0;transform:rotate(-25deg) scale(.8)}
-.theme-control[data-mode="dark"] .theme-orb{transform:scale(1.14)}
-.theme-control[data-mode="dark"] .theme-cutout{transform:translate(5px,-4px)}
-.theme-control[data-mode="dark"] .theme-rays{opacity:0;transform:rotate(75deg) scale(.5)}
-.theme-control[data-mode="system"] .theme-main{opacity:0;transform:rotate(-20deg) scale(.85)}
-.theme-control[data-mode="system"] .theme-system-symbol{opacity:1;transform:rotate(0deg) scale(1)}
-.theme-control[data-mode="system"] .theme-ray-right{opacity:0}
-.theme-control[data-mode="system"] .theme-rays{transform:rotate(0deg) scale(.95)}
-@media(prefers-reduced-motion:reduce){.theme-control,.theme-glyph .theme-orb,.theme-glyph .theme-cutout,.theme-glyph .theme-rays,.theme-glyph .theme-ray-right,.theme-glyph .theme-main,.theme-glyph .theme-system-symbol{transition:none}.theme-control:active{transform:none}}
+.theme-glyph{display:block;overflow:visible;pointer-events:none}
+.theme-glyph .theme-symbol{transform-origin:16px 16px;opacity:0;transform:rotate(-30deg) scale(.7);transition:transform .42s cubic-bezier(.22,.75,.22,1),opacity .24s ease}
+.theme-control[data-mode="light"] .theme-sun,.theme-control[data-mode="system"] .theme-system,.theme-control[data-mode="dark"] .theme-moon{opacity:1;transform:rotate(0deg) scale(1)}
+:root[data-theme="dark"] .theme-control{box-shadow:0 1px 3px rgba(0,0,0,.2)}
+@media(prefers-reduced-motion:reduce){.theme-control,.theme-glyph .theme-symbol{transition:none}.theme-control:active{transform:none}}
+
 .content{min-width:0;max-width:1800px;width:100%;margin-inline:auto;padding:28px 24px}
 .page-heading{margin-bottom:23px}
 .page-heading h3{font-size:30px!important;letter-spacing:-.9px;line-height:1.2}
