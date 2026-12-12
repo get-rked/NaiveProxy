@@ -1,10 +1,11 @@
 import React,{useEffect,useRef,useState} from "react";
 import {singBoxProfileLinks,commonSubscriptionLink} from "./subscriptionLinks";
 import QRCode from "qrcode";
-import {Button,Card,Collapse,DatePicker,Divider,Form,Input,InputNumber,Modal,Popconfirm,Select,Space,Table,Tag,Typography,message,Tooltip,Popover,Progress,Switch} from "antd";
-import {CopyOutlined,PlusOutlined,LinkOutlined,EditOutlined,DeleteOutlined,ReloadOutlined,InfoCircleOutlined} from "@ant-design/icons";
+import {Button,Card,Collapse,DatePicker,Divider,Drawer,Form,Input,InputNumber,Modal,Popconfirm,Select,Space,Table,Tag,Typography,message,Tooltip,Popover,Progress,Switch,Segmented} from "antd";
+import {CopyOutlined,PlusOutlined,LinkOutlined,EditOutlined,DeleteOutlined,ReloadOutlined,InfoCircleOutlined,UserOutlined,TeamOutlined,SearchOutlined,MobileOutlined,CheckCircleOutlined,ClockCircleOutlined} from "@ant-design/icons";
 import dayjs,{Dayjs} from "dayjs";
 import type {Bundle,PanelUser,UserMutation,UserPolicy} from "../../shared/models";
+import {filterUsers,summarizeUsers,type UserFilter} from "./userDirectory";
 
 type Props={users:PanelUser[];loading:boolean;onMutate:(mutation:UserMutation)=>Promise<void>;onLoadLinks:(username:string)=>Promise<Bundle>;onLoadSubscription:(username:string)=>Promise<string>};
 type UserFormValues={username:string;password:string;expires?:Dayjs|null;limit?:number};
@@ -56,23 +57,31 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks,onLoadSubs
  const [subscriptionQR,setSubscriptionQR]=useState(""),[singBoxQR,setSingBoxQR]=useState("");
  const [singBoxJSON,setSingBoxJSON]=useState("");
  const linkRequest=useRef(0);
+ const [query,setQuery]=useState(""),[filter,setFilter]=useState<UserFilter>("all"),[tablePage,setTablePage]=useState(1);
+ const [saving,setSaving]=useState(false);
+ const summary=summarizeUsers(users),visibleUsers=filterUsers(users,query,filter);
  const [userForm]=Form.useForm(),[editForm]=Form.useForm();
  async function createUser(v:UserFormValues){
+  if(saving)return;
+  setSaving(true);
   try{
    await onMutate({action:"create",payload:{username:v.username,password:v.password,expires_at:v.expires?.toISOString()||"",traffic_limit_bytes:gigabytesToBytes(v.limit),disabled:false}});
    setCreateOpen(false);userForm.resetFields();
-  }catch{}
+  }catch{}finally{setSaving(false)}
  }
  async function updatePolicy(user:PanelUser,patch:Partial<UserPolicy>,username=user.username){
   await onMutate({action:"update",payload:{username,...policyFor(user,patch)}});
  }
  async function editUserSubmit(v:{username:string;password?:string;expires?:Dayjs|null;limit?:number}){
-  if(!editUser)return;
+  if(!editUser||saving)return;
+  setSaving(true);
+  try{
   const oldUsername=editUser.username,newUsername=v.username.trim();
   if(newUsername!==oldUsername){await onMutate({action:"rename",payload:{username:oldUsername,new_username:newUsername,...(v.password?{password:v.password}:{})}});}
   else if(v.password){await onMutate({action:"rotate",payload:{username:oldUsername,password:v.password}});}
   await updatePolicy(editUser,{expires_at:v.expires?.toISOString()||"",traffic_limit_bytes:gigabytesToBytes(v.limit)},newUsername);
   setEditUser(undefined);editForm.resetFields();
+  }catch{}finally{setSaving(false)}
  }
  async function showLinks(username:string){
   const request=++linkRequest.current;
@@ -113,8 +122,8 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks,onLoadSubs
  const transport=bundle?.naive_link.startsWith("naive+https://")?"HTTPS / HTTP/2":"—";
  const linkFields=bundle?[{key:"naive",title:"NaiveProxy",value:bundle.naive_link,qr:bundle.naive_qr,hint:"Подключение NaiveProxy по HTTPS / HTTP/2."},{key:"shadowrocket",title:"Shadowrocket",value:bundle.shadowrocket_link,qr:bundle.shadowrocket_qr,hint:"Для Shadowrocket используется HTTPS / HTTP/2."}]:[];
  const columns=[
-  {title:"Действия",key:"actions",width:200,render:(_:unknown,r:PanelUser)=><Space size={12} className="user-row-actions">
-   <Tooltip title="Ссылка и QR-код"><Button type="text" size="small" icon={<LinkOutlined/>} onClick={()=>void showLinks(r.username)}/></Tooltip>
+  {title:"Действия",key:"actions",width:200,render:(_:unknown,r:PanelUser)=><Space size={4} className="user-row-actions">
+   <Tooltip title="Ссылка и QR-код"><Button aria-label="Ссылка и QR-код" type="text" size="small" icon={<LinkOutlined/>} onClick={()=>void showLinks(r.username)}/></Tooltip>
    <Popover trigger="click" placement="bottomLeft" content={<div className="user-info-popover">
     <Typography.Text strong>{r.username}</Typography.Text>
     <div><span>Статус</span><b>{r.disabled?"Отключён":r.online?"В сети":"Не в сети"}</b></div>
@@ -122,44 +131,50 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks,onLoadSubs
     <div><span>Последнее подключение</span><b>{r.last_seen?new Date(r.last_seen).toLocaleString("ru-RU"):"Нет данных"}</b></div>
     <div><span>IP клиента</span><b>{r.last_remote_ip||"Не определён"}</b></div>
     <div><span>Клиентское приложение</span><b>{r.last_user_agent||"Нет данных"}</b></div>
-   </div>}><Tooltip title="Информация о пользователе"><Button type="text" size="small" icon={<InfoCircleOutlined/>}/></Tooltip></Popover>
-   <Popconfirm title={"Сбросить счётчик трафика пользователя "+r.username+"?"} description="Отправленный и полученный трафик будут обнулены." onConfirm={()=>void onMutate({action:"reset-traffic",payload:{username:r.username}})}><Tooltip title="Сбросить трафик"><Button type="text" size="small" icon={<ReloadOutlined/>}/></Tooltip></Popconfirm>
-   <Tooltip title="Изменить"><Button type="text" size="small" icon={<EditOutlined/>} onClick={()=>{setEditUser(r);editForm.setFieldsValue({username:r.username,password:"",expires:r.expires_at?dayjs(r.expires_at):null,limit:bytesToGigabytes(r.traffic_limit_bytes||0)})}}/></Tooltip>
-   <Popconfirm title={"Удалить пользователя "+r.username+"?"} onConfirm={()=>void onMutate({action:"delete",payload:{username:r.username}})}><Tooltip title="Удалить"><Button type="text" danger size="small" icon={<DeleteOutlined/>}/></Tooltip></Popconfirm>
+   </div>}><Tooltip title="Информация о пользователе"><Button aria-label="Информация о пользователе" type="text" size="small" icon={<InfoCircleOutlined/>}/></Tooltip></Popover>
+   <Popconfirm title={"Сбросить счётчик трафика пользователя "+r.username+"?"} description="Отправленный и полученный трафик будут обнулены." onConfirm={()=>void onMutate({action:"reset-traffic",payload:{username:r.username}})}><Tooltip title="Сбросить трафик"><Button aria-label="Сбросить трафик" type="text" size="small" icon={<ReloadOutlined/>}/></Tooltip></Popconfirm>
+   <Tooltip title="Изменить"><Button aria-label="Изменить" type="text" size="small" icon={<EditOutlined/>} onClick={()=>{setEditUser(r);editForm.setFieldsValue({username:r.username,password:"",expires:r.expires_at?dayjs(r.expires_at):null,limit:bytesToGigabytes(r.traffic_limit_bytes||0)})}}/></Tooltip>
+   <Popconfirm title={"Удалить пользователя "+r.username+"?"} onConfirm={()=>void onMutate({action:"delete",payload:{username:r.username}})}><Tooltip title="Удалить"><Button aria-label="Удалить пользователя" type="text" danger size="small" icon={<DeleteOutlined/>}/></Tooltip></Popconfirm>
   </Space>},
-  {title:"Включён",key:"enabled",width:84,align:"center" as const,render:(_:unknown,r:PanelUser)=><Switch size="small" checked={!r.disabled} onChange={checked=>void updatePolicy(r,{disabled:!checked})}/>},
-  {title:"В сети",key:"online",width:92,align:"center" as const,render:(_:unknown,r:PanelUser)=><Tag className={r.online?"user-online-tag":"user-offline-tag"}>{r.online?"В сети":"Не в сети"}</Tag>},
-  {title:"Клиент",dataIndex:"username",key:"username",width:180,render:(v:string)=><Typography.Text strong className="user-client-name">{v}</Typography.Text>},
+  {title:"Включён",key:"enabled",width:84,align:"center" as const,render:(_:unknown,r:PanelUser)=><Switch aria-label={"Включён: "+r.username} size="small" checked={!r.disabled} onChange={checked=>void updatePolicy(r,{disabled:!checked})}/>},
+  {title:"В сети",key:"online",width:92,align:"center" as const,render:(_:unknown,r:PanelUser)=><Tag className={r.online?"user-online-tag":"user-offline-tag"}><span className="atlas-status-dot"/>{r.online?"В сети":"Не в сети"}</Tag>},
+  {title:"Клиент",dataIndex:"username",key:"username",width:180,render:(v:string)=><div className="atlas-user-identity"><span className="atlas-user-avatar" aria-hidden="true">{v.slice(0,2).toUpperCase()}</span><Typography.Text strong className="user-client-name">{v}</Typography.Text></div>},
   {title:"Трафик",key:"traffic",width:270,render:(_:unknown,r:PanelUser)=>{
    const unlimited=!r.traffic_limit_bytes;
    const percent=unlimited?0:Math.min(100,r.used_bytes/r.traffic_limit_bytes*100);
-   return <Tooltip placement="top" title={<div className="user-traffic-tooltip"><div>↑ Отправлено: {formatBytes(r.uploaded_bytes||0)}</div><div>↓ Получено: {formatBytes(r.downloaded_bytes||0)}</div></div>}><div className="user-traffic-cell"><div className="user-traffic-total">{formatBytes(r.used_bytes)} <span>/ {unlimited?"∞":formatBytes(r.traffic_limit_bytes)}</span></div><Progress percent={unlimited?100:percent} showInfo={false} size="small" strokeColor="var(--atlas-accent)" trailColor="var(--atlas-line)"/></div></Tooltip>;
+   return <Tooltip placement="top" title={<div className="user-traffic-tooltip"><div>↑ Отправлено: {formatBytes(r.uploaded_bytes||0)}</div><div>↓ Получено: {formatBytes(r.downloaded_bytes||0)}</div></div>}><div className="user-traffic-cell"><div className="user-traffic-total">{formatBytes(r.used_bytes)} <span>/ {unlimited?"∞":formatBytes(r.traffic_limit_bytes)}</span></div>{unlimited?<span className="atlas-unlimited">Без лимита</span>:<Progress percent={percent} showInfo={false} size="small" strokeColor="var(--atlas-accent)" trailColor="var(--atlas-line)"/>}</div></Tooltip>;
   }},
-  {title:"Устройство",key:"device",width:140,align:"center" as const,render:(_:unknown,r:PanelUser)=><Button type="link" onClick={()=>setDeviceUser(r)}>Показать</Button>},
+  {title:"Устройство",key:"device",width:140,align:"center" as const,render:(_:unknown,r:PanelUser)=><Button className="atlas-device-button" size="small" icon={<MobileOutlined/>} aria-label={"Устройства и последнее подключение: "+r.username} onClick={()=>setDeviceUser(r)}>{r.active_devices??0}</Button>},
   {title:"Остаток",key:"remaining",width:110,align:"center" as const,render:(_:unknown,r:PanelUser)=><span className="user-metric-pill">{r.traffic_limit_bytes?formatBytes(Math.max(0,r.traffic_limit_bytes-r.used_bytes)):"∞"}</span>},
   {title:"Длительность",key:"duration",width:130,align:"center" as const,render:(_:unknown,r:PanelUser)=><span className="user-metric-pill">{r.expires_at?(()=>{const ms=new Date(r.expires_at).getTime()-Date.now();if(ms<=0)return "Истёк";const days=Math.ceil(ms/86400000);return days+" дн."})():"∞"}</span>}
  ];
  return <>
   <div className="page-heading"><div><Typography.Title level={3}>Пользователи</Typography.Title><Typography.Text type="secondary">Учётные записи, активные сессии, срок действия и лимиты трафика</Typography.Text></div><Button type="primary" icon={<PlusOutlined/>} onClick={()=>setCreateOpen(true)}>Добавить пользователя</Button></div>
-  <Card className="users-table-card"><Table className="users-table" rowKey="username" loading={loading} dataSource={users} pagination={{pageSize:10}} columns={columns} scroll={{x:1280}} locale={{emptyText:"Пользователей пока нет"}}/></Card>
-  <Modal title="Новый пользователь" open={createOpen} onCancel={()=>setCreateOpen(false)} onOk={()=>userForm.submit()} okText="Создать">
-   <Form form={userForm} layout="vertical" onFinish={createUser}>
+  <div className="atlas-user-summary">
+   {[{label:"Пользователи",value:summary.total,icon:<TeamOutlined/>},{label:"В сети",value:summary.online,icon:<CheckCircleOutlined/>},{label:"Включены",value:summary.enabled,icon:<UserOutlined/>},{label:"Активные устройства",value:summary.devices,icon:<MobileOutlined/>}].map(item=><div className="atlas-summary-tile" key={item.label}><span className="atlas-tile-icon">{item.icon}</span><div><span>{item.label}</span><strong>{item.value}</strong></div></div>)}
+  </div>
+  <Card className="users-table-card atlas-table-card">
+   <div className="atlas-table-toolbar"><div><strong>Список пользователей</strong><small>Показано {visibleUsers.length} из {users.length}</small></div><div className="atlas-table-filters"><Segmented<UserFilter> aria-label="Фильтр пользователей" value={filter} onChange={v=>{setFilter(v);setTablePage(1)}} options={[{label:"Все",value:"all"},{label:"В сети",value:"online"},{label:"Не в сети",value:"offline"},{label:"Отключены",value:"disabled"}]}/><Input aria-label="Поиск по логину" prefix={<SearchOutlined/>} placeholder="Поиск по логину" allowClear value={query} onChange={e=>{setQuery(e.target.value);setTablePage(1)}}/></div></div>
+   <Table className="users-table" rowKey="username" loading={loading} dataSource={visibleUsers} pagination={{current:Math.min(tablePage,Math.max(1,Math.ceil(visibleUsers.length/10))),pageSize:10,onChange:setTablePage,showSizeChanger:false,showTotal:total=>"Всего: "+total}} columns={[columns[3],columns[1],columns[2],...columns.slice(4),columns[0]]} scroll={{x:1280}} locale={{emptyText:users.length?"Нет пользователей по выбранным условиям":"Пользователей пока нет"}}/>
+  </Card>
+  <Drawer forceRender rootClassName="atlas-user-drawer" width={540} title={<div className="atlas-dialog-title"><span className="atlas-tile-icon"><PlusOutlined/></span><div>Новый пользователь<small>Создание учётной записи</small></div></div>} open={createOpen} onClose={()=>{if(!saving)setCreateOpen(false)}} maskClosable={!saving} keyboard={!saving} footer={<div className="atlas-dialog-footer"><Button disabled={saving} onClick={()=>setCreateOpen(false)}>Отмена</Button><Button type="primary" loading={saving} onClick={()=>userForm.submit()}>Создать пользователя</Button></div>}>
+   <Form form={userForm} layout="vertical" onFinish={createUser} disabled={saving} className="atlas-form"><div className="atlas-form-section"><h3><UserOutlined/> Учётные данные</h3><p>Логин и пароль для подключения к прокси.</p>
     <Form.Item name="username" label="Логин" rules={[{required:true,pattern:/^[A-Za-z0-9._-]{1,64}$/}]}><Input/></Form.Item>
-    <Form.Item name="password" label="Пароль" rules={[{required:true,min:12,max:128}]}><Space.Compact style={{width:"100%"}}><Input autoComplete="new-password"/><Button aria-label="Сгенерировать пароль" title="Сгенерировать случайный пароль" icon={<ReloadOutlined/>} onClick={()=>userForm.setFieldsValue({password:generatePassword()})}/></Space.Compact></Form.Item>
-    <Form.Item name="expires" label="Действует до (необязательно)"><DatePicker showTime style={{width:"100%"}}/></Form.Item>
+    <Form.Item label="Пароль" required><Space.Compact style={{width:"100%"}}><Form.Item name="password" noStyle rules={[{required:true,min:12,max:128}]}><Input aria-label="Пароль" autoComplete="new-password"/></Form.Item><Button aria-label="Сгенерировать пароль" title="Сгенерировать случайный пароль" icon={<ReloadOutlined/>} onClick={()=>userForm.setFieldsValue({password:generatePassword()})}/></Space.Compact></Form.Item>
+    </div><div className="atlas-form-section"><h3><ClockCircleOutlined/> Ограничения доступа</h3><p>Необязательные срок действия и лимит трафика.</p><Form.Item name="expires" label="Действует до (необязательно)"><DatePicker showTime style={{width:"100%"}}/></Form.Item>
     <Form.Item name="limit" label="Лимит трафика, ГБ" initialValue={0} extra="0 — без ограничения; 1 ГБ = 1024 МБ"><InputNumber min={0} step={0.1} precision={2} style={{width:"100%"}}/></Form.Item>
-   </Form>
-  </Modal>
-  <Modal title={"Изменить пользователя — "+(editUser?.username||"")} open={!!editUser} onCancel={()=>{setEditUser(undefined);editForm.resetFields()}} onOk={()=>editForm.submit()} okText="Сохранить">
-   <Form form={editForm} layout="vertical" onFinish={editUserSubmit}>
+   </div></Form>
+  </Drawer>
+  <Drawer forceRender rootClassName="atlas-user-drawer" width={540} title={<div className="atlas-dialog-title"><span className="atlas-tile-icon"><EditOutlined/></span><div>Изменить пользователя<small>{editUser?.username}</small></div></div>} open={!!editUser} onClose={()=>{if(!saving){setEditUser(undefined);editForm.resetFields()}}} maskClosable={!saving} keyboard={!saving} footer={<div className="atlas-dialog-footer"><Button disabled={saving} onClick={()=>{setEditUser(undefined);editForm.resetFields()}}>Отмена</Button><Button type="primary" loading={saving} onClick={()=>editForm.submit()}>Сохранить изменения</Button></div>}>
+   <Form form={editForm} layout="vertical" onFinish={editUserSubmit} disabled={saving} className="atlas-form"><div className="atlas-form-section"><h3><UserOutlined/> Учётные данные</h3><p>Оставьте пароль пустым, чтобы не менять его.</p>
     <Form.Item name="username" label="Логин" rules={[{required:true,pattern:/^[A-Za-z0-9._-]{1,64}$/}]}><Input/></Form.Item>
     <Form.Item name="password" label="Новый пароль (пусто — без изменений)" rules={[{min:12,max:128}]}><Input.Password autoComplete="new-password"/></Form.Item>
-    <Form.Item name="expires" label="Действует до (пусто — без срока)"><DatePicker showTime allowClear style={{width:"100%"}}/></Form.Item>
+    </div><div className="atlas-form-section"><h3><ClockCircleOutlined/> Ограничения доступа</h3><p>Управление сроком и объёмом трафика.</p><Form.Item name="expires" label="Действует до (пусто — без срока)"><DatePicker showTime allowClear style={{width:"100%"}}/></Form.Item>
     <Form.Item name="limit" label="Лимит трафика, ГБ" extra="0 — без ограничения"><InputNumber min={0} step={0.1} precision={2} style={{width:"100%"}}/></Form.Item>
-   </Form>
-  </Modal>
-  <Modal title={"Последнее подключение — "+(deviceUser?.username||"")} open={!!deviceUser} onCancel={()=>setDeviceUser(undefined)} footer={<Button onClick={()=>setDeviceUser(undefined)}>Закрыть</Button>} width={560}>
-   {deviceUser?(()=>{const connection=lastConnectionFor(deviceUser);return <div className="user-info-popover">
+   </div></Form>
+  </Drawer>
+  <Modal className="atlas-detail-modal" title={"Последнее подключение — "+(deviceUser?.username||"")} open={!!deviceUser} onCancel={()=>setDeviceUser(undefined)} footer={<Button onClick={()=>setDeviceUser(undefined)}>Закрыть</Button>} width={560}>
+   {deviceUser?(()=>{const connection=lastConnectionFor(deviceUser);return <div className="user-info-popover atlas-details-grid">
     <div><span>Дата и время</span><b>{connection.last_seen?new Date(connection.last_seen).toLocaleString("ru-RU"):"Нет данных"}</b></div>
     <div><span>IP-адрес</span><b>{connection.remote_ip||"Нет данных"}</b></div>
     <div><span>Местоположение</span><b>{[connection.city,connection.region,connection.country].filter(Boolean).join(", ")||"Нет данных"}</b></div>
@@ -170,10 +185,9 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks,onLoadSubs
   </Modal>
   <Modal className="connection-links-modal" title={"Ссылки подключения — "+linkUser} open={!!linkUser} onCancel={()=>{linkRequest.current++;setLinkUser("");setBundle(undefined);setSubscriptionURL("");setSubscriptionQR("");setSingBoxQR("");setSingBoxJSON("")}} footer={null} width={500} destroyOnClose>
    {!bundle?<Typography.Text type="secondary">Загружаем ссылки и QR-коды…</Typography.Text>:<div className="connection-links-content">
-    <div className="connection-link-field"><Typography.Text>Домен подключения</Typography.Text><Select disabled value={domain} options={[{value:domain,label:domain}]}/></div>
-    <div className="connection-link-field"><Typography.Text>Транспорт NaiveProxy</Typography.Text><Select disabled value={transport} options={[{value:transport,label:transport}]}/></div>
+    <div className="atlas-link-details"><div><small>Домен подключения</small><strong>{domain}</strong></div><div><small>Транспорт NaiveProxy</small><strong>{transport}</strong></div></div>
     <Divider/>
-    <div className="connection-link-field"><Typography.Text strong>Общая подписка</Typography.Text><Input readOnly value={selectedSubscription}/><Typography.Text type="secondary" className="connection-link-hint">Общий QR-код для sing-box и Shadowrocket. При сканировании обычной камерой открывается страница скачивания конфигураций. Отдельные QR-коды приложений доступны ниже.</Typography.Text>{subscriptionQR?<img className="qr-image subscription-qr" src={subscriptionQR} alt="QR-код общей подписки"/>:<Typography.Text type="secondary">QR-код пока недоступен. Можно скопировать ссылку.</Typography.Text>}<Button type="primary" block icon={<CopyOutlined/>} disabled={!selectedSubscription} onClick={()=>void copy(selectedSubscription)}>Скопировать ссылку общей подписки</Button></div>
+    <div className="connection-link-field atlas-subscription"><Typography.Text strong>Общая подписка</Typography.Text><Input readOnly value={selectedSubscription}/><Typography.Text type="secondary" className="connection-link-hint">Общий QR-код для sing-box и Shadowrocket. При сканировании обычной камерой открывается страница скачивания конфигураций. Отдельные QR-коды приложений доступны ниже.</Typography.Text>{subscriptionQR?<img className="qr-image subscription-qr" src={subscriptionQR} alt="QR-код общей подписки"/>:<Typography.Text type="secondary">QR-код пока недоступен. Можно скопировать ссылку.</Typography.Text>}<Button type="primary" block icon={<CopyOutlined/>} disabled={!selectedSubscription} onClick={()=>void copy(selectedSubscription)}>Скопировать ссылку общей подписки</Button></div>
     <Divider/>
     <Collapse className="connection-link-qr" items={[
      ...linkFields.map(c=>({key:c.key,label:"Подключение "+c.title,children:<div className="connection-link-field"><Input readOnly value={c.value}/><Typography.Text type="secondary" className="connection-link-hint">{c.hint}</Typography.Text><img className="qr-image" src={"data:image/png;base64,"+c.qr} alt={"QR "+c.title}/><Button block icon={<CopyOutlined/>} onClick={()=>void copy(c.value)}>Скопировать ссылку {c.title}</Button></div>})),
