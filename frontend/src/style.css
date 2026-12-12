@@ -356,3 +356,11 @@ html,body,#root{min-height:100%;margin:0}
 @media(prefers-reduced-motion:reduce){.ant-btn:not(.ant-btn-link):not(.ant-btn-text):not(:disabled):active{transform:none}}
 
 .atlas-user-identity .user-client-name{white-space:normal;overflow-wrap:anywhere;min-width:0}.atlas-table-filters .ant-segmented-item-label{white-space:nowrap}.atlas-form-section .ant-space-compact{display:flex}.atlas-form-section .ant-space-compact>.ant-input{min-width:0;flex:1}.atlas-form-section .ant-space-compact>.ant-btn{flex:none}
+
+/* Approved network-hub brand: two-line outlined wordmark, readable on dark Atlas surfaces. */
+.atlas-brand-logo{display:block;width:100%;height:auto;color:#f4f7fc;flex:none}
+.panel-sider .brand{height:94px;padding:0 20px;align-items:center;justify-content:center;min-width:0}
+.panel-sider .brand .atlas-brand-logo{width:100%;max-width:202px}
+.atlas-login-logo{width:min(280px,100%);color:#f4f7fc}
+@media(max-width:991px){.panel-sider .brand{padding-right:36px}}
+@media(max-width:760px){.atlas-login-logo{width:min(210px,100%)}}
