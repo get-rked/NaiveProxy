@@ -22,7 +22,7 @@ readonly APP_VERSION='0.0.0'
 readonly FORWARDPROXY_UPSTREAM_COMMIT='d62c80d3dd2c706b6b87579844d2397bddd18317'
 readonly FORWARDPROXY_DIR='vendor/forwardproxy'
 # Immutable repository snapshot containing the adapted, build-tested vendored module.
-readonly FORWARDPROXY_SOURCE_REF='d60f014baebd822d3ebf04b659d2ed9494631815'
+readonly FORWARDPROXY_SOURCE_REF='bc62a03e1c153a23df98c398902aeeb2b1d5f957'
 readonly NAIVE_CLIENT_RELEASE='v150.0.7871.63-1'
 
 # Default secure build: current patched Caddy with the pinned naïve plugin commit.
@@ -169,6 +169,7 @@ HIDE_VIA='true'
 TARGET_PORTS_MODE='web'
 TARGET_PORTS='80 443'
 ACL_MODE='hardened'
+ACL_PRESET='maximum'
 ACL_CUSTOM=''
 UPSTREAM_URL=''
 DIAL_TIMEOUT='30s'
@@ -614,7 +615,26 @@ create_generated_users() {
   done
 }
 
+valid_acl_preset() {
+  case "$1" in basic|balanced|maximum) return 0 ;; *) return 1 ;; esac
+}
+
+acl_preset_ranges() {
+  local preset=$1 range
+  valid_acl_preset "$preset" || return 1
+  for range in "${HARDENED_ACL_CIDRS[@]}"; do
+    case "$range" in
+      192.0.2.0/24|198.51.100.0/24|203.0.113.0/24|2001:db8::/32|3fff::/20)
+        [[ "$preset" != basic ]] || continue ;;
+      100::/64|100:0:0:1::/64|2001:10::/28)
+        [[ "$preset" == maximum ]] || continue ;;
+    esac
+    printf '%s\n' "$range"
+  done
+}
+
 validate_settings() {
+  valid_acl_preset "$ACL_PRESET" || { error 'Некорректный пресет ACL.'; return 1; }
   is_valid_domain "$DOMAIN" || die 'Некорректный домен.'
   DOMAIN=${DOMAIN,,}
   is_valid_port "$LISTEN_PORT" || die 'Некорректный порт сервера.'
@@ -698,7 +718,7 @@ write_plan_json() {
     "$HIDE_IP" "$HIDE_VIA" "$TARGET_PORTS_MODE" "$TARGET_PORTS" \
     "$ACL_MODE" "$ACL_CUSTOM" "$UPSTREAM_URL" "$DIAL_TIMEOUT" \
     "$MAX_IDLE_CONNS" "$MAX_IDLE_CONNS_PER_HOST" \
-    "$MANAGE_UFW" "$OPEN_HTTP_PORT" "$INSTALL_MODE" "$SERVER_BUILD_MODE" "$PROTECTED_SERVER_IPS" |
+    "$MANAGE_UFW" "$OPEN_HTTP_PORT" "$INSTALL_MODE" "$SERVER_BUILD_MODE" "$PROTECTED_SERVER_IPS" "$ACL_PRESET" |
     "$python_bin" -c '
 import ipaddress
 import json
@@ -717,7 +737,7 @@ keys = [
     "acl_mode", "acl_custom", "upstream_url", "dial_timeout",
     "max_idle_conns", "max_idle_conns_per_host",
     "manage_ufw", "open_http_port", "install_mode",
-    "server_build_mode", "protected_server_ips",
+    "server_build_mode", "protected_server_ips", "acl_preset",
 ]
 if len(values) != len(keys):
     raise SystemExit(f"expected {len(keys)} values, got {len(values)}")
@@ -761,6 +781,7 @@ document = {
         "target_ports_mode": v["target_ports_mode"],
         "target_ports": [int(item) for item in v["target_ports"].split()] if v["target_ports"] else [],
         "acl_mode": v["acl_mode"],
+        "acl_preset": v["acl_preset"],
         "acl_custom": v["acl_custom"].split() if v["acl_custom"] else [],
         "upstream": v["upstream_url"],
         "dial_timeout": v["dial_timeout"],
@@ -844,12 +865,13 @@ fields = [
     d.get("install_mode", "guided"),
     d.get("server_build_mode", "source_patched"),
     " ".join(protected),
+    d["egress"].get("acl_preset", "maximum"),
 ]
 for field in fields:
     sys.stdout.buffer.write(str(field).encode("utf-8") + b"\0")
 ' "$source"
   )
-  (( ${#values[@]} == 31 )) || die 'settings.json имеет неполный контракт.'
+  (( ${#values[@]} == 32 )) || { error 'settings.json имеет неполный контракт.'; return 1; }
   DOMAIN=${values[0]}
   LISTEN_PORT=${values[1]}
   TLS_MODE=${values[2]}
@@ -881,6 +903,7 @@ for field in fields:
   INSTALL_MODE=${values[28]}
   SERVER_BUILD_MODE=${values[29]}
   PROTECTED_SERVER_IPS=${values[30]}
+  ACL_PRESET=${values[31]}
   # Migrate legacy manifests: builds now always use the repository-local module.
   if [[ "$SERVER_BUILD_MODE" == 'upstream_prebuilt' ]]; then
     SERVER_BUILD_MODE='source_patched'
@@ -928,16 +951,21 @@ render_caddyfile() {
   local plan_file=$1
   local users_file=$2
   local panel_basepath=${3:-}
-  local python_bin
-  python_bin=$(find_python) || die 'Для рендеринга Caddyfile нужен Python 3.'
-  "$python_bin" - "$plan_file" "$users_file" "$panel_basepath" "$USER_POLICY_FILE" "$USER_USAGE_FILE" "$CONFIG_DIR/decoys" "$PANEL_DECOY_DOMAIN" "$PANEL_DECOY_STAGE_FILE" "${HARDENED_ACL_CIDRS[@]}" <<'PY'
+  local python_bin preset ranges
+  local -a selected_ranges
+  python_bin=$(find_python) || return 1
+  preset=$("$python_bin" -c 'import json,sys; print(json.load(open(sys.argv[1]))["egress"].get("acl_preset","maximum"))' "$plan_file") || return 1
+  ranges=$(acl_preset_ranges "$preset") || { error 'Некорректный пресет ACL.'; return 1; }
+  mapfile -t selected_ranges <<<"$ranges"
+  "$python_bin" - "$plan_file" "$users_file" "$panel_basepath" "$USER_POLICY_FILE" "$USER_USAGE_FILE" "$CONFIG_DIR/decoys" "$PANEL_DECOY_DOMAIN" "$PANEL_DECOY_STAGE_FILE" "$preset" "${selected_ranges[@]}" <<'PY'
 import ipaddress
 import json
 import re
 import sys
 
 plan_path, users_path, panel_basepath, policy_path, usage_path, decoys_path, staged_domain, staged_html = sys.argv[1:9]
-hardened_denies = sys.argv[9:]
+acl_preset = sys.argv[9]
+hardened_denies = sys.argv[10:]
 if not hardened_denies:
     raise SystemExit("missing mandatory hardened ACL")
 if panel_basepath and not re.fullmatch(r"[A-Za-z0-9_-]{32,64}", panel_basepath):
@@ -1084,7 +1112,10 @@ if users:
         if type(addresses) is not list or len(addresses) > 2 or any(type(v) is not str or "%" in v for v in addresses):
             raise SystemExit("invalid protected server addresses")
         protected += [str(ipaddress.ip_address(value)) for value in addresses]
+        if egress.get("acl_preset", "maximum") != acl_preset:
+            raise SystemExit("ACL preset changed while rendering")
         lines.append("            hardened_acl " + " ".join(q(host) for host in protected))
+        lines.append("            acl_preset " + acl_preset)
         if egress["target_ports_mode"] != "unrestricted":
             ports = " ".join(str(item) for item in egress["target_ports"])
             lines.append(f"            ports {ports}")
@@ -2165,11 +2196,14 @@ install_layout() {
 # still needs its localhost panel backend and configured DNS resolvers.
 # The separate table is atomically replaced and never flushes other tables.
 render_egress_firewall() {
-  local target=$1 uid python_bin
+  local target=$1 uid python_bin ranges
+  local -a selected_ranges
+  ranges=$(acl_preset_ranges "$ACL_PRESET") || return 1
+  mapfile -t selected_ranges <<<"$ranges"
   uid=$(id -u "$SERVICE_USER") || return 1
   [[ "$uid" =~ ^[0-9]+$ && "$uid" != 0 ]] || return 1
   python_bin=$(find_python) || return 1
-  "$python_bin" - "$uid" "$PANEL_PORT" "${HARDENED_ACL_CIDRS[@]}" >"$target" <<'PY' || return 1
+  "$python_bin" - "$uid" "$PANEL_PORT" "${selected_ranges[@]}" >"$target" <<'PY' || return 1
 import ipaddress
 import pathlib
 import sys
@@ -2424,7 +2458,7 @@ begin_panel_user_transaction() {
 restore_panel_user_target() {
   local label=$1 target=$2
   case "$label:$target" in
-    "panel-settings:$SETTINGS_FILE"|"panel-users:$USERS_FILE"|"panel-user-policy:$USER_POLICY_FILE"|"panel-user-usage:$USER_USAGE_FILE"|"panel-caddyfile:$CADDY_CONFIG"|"panel-status:$PANEL_STATUS_FILE"|"panel-clients:$OUTPUT_DIR"|"panel-manifest:$MANIFEST_FILE"|"decoy-sites:${CONFIG_DIR}/decoys") ;;
+    "panel-settings:$SETTINGS_FILE"|"panel-users:$USERS_FILE"|"panel-user-policy:$USER_POLICY_FILE"|"panel-user-usage:$USER_USAGE_FILE"|"panel-caddyfile:$CADDY_CONFIG"|"panel-status:$PANEL_STATUS_FILE"|"panel-clients:$OUTPUT_DIR"|"panel-manifest:$MANIFEST_FILE"|"decoy-sites:${CONFIG_DIR}/decoys"|"acl-egress:${CONFIG_DIR}/egress.nft") ;;
     *) return 1 ;;
   esac
   rm -rf -- "$target"
@@ -2563,6 +2597,10 @@ rollback_firewall_rules() {
 }
 
 rollback_transaction() {
+  if [[ "${TRANSACTION_SCOPE:-full}" == 'acl' ]]; then
+    rollback_acl_transaction
+    return $?
+  fi
   if [[ "${TRANSACTION_SCOPE:-full}" == 'decoy' ]]; then
     rollback_decoy_transaction
     return $?
@@ -4619,6 +4657,119 @@ panel_decoy_change_command() {
   printf '{"ok":true}\n'
 }
 
+# Only snapshot ACL-related configuration; do not copy binaries, clients,
+# accounting or restart the bridge which owns this operation.
+begin_acl_transaction() {
+  install -d -m 0700 -o root -g root -- "$BACKUP_ROOT"
+  CURRENT_BACKUP=$(mktemp -d "${BACKUP_ROOT}/acl-transaction-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")
+  install -d -m 0700 -- "${CURRENT_BACKUP}/payload"
+  : >"${CURRENT_BACKUP}/present.list"
+  service_is_active && SERVICE_WAS_ACTIVE=1 || SERVICE_WAS_ACTIVE=0
+  printf 'service_active=%s\n' "$SERVICE_WAS_ACTIVE" >"${CURRENT_BACKUP}/service.state"
+  snapshot_target 'panel-settings' "$SETTINGS_FILE"
+  snapshot_target 'panel-caddyfile' "$CADDY_CONFIG"
+  snapshot_target 'acl-egress' "${CONFIG_DIR}/egress.nft"
+  snapshot_target 'panel-manifest' "$MANIFEST_FILE"
+  local marker_tmp
+  marker_tmp=$(mktemp "${STATE_DIR}/.transaction.XXXXXX")
+  printf '{"schema_version":1,"status":"in_progress","scope":"acl","backup":%s}\n' \
+    "$(printf '%s' "$CURRENT_BACKUP" | "$(find_python)" -c 'import json,sys; print(json.dumps(sys.stdin.read()))')" >"$marker_tmp"
+  chown root:"$SERVICE_GROUP" "$marker_tmp"
+  chmod 0640 "$marker_tmp"
+  mv -fT "$marker_tmp" "$TRANSACTION_FILE"
+  TRANSACTION_SCOPE='acl'
+  TRANSACTION_ARMED=1
+  TRANSACTION_COMMITTED=0
+  maybe_fail 'backup_created'
+}
+
+rollback_acl_transaction() {
+  (( TRANSACTION_ARMED == 1 && TRANSACTION_COMMITTED == 0 )) || return 0
+  (( ROLLBACK_IN_PROGRESS == 0 )) || return 0
+  ROLLBACK_IN_PROGRESS=1
+  set +e
+  local failed=0
+  systemctl stop "$SERVICE_NAME" >/dev/null 2>&1 || failed=1
+  if service_is_active; then
+    failed=1
+  else
+    restore_panel_user_target 'panel-settings' "$SETTINGS_FILE" || failed=1
+    restore_panel_user_target 'panel-caddyfile' "$CADDY_CONFIG" || failed=1
+    restore_panel_user_target 'acl-egress' "${CONFIG_DIR}/egress.nft" || failed=1
+    restore_panel_user_target 'panel-manifest' "$MANIFEST_FILE" || failed=1
+    if (( SERVICE_WAS_ACTIVE == 1 && failed == 0 )); then
+      systemctl start "$SERVICE_NAME" >/dev/null 2>&1 || failed=1
+      service_is_active || failed=1
+    fi
+  fi
+  if (( failed == 0 )); then rm -f -- "$TRANSACTION_FILE" || failed=1; fi
+  set -e
+  ROLLBACK_IN_PROGRESS=0
+  if (( failed != 0 )); then
+    error 'Откат ACL не завершён; сохранён маркер транзакции.'
+    return 1
+  fi
+  TRANSACTION_ARMED=0
+  TRANSACTION_SCOPE='full'
+}
+
+panel_acl_change_command() {
+  noninteractive_guard
+  local selected plan candidate firewall
+  selected=$("$(find_python)" -c '
+import json,sys
+def unique(pairs):
+    result={}
+    for key,value in pairs:
+        if key in result: raise ValueError("duplicate key")
+        result[key]=value
+    return result
+raw=sys.stdin.buffer.read(4097)
+if len(raw)>4096: raise SystemExit("oversized request")
+d=json.loads(raw,object_pairs_hook=unique)
+if type(d) is not dict or set(d)!={"operation","payload"} or d["operation"]!="acl.update": raise SystemExit("invalid request")
+p=d["payload"]
+if type(p) is not dict or set(p)!={"preset"} or p["preset"] not in ("basic","balanced","maximum"): raise SystemExit("invalid preset")
+print(p["preset"])
+') || die 'Некорректный запрос ACL.'
+  valid_acl_preset "$selected" || die 'Неизвестный пресет ACL.'
+  load_settings
+  load_users
+  [[ -f "$MANIFEST_FILE" && ! -L "$MANIFEST_FILE" && -f "${CONFIG_DIR}/egress.nft" && ! -L "${CONFIG_DIR}/egress.nft" ]] ||
+    die 'Сначала обновите сервер до версии с системным ACL.'
+  verify_manifest_drift >/dev/null || die 'Обнаружено внешнее изменение управляемой конфигурации.'
+  if [[ "$selected" == "$ACL_PRESET" ]]; then printf '{"ok":true}\n'; return 0; fi
+  ACL_PRESET=$selected
+  read_panel_basepath
+  plan=$(mktemp "${RUNTIME_DIR}/acl-plan.XXXXXX")
+  candidate=$(mktemp "${RUNTIME_DIR}/acl-caddy.XXXXXX")
+  firewall=$(mktemp "${RUNTIME_DIR}/acl-egress.XXXXXX")
+  "$(find_python)" - "$SETTINGS_FILE" "$plan" "$selected" <<'PY'
+import json,sys
+with open(sys.argv[1],encoding="utf-8") as f: doc=json.load(f)
+doc["egress"]["acl_preset"]=sys.argv[3]
+with open(sys.argv[2],"w",encoding="utf-8") as f: json.dump(doc,f,ensure_ascii=False,indent=2,sort_keys=True);f.write("\n")
+PY
+  render_caddyfile "$plan" "$USERS_FILE" "$PANEL_BASEPATH" >"$candidate"
+  "$CADDY_BIN" adapt --config "$candidate" --adapter caddyfile >/dev/null
+  render_egress_firewall "$firewall"
+  begin_acl_transaction
+  install_file_atomically "$plan" "$SETTINGS_FILE" 0600 root root
+  install_file_atomically "$candidate" "$CADDY_CONFIG" 0640 root "$SERVICE_GROUP"
+  install_file_atomically "$firewall" "${CONFIG_DIR}/egress.nft" 0600 root root
+  maybe_fail 'config_committed'
+  # The bridge intentionally has no CAP_NET_ADMIN. The existing root
+  # ExecStartPre applies nft atomically and prevents Caddy startup on failure.
+  systemctl restart "$SERVICE_NAME"
+  service_is_active || die 'Не удалось запустить Caddy с выбранным ACL.'
+  run_panel_user_health_checks >&2
+  install_manifest
+  commit_transaction
+  # A successful ACL change needs no historical full backup.
+  rm -rf --one-file-system -- "$CURRENT_BACKUP" || warn 'Не удалось удалить завершённый снимок ACL.'
+  printf '{"ok":true}\n'
+}
+
 panel_connection_change_command() {
   noninteractive_guard
   [[ -f "$SETTINGS_FILE" && ! -L "$SETTINGS_FILE" && -f "$USERS_FILE" && ! -L "$USERS_FILE" ]] ||
@@ -5368,7 +5519,10 @@ with open(sys.argv[1], "r", encoding="utf-8") as fh:
     print(json.load(fh)["backup"])
 ' "$TRANSACTION_FILE")
   scope=$("$python_bin" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("scope", "full"))' "$TRANSACTION_FILE")
-  if [[ "$scope" == 'decoy' ]]; then
+  if [[ "$scope" == 'acl' ]]; then
+    [[ "$backup" == "${BACKUP_ROOT}/acl-transaction-"* && -d "$backup" && ! -L "$backup" ]] ||
+      die 'Найдена повреждённая транзакция ACL.'
+  elif [[ "$scope" == 'decoy' ]]; then
     [[ "$backup" == "${BACKUP_ROOT}/decoy-transaction-"* && -d "$backup" && ! -L "$backup" ]] ||
       die 'Найдена повреждённая транзакция HTML-заглушки.'
   elif [[ "$scope" == 'panel_users' ]]; then
@@ -6176,6 +6330,10 @@ main() {
     --internal-panel-connection-change)
       [[ $# == 1 ]] || die 'Команда принимает только JSON из stdin.'
       panel_connection_change_command
+      ;;
+    --internal-panel-acl-change)
+      [[ $# == 1 ]] || die 'Команда принимает только JSON из stdin.'
+      panel_acl_change_command
       ;;
     --internal-panel-decoy-change)
       [[ $# == 1 ]] || die 'Команда принимает только JSON из stdin.'

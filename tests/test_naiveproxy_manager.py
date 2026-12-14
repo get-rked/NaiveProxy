@@ -449,6 +449,24 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("3fff::/20", shell_ranges)
         self.assertIn("5f00::/16", shell_ranges)
 
+    def test_acl_presets_are_nested_and_keep_mandatory_ranges(self) -> None:
+        counts = {"basic": 26, "balanced": 31, "maximum": 34}
+        sets = {}
+        for preset, count in counts.items():
+            self.write_plan(base_plan(egress__acl_preset=preset))
+            config = self.render_config()
+            self.assertIn("acl_preset " + preset, config)
+            line = next(line for line in config.splitlines() if line.strip().startswith("deny 0.0.0.0/8"))
+            ranges = set(line.split()[1:])
+            self.assertEqual(len(ranges), count)
+            for value in ("10.0.0.0/8", "169.254.0.0/16", "fc00::/7", "64:ff9b::/96", "198.18.0.0/15", "168.63.129.16/32"):
+                self.assertIn(value, ranges)
+            sets[preset] = ranges
+        self.assertTrue(sets["basic"] < sets["balanced"] < sets["maximum"])
+        self.write_plan(base_plan(egress__acl_preset="disabled"))
+        result = self.run_manager("--internal-render-config", to_msys(self.plan_path), to_msys(self.users_path), check=False)
+        self.assertNotEqual(result.returncode, 0)
+
     def test_verified_public_addresses_persist_in_acl(self) -> None:
         self.write_plan(base_plan(server__protected_addresses=["192.0.2.11", "2001:db8::11"]))
         config = self.render_config()
