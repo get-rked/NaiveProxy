@@ -1,5 +1,5 @@
 import React,{useState} from "react";
-import {Button,Card,Collapse,Descriptions,Form,Input,Modal,Select,Space,Table,Tag,Typography} from "antd";
+import {Button,Card,Collapse,Descriptions,Form,Input,Modal,Radio,Space,Table,Tag,Typography} from "antd";
 import {EditOutlined,SafetyCertificateOutlined} from "@ant-design/icons";
 import type {Status,Conn,ConnectionDiagnostics,ConnectionTLSDetails,ConnectionUpdate} from "../../shared/models";
 type Props={status?:Status;connections:Conn[];diagnostic?:ConnectionDiagnostics;onCheckTLS:()=>void;onUpdateConnection:(values:ConnectionUpdate)=>void};
@@ -39,12 +39,12 @@ export default function ConnectionsPage({status,connections,diagnostic,onCheckTL
  const openEdit=()=>{form.setFieldsValue({http3:status?.http3?"true":"false"});setEditOpen(true)};
  const save=(v:{http3:string})=>{onUpdateConnection({domain:status?.domain||connections[0]?.domain||"",http3:v.http3==="true"});setEditOpen(false)};
  return <><div className="page-heading"><div><Typography.Title level={3}>Домены и Self-SNI</Typography.Title><Typography.Text type="secondary">Проверка DNS и настройка SNI-профилей</Typography.Text></div></div>
- <Card><Table rowKey="key" dataSource={rows} pagination={false} columns={[
+ <Card className="atlas-table-card"><div className="atlas-table-toolbar"><div><strong>Настроенные подключения</strong><small>Домены, транспорт и TLS</small></div></div><Table scroll={{x:850}} rowKey="key" dataSource={rows} pagination={false} columns={[
  {title:"Домен подключения",dataIndex:"domain",render:(v:string)=><Typography.Text strong>{v}</Typography.Text>},
  {title:"Self-SNI / probe",dataIndex:"probe"},
  {title:"Транспорт",dataIndex:"transport",render:(v:string)=><Tag color="cyan">{v}</Tag>},
  {title:"IP",dataIndex:"ip"},
- {title:"Статус",dataIndex:"state",render:(v:string)=><Tag color="success">{v}</Tag>},
+ {title:"Статус",dataIndex:"state",render:(v:string)=><Tag color={v==="ready"?"success":"default"}>{v==="ready"?"Готово":v}</Tag>},
  {title:"Действия",width:180,render:()=> <Space wrap><Button size="small" icon={<SafetyCertificateOutlined/>} onClick={()=>{setTlsOpen(true);onCheckTLS()}}>TLS</Button><Button size="small" icon={<EditOutlined/>} onClick={openEdit}>Изменить</Button></Space>}
  ]} locale={{emptyText:"Домены ещё не добавлены"}}/></Card>
  <Modal title="Параметры TLS-сертификатов" open={tlsOpen} onCancel={()=>setTlsOpen(false)} footer={<Button onClick={onCheckTLS} icon={<SafetyCertificateOutlined/>}>Проверить повторно</Button>} width={760}>
@@ -56,7 +56,7 @@ export default function ConnectionsPage({status,connections,diagnostic,onCheckTL
  <Modal title="Изменить подключение" open={editOpen} onCancel={()=>setEditOpen(false)} onOk={()=>form.submit()} okText="Применить изменения" width={500}>
  <Form form={form} layout="vertical" onFinish={save}>
  <Typography.Paragraph type="secondary">Изменение DNS-записей доступно только через CLI.</Typography.Paragraph>
- <Form.Item name="http3" label="Тип подключения" rules={[{required:true}]}><Select options={[{value:"false",label:"HTTPS / HTTP/2"},{value:"true",label:"HTTP/2 + HTTP/3"}]}/></Form.Item>
+ <Form.Item name="http3" label="Тип подключения" rules={[{required:true}]}><Radio.Group className="atlas-choice-group"><Radio value="false"><span><strong>HTTPS / HTTP/2</strong><small>Подключение по TCP и TLS</small></span></Radio><Radio value="true"><span><strong>HTTP/2 + HTTP/3</strong><small>Дополнительная поддержка QUIC</small></span></Radio></Radio.Group></Form.Item>
  <Typography.Text type="secondary">После изменения транспорта конфигурация будет проверена, затем служба прокси перезапустится.</Typography.Text>
  </Form>
  </Modal>

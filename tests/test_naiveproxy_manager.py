@@ -368,6 +368,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("exclude http.handlers.forward_proxy", config)
         self.assertIn("root * \"/opt/NaiveProxy/www\"", config)
         self.assertIn("file_server", config)
+        self.assertIn("img-src * data: blob:;", config)
 
     def test_custom_html_decoy_is_routed_by_dns_name(self) -> None:
         config_root = self.temp / "managed-config"
@@ -385,6 +386,8 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         config = result.stdout
         self.assertIn("@decoy_site_0", config)
         self.assertIn("sandbox; default-src", config)
+        self.assertIn("img-src * data: blob:;", config)
+        self.assertIn("connect-src 'none'", config)
         self.assertIn("script-src 'none'", config)
         self.assertIn("form-action 'none'", config)
         self.assertIn("host proxy.example.com", config)
@@ -411,6 +414,8 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         config = self.render_config()
         self.assertLess(config.index("forward_proxy {"), config.index("reverse_proxy "))
         self.assertNotIn("file_server", config)
+        self.assertIn("img-src * data: blob:;", config)
+        self.assertIn("sandbox; default-src", config)
 
     def test_upstream_omits_acl_and_ports(self) -> None:
         self.write_plan(

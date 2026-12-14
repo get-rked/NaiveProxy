@@ -1,6 +1,7 @@
 import React,{useEffect,useState} from "react";
 import {Alert,Button,Card,Form,Input,Typography} from "antd";
 import {$} from "../../shared/api";
+import {UserOutlined,LockOutlined} from "@ant-design/icons";
 import type {AccountUpdate} from "../../shared/models";
 
 type Props={onSave:(values:AccountUpdate)=>Promise<void>};
@@ -32,7 +33,7 @@ export default function SettingsPage({onSave}:Props){
  };
  return <>
   <div className="page-heading"><div><Typography.Title level={3}>Настройки</Typography.Title><Typography.Text type="secondary">Учётная запись администратора</Typography.Text></div></div>
-  <Card title="Изменение логина администратора">
+  <div className="atlas-settings-grid"><Card className="atlas-settings-card" title={<div className="atlas-dialog-title"><span className="atlas-tile-icon"><UserOutlined/></span><div>Изменение логина<small>Учётная запись администратора</small></div></div>}>
    {loadError&&<Alert type="warning" showIcon message={loadError} style={{marginBottom:16}}/>}
    <Typography.Paragraph>Текущий логин: <Typography.Text strong>{currentUsername||"—"}</Typography.Text></Typography.Paragraph>
    <Typography.Paragraph type="secondary">Пароль и настройки двухфакторной авторизации останутся прежними.</Typography.Paragraph>
@@ -44,7 +45,7 @@ export default function SettingsPage({onSave}:Props){
     <Button type="primary" htmlType="submit" loading={saving==="username"}>Изменить логин</Button>
    </Form>
   </Card>
-  <Card title="Изменение пароля администратора" style={{marginTop:16}}>
+  <Card className="atlas-settings-card" title={<div className="atlas-dialog-title"><span className="atlas-tile-icon"><LockOutlined/></span><div>Изменение пароля<small>Защита учётной записи</small></div></div>}>
    <Typography.Paragraph type="secondary">Логин и настройки двухфакторной авторизации останутся прежними.</Typography.Paragraph>
    <Form form={passwordForm} layout="vertical" onFinish={changePassword} disabled={!!saving} style={{maxWidth:480}}>
     <Form.Item name="current_password" label="Текущий пароль" rules={[{required:true,message:"Введите текущий пароль"}]}><Input.Password autoComplete="current-password"/></Form.Item>
@@ -54,7 +55,7 @@ export default function SettingsPage({onSave}:Props){
     </Form.Item>
     <Button type="primary" htmlType="submit" loading={saving==="password"}>Изменить пароль</Button>
    </Form>
-  </Card>
+  </Card></div>
   <Alert type="info" showIcon message="После изменения логина или пароля потребуется войти в панель заново." style={{marginTop:16}}/>
  </>;
 }

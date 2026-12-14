@@ -1,6 +1,6 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import {ConfigProvider} from "antd";
+import {PanelTheme} from "./app/PanelTheme";
 import "antd/dist/reset.css";
 import "./style.css";
 import Login from "./features/auth/Login";
@@ -13,4 +13,4 @@ function App(){
 if(!location.pathname.endsWith("/")&&!location.pathname.endsWith("/login")){history.replaceState(null,"",location.pathname+"/"+location.search+location.hash);}
 const nonce=document.querySelector<HTMLMetaElement>('meta[name="csp-nonce"]')?.content||"";
 const page=location.pathname.endsWith("/login")?<Login/>:<App/>;
-ReactDOM.createRoot(document.getElementById("root")!).render(<ConfigProvider csp={{nonce}}>{page}</ConfigProvider>);
+ReactDOM.createRoot(document.getElementById("root")!).render(<PanelTheme nonce={nonce}>{page}</PanelTheme>);

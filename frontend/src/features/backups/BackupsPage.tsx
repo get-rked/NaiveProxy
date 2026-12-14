@@ -64,8 +64,8 @@ export default function BackupsPage(){
     </Space>
    </div>
    <Alert type="warning" showIcon message="Резервная копия содержит конфигурацию и приватные ключи." description="Храните доступ к серверу и каталогу резервных копий под контролем. Архивы не предназначены для публичного распространения. Целостность содержимого проверяется перед восстановлением."/>
-   <Card style={{marginTop:16}}>
-    <Table rowKey="id" loading={loading} dataSource={items} pagination={{pageSize:10}} locale={{emptyText:"Резервных копий пока нет"}} columns={columns}/>
+   <Card className="atlas-table-card" style={{marginTop:16}}><div className="atlas-table-toolbar"><div><strong>Доступные резервные копии</strong><small>Всего: {items.length}</small></div></div>
+    <Table scroll={{x:750}} rowKey="id" loading={loading} dataSource={items} pagination={{pageSize:10}} locale={{emptyText:"Резервных копий пока нет"}} columns={columns}/>
    </Card>
   </>
  );
