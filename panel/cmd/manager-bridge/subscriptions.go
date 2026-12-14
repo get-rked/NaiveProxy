@@ -269,6 +269,7 @@ func singBoxSubscription(rawLink string) (string, error) {
 }
 
 func singBoxSubscriptionWithRouting(rawLink string, routing clientRouting) (string, error) {
+	if err:=routing.validateDNS();err!=nil{return "",err}
 	parsed, err := url.Parse(strings.TrimSpace(rawLink))
 	if err != nil || parsed.Scheme != "naive+https" || parsed.User == nil || parsed.Hostname() == "" {
 		return "", errors.New("invalid NaiveProxy URI")
@@ -307,8 +308,8 @@ func singBoxSubscriptionWithRouting(rawLink string, routing clientRouting) (stri
 		"dns": map[string]any{
 			"servers": []any{
 				map[string]any{"type": "local", "tag": "bootstrap-dns"},
-                map[string]any{"type": "udp", "tag": "direct-dns", "server": "77.88.8.8", "server_port": 53},
-				map[string]any{"type": "https", "tag": "remote-dns", "server": "1.1.1.1", "server_port": 443, "path": "/dns-query", "tls": map[string]any{"enabled": true, "server_name": "cloudflare-dns.com"}, "detour": outboundTag},
+                map[string]any{"type": "udp", "tag": "direct-dns", "server": routing.DirectDNS, "server_port": 53},
+				map[string]any{"type": "https", "tag": "remote-dns", "server": routing.ProxyDNS, "server_port": 443, "path": "/dns-query", "tls": map[string]any{"enabled": true, "server_name": routing.proxyDNSTLSName()}, "detour": outboundTag},
 			},
 			"final": "remote-dns",
 			"strategy": "prefer_ipv4",

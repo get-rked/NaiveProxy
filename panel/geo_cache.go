@@ -180,9 +180,15 @@ func (g *geoCache) rule(tag string) ([]string,bool) {
 // Reject unknown ASNs before committing global routing settings. A typo must
 // not make every user's remote profile unavailable.
 func validateGeoASNSettings(payload []byte,g *geoCache) error {
- var p struct {Direct []string;Proxy []string;Reject []string}
+ var p struct {Direct []string;Proxy []string;Reject []string;Rules []struct{Kind string;Value string}}
  if err:=json.Unmarshal(payload,&p);err!=nil{return errors.New("invalid routing settings")}
- for _,list:=range [][]string{p.Direct,p.Proxy,p.Reject} {
+ lists:=[][]string{p.Direct,p.Proxy,p.Reject}
+ if p.Rules!=nil {
+  var values []string
+  for _,row:=range p.Rules{if row.Kind=="asn"{values=append(values,row.Value)}}
+  lists=[][]string{values}
+ }
+ for _,list:=range lists {
   for _,value:=range list {
    v:=strings.TrimPrefix(strings.ToLower(strings.TrimSpace(value)),".")
    if !geoASNInput.MatchString(v){continue}

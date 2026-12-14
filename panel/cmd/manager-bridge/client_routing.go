@@ -14,12 +14,24 @@ import (
  "syscall"
 )
 
+type clientRouteRule struct {
+ Action string `json:"action"`
+ Kind string `json:"kind"`
+ Value string `json:"value"`
+}
+
 type clientRouting struct {
  Enabled bool `json:"enabled"`
  DirectRU bool `json:"direct_ru"`
  DirectBY bool `json:"direct_by"`
  DirectLAN bool `json:"direct_lan"`
  BlockAds bool `json:"block_ads"`
+ DirectApple bool `json:"direct_apple"`
+ BlockTorrent bool `json:"block_torrent"`
+ DirectDNS string `json:"direct_dns"`
+ ProxyDNS string `json:"proxy_dns"`
+ ProxyDNSTLSName string `json:"proxy_dns_tls_name"`
+ Rules []clientRouteRule `json:"rules"`
  SplitDNS bool `json:"split_dns"`
  Sniff bool `json:"sniff"`
  Interval string `json:"interval"`
@@ -29,40 +41,123 @@ type clientRouting struct {
 }
 
 func defaultClientRouting() clientRouting {
- return clientRouting{Enabled:true, Interval:"24h", Direct:[]string{}, Proxy:[]string{}, Reject:[]string{}, DirectRU:true, DirectBY:true, DirectLAN:true, Sniff:true, SplitDNS:true}
+ return clientRouting{Enabled:true, Interval:"24h", Direct:[]string{}, Proxy:[]string{}, Reject:[]string{}, DirectRU:true, DirectBY:true, DirectLAN:true, BlockAds:true, DirectApple:true, BlockTorrent:true, Sniff:true, SplitDNS:true, DirectDNS:"77.88.8.8", ProxyDNS:"1.1.1.1"}
 }
 
 var routingDomain = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$`)
 
-func (p *clientRouting) validate() error {
- switch p.Interval {case "1h","6h","12h","24h","48h": default: return errors.New("invalid rule set interval")}
- seen:=map[string]bool{}
- count:=0
- for _, list:=range []*[]string{&p.Direct,&p.Proxy,&p.Reject} {
-  if *list==nil {*list=[]string{}}
-  for i, raw:=range *list {
-   v:=strings.ToLower(strings.TrimSpace(raw))
-   if strings.HasPrefix(v,"as") && len(v)>2 && strings.IndexFunc(v[2:],func(r rune) bool { return r < '0' || r > '9' }) == -1 {
-    n,err:=strconv.ParseUint(v[2:],10,32); if err!=nil || n==0 {return errors.New("invalid ASN")}; v="as"+strconv.FormatUint(n,10)
-   } else if ip,err:=netip.ParseAddr(v);err==nil {
-    v=netip.PrefixFrom(ip,ip.BitLen()).String()
-   } else if ip,err:=netip.ParsePrefix(v);err==nil {
-    v=ip.Masked().String()
-   } else {
-    v=strings.TrimPrefix(v,".")
-    if len(v)>100 || !routingDomain.MatchString(v) {return errors.New("invalid domain or IP/CIDR")}
-   }
-   count++
-   if count>60 || seen[v] {return errors.New("too many or duplicate routing rules")}
-   seen[v]=true
-   (*list)[i]=v
-  }
+// Match values are normalized once, whether read from the legacy lists or
+// from the ordered editor. Only validated kinds are emitted into a profile.
+func normalizeRoutingValue(raw string) (string,string,error) {
+ v:=strings.ToLower(strings.TrimSpace(raw))
+ if strings.HasPrefix(v,"as") && len(v)>2 && strings.IndexFunc(v[2:],func(r rune) bool { return r < '0' || r > '9' }) == -1 {
+  n,err:=strconv.ParseUint(v[2:],10,32); if err!=nil || n==0 {return "","",errors.New("invalid ASN")}
+  return "asn","as"+strconv.FormatUint(n,10),nil
  }
+ if ip,err:=netip.ParseAddr(v);err==nil {
+  if ip.Zone()!="" {return "","",errors.New("invalid IP zone")}
+  return "ip",netip.PrefixFrom(ip,ip.BitLen()).String(),nil
+ }
+ if ip,err:=netip.ParsePrefix(v);err==nil {return "ip",ip.Masked().String(),nil}
+ v=strings.TrimPrefix(v,".")
+ if len(v)>100 || !routingDomain.MatchString(v) {return "","",errors.New("invalid domain or IP/CIDR")}
+ return "domain",v,nil
+}
+
+func (p *clientRouting) validateDNS() error {
+ if p.DirectDNS=="" {p.DirectDNS="77.88.8.8"}
+ if p.ProxyDNS=="" {p.ProxyDNS="1.1.1.1"}
+ for _,value:=range []*string{&p.DirectDNS,&p.ProxyDNS} {
+  ip,err:=netip.ParseAddr(strings.TrimSpace(*value))
+  if err!=nil || ip.Zone()!="" || ip.IsUnspecified() || ip.IsMulticast() {return errors.New("invalid DNS IP address")}
+  *value=ip.Unmap().String()
+ }
+ // The remote DNS is reached through the server's web-only, public egress.
+ proxy,_:=netip.ParseAddr(p.ProxyDNS)
+ if proxy.IsPrivate() || proxy.IsLoopback() || proxy.IsLinkLocalUnicast() {return errors.New("proxy DNS must be public")}
+ p.ProxyDNSTLSName=strings.ToLower(strings.TrimSpace(p.ProxyDNSTLSName))
+ if p.ProxyDNSTLSName!="" && (len(p.ProxyDNSTLSName)>253 || !routingDomain.MatchString(p.ProxyDNSTLSName)) {return errors.New("invalid DNS TLS server name")}
  return nil
 }
 
+func (p clientRouting) proxyDNSTLSName() string {
+ if p.ProxyDNSTLSName!="" {return p.ProxyDNSTLSName}
+ switch p.ProxyDNS {
+ case "","1.1.1.1","1.0.0.1","2606:4700:4700::1111","2606:4700:4700::1001":return "cloudflare-dns.com"
+ case "8.8.8.8","8.8.4.4","2001:4860:4860::8888","2001:4860:4860::8844":return "dns.google"
+ case "9.9.9.9","149.112.112.112","2620:fe::fe","2620:fe::9":return "dns.quad9.net"
+ }
+ return p.ProxyDNS
+}
+
+func (p *clientRouting) validate() error {
+ switch p.Interval {case "1h","6h","12h","24h","48h": default: return errors.New("invalid rule set interval")}
+ if err:=p.validateDNS();err!=nil{return err}
+ seen:=map[string]bool{}
+ if p.Rules!=nil {
+  if len(p.Rules)>80{return errors.New("too many routing rules")}
+  for i:=range p.Rules {
+   r:=&p.Rules[i]
+   switch r.Action {case "direct","proxy","block":default:return errors.New("invalid routing action")}
+   switch r.Kind {
+   case "domain","ip","asn":
+    kind,value,err:=normalizeRoutingValue(r.Value)
+    if err!=nil||kind!=r.Kind{return errors.New("invalid rule value")}
+    r.Value=value
+   case "country":
+    r.Value=strings.ToLower(strings.TrimSpace(r.Value))
+    if r.Value!="ru"&&r.Value!="by"{return errors.New("unsupported country")}
+   case "lan","ads","apple","torrent":
+    if r.Value!=""{return errors.New("unexpected preset value")}
+    if r.Kind=="torrent"{p.Sniff=true}
+   default:return errors.New("invalid routing rule type")
+   }
+   key:=r.Kind+":"+r.Value
+   if seen[key]{return errors.New("duplicate routing rule")};seen[key]=true
+  }
+  // A Block/Torrent row always precedes manual mode overrides. Keep the
+  // stored/UI order consistent with that enforced priority.
+  for i,r:=range p.Rules{if r.Kind=="torrent"&&r.Action=="block"&&i>0{copy(p.Rules[1:i+1],p.Rules[:i]);p.Rules[0]=r;break}}
+  // Old fields are retained for reading existing installations; once the
+  // ordered table is saved only its rows are authoritative.
+  p.Direct=[]string{};p.Proxy=[]string{};p.Reject=[]string{}
+  p.DirectRU=false;p.DirectBY=false;p.DirectLAN=false;p.BlockAds=false;p.DirectApple=false;p.BlockTorrent=false
+  return nil
+ }
+ count:=0
+ for _, list:=range []*[]string{&p.Direct,&p.Proxy,&p.Reject} {
+  if *list==nil {*list=[]string{}}
+  for i,raw:=range *list {
+   _,v,err:=normalizeRoutingValue(raw);if err!=nil{return err}
+   count++
+   if count>60 || seen[v] {return errors.New("too many or duplicate routing rules")}
+   seen[v]=true;(*list)[i]=v
+  }
+ }
+ if p.BlockTorrent {p.Sniff=true}
+ return nil
+}
+
+// A nil Rules field denotes a pre-table configuration; an empty table is a
+// deliberate choice and must never silently re-enable deleted presets.
+func (p clientRouting) orderedRules() []clientRouteRule {
+ if p.Rules!=nil{return p.Rules}
+ var result []clientRouteRule
+ add:=func(action,kind,value string){result=append(result,clientRouteRule{Action:action,Kind:kind,Value:value})}
+ if p.BlockTorrent{add("block","torrent","")}
+ for _,group:=range []struct{action string;values []string}{{"block",p.Reject},{"proxy",p.Proxy},{"direct",p.Direct}}{
+  for _,v:=range group.values {kind,value,err:=normalizeRoutingValue(v);if err==nil{add(group.action,kind,value)}}
+ }
+ if p.BlockAds{add("block","ads","")}
+ if p.DirectLAN{add("direct","lan","")}
+ if p.DirectApple{add("direct","apple","")}
+ if p.DirectRU{add("direct","country","ru")}
+ if p.DirectBY{add("direct","country","by")}
+ return result
+}
+
 func decodeClientRouting(r io.Reader) (clientRouting,error) {
- var p clientRouting
+ p:=defaultClientRouting()
  d:=json.NewDecoder(r);d.DisallowUnknownFields()
  if err:=d.Decode(&p);err!=nil {return p,err}
  if d.Decode(new(any))!=io.EOF {return p,errors.New("trailing routing data")}
@@ -127,84 +222,100 @@ func applyClientRouting(config map[string]any,p clientRouting) {
  route["default_domain_resolver"]="remote-dns"
  if !p.Enabled {return}
  dns:=config["dns"].(map[string]any)
- var rules []any
- var dnsRules []any
- if p.Sniff {rules=append(rules,map[string]any{"action":"sniff"})}
+ var rules,dnsRules,addressDNSRules,sets []any
+ rows:=p.orderedRules()
+ hasTorrent,localDirect:=false,false
+ for _,r:=range rows {
+  if r.Kind=="torrent"{hasTorrent=true}
+  if r.Kind=="lan"&&r.Action=="direct"{localDirect=true}
+ }
+ if p.Sniff||hasTorrent {rules=append(rules,map[string]any{"action":"sniff"})}
  rules=append(rules,map[string]any{"port":53,"action":"hijack-dns"})
- if p.Sniff {rules=append(rules,map[string]any{"protocol":"dns","action":"hijack-dns"})}
+ if p.Sniff||hasTorrent {rules=append(rules,map[string]any{"protocol":"dns","action":"hijack-dns"})}
+ localSuffixes:=[]string{"local","localhost","home.arpa"}
+ addSet:=func(tag,path string) {
+  item:=map[string]any{"type":"remote","tag":tag,"format":"binary","url":"https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/"+path+".srs","http_client":"rules-http","update_interval":p.Interval}
+  if tag=="geo-ru"||tag=="geo-by" {item["url"]="https://cdn.jsdelivr.net/gh/Loyalsoldier/geoip@release/srs/"+strings.TrimPrefix(tag,"geo-")+".srs"}
+  if strings.HasPrefix(tag,"asn-"){item["format"]="source";item["url"]="https://geo.invalid/"+tag+".json"}
+  sets=append(sets,item)
+ }
+ clone:=func(m map[string]any)map[string]any{n:=map[string]any{};for k,v:=range m{n[k]=v};return n}
+ addRoute:=func(m map[string]any,action string){
+  if action=="block"{m["action"]="reject"}else{
+   m["action"]="route";m["outbound"]="direct"
+   if action=="proxy"{m["outbound"]="naive-out";reject:=clone(m);delete(reject,"outbound");reject["network"]="udp";reject["action"]="reject";rules=append(rules,reject)}
+  }
+  rules=append(rules,m)
+ }
+ addDNS:=func(m map[string]any,action,server string,address bool){
+  if address {
+   // DNS can only match address-based rules after obtaining a response.
+   // Preserve the order of the address rules within that evaluation phase.
+   if !p.SplitDNS{return}
+   m["match_response"]=true
+   m["query_type"]=[]string{"A","AAAA"}
+   switch action {case "block":m["action"]="reject";case "proxy":m["action"]="respond";case "direct":m["action"]="route";m["server"]="direct-dns"}
+   addressDNSRules=append(addressDNSRules,m)
+   return
+  }
+  if action=="block"{m["action"]="reject"}else{
+   m["action"]="route";m["server"]="remote-dns"
+   if action=="direct"&&p.SplitDNS{m["server"]="direct-dns";if server!=""{m["server"]=server}}
+  }
+  dnsRules=append(dnsRules,m)
+ }
+ emit:=func(r clientRouteRule){
+  // Separate domain and address predicates: sing-box otherwise ANDs fields.
+  match:=func(m map[string]any,address bool,server string){addDNS(clone(m),r.Action,server,address);addRoute(m,r.Action)}
+  switch r.Kind {
+  case "domain":match(map[string]any{"domain_suffix":[]string{r.Value}},false,"")
+  case "ip":match(map[string]any{"ip_cidr":[]string{r.Value}},true,"")
+  case "asn":
+   tag:="asn-"+strings.TrimPrefix(r.Value,"as");addSet(tag,"")
+   match(map[string]any{"rule_set":[]string{tag}},true,"")
+  case "country":
+   tag:="geo-"+r.Value;addSet(tag,"geoip/"+r.Value)
+   suffixes:=[]string{"by","xn--90ais"};if r.Value=="ru"{suffixes=[]string{"ru","su","xn--p1ai"}}
+   match(map[string]any{"domain_suffix":suffixes},false,"")
+   match(map[string]any{"rule_set":[]string{tag}},true,"")
+  case "lan":
+   match(map[string]any{"domain_suffix":localSuffixes},false,"bootstrap-dns")
+   addRoute(map[string]any{"ip_is_private":true},r.Action)
+  case "ads":
+   addSet("ads","geosite/category-ads-all")
+   match(map[string]any{"rule_set":[]string{"ads"}},false,"")
+  case "apple":
+   addSet("apple","geosite/apple")
+   match(map[string]any{"rule_set":[]string{"apple"}},false,"")
+   // Apple publishes these owned network ranges for services and APNs:
+   // https://support.apple.com/en-us/101555 (Firewalls).
+   match(map[string]any{"ip_cidr":[]string{"17.0.0.0/8","2403:300::/32","2620:149::/32","2a01:b740::/32"}},true,"")
+  case "torrent":
+   addSet("torrent-public","geosite/category-public-tracker")
+   addSet("torrent-private","geosite/category-pt")
+   addSet("torrent-trackers","geosite/tracker")
+   addSet("torrent-rutracker","geosite/rutracker")
+   addSet("torrent-1337x","geosite/1337x")
+   addRoute(map[string]any{"protocol":"bittorrent"},r.Action)
+   match(map[string]any{"rule_set":[]string{"torrent-public","torrent-private","torrent-trackers","torrent-rutracker","torrent-1337x"}},false,"")
+   match(map[string]any{"domain_suffix":[]string{"bittorrent.com","utorrent.com","qbittorrent.org","transmissionbt.com","thepiratebay.org","rutor.info","rutor.org","nnmclub.to","nnm-club.me","nyaa.si","torrentgalaxy.to","yts.mx","eztv.re"}},false,"")
+  }
+ }
+ // A selected torrent block is applied before manual Direct/Global modes,
+ // so these modes cannot unintentionally send detected P2P through Naive.
+ for _,r:=range rows {if r.Kind=="torrent"&&r.Action=="block"{emit(r)}}
  rules=append(rules,
   map[string]any{"clash_mode":"Direct","action":"route","outbound":"direct"},
   map[string]any{"clash_mode":"Global","network":"udp","action":"reject"},
   map[string]any{"clash_mode":"Global","action":"route","outbound":"naive-out"})
- // Global always uses encrypted DNS through Naive. Direct uses Yandex,
- // except local names which can only be resolved by the local network.
  dnsRules=append(dnsRules,map[string]any{"clash_mode":"Global","action":"route","server":"remote-dns"})
- localSuffixes:=[]string{"local","localhost","home.arpa"}
- if p.DirectLAN {dnsRules=append(dnsRules,map[string]any{"clash_mode":"Direct","domain_suffix":localSuffixes,"action":"route","server":"bootstrap-dns"})}
+ if localDirect {dnsRules=append(dnsRules,map[string]any{"clash_mode":"Direct","domain_suffix":localSuffixes,"action":"route","server":"bootstrap-dns"})}
  dnsRules=append(dnsRules,map[string]any{"clash_mode":"Direct","action":"route","server":"direct-dns"})
- var addressDNSRules []any
- var sets []any
- // Resolve domain destinations before IP/ASN matching; use the configured DNS routing.
  rules=append(rules,map[string]any{"action":"resolve"})
- addCustom:=func(list []string,out string) {
-  for _,m:=range routingMatches(list) {
-  if tags,ok:=m["rule_set"].([]string);ok {
-   for _,tag:=range tags {
-    // The public subscription handler replaces this internal placeholder with a
-    // real HTTPS URL on our server, or rejects the profile if the ASN is absent.
-    sets=append(sets,map[string]any{"type":"remote","tag":tag,"format":"source","url":"https://geo.invalid/"+tag+".json","http_client":"rules-http","update_interval":p.Interval})
-   }
-  }
-  if out=="reject" {m["action"]="reject"} else {
-   m["action"]="route";m["outbound"]=out
-   if out=="naive-out" {reject:=map[string]any{};for k,v:=range m {if k!="action" && k!="outbound" {reject[k]=v}};reject["network"]="udp";reject["action"]="reject";rules=append(rules,reject)}
-  }
-  rules=append(rules,m)
-  if domains,ok:=m["domain_suffix"];ok {
-   if out=="reject" {dnsRules=append(dnsRules,map[string]any{"domain_suffix":domains,"action":"reject"})} else if out=="naive-out" || p.SplitDNS {
-    server:="remote-dns";if out=="direct" {server="direct-dns"}
-    dnsRules=append(dnsRules,map[string]any{"domain_suffix":domains,"action":"route","server":server})
-   }
-  } else if p.SplitDNS {
-   // Address-only rules require a DNS response before they can be matched.
-   match:=map[string]any{"match_response":true}
-   for _,key:=range []string{"ip_cidr","rule_set"} {if value,ok:=m[key];ok {match[key]=value}}
-   switch out {case "reject":match["action"]="reject";case "naive-out":match["action"]="respond";case "direct":match["action"]="route";match["server"]="direct-dns"}
-   addressDNSRules=append(addressDNSRules,match)
-  }
-  }
- }
- addCustom(p.Reject,"reject");addCustom(p.Proxy,"naive-out");addCustom(p.Direct,"direct")
- if p.DirectLAN {
-  rules=append(rules,map[string]any{"ip_is_private":true,"action":"route","outbound":"direct"},map[string]any{"domain_suffix":[]string{"local","localhost","home.arpa"},"action":"route","outbound":"direct"})
-  if p.SplitDNS {dnsRules=append(dnsRules,map[string]any{"domain_suffix":[]string{"local","localhost","home.arpa"},"action":"route","server":"bootstrap-dns"})}
- }
- addSet:=func(tag,path string) {
-  item:=map[string]any{"type":"remote","tag":tag,"format":"binary","url":"https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/"+path+".srs","update_interval":p.Interval}
-  if tag=="geo-ru" || tag=="geo-by" {item["url"]="https://cdn.jsdelivr.net/gh/Loyalsoldier/geoip@release/srs/"+strings.TrimPrefix(tag,"geo-")+".srs"}
-  item["http_client"]="rules-http"
-  sets=append(sets,item)
- }
- if p.BlockAds {addSet("ads","geosite/category-ads-all");rules=append(rules,map[string]any{"rule_set":"ads","action":"reject"});dnsRules=append(dnsRules,map[string]any{"rule_set":"ads","action":"reject"})}
- var suffixes,tags []string
- if p.DirectRU {suffixes=append(suffixes,"ru","su","xn--p1ai");tags=append(tags,"geo-ru");addSet("geo-ru","geoip/ru")}
- if p.DirectBY {suffixes=append(suffixes,"by","xn--90ais");tags=append(tags,"geo-by");addSet("geo-by","geoip/by")}
- if len(suffixes)>0 {
-  rules=append(rules,map[string]any{"domain_suffix":suffixes,"action":"route","outbound":"direct"})
-  if p.SplitDNS {dnsRules=append(dnsRules,map[string]any{"domain_suffix":suffixes,"action":"route","server":"direct-dns"})}
- }
- if len(tags)>0 {
-  rules=append(rules,map[string]any{"rule_set":tags,"action":"route","outbound":"direct"})
-  if p.SplitDNS {addressDNSRules=append(addressDNSRules,map[string]any{"match_response":true,"rule_set":tags,"action":"route","server":"direct-dns"})}
- }
- if p.SplitDNS && len(addressDNSRules)>0 {
-  // Unknown names are queried through Cloudflare first. Only addresses
-  // selected for Direct are looked up again using Yandex DNS.
+ for _,r:=range rows {if r.Kind!="torrent"||r.Action!="block"{emit(r)}}
+ if len(addressDNSRules)>0 {
   dnsRules=append(dnsRules,map[string]any{"query_type":[]string{"A","AAAA"},"action":"evaluate","server":"remote-dns"})
-  for _,rule:=range addressDNSRules {
-   rule.(map[string]any)["query_type"]=[]string{"A","AAAA"}
-   dnsRules=append(dnsRules,rule)
-  }
+  dnsRules=append(dnsRules,addressDNSRules...)
   dnsRules=append(dnsRules,map[string]any{"query_type":[]string{"A","AAAA"},"match_response":true,"action":"respond"})
  }
  if len(sets)>0 {

@@ -1,0 +1,8 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {defaultRules,normalizeRouting,moveRule,ruleKey} from "../src/features/routing/routingRules.ts";
+const legacy={enabled:true,direct_ru:true,direct_by:false,direct_lan:true,block_ads:false,split_dns:true,sniff:true,interval:"24h",direct:["example.org","AS13335"],proxy:["192.0.2.0/24"],reject:[]};
+test("defaults contain required direct and block presets",()=>{const r=defaultRules();assert.deepEqual(r.map(x=>[x.action,x.kind,x.value]),[["block","torrent",""],["block","ads",""],["direct","lan",""],["direct","apple",""],["direct","country","ru"],["direct","country","by"]])});
+test("migration preserves flags, custom rules and DNS defaults",()=>{const p=normalizeRouting(legacy);assert.equal(p.direct_dns,"77.88.8.8");assert.equal(p.proxy_dns,"1.1.1.1");assert.ok(p.rules.some(r=>r.kind==="asn"&&r.action==="direct"));assert.ok(p.rules.some(r=>r.kind==="ip"&&r.action==="proxy"));assert.ok(p.rules.some(r=>r.kind==="torrent"));assert.ok(p.rules.some(r=>r.kind==="apple"));assert.ok(!p.rules.some(r=>r.kind==="ads"||r.value==="by"))});
+test("explicit empty table is not restored and user DNS is preserved",()=>{const p=normalizeRouting({...legacy,rules:[],direct_dns:"8.8.8.8",proxy_dns:"9.9.9.9"});assert.deepEqual(p.rules,[]);assert.equal(p.direct_dns,"8.8.8.8");assert.equal(p.proxy_dns,"9.9.9.9")});
+test("moving rules changes priority without mutating original order",()=>{const r=defaultRules();const moved=moveRule(r,1,3);assert.equal(moved[3].kind,"ads");assert.equal(r[1].kind,"ads");assert.equal(moveRule(r,0,2),r);assert.equal(moveRule(r,1,0),r);assert.equal(ruleKey({kind:"domain",action:"direct",value:".Example.ORG"}),"domain:example.org")});

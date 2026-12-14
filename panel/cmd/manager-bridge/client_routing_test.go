@@ -11,7 +11,7 @@ import (
 func TestClientRoutingSettingsAndProfiles(t *testing.T) {
  b:=bridge{subscriptionFile:filepath.Join(t.TempDir(),"subscriptions.json")}
  defaults,err:=b.readClientRouting()
- if err!=nil || !defaults.Enabled || !defaults.DirectRU || !defaults.DirectBY || !defaults.DirectLAN {t.Fatalf("routing and built-in direct rules must be enabled by default: %+v %v",defaults,err)}
+ if err!=nil || !defaults.Enabled || !defaults.DirectRU || !defaults.DirectBY || !defaults.DirectLAN || !defaults.BlockAds || !defaults.DirectApple || !defaults.BlockTorrent || !defaults.Sniff || !defaults.SplitDNS {t.Fatalf("routing and built-in direct rules must be enabled by default: %+v %v",defaults,err)}
  p:=defaults;p.Enabled=true;p.BlockAds=true;p.Direct=[]string{"Example.ORG","192.0.2.1"};p.Proxy=[]string{"example.com"};p.Reject=[]string{"ads.example.net"}
  payload,_:=json.Marshal(p)
  if r:=b.updateClientRouting(request{Payload:payload});!r.OK {t.Fatalf("save failed: %+v",r)}
@@ -19,7 +19,7 @@ func TestClientRoutingSettingsAndProfiles(t *testing.T) {
  {
   config,err:=singBoxSubscriptionWithRouting("naive+https://alice:dummy-password@proxy.example.com:443",p)
   if err!=nil {t.Fatal(err)}
-  for _,expected:=range []string{"default_domain_resolver","bootstrap-dns","geo-ru","geo-by","category-ads-all","example.org","192.0.2.1/32","clash_mode","cache_file"} {
+  for _,expected:=range []string{"default_domain_resolver","bootstrap-dns","geo-ru","geo-by","category-ads-all","geosite/apple.srs","category-public-tracker","category-pt","bittorrent","example.org","192.0.2.1/32","clash_mode","cache_file"} {
    if !strings.Contains(config,expected){t.Fatalf("missing %s",expected)}
   }
   if !strings.Contains(config,"http_clients") || !strings.Contains(config,"rules-http") || strings.Contains(config,"download_detour") {t.Fatal("incorrect 1.14 HTTP client")}
@@ -32,6 +32,11 @@ func TestClientRoutingSettingsAndProfiles(t *testing.T) {
    if err:=os.WriteFile(filepath.Join(dir,name),[]byte(config),0600);err!=nil {t.Fatal(err)}
    base,err:=singBoxSubscriptionWithRouting("naive+https://alice:dummy-password@proxy.example.com:443",defaults);if err!=nil {t.Fatal(err)}
    if err:=os.WriteFile(filepath.Join(dir,"base-"+name),[]byte(base),0600);err!=nil {t.Fatal(err)}
+   ordered:=defaults;ordered.Rules=defaults.orderedRules();ordered.Rules=append(ordered.Rules,clientRouteRule{Action:"proxy",Kind:"domain",Value:"example.org"},clientRouteRule{Action:"block",Kind:"ip",Value:"192.0.2.0/24"})
+   ordered.DirectDNS="8.8.8.8";ordered.ProxyDNS="9.9.9.9"
+   if err:=ordered.validate();err!=nil{t.Fatal(err)}
+   table,err:=singBoxSubscriptionWithRouting("naive+https://alice:dummy-password@proxy.example.com:443",ordered);if err!=nil{t.Fatal(err)}
+   if err:=os.WriteFile(filepath.Join(dir,"table-"+name),[]byte(table),0600);err!=nil{t.Fatal(err)}
   }
  }
  p.Proxy=[]string{"example.org"};payload,_=json.Marshal(p)
@@ -78,7 +83,7 @@ func TestSplitDNSRouting(t *testing.T) {
   if r.MatchResponse&&!evaluated{t.Fatal("response match precedes evaluate")}
   for _,d:=range r.DomainSuffix {if r.ClashMode==""{domains[d]=r.Server}}
   if r.ClashMode!=""&&len(r.DomainSuffix)==0 {modes[r.ClashMode]=r.Server}
-  for _,tag:=range r.RuleSet {if !r.MatchResponse{t.Fatal("geo DNS rule must match response")};geo[tag]=r.Action+":"+r.Server}
+  for _,tag:=range r.RuleSet {if !strings.HasPrefix(tag,"geo-")&&!strings.HasPrefix(tag,"asn-"){if r.MatchResponse{t.Fatal("domain set must not match DNS response")};continue};if !r.MatchResponse{t.Fatal("geo DNS rule must match response")};geo[tag]=r.Action+":"+r.Server}
   for _,cidr:=range r.IPCIDR {cidrs[cidr]=r.Action+":"+r.Server}
  }
  for d,want:=range map[string]string{"ru":"direct-dns","by":"direct-dns","example.org":"direct-dns","example.com":"remote-dns","local":"bootstrap-dns"}{if domains[d]!=want{t.Fatalf("%s DNS = %s; want %s",d,domains[d],want)}}
@@ -88,4 +93,75 @@ func TestSplitDNSRouting(t *testing.T) {
  p.SplitDNS=false
  off,err:=singBoxSubscriptionWithRouting("naive+https://alice:dummy-password@proxy.example.com:443",p);if err!=nil{t.Fatal(err)}
  if strings.Contains(off,`"action": "evaluate"`){t.Fatal("split DNS disabled but evaluation is enabled")}
+}
+
+func TestOrderedRoutingTableAndCustomDNS(t *testing.T) {
+ b:=bridge{subscriptionFile:filepath.Join(t.TempDir(),"subscriptions.json")}
+ // Pre-table settings retain the existing custom lists and explicit flags.
+ legacy:=`{"enabled":true,"direct_ru":true,"direct_by":false,"direct_lan":true,"block_ads":false,"split_dns":true,"sniff":true,"interval":"24h","direct":["Example.ORG"],"proxy":[],"reject":[]}`
+ if err:=os.WriteFile(b.clientRoutingPath(),[]byte(legacy),0600);err!=nil{t.Fatal(err)}
+ p,err:=b.readClientRouting();if err!=nil{t.Fatal(err)}
+ rows:=p.orderedRules()
+ found:=map[string]bool{}
+ for _,r:=range rows {found[r.Kind+":"+r.Value]=true}
+ if !found["domain:example.org"]||!found["torrent:"]||!found["apple:"]||found["country:by"]||found["ads:"]{t.Fatalf("incorrect legacy migration: %+v",rows)}
+ p.Rules=[]clientRouteRule{
+  {Action:"proxy",Kind:"domain",Value:"special.example.org"},
+  {Action:"direct",Kind:"domain",Value:"example.org"},
+  {Action:"block",Kind:"torrent"},
+  {Action:"block",Kind:"asn",Value:"AS013335"},
+  {Action:"direct",Kind:"apple"},
+ }
+ p.DirectDNS="8.8.4.4";p.ProxyDNS="9.9.9.9"
+ payload,_:=json.Marshal(p)
+ if r:=b.updateClientRouting(request{Payload:payload});!r.OK{t.Fatalf("save failed: %+v",r)}
+ p,err=b.readClientRouting();if err!=nil{t.Fatal(err)}
+ if len(p.Rules)!=5||p.Rules[0].Kind!="torrent"||p.Rules[3].Value!="as13335"||len(p.Direct)!=0{t.Fatalf("incorrect saved rules: %+v",p)}
+ raw,err:=singBoxSubscriptionWithRouting("naive+https://alice:dummy-password@proxy.example.com:443",p);if err!=nil{t.Fatal(err)}
+ var config struct {
+  Route struct {Rules []map[string]any}
+  DNS struct {Servers []map[string]any; Rules []map[string]any}
+ }
+ if err=json.Unmarshal([]byte(raw),&config);err!=nil{t.Fatal(err)}
+ if strings.Contains(raw,"geo-ru")||strings.Contains(raw,"category-ads-all"){t.Fatal("deleted presets are still emitted")}
+ if !strings.Contains(raw,"dns.quad9.net")||!strings.Contains(raw,"8.8.4.4")||!strings.Contains(raw,"9.9.9.9"){t.Fatal("custom DNS not applied")}
+ special,general,torrent,global:=-1,-1,-1,-1
+ for i,r:=range config.Route.Rules {
+  if r["protocol"]=="bittorrent"&&r["action"]=="reject"{torrent=i}
+  if r["clash_mode"]=="Global"&&global<0{global=i}
+  if v,ok:=r["domain_suffix"].([]any);ok&&len(v)==1&&r["action"]=="route"{
+   switch v[0]{case "special.example.org":special=i;case "example.org":general=i}
+  }
+ }
+ if special<0||general<=special||torrent<0||global<=torrent{t.Fatalf("incorrect routing priority: %d %d %d %d",special,general,torrent,global)}
+ p.Rules=[]clientRouteRule{}
+ payload,_=json.Marshal(p)
+ if r:=b.updateClientRouting(request{Payload:payload});!r.OK{t.Fatal("empty table rejected")}
+ p,err=b.readClientRouting();if err!=nil||p.Rules==nil||len(p.orderedRules())!=0{t.Fatal("deleted table resurrected")}
+ p.Rules=[]clientRouteRule{{Action:"direct",Kind:"asn",Value:"AS0"}}
+ if p.validate()==nil{t.Fatal("invalid ASN accepted")}
+ p.Rules=[]clientRouteRule{{Action:"direct",Kind:"domain",Value:"example.org"},{Action:"proxy",Kind:"domain",Value:"Example.ORG"}}
+ if p.validate()==nil{t.Fatal("duplicate accepted")}
+ p.Rules=[]clientRouteRule{};p.ProxyDNS="not-an-ip"
+ if p.validate()==nil{t.Fatal("invalid DNS accepted")}
+}
+
+func TestDefaultRouteAndDNSActions(t *testing.T) {
+ p:=defaultClientRouting()
+ raw,err:=singBoxSubscriptionWithRouting("naive+https://alice:dummy-password@proxy.example.com:443",p);if err!=nil{t.Fatal(err)}
+ var cfg struct{Route struct{Rules []map[string]any;Final string};DNS struct{Rules []map[string]any;Servers []map[string]any}}
+ if err=json.Unmarshal([]byte(raw),&cfg);err!=nil{t.Fatal(err)}
+ if cfg.Route.Final!="naive-out"{t.Fatal("default outbound is not Proxy")}
+ routeActions,dnsActions:=map[string]string{},map[string]string{}
+ for _,r:=range cfg.Route.Rules{
+  a,_:=r["action"].(string);o,_:=r["outbound"].(string)
+  if tags,ok:=r["rule_set"].([]any);ok{for _,tag:=range tags{routeActions[tag.(string)]=a+":"+o}}
+ }
+ for _,r:=range cfg.DNS.Rules{
+  a,_:=r["action"].(string);server,_:=r["server"].(string)
+  if tags,ok:=r["rule_set"].([]any);ok{for _,tag:=range tags{dnsActions[tag.(string)]=a+":"+server}}
+ }
+ for _,tag:=range []string{"geo-ru","geo-by","apple"}{if routeActions[tag]!="route:direct"||dnsActions[tag]!="route:direct-dns"{t.Fatalf("incorrect direct preset %s: %v %v",tag,routeActions,dnsActions)}}
+ for _,tag:=range []string{"ads","torrent-public","torrent-private","torrent-trackers","torrent-rutracker","torrent-1337x"}{if routeActions[tag]!="reject:"||dnsActions[tag]!="reject:"{t.Fatalf("incorrect blocked preset %s",tag)}}
+ if !strings.Contains(raw,"17.0.0.0/8")||!strings.Contains(raw,"77.88.8.8")||!strings.Contains(raw,"1.1.1.1"){t.Fatal("missing Apple IP or DNS defaults")}
 }

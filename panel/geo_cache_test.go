@@ -56,10 +56,10 @@ func TestGeoLiveSources(t *testing.T) {
 func TestGeoASNSettingsValidation(t *testing.T) {
  g:=newGeoCache(t.TempDir())
  g.db[geoFiles[1]]=geoDB{prefixes:map[string][]string{"asn-13335":{"192.0.2.0/24"}}}
- for _,payload:=range []string{`{"direct":["AS013335","example.org"]}`,`{"direct":["192.0.2.0/24"]}`} {
+ for _,payload:=range []string{`{"direct":["AS013335","example.org"]}`,`{"direct":["192.0.2.0/24"]}`,`{"rules":[{"kind":"asn","action":"block","value":"AS013335"}]}`,`{"direct":["AS123"],"rules":[]}` } {
   if err:=validateGeoASNSettings([]byte(payload),g);err!=nil{t.Fatal(err)}
  }
- for _,payload:=range []string{`{"direct":["AS123"]}`,`{"proxy":["AS0"]}`,`{"reject":["AS4294967296"]}`} {
+ for _,payload:=range []string{`{"direct":["AS123"]}`,`{"proxy":["AS0"]}`,`{"reject":["AS4294967296"]}`,`{"rules":[{"kind":"asn","action":"proxy","value":"AS123"}]}` } {
   if err:=validateGeoASNSettings([]byte(payload),g);err==nil{t.Fatalf("invalid ASN accepted: %s",payload)}
  }
  if err:=validateGeoASNSettings([]byte(`{"direct":["AS13335"]}`),nil);err==nil{t.Fatal("unavailable cache accepted ASN")}
