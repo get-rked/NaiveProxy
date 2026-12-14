@@ -25,8 +25,10 @@ type decoyUpdatePayload struct {
  Domain string `json:"domain"`
  HTML string `json:"html"`
 }
+const decoyHTMLLimit = 2 * 1024 * 1024
+
 func validDecoyHTML(value string) bool {
- return len(value)>0 && len(value)<=48*1024 && utf8.ValidString(value) && !strings.ContainsRune(value,0)
+ return len(value)>0 && len(value)<=decoyHTMLLimit && utf8.ValidString(value) && !strings.ContainsRune(value,0)
 }
 func (b bridge) readDecoyConfig()(decoyConfig,error){
  result:=decoyConfig{Domains:[]string{},Sites:map[string]string{}}
@@ -47,9 +49,9 @@ func (b bridge) readDecoyConfig()(decoyConfig,error){
   site:=filepath.Join(b.installRoot,"config","decoys",domain,"index.html")
   fd,openErr:=syscall.Open(site,syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW,0);if openErr==nil{
    file:=os.NewFile(uintptr(fd),site);info,statErr:=file.Stat()
-   if statErr!=nil||!info.Mode().IsRegular()||info.Size()>48*1024||info.Mode().Perm()!=0640{file.Close();return decoyConfig{},errors.New("unsafe decoy HTML file")}
+   if statErr!=nil||!info.Mode().IsRegular()||info.Size()>decoyHTMLLimit||info.Mode().Perm()!=0640{file.Close();return decoyConfig{},errors.New("unsafe decoy HTML file")}
    if os.Geteuid()==0{owner,ok:=info.Sys().(*syscall.Stat_t);if !ok||owner.Uid!=0{file.Close();return decoyConfig{},errors.New("decoy HTML must be root-owned")}}
-   content,readErr:=io.ReadAll(io.LimitReader(file,48*1024+1));file.Close();if readErr!=nil||!validDecoyHTML(string(content)){return decoyConfig{},errors.New("invalid decoy HTML file")}
+   content,readErr:=io.ReadAll(io.LimitReader(file,decoyHTMLLimit+1));file.Close();if readErr!=nil||!validDecoyHTML(string(content)){return decoyConfig{},errors.New("invalid decoy HTML file")}
    result.Sites[domain]=string(content)
   }else if !errors.Is(openErr,os.ErrNotExist){return decoyConfig{},openErr}
  }

@@ -47,7 +47,7 @@ func TestRequestGuardHTTPRejections(t *testing.T){
  }
  for _,site:=range []string{"cross-site","same-site"}{if w:=call("/api/logout","{}",site,"");w.Code!=403{t.Fatalf("cross origin %s: %d",site,w.Code)}}
  if w:=call("/api/logout","{}","","null");w.Code!=403{t.Fatal("opaque origin accepted")}
- if w:=call("/api/decoy/update",strings.Repeat("x",320*1024+1),"","");w.Code!=413{t.Fatal("oversized Decoy",w.Code)}
+ if w:=call("/api/decoy/update",strings.Repeat("x",decoyRequestLimit+1),"","");w.Code!=413{t.Fatal("oversized Decoy",w.Code)}
  if w:=call("/api/users/create",strings.Repeat("x",64*1024+1),"","");w.Code!=413{t.Fatal("oversized API",w.Code)}
  if w:=call("/api/login",strings.Repeat("x",4097),"","");w.Code!=413{t.Fatal("oversized login",w.Code)}
  for _,body:=range []string{`{"username":"bad","password":"bad","extra":true}`,`{"username":"bad","password":"bad"} {}`}{if w:=call("/api/login",body,"","");w.Code!=400{t.Fatal("invalid JSON accepted",w.Code)}}

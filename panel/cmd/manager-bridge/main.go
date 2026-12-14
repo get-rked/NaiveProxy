@@ -28,7 +28,8 @@ import (
 )
 
 const maxMessageSize = 128 * 1024
-const maxDecoyMessageSize = 640 * 1024
+// A request carries a single HTML document (up to sixfold JSON escaping).
+const maxDecoyMessageSize = 6 * decoyHTMLLimit + 64 * 1024
 const maxConcurrentBridgeConnections = 32
 const managerCommandTimeout = 300 * time.Second
 

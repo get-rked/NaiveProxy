@@ -5,7 +5,7 @@ import {$,postForm} from "../../shared/api";
 import {waitForOperation} from "../../shared/operations";
 import type {Conn} from "../../shared/models";
 type DecoyState={domains:string[];sites:Record<string,string>};
-const maxSize=48*1024;
+const maxSize=2*1024*1024;
 export default function DecoySitesPage({connections}:{connections:Conn[]}){
  const [state,setState]=useState<DecoyState>({domains:[],sites:{}});
  const [domain,setDomain]=useState("");
@@ -34,7 +34,7 @@ export default function DecoySitesPage({connections}:{connections:Conn[]}){
   setSaveError("");setStatus("");setFile(undefined);
   if(!chosen)return;
   if(chosen.name!=="index.html"||chosen.size===0||chosen.size>maxSize){
-   setSaveError("Выберите непустой файл index.html размером не более 48 КБ.");
+   setSaveError("Выберите непустой файл index.html размером не более 2 МБ.");
    if(fileInput.current)fileInput.current.value="";
    return
   }
@@ -72,7 +72,7 @@ export default function DecoySitesPage({connections}:{connections:Conn[]}){
  <Typography.Text type="secondary">{domain&&state.sites[domain]!==undefined?"Сейчас используется собственный index.html":"Сейчас используется стандартная заглушка"}</Typography.Text>
  <input ref={fileInput} type="file" accept=".html,text/html" aria-label="Выберите index.html" style={{display:"none"}} disabled={saving||!!loadError} onChange={e=>chooseFile(e.target.files?.[0])}/>
  <Space wrap><Button icon={<UploadOutlined/>} disabled={saving||!!loadError||!domain} onClick={()=>fileInput.current?.click()}>Выбрать файл</Button>{file&&<><Typography.Text>{file.name} · {(file.size/1024).toFixed(1)} КБ</Typography.Text><Button type="text" disabled={saving} onClick={()=>{clearFile();setSaveError("");setStatus("")}}>Удалить</Button></>}</Space>
- <Typography.Text type="secondary">Только index.html в UTF-8, до 48 КБ. CSS можно встроить в HTML; JavaScript блокируется политикой безопасности. Дополнительные локальные файлы не загружаются.</Typography.Text>
+ <Typography.Text type="secondary">Только index.html в UTF-8, до 2 МБ. CSS можно встроить в HTML; JavaScript блокируется политикой безопасности. Дополнительные локальные файлы не загружаются.</Typography.Text>
  {saveError&&<Alert type="error" showIcon message={saveError}/>}
  {status&&<Alert type={saving?"info":"success"} showIcon message={status}/>}
  <Button type="primary" icon={<SaveOutlined/>} loading={saving} disabled={!domain||!file||loading||!!loadError} onClick={()=>void save()}>Сохранить и применить</Button>

@@ -141,10 +141,17 @@ ReadWritePaths={root}/data/caddy
                 assert fetch(DOMAINS[1]) == second
                 assert fetch(DOMAINS[0]) == first
                 pid = run("systemctl", "show", "-p", "MainPID", "--value", SERVICE, capture_output=True).stdout
-                third = "<html><body>updated &amp; verified</body></html>"
+                prefix = "<html><body><!--"
+                suffix = "-->updated &amp; verified</body></html>"
+                third = prefix + "&" * (2 * 1024 * 1024 - len(prefix) - len(suffix)) + suffix
+                assert len(third.encode("utf-8")) == 2 * 1024 * 1024
                 publish(DOMAINS[0], third)
                 assert fetch(DOMAINS[0]) == third
                 assert fetch(DOMAINS[1]) == second
+                too_large = json.dumps({"operation": "decoy.update", "payload": {"domain": DOMAINS[0], "html": third + "x"}})
+                rejected = subprocess.run(["bash", str(SCRIPT), "--internal-panel-decoy-change"], input=too_large, text=True, capture_output=True, env=env, timeout=110)
+                assert rejected.returncode != 0, "Oversized HTML was accepted"
+                assert fetch(DOMAINS[0]) == third
                 assert run("systemctl", "show", "-p", "MainPID", "--value", SERVICE, capture_output=True).stdout == pid
                 assert settings.read_bytes() == before_settings and users.read_bytes() == before_users
                 assert not stale.exists()

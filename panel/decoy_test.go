@@ -7,13 +7,14 @@ import (
  "net/http"
  "net/http/httptest"
  "strings"
+ "sync/atomic"
  "testing"
 )
 
 func TestDecoyHTTPThroughManagerSocket(t *testing.T) {
  // Both pages can contain the maximum allowed HTML with characters that
  // encoding/json escapes, including <, >, and &.
- html:=strings.Repeat("<",48*1024)
+ html:=strings.Repeat("<",decoyHTMLLimit)
  domains:=[]string{"proxy.example.com","probe.example.com"}
  path:=startManagerTestSocket(t,func(req managerRequest)managerResponse{
   switch req.Operation{
@@ -45,11 +46,12 @@ func TestDecoyHTTPThroughManagerSocket(t *testing.T) {
 
 func TestDecoyMultipartUpload(t *testing.T){
  html:="\ufeff<!doctype html>\r\n<h1>Привет</h1>\r\n"
- calls:=0
+ var calls atomic.Int32
+ maxHTML:=strings.Repeat("&",decoyHTMLLimit)
  path:=startManagerTestSocket(t,func(req managerRequest)managerResponse{
-  calls++
+  calls.Add(1)
   var p panelDecoyUpdate
-  if req.Operation!="decoy.update"||json.Unmarshal(req.Payload,&p)!=nil||p.Domain!="proxy.example.com"||p.HTML!=html{t.Errorf("upload was changed: %+v",p)}
+  if req.Operation!="decoy.update"||json.Unmarshal(req.Payload,&p)!=nil||p.Domain!="proxy.example.com"||(p.HTML!=html&&p.HTML!=maxHTML){t.Errorf("upload was changed: domain=%q size=%d",p.Domain,len(p.HTML))}
   return managerResponse{OK:true,Data:json.RawMessage(`{"operation_id":"`+strings.Repeat("a",64)+`","status":"accepted"}`)}
  })
  s:=&server{manager:newManagerClient(path)}
@@ -64,8 +66,9 @@ func TestDecoyMultipartUpload(t *testing.T){
   w:=httptest.NewRecorder();s.updateDecoy(w,r);return w.Code
  }
  if code:=submit("index.html",html,false);code!=202{t.Fatalf("upload failed: %d",code)}
- for _,item:=range []struct{name,content string;duplicate bool}{{"wrong.html",html,false},{"index.html","",false},{"index.html","\xff",false},{"index.html",strings.Repeat("x",48*1024+1),false},{"index.html",html,true}}{
+ if code:=submit("index.html",maxHTML,false);code!=202{t.Fatalf("maximum upload failed: %d",code)}
+ for _,item:=range []struct{name,content string;duplicate bool}{{"wrong.html",html,false},{"index.html","",false},{"index.html","\xff",false},{"index.html",strings.Repeat("x",decoyHTMLLimit+1),false},{"index.html",html,true}}{
   if code:=submit(item.name,item.content,item.duplicate);code!=400{t.Fatalf("invalid upload accepted: %d",code)}
  }
- if calls!=1{t.Fatalf("invalid upload reached manager: %d",calls)}
+ if calls.Load()!=2{t.Fatalf("invalid upload reached manager: %d",calls.Load())}
 }

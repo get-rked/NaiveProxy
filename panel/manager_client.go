@@ -16,8 +16,8 @@ import (
 const (
 	managerSocketDefault = "/run/naiveproxy-manager-panel/panel.sock"
 	managerMessageLimit  = 64 * 1024
- // Two 48 KiB HTML documents may expand sixfold during JSON escaping.
- managerDecoyMessageLimit = 640 * 1024
+ // Two maximum-size HTML documents can each expand sixfold in JSON.
+ managerDecoyMessageLimit = 12 * decoyHTMLLimit + 64 * 1024
 	managerCallTimeout   = 5 * time.Second
 )
 
@@ -87,7 +87,7 @@ func (c *managerClient) call(ctx context.Context, operation string, payload any,
 	}
 	limit:=managerMessageLimit
  payloadLimit:=managerMessageLimit/2
- if operation=="decoy.get"||operation=="decoy.update" {limit=managerDecoyMessageLimit;payloadLimit=limit/2}
+ if operation=="decoy.get"||operation=="decoy.update" {limit=managerDecoyMessageLimit;payloadLimit=decoyRequestLimit-1024}
  if operation=="users.list"||operation=="audit.list" {limit=4*1024*1024}
  if operation=="audit.export" {limit=40*1024*1024}
  var raw json.RawMessage

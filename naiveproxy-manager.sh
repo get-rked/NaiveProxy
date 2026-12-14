@@ -993,7 +993,7 @@ for index, (domain, directory) in enumerate(sorted(decoy_dirs.items())):
         raise SystemExit("invalid decoy site directory")
     if page.exists() and (page.is_symlink() or not page.is_file()):
         raise SystemExit("invalid decoy HTML file")
-    if page.exists() and page.stat().st_size > 48 * 1024:
+    if page.exists() and page.stat().st_size > 2 * 1024 * 1024:
         raise SystemExit("decoy HTML exceeds size limit")
     if not page.exists() and not (staged_domain == domain and staged_html):
         continue
@@ -4377,7 +4377,10 @@ parse_panel_decoy_change_request() {
   parsed=$("$(find_python)" -c '
 import base64, json, re, sys
 try:
-    request=json.load(sys.stdin)
+    limit=6*2*1024*1024+64*1024
+    raw=sys.stdin.buffer.read(limit+1)
+    if len(raw)>limit: raise ValueError()
+    request=json.loads(raw)
     if type(request) is not dict or set(request)!={"operation","payload"} or request["operation"]!="decoy.update": raise ValueError()
     p=request["payload"]
     if type(p) is not dict or set(p)!={"domain","html"}: raise ValueError()
@@ -4385,7 +4388,7 @@ try:
     if type(domain) is not str or not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?",domain): raise ValueError()
     labels=domain.split(".")
     if len(domain)>253 or any(not x or len(x)>63 or x[0]=="-" or x[-1]=="-" for x in labels): raise ValueError()
-    if type(html) is not str or not html or len(html.encode("utf-8"))>48*1024 or chr(0) in html: raise ValueError()
+    if type(html) is not str or not html or len(html.encode("utf-8"))>2*1024*1024 or chr(0) in html: raise ValueError()
     print(domain)
     print(base64.b64encode(html.encode("utf-8")).decode("ascii"))
 except Exception:
