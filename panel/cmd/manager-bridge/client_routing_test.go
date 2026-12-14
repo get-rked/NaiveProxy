@@ -32,7 +32,7 @@ func TestClientRoutingSettingsAndProfiles(t *testing.T) {
    if err:=os.WriteFile(filepath.Join(dir,name),[]byte(config),0600);err!=nil {t.Fatal(err)}
    base,err:=singBoxSubscriptionWithRouting("naive+https://alice:dummy-password@proxy.example.com:443",defaults);if err!=nil {t.Fatal(err)}
    if err:=os.WriteFile(filepath.Join(dir,"base-"+name),[]byte(base),0600);err!=nil {t.Fatal(err)}
-   ordered:=defaults;ordered.Rules=defaults.orderedRules();ordered.Rules=append(ordered.Rules,clientRouteRule{Action:"proxy",Kind:"domain",Value:"example.org"},clientRouteRule{Action:"block",Kind:"ip",Value:"192.0.2.0/24"})
+   ordered:=defaults;ordered.RoutingVersion=2;ordered.Rules=defaults.orderedRules();ordered.Rules=append(ordered.Rules,clientRouteRule{Action:"proxy",Kind:"domain",Value:"example.org"},clientRouteRule{Action:"block",Kind:"ip",Value:"192.0.2.0/24"},clientRouteRule{Action:"direct",Kind:"geo",Value:"de"},clientRouteRule{Action:"proxy",Kind:"geosite",Value:"youtube"})
    ordered.DirectDNS="8.8.8.8";ordered.ProxyDNS="9.9.9.9"
    if err:=ordered.validate();err!=nil{t.Fatal(err)}
    table,err:=singBoxSubscriptionWithRouting("naive+https://alice:dummy-password@proxy.example.com:443",ordered);if err!=nil{t.Fatal(err)}
@@ -104,7 +104,7 @@ func TestOrderedRoutingTableAndCustomDNS(t *testing.T) {
  rows:=p.orderedRules()
  found:=map[string]bool{}
  for _,r:=range rows {found[r.Kind+":"+r.Value]=true}
- if !found["domain:example.org"]||!found["torrent:"]||!found["apple:"]||found["country:by"]||found["ads:"]{t.Fatalf("incorrect legacy migration: %+v",rows)}
+ if !found["domain:example.org"]||!p.BlockTorrent||!found["apple:"]||found["country:by"]||found["ads:"]{t.Fatalf("incorrect legacy migration: %+v",rows)}
  p.Rules=[]clientRouteRule{
   {Action:"proxy",Kind:"domain",Value:"special.example.org"},
   {Action:"direct",Kind:"domain",Value:"example.org"},
@@ -116,7 +116,7 @@ func TestOrderedRoutingTableAndCustomDNS(t *testing.T) {
  payload,_:=json.Marshal(p)
  if r:=b.updateClientRouting(request{Payload:payload});!r.OK{t.Fatalf("save failed: %+v",r)}
  p,err=b.readClientRouting();if err!=nil{t.Fatal(err)}
- if len(p.Rules)!=5||p.Rules[0].Kind!="torrent"||p.Rules[3].Value!="as13335"||len(p.Direct)!=0{t.Fatalf("incorrect saved rules: %+v",p)}
+ if len(p.Rules)!=4||!p.BlockTorrent||p.RoutingVersion!=2||p.Rules[2].Value!="as13335"||len(p.Direct)!=0{t.Fatalf("incorrect saved rules: %+v",p)}
  raw,err:=singBoxSubscriptionWithRouting("naive+https://alice:dummy-password@proxy.example.com:443",p);if err!=nil{t.Fatal(err)}
  var config struct {
   Route struct {Rules []map[string]any}
@@ -134,10 +134,10 @@ func TestOrderedRoutingTableAndCustomDNS(t *testing.T) {
   }
  }
  if special<0||general<=special||torrent<0||global<=torrent{t.Fatalf("incorrect routing priority: %d %d %d %d",special,general,torrent,global)}
- p.Rules=[]clientRouteRule{}
+ p.Rules=[]clientRouteRule{};p.BlockTorrent=false
  payload,_=json.Marshal(p)
  if r:=b.updateClientRouting(request{Payload:payload});!r.OK{t.Fatal("empty table rejected")}
- p,err=b.readClientRouting();if err!=nil||p.Rules==nil||len(p.orderedRules())!=0{t.Fatal("deleted table resurrected")}
+ p,err=b.readClientRouting();if err!=nil||p.Rules==nil||p.BlockTorrent||len(p.orderedRules())!=0{t.Fatal("deleted table resurrected")}
  p.Rules=[]clientRouteRule{{Action:"direct",Kind:"asn",Value:"AS0"}}
  if p.validate()==nil{t.Fatal("invalid ASN accepted")}
  p.Rules=[]clientRouteRule{{Action:"direct",Kind:"domain",Value:"example.org"},{Action:"proxy",Kind:"domain",Value:"Example.ORG"}}
@@ -164,4 +164,20 @@ func TestDefaultRouteAndDNSActions(t *testing.T) {
  for _,tag:=range []string{"geo-ru","geo-by","apple"}{if routeActions[tag]!="route:direct"||dnsActions[tag]!="route:direct-dns"{t.Fatalf("incorrect direct preset %s: %v %v",tag,routeActions,dnsActions)}}
  for _,tag:=range []string{"ads","torrent-public","torrent-private","torrent-trackers","torrent-rutracker","torrent-1337x"}{if routeActions[tag]!="reject:"||dnsActions[tag]!="reject:"{t.Fatalf("incorrect blocked preset %s",tag)}}
  if !strings.Contains(raw,"17.0.0.0/8")||!strings.Contains(raw,"77.88.8.8")||!strings.Contains(raw,"1.1.1.1"){t.Fatal("missing Apple IP or DNS defaults")}
+}
+
+func TestTechnicalRoutingCatalogAndTorrentSwitch(t *testing.T) {
+ p:=defaultClientRouting();p.RoutingVersion=2;p.Rules=[]clientRouteRule{{Action:"direct",Kind:"geo",Value:"DE"},{Action:"proxy",Kind:"geosite",Value:"YouTube"},{Action:"block",Kind:"geosite",Value:"category-ads-all"},{Action:"direct",Kind:"geo",Value:"private"},{Action:"proxy",Kind:"geo",Value:"telegram"}}
+ if err:=p.validate();err!=nil{t.Fatal(err)}
+ if p.Rules[0].Value!="de"||p.Rules[1].Value!="youtube"{t.Fatal("technical rules not canonicalized")}
+ for _,enabled:=range []bool{true,false}{
+  p.BlockTorrent=enabled
+  raw,err:=singBoxSubscriptionWithRouting("naive+https://alice:dummy-password@proxy.example.com:443",p);if err!=nil{t.Fatal(err)}
+  for _,value:=range []string{"geo-de","geosite-youtube","geosite-category-ads-all","geo-telegram","/srs/de.srs","geosite/youtube.srs","ip_is_private"}{if !strings.Contains(raw,value){t.Fatalf("missing %s",value)}}
+  if strings.Contains(raw,`"protocol": "bittorrent"`)!=enabled||strings.Contains(raw,"torrent-public")!=enabled{t.Fatal("torrent switch ignored")}
+ }
+ p.Rules=[]clientRouteRule{{Action:"direct",Kind:"geosite",Value:"../../bad"}}
+ if p.validate()==nil{t.Fatal("unknown geosite accepted")}
+ p.Rules=[]clientRouteRule{{Action:"direct",Kind:"geo",Value:"../../bad"}}
+ if p.validate()==nil{t.Fatal("invalid geo accepted")}
 }

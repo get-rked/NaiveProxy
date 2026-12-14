@@ -12,6 +12,8 @@ import (
  "strconv"
  "strings"
  "syscall"
+
+ "naiveproxy-panel/internal/routingcatalog"
 )
 
 type clientRouteRule struct {
@@ -32,6 +34,7 @@ type clientRouting struct {
  ProxyDNS string `json:"proxy_dns"`
  ProxyDNSTLSName string `json:"proxy_dns_tls_name"`
  Rules []clientRouteRule `json:"rules"`
+ RoutingVersion int `json:"routing_version"`
  SplitDNS bool `json:"split_dns"`
  Sniff bool `json:"sniff"`
  Interval string `json:"interval"`
@@ -95,7 +98,17 @@ func (p *clientRouting) validate() error {
  if err:=p.validateDNS();err!=nil{return err}
  seen:=map[string]bool{}
  if p.Rules!=nil {
-  if len(p.Rules)>80{return errors.New("too many routing rules")}
+  if p.RoutingVersion<0||p.RoutingVersion>2{return errors.New("invalid routing version")}
+  if len(p.Rules)>100{return errors.New("too many routing rules")}
+  if p.RoutingVersion<2 {
+   // Previously BlockTorrent was cleared on every table save. Recover the
+   // actual choice from the old pinned row, including deliberate deletion.
+   p.BlockTorrent=false
+   filtered:=make([]clientRouteRule,0,len(p.Rules))
+   for _,r:=range p.Rules{if r.Kind=="torrent"&&r.Action=="block"{p.BlockTorrent=true;continue};filtered=append(filtered,r)}
+   p.Rules=filtered;p.RoutingVersion=2
+  }
+  if p.BlockTorrent{p.Sniff=true}
   for i:=range p.Rules {
    r:=&p.Rules[i]
    switch r.Action {case "direct","proxy","block":default:return errors.New("invalid routing action")}
@@ -106,22 +119,25 @@ func (p *clientRouting) validate() error {
     r.Value=value
    case "country":
     r.Value=strings.ToLower(strings.TrimSpace(r.Value))
-    if r.Value!="ru"&&r.Value!="by"{return errors.New("unsupported country")}
+    if r.Value!="ru"&&r.Value!="by"{return errors.New("unsupported legacy country")}
+   case "geo":
+    r.Value=strings.ToLower(strings.TrimSpace(r.Value))
+    if !routingcatalog.HasGeoIPSet(r.Value)&&(len(r.Value)!=2||r.Value[0]<'a'||r.Value[0]>'z'||r.Value[1]<'a'||r.Value[1]>'z'){return errors.New("invalid GeoIP code")}
+   case "geosite":
+    r.Value=strings.ToLower(strings.TrimSpace(r.Value))
+    if !routingcatalog.HasGeoSite(r.Value){return errors.New("unknown geosite rule set")}
    case "lan","ads","apple","torrent":
     if r.Value!=""{return errors.New("unexpected preset value")}
-    if r.Kind=="torrent"{p.Sniff=true}
+    if r.Kind=="torrent"{if r.Action=="block"{return errors.New("use BitTorrent switch")};p.Sniff=true}
    default:return errors.New("invalid routing rule type")
    }
    key:=r.Kind+":"+r.Value
    if seen[key]{return errors.New("duplicate routing rule")};seen[key]=true
   }
-  // A Block/Torrent row always precedes manual mode overrides. Keep the
-  // stored/UI order consistent with that enforced priority.
-  for i,r:=range p.Rules{if r.Kind=="torrent"&&r.Action=="block"&&i>0{copy(p.Rules[1:i+1],p.Rules[:i]);p.Rules[0]=r;break}}
   // Old fields are retained for reading existing installations; once the
   // ordered table is saved only its rows are authoritative.
   p.Direct=[]string{};p.Proxy=[]string{};p.Reject=[]string{}
-  p.DirectRU=false;p.DirectBY=false;p.DirectLAN=false;p.BlockAds=false;p.DirectApple=false;p.BlockTorrent=false
+  p.DirectRU=false;p.DirectBY=false;p.DirectLAN=false;p.BlockAds=false;p.DirectApple=false
   return nil
  }
  count:=0
@@ -144,7 +160,6 @@ func (p clientRouting) orderedRules() []clientRouteRule {
  if p.Rules!=nil{return p.Rules}
  var result []clientRouteRule
  add:=func(action,kind,value string){result=append(result,clientRouteRule{Action:action,Kind:kind,Value:value})}
- if p.BlockTorrent{add("block","torrent","")}
  for _,group:=range []struct{action string;values []string}{{"block",p.Reject},{"proxy",p.Proxy},{"direct",p.Direct}}{
   for _,v:=range group.values {kind,value,err:=normalizeRoutingValue(v);if err==nil{add(group.action,kind,value)}}
  }
@@ -224,18 +239,20 @@ func applyClientRouting(config map[string]any,p clientRouting) {
  dns:=config["dns"].(map[string]any)
  var rules,dnsRules,addressDNSRules,sets []any
  rows:=p.orderedRules()
- hasTorrent,localDirect:=false,false
+ hasTorrent,localDirect:=p.BlockTorrent,false
  for _,r:=range rows {
   if r.Kind=="torrent"{hasTorrent=true}
-  if r.Kind=="lan"&&r.Action=="direct"{localDirect=true}
+  if (r.Kind=="lan"||r.Kind=="geo"&&r.Value=="private")&&r.Action=="direct"{localDirect=true}
  }
  if p.Sniff||hasTorrent {rules=append(rules,map[string]any{"action":"sniff"})}
  rules=append(rules,map[string]any{"port":53,"action":"hijack-dns"})
  if p.Sniff||hasTorrent {rules=append(rules,map[string]any{"protocol":"dns","action":"hijack-dns"})}
  localSuffixes:=[]string{"local","localhost","home.arpa"}
+ setTags:=map[string]bool{}
  addSet:=func(tag,path string) {
+  if setTags[tag]{return};setTags[tag]=true
   item:=map[string]any{"type":"remote","tag":tag,"format":"binary","url":"https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/"+path+".srs","http_client":"rules-http","update_interval":p.Interval}
-  if tag=="geo-ru"||tag=="geo-by" {item["url"]="https://cdn.jsdelivr.net/gh/Loyalsoldier/geoip@release/srs/"+strings.TrimPrefix(tag,"geo-")+".srs"}
+  if strings.HasPrefix(tag,"geo-") {code:=strings.TrimPrefix(tag,"geo-");if routingcatalog.HasGeoIPSet(code){item["url"]="https://cdn.jsdelivr.net/gh/Loyalsoldier/geoip@release/srs/"+code+".srs"}else{item["format"]="source";item["url"]="https://geo.invalid/"+tag+".json"}}
   if strings.HasPrefix(tag,"asn-"){item["format"]="source";item["url"]="https://geo.invalid/"+tag+".json"}
   sets=append(sets,item)
  }
@@ -278,6 +295,11 @@ func applyClientRouting(config map[string]any,p clientRouting) {
    suffixes:=[]string{"by","xn--90ais"};if r.Value=="ru"{suffixes=[]string{"ru","su","xn--p1ai"}}
    match(map[string]any{"domain_suffix":suffixes},false,"")
    match(map[string]any{"rule_set":[]string{tag}},true,"")
+  case "geo":
+   if r.Value=="private"{match(map[string]any{"domain_suffix":localSuffixes},false,"bootstrap-dns");addRoute(map[string]any{"ip_is_private":true},r.Action);break}
+   tag:="geo-"+r.Value;addSet(tag,"geoip/"+r.Value);match(map[string]any{"rule_set":[]string{tag}},true,"")
+  case "geosite":
+   tag:="geosite-"+r.Value;addSet(tag,"geosite/"+r.Value);match(map[string]any{"rule_set":[]string{tag}},false,"")
   case "lan":
    match(map[string]any{"domain_suffix":localSuffixes},false,"bootstrap-dns")
    addRoute(map[string]any{"ip_is_private":true},r.Action)
@@ -303,7 +325,7 @@ func applyClientRouting(config map[string]any,p clientRouting) {
  }
  // A selected torrent block is applied before manual Direct/Global modes,
  // so these modes cannot unintentionally send detected P2P through Naive.
- for _,r:=range rows {if r.Kind=="torrent"&&r.Action=="block"{emit(r)}}
+ if p.BlockTorrent{emit(clientRouteRule{Action:"block",Kind:"torrent"})}
  rules=append(rules,
   map[string]any{"clash_mode":"Direct","action":"route","outbound":"direct"},
   map[string]any{"clash_mode":"Global","network":"udp","action":"reject"},
@@ -312,7 +334,7 @@ func applyClientRouting(config map[string]any,p clientRouting) {
  if localDirect {dnsRules=append(dnsRules,map[string]any{"clash_mode":"Direct","domain_suffix":localSuffixes,"action":"route","server":"bootstrap-dns"})}
  dnsRules=append(dnsRules,map[string]any{"clash_mode":"Direct","action":"route","server":"direct-dns"})
  rules=append(rules,map[string]any{"action":"resolve"})
- for _,r:=range rows {if r.Kind!="torrent"||r.Action!="block"{emit(r)}}
+ for _,r:=range rows {emit(r)}
  if len(addressDNSRules)>0 {
   dnsRules=append(dnsRules,map[string]any{"query_type":[]string{"A","AAAA"},"action":"evaluate","server":"remote-dns"})
   dnsRules=append(dnsRules,addressDNSRules...)
