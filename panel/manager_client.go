@@ -31,6 +31,7 @@ var allowedManagerOperations = map[string]bool{
 	"routing.update": true,
 	"connections.list": true,
 	"acl.get": true,
+	"acl.update": true,
  "decoy.get": true,
  "decoy.update": true,
 	"connection.update": true,

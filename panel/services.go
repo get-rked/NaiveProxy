@@ -214,11 +214,19 @@ type forwardProxyACLRule struct {
  Action string `json:"action"`
  Subjects []string `json:"subjects"`
 }
-func (s panelServices) ForwardProxyACL(ctx context.Context) ([]forwardProxyACLRule, error) {
- var result struct { Rules []forwardProxyACLRule `json:"rules"` }
- if err := s.call(ctx, "acl.get", nil, &result); err != nil { return nil, err }
+func (s panelServices) ForwardProxyACL(ctx context.Context) (forwardProxyACLResponse, error) {
+ var result forwardProxyACLResponse
+ if err := s.call(ctx, "acl.get", nil, &result); err != nil { return result, err }
+ if !validACLPreset(result.Preset){return forwardProxyACLResponse{},errors.New("manager returned invalid ACL preset")}
  if result.Rules == nil { result.Rules = []forwardProxyACLRule{} }
- return result.Rules, nil
+ return result, nil
+}
+func (s panelServices) UpdateForwardProxyACL(ctx context.Context,preset string)(acceptedOperation,error){
+ var result acceptedOperation
+ if !validACLPreset(preset){return result,errors.New("invalid ACL preset")}
+ if err:=s.call(ctx,"acl.update",map[string]string{"preset":preset},&result);err!=nil{return result,err}
+ if !panelOperationIDPattern.MatchString(result.OperationID)||result.Status!="accepted"{return acceptedOperation{},errors.New("manager returned invalid ACL operation")}
+ return result,nil
 }
 
 type backupSummary struct {
