@@ -3453,7 +3453,6 @@ apply_installation() {
     panel_url="https://${DOMAIN}/${PANEL_BASEPATH}/login"
     printf '\nДоступ к панели (сохраните эти данные сейчас):\nURL: %s\nЛогин: %s\nПароль: %s\n\n' "$panel_url" "$panel_login" "$panel_password" >&2
   fi
-  success "NaiveProxy установлен. Файлы подключения сохранены в: ${OUTPUT_DIR}"
 }
 
 prompt_domain() {
