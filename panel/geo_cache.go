@@ -29,38 +29,7 @@ const geoRaw = "https://raw.githubusercontent.com/Loyalsoldier/geoip/release/"
 const geoLimit = 64 << 20
 
 var geoFiles = []string{"Country-without-asn.mmdb", "GeoLite2-ASN.mmdb"}
-var geoCountryTag = regexp.MustCompile(`^geo-[a-z]{2}package main
-
-import (
- "context"
- "crypto/sha256"
- "encoding/hex"
- "encoding/json"
- "errors"
- "fmt"
- "io"
- "net"
- "net/http"
- "net/url"
- "os"
- "path/filepath"
- "regexp"
- "sort"
- "strconv"
- "strings"
- "sync"
- "time"
-
- "github.com/oschwald/maxminddb-golang"
- "naiveproxy-panel/internal/routingcatalog"
-)
-
-const geoCDN = "https://cdn.jsdelivr.net/gh/Loyalsoldier/geoip@release/"
-const geoRaw = "https://raw.githubusercontent.com/Loyalsoldier/geoip/release/"
-const geoLimit = 64 << 20
-
-var geoFiles = []string{"Country-without-asn.mmdb", "GeoLite2-ASN.mmdb"}
-)
+var geoCountryTag = regexp.MustCompile(`^geo-[a-z]{2}$`)
 var geoASNTag = regexp.MustCompile(`^asn-[1-9][0-9]{0,9}$`)
 var geoASNInput = regexp.MustCompile(`^as[0-9]+$`)
 
