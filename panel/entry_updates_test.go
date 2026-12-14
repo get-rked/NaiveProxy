@@ -78,8 +78,13 @@ func TestUpdateSourceSelectionSeparateFromInstalledRelease(t *testing.T){
  path:=filepath.Join(filepath.Dir(s.statusFile),"update-source")
  if branch,err:=s.targetUpdateBranch(installed);err!=nil||branch!="main"{t.Fatalf("default source: %q %v",branch,err)}
  if err:=os.WriteFile(path,[]byte("refs/heads/feature/test\n"),0644);err!=nil{t.Fatal(err)}
+ // The installer uses umask 077; mirror its explicit atomic install mode.
+ if err:=os.Chmod(path,0644);err!=nil{t.Fatal(err)}
  if branch,err:=s.targetUpdateBranch(installed);err!=nil||branch!="feature/test"{t.Fatalf("selected source: %q %v",branch,err)}
  if installed.Branch!="refs/heads/main"{t.Fatal("installed branch changed")}
+ if err:=os.Chmod(path,0600);err!=nil{t.Fatal(err)}
+ if _,err:=s.targetUpdateBranch(installed);err==nil{t.Fatal("incorrect source permissions accepted")}
+ if err:=os.Chmod(path,0644);err!=nil{t.Fatal(err)}
  for _,bad:=range []string{"refs/tags/main","refs/heads/../main","refs/heads/a//b","https://example.com"}{
   if err:=os.WriteFile(path,[]byte(bad),0644);err!=nil{t.Fatal(err)}
   if _,err:=s.targetUpdateBranch(installed);err==nil{t.Fatalf("invalid source accepted: %s",bad)}

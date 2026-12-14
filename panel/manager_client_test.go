@@ -12,9 +12,20 @@ import (
 	"time"
 )
 
+// Linux AF_UNIX pathname sockets have a 108-byte sun_path, including the
+// terminator. Installer GOTMPDIR is deliberately long; t.TempDir adds the
+// full test name and cannot be used directly for pathname sockets.
+func shortTestSocketPath(t *testing.T, name string) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "np-sock-")
+	if err != nil { t.Fatal(err) }
+	t.Cleanup(func(){ if err := os.RemoveAll(dir); err != nil { t.Error(err) } })
+	return filepath.Join(dir, name)
+}
+
 func startManagerTestSocket(t *testing.T, handler func(managerRequest) managerResponse) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "manager.sock")
+	path := shortTestSocketPath(t, "manager.sock")
 	listener, err := net.Listen("unix", path)
 	if err != nil { t.Fatal(err) }
 	if err := os.Chmod(path, 0660); err != nil { t.Fatal(err) }
@@ -101,7 +112,7 @@ func TestManagerSocketPermissionsRejectWorldAccess(t *testing.T) {
 
 
 func TestManagerClientHonorsDeadline(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "slow.sock")
+	path := shortTestSocketPath(t, "slow.sock")
 	listener, err := net.Listen("unix", path)
 	if err != nil { t.Fatal(err) }
 	defer listener.Close()
@@ -161,7 +172,7 @@ func TestManagerClientAllowsBackupDeletion(t *testing.T) {
 }
 
 func TestManagerClientRejectsUnknownResponseFields(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "strict.sock")
+	path := shortTestSocketPath(t, "strict.sock")
 	listener, err := net.Listen("unix", path)
 	if err != nil { t.Fatal(err) }
 	defer listener.Close()

@@ -322,7 +322,7 @@ func TestConnectionDiagnosticsRejectsInvalidConfiguredDomain(t *testing.T) {
 
 func TestUsersEndpointRequiresAuthenticationAndReturnsOnlyUsernames(t *testing.T) {
 	s, credentials := testServer(t)
-	socketPath := filepath.Join(t.TempDir(), "manager.sock")
+	socketPath := shortTestSocketPath(t, "manager.sock")
 	listener, err := net.Listen("unix", socketPath)
 	if err != nil { t.Fatal(err) }
 	defer listener.Close()

@@ -10,7 +10,10 @@ func TestPermittedUID(t *testing.T){
  if _,err:=resolvePanelUID("root");err==nil{t.Fatal("root allowed as panel identity")}
 }
 func TestUnixPeerCredentials(t *testing.T){
- path:=filepath.Join(t.TempDir(),"peer.sock")
+ // Keep the pathname below Linux AF_UNIX's limit even with long GOTMPDIR.
+ dir,err:=os.MkdirTemp("/tmp","np-peer-");if err!=nil{t.Fatal(err)}
+ t.Cleanup(func(){if err:=os.RemoveAll(dir);err!=nil{t.Error(err)}})
+ path:=filepath.Join(dir,"peer.sock")
  ln,err:=net.Listen("unix",path);if err!=nil{t.Fatal(err)};defer ln.Close()
  client,err:=net.Dial("unix",path);if err!=nil{t.Fatal(err)};defer client.Close()
  conn,err:=ln.Accept();if err!=nil{t.Fatal(err)};defer conn.Close()
