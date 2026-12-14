@@ -1678,6 +1678,7 @@ resolve_forwardproxy_module() {
   install -d -m 0700 -- "$source_root"
   download_file "$source_url" "$archive"
   tar -xzf "$archive" -C "$source_root"
+  rm -f -- "$archive"
 
   local manifest_path
   manifest_path=$(find "$source_root" -type f -path "*/${FORWARDPROXY_DIR}/go.mod" -print -quit)
@@ -1725,6 +1726,7 @@ prepare_source_built_caddy() {
   install -d -m 0700 -- "${build_dir}/toolchain" "${build_dir}/xcaddy"
   tar -xzf "$go_archive" -C "${build_dir}/toolchain"
   tar -xzf "$xcaddy_archive" -C "${build_dir}/xcaddy"
+  rm -f -- "$go_archive" "$xcaddy_archive"
   local go_bin="${build_dir}/toolchain/go/bin/go"
   local xcaddy_bin="${build_dir}/xcaddy/xcaddy"
   [[ -x "$go_bin" && -x "$xcaddy_bin" ]] || die 'Не удалось распаковать toolchain.'
@@ -1751,6 +1753,7 @@ prepare_source_built_caddy() {
   fi
 
   info "Собираю Caddy ${CADDY_CORE_VERSION} с закреплённым naïve forwardproxy."
+  install -d -m 0700 -- "${build_dir}/go-tmp"
   # shellcheck disable=SC2030,SC2031
   (
     cd "$build_dir"
@@ -1759,6 +1762,7 @@ prepare_source_built_caddy() {
     export GOTOOLCHAIN=local
     export GOPATH="${build_dir}/gopath"
     export GOCACHE="${build_dir}/gocache"
+    export GOTMPDIR="${build_dir}/go-tmp"
     export CGO_ENABLED=0
     export GOMAXPROCS=1
     export GOFLAGS='-p=1'
@@ -1772,6 +1776,9 @@ prepare_source_built_caddy() {
     BUILD_SWAP_FILE=''
   fi
   PREPARED_CANDIDATE="${build_dir}/caddy-candidate"
+  # Preserve only the candidate and Go toolchain needed by the panel.
+  rm -rf --one-file-system -- "${build_dir}/gopath" "${build_dir}/gocache" \
+    "${build_dir}/go-tmp" "${build_dir}/xcaddy" "${build_dir}/forwardproxy-source"
 }
 
 
@@ -1833,6 +1840,7 @@ prepare_panel_binary() {
     verify_download "$go_archive" "$go_sha"
     install -d -m 0700 -- "${build_dir}/toolchain"
     tar -xzf "$go_archive" -C "${build_dir}/toolchain"
+    rm -f -- "$go_archive"
     go_root="${build_dir}/toolchain/go"
     go_bin="${go_root}/bin/go"
   fi
@@ -1844,6 +1852,7 @@ prepare_panel_binary() {
   verify_download "$node_archive" "$node_sha"
   install -d -m 0700 -- "$node_root"
   tar -xJf "$node_archive" --strip-components=1 -C "$node_root"
+  rm -f -- "$node_archive"
   node_bin="${node_root}/bin/node"
   npm_bin="${node_root}/bin/npm"
   [[ -x "$node_bin" && -x "$npm_bin" ]] || die 'Не удалось подготовить Node.js toolchain для Vite.'
@@ -1864,6 +1873,7 @@ prepare_panel_binary() {
   [[ "$PREPARED_PANEL_COMMIT" =~ ^[a-f0-9]{40}$ ]] || die 'Не удалось определить коммит панели.'
   download_file "https://codeload.github.com/get-rked/NaiveProxy/tar.gz/${PREPARED_PANEL_COMMIT}" "$source_archive"
   tar -xzf "$source_archive" -C "$source_root"
+  rm -f -- "$source_archive"
   source_dir=$(find "$source_root" -mindepth 2 -maxdepth 2 -type d -name panel -print -quit)
   frontend_dir=$(find "$source_root" -mindepth 2 -maxdepth 2 -type d -name frontend -print -quit)
   [[ -n "$source_dir" && -f "${source_dir}/go.mod" ]] ||
@@ -1874,14 +1884,14 @@ prepare_panel_binary() {
   info 'Устанавливаю зависимости frontend.'
   (
     cd "$frontend_dir" || die 'Не удалось открыть исходники frontend.'
-    env PATH="${node_root}/bin:${ORIGINAL_PATH}" "$node_bin" "$npm_bin" install --no-audit --no-fund --no-progress ||
+    env PATH="${node_root}/bin:${ORIGINAL_PATH}" npm_config_cache="${build_dir}/npm-cache" "$node_bin" "$npm_bin" install --no-audit --no-fund --no-progress ||
       die 'Не удалось установить зависимости frontend.'
     info 'Проверяю frontend: функциональные тесты (npm test).'
-    env PATH="${node_root}/bin:${ORIGINAL_PATH}" "$node_bin" "$npm_bin" test ||
+    env PATH="${node_root}/bin:${ORIGINAL_PATH}" npm_config_cache="${build_dir}/npm-cache" "$node_bin" "$npm_bin" test ||
       die 'Тесты frontend не пройдены. Установка новой версии остановлена.'
     success 'Тесты frontend пройдены.'
     info 'Проверяю TypeScript и собираю интерфейс через Vite.'
-    env PATH="${node_root}/bin:${ORIGINAL_PATH}" "$node_bin" "$npm_bin" run build ||
+    env PATH="${node_root}/bin:${ORIGINAL_PATH}" npm_config_cache="${build_dir}/npm-cache" "$node_bin" "$npm_bin" run build ||
       die 'Проверка TypeScript или сборка Vite не пройдена.'
     success 'TypeScript и сборка Vite проверены.'
   ) || die 'Проверка frontend завершилась ошибкой; новая версия не установлена.'
@@ -1890,13 +1900,18 @@ prepare_panel_binary() {
   find "${source_dir}/web/dist/assets" -maxdepth 1 -type f \( -name '*.js' -o -name '*.css' \) -size +0c | grep -q . ||
     die 'Vite не создал JS/CSS assets панели.'
 
+  # Vite assets are already embedded in panel/web/dist. Free the JS toolchain
+  # and dependencies before Go compilation and the rollback snapshot.
+  rm -rf --one-file-system -- "${frontend_dir}/node_modules" "${build_dir}/npm-cache" "$node_root"
   info 'Подготавливаю зависимости backend и manager bridge.'
+  install -d -m 0700 -- "${build_dir}/go-tmp"
   local -a go_env=(
     "GOROOT=${go_root}"
-    "PATH=${go_root}/bin:${node_root}/bin:${ORIGINAL_PATH}"
+    "PATH=${go_root}/bin:${ORIGINAL_PATH}"
     'GOTOOLCHAIN=local'
     "GOPATH=${build_dir}/gopath"
     "GOCACHE=${build_dir}/gocache"
+    "GOTMPDIR=${build_dir}/go-tmp"
     'CGO_ENABLED=0'
     'GOMAXPROCS=1'
     'GOFLAGS=-p=1'
@@ -1919,7 +1934,14 @@ prepare_panel_binary() {
   PREPARED_BRIDGE_CANDIDATE="${build_dir}/naiveproxy-manager-bridge"
   [[ -x "$PREPARED_PANEL_CANDIDATE" && -x "$PREPARED_BRIDGE_CANDIDATE" ]] ||
     die 'Не удалось собрать бинарные файлы панели и bridge.'
-  success 'Предустановочные тесты и сборка панели завершены успешно.'
+  # Only the two tested binaries (and optional Caddy candidate) are needed
+  # from here onward. Remove toolchains, source trees and caches now.
+  rm -rf --one-file-system -- "$source_root" "${build_dir}/gopath" \
+    "${build_dir}/gocache" "${build_dir}/go-tmp" "${build_dir}/toolchain"
+  if [[ -n "$PREPARED_CANDIDATE" ]]; then
+    rm -rf --one-file-system -- "$(dirname "$PREPARED_CANDIDATE")/toolchain"
+  fi
+  success 'Предустановочные тесты и сборка панели завершены успешно; временные кеши удалены.'
 }
 stage_installed_panel_binary() {
   [[ -x "$PANEL_BIN" && ! -L "$PANEL_BIN" ]] ||
@@ -2235,7 +2257,7 @@ snapshot_target() {
   local target=$2
   local payload="${CURRENT_BACKUP}/payload"
   if [[ -e "$target" || -L "$target" ]]; then
-    cp -a -- "$target" "${payload}/${label}"
+    cp -a --reflink=auto -- "$target" "${payload}/${label}"
     printf '%s\n' "$label" >>"${CURRENT_BACKUP}/present.list"
   fi
 }
@@ -2500,6 +2522,34 @@ commit_transaction() {
   printf '%s\n' 'committed' >"${CURRENT_BACKUP}/status"
   TRANSACTION_COMMITTED=1
   TRANSACTION_ARMED=0
+}
+
+# Keep the current completed rollback snapshot plus one previous full snapshot.
+# Never touch manual archives, incomplete transactions, or other backup types.
+prune_completed_update_snapshots() {
+  (( LOCK_ACQUIRED == 1 )) || return 1
+  [[ ! -e "$TRANSACTION_FILE" && ! -L "$TRANSACTION_FILE" ]] || return 1
+  [[ -d "$BACKUP_ROOT" && ! -L "$BACKUP_ROOT" ]] || return 1
+  [[ "$(stat -c '%u:%a' -- "$BACKUP_ROOT")" == "$(id -u):700" ]] || return 1
+  local path name kept=0
+  local -a snapshots=()
+  mapfile -d '' -t snapshots < <(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -name 'transaction-*' -print0 | sort -zr)
+  for path in "${snapshots[@]}"; do
+    name=${path##*/}
+    [[ "$name" =~ ^transaction-[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9]{6}$ ]] || continue
+    [[ "$path" != "$CURRENT_BACKUP" ]] || continue
+    [[ -d "$path" && ! -L "$path" && -f "$path/status" && ! -L "$path/status" &&
+       -f "$path/present.list" && ! -L "$path/present.list" &&
+       -d "$path/payload" && ! -L "$path/payload" ]] || continue
+    [[ "$(stat -c '%u:%a' -- "$path")" == "$(id -u):700" ]] || continue
+    [[ "$(cat -- "$path/status")" == committed ]] || continue
+    if (( kept < 1 )); then
+      kept=1
+      continue
+    fi
+    rm -rf --one-file-system -- "$path" || return 1
+  done
+  return 0
 }
 
 handle_error() {
@@ -3416,7 +3466,9 @@ apply_installation() {
   install_admin_recovery_keys
   prepare_tls_assets
   replace_static_site
-  install_file_atomically "$candidate_binary" "$CADDY_BIN" 0755 root root
+  if [[ "$candidate_binary" != "$CADDY_BIN" ]]; then
+    install_file_atomically "$candidate_binary" "$CADDY_BIN" 0755 root root
+  fi
   install_candidate_panel "$PREPARED_PANEL_CANDIDATE"
   install_candidate_bridge "$PREPARED_BRIDGE_CANDIDATE"
   install_candidate_panel_auth "$PANEL_AUTH_CANDIDATE"
@@ -3447,6 +3499,7 @@ apply_installation() {
   write_installed_release
   install_manifest
   commit_transaction
+  prune_completed_update_snapshots || warn 'Не удалось очистить старые автоматические снимки; установка сохранена.'
   remove_legacy_management_link
   if [[ -n "$PANEL_CREDENTIALS_FILE" && -f "$PANEL_CREDENTIALS_FILE" ]]; then
     local panel_login panel_password panel_url python_bin
@@ -3973,11 +4026,9 @@ stage_installed_binary() {
   fi
   installed_version=$("$CADDY_BIN" version 2>/dev/null) || return 1
   grep -Fq "${CADDY_CORE_VERSION}" <<<"$installed_version" || return 1
-  ensure_runtime_dir
-  local candidate
-  candidate=$(mktemp "${RUNTIME_DIR}/caddy-existing.XXXXXX")
-  install -m 0700 -- "$CADDY_BIN" "$candidate"
-  printf '%s' "$candidate"
+  # The global installer lock protects this validated live binary. Reuse
+  # the path instead of copying it into /run (which can be RAM-backed).
+  printf '%s' "$CADDY_BIN"
 }
 
 confirm_drift_if_needed() {
@@ -5886,7 +5937,9 @@ run_stable_update() {
   [[ $# == 3 && "$1" =~ ^[a-f0-9]{40}$ && "$3" =~ ^[01]$ ]] || die 'Недопустимые параметры обновления.'
   local requested=$1 source_ref=$2 allow_switch=$3 latest installed installed_ref compare temp script_file rc=0 selected
   selected=$(read_update_source) || die 'Не удалось прочитать источник.'
-  [[ "$selected" == "$source_ref" ]] && valid_update_source_ref "$source_ref" || die 'Источник обновлений изменился.'
+  if [[ "$selected" != "$source_ref" ]] || ! valid_update_source_ref "$source_ref"; then
+    die 'Источник обновлений изменился.'
+  fi
   [[ -f "$SETTINGS_FILE" && -f "$USERS_FILE" && -f "${PANEL_STATE_DIR}/release.json" ]] || die 'Неизвестная версия установки.'
   installed=$("$(find_python)" -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' "${PANEL_STATE_DIR}/release.json")
   installed_ref=$("$(find_python)" -c 'import json,sys; print(json.load(open(sys.argv[1]))["branch"])' "${PANEL_STATE_DIR}/release.json")
@@ -5914,7 +5967,7 @@ run_stable_update() {
     # An older installer would remove the source-selection command and
     # silently return to its hardcoded branch. Do not lose the management path.
     if [[ -e "${PANEL_STATE_DIR}/update-source" || "$source_ref" != "$installed_ref" ]]; then
-      grep -Fxq 'readonly UPDATE_SOURCE_SCHEMA=1' "$script_file" ||
+      grep -Fxq "readonly UPDATE_SOURCE_SCHEMA=$UPDATE_SOURCE_SCHEMA" "$script_file" ||
         die 'Выбранная версия ещё не поддерживает переключение источника. Сначала перенесите поддержку в целевую ветку.'
     fi
     NAIVEPROXY_MANAGER_SELECTED_SOURCE="$source_ref" NAIVEPROXY_MANAGER_UPDATE_COMMIT="$requested" NAIVEPROXY_MANAGER_PINNED_RELEASE="$requested" bash "$script_file" --apply-manifest "$SETTINGS_FILE" "$USERS_FILE" --yes

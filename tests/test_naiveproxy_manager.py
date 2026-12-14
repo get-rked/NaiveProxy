@@ -1033,6 +1033,43 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("посторонний IPv4", result.stderr)
 
+    def test_update_snapshot_retention_keeps_manual_and_incomplete_backups(self) -> None:
+        root = self.temp / "retention"
+        root.mkdir(mode=0o700)
+        names = [f"transaction-202612{day:02d}T010101Z-abcdef" for day in range(1, 5)]
+        for name in names + ["transaction-20261205T010101Z-abcdef", "panel-users-transaction-20261201T010101Z-abcdef", "a" * 32]:
+            path = root / name
+            path.mkdir(mode=0o700)
+            (path / "payload").mkdir()
+            (path / "present.list").write_text("config\n")
+            if name != "transaction-20261205T010101Z-abcdef":
+                (path / "status").write_text("committed\n")
+        marker = self.temp / "transaction.json"
+        code = (
+            f"export NAIVEPROXY_MANAGER_SOURCE_ONLY=1; source {to_msys(SCRIPT)!r}; "
+            f"BACKUP_ROOT={to_msys(root)!r}; TRANSACTION_FILE={to_msys(marker)!r}; "
+            f"CURRENT_BACKUP={to_msys(root / names[-1])!r}; LOCK_ACQUIRED=1; "
+            'touch "$TRANSACTION_FILE"; '
+            'if prune_completed_update_snapshots; then exit 10; fi; '
+            'rm "$TRANSACTION_FILE"; prune_completed_update_snapshots'
+        )
+        subprocess.run([str(BASH), "-lc", code], check=True, timeout=30, capture_output=True)
+        self.assertEqual({p.name for p in root.iterdir()}, set(names[2:] + [
+            "transaction-20261205T010101Z-abcdef",
+            "panel-users-transaction-20261201T010101Z-abcdef", "a" * 32]))
+
+    def test_build_cache_cleanup_precedes_installation(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        builder = source.split("prepare_panel_binary() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn('npm_config_cache="${build_dir}/npm-cache"', builder)
+        self.assertLess(builder.index('"${frontend_dir}/node_modules"'), builder.index('"$go_bin" test ./...'))
+        self.assertLess(builder.index('"$go_bin" build -trimpath'), builder.index('rm -rf --one-file-system -- "$source_root"'))
+        apply = source.split("apply_installation() {", 1)[1].split("\n}", 1)[0]
+        self.assertLess(apply.index("commit_transaction"), apply.index("prune_completed_update_snapshots"))
+        stage = source.split("stage_installed_binary() {", 1)[1].split("\n}", 1)[0]
+        self.assertNotIn("mktemp", stage)
+        self.assertIn("""printf '%s' "$CADDY_BIN" """.strip(), stage)
+
     def test_installed_binary_reuse_checks_requested_version(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
         stage_body = source.split("stage_installed_binary() {", 1)[1].split(
@@ -1886,7 +1923,8 @@ cli_dispatch "$@"
         self.assertIn('[[ "$latest" == "$requested" ]]', runner)
         self.assertIn('update_relation_allowed "$compare" "$installed_ref" "$source_ref" "$allow_switch"', runner)
         self.assertLess(runner.index('update_relation_allowed'), runner.index("raw.githubusercontent.com"))
-        self.assertIn("readonly UPDATE_SOURCE_SCHEMA=1", runner)
+        self.assertIn('readonly UPDATE_SOURCE_SCHEMA=$UPDATE_SOURCE_SCHEMA', runner)
+        self.assertIn('readonly UPDATE_SOURCE_SCHEMA=1', source)
         self.assertIn('NAIVEPROXY_MANAGER_PINNED_RELEASE="$requested"', runner)
         self.assertIn('--apply-manifest "$SETTINGS_FILE" "$USERS_FILE" --yes', runner)
         self.assertIn('write_update_status "$requested" failed error', runner)
