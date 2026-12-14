@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="800" viewBox="0 0 1040 800" role="img" aria-labelledby="title description">
+<title id="title">Архитектура NaïveProxy Manager</title>
+<desc id="description">Клиент и браузер подключаются к Caddy. Прокси проходит forwardproxy и nftables, панель работает через локальный Go backend и Unix-сокет с Manager Bridge. Decoy обслуживается Caddy. SQLite хранит аудит и уведомления.</desc>
+<defs>
+ <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="strokeWidth"><path d="M0 0L8 4L0 8Z" fill="#64748b"/></marker>
+</defs>
+<rect x="1" y="1" width="1038" height="798" rx="20" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2"/>
+<g font-family="Arial, Helvetica, sans-serif" text-anchor="middle" fill="#17243a">
+ <text x="520" y="37" font-size="24" font-weight="700">Архитектура NaïveProxy Manager</text>
+ <text x="520" y="62" font-size="14" fill="#475569">Публичный HTTPS, изолированная панель и два уровня серверной защиты</text>
+ <rect x="40" y="82" width="960" height="118" rx="14" fill="#eaf1fa" stroke="#d3deec"/>
+ <text x="60" y="105" text-anchor="start" font-size="14" font-weight="700" fill="#475569">ВНЕШНИЕ ПОДКЛЮЧЕНИЯ</text>
+ <rect x="205" y="118" width="300" height="62" rx="10" fill="#fff" stroke="#9cb1ca"/>
+ <text x="355" y="143" font-size="18" font-weight="700">Клиент прокси</text>
+ <text x="355" y="165" font-size="14" fill="#475569">NaiveProxy · sing-box · Shadowrocket</text>
+ <rect x="535" y="118" width="300" height="62" rx="10" fill="#fff" stroke="#9cb1ca"/>
+ <text x="685" y="143" font-size="18" font-weight="700">Браузер администратора</text>
+ <text x="685" y="165" font-size="14" fill="#475569">Вход в веб-панель</text>
+ <g fill="none" stroke="#64748b" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)">
+  <path d="M355 180V215H460V232"/>
+  <path d="M685 180V215H580V232"/>
+ </g>
+ <rect x="300" y="236" width="440" height="76" rx="13" fill="#10294a"/>
+ <text x="520" y="267" fill="#fff" font-size="22" font-weight="700">Caddy · HTTPS :443</text>
+ <text x="520" y="291" fill="#dbeafe" font-size="15">HTTP/2 · опционально HTTP/3</text>
+ <rect x="24" y="350" width="312" height="418" rx="14" fill="#eef8f3" stroke="#c5e0d1"/>
+ <rect x="364" y="350" width="312" height="418" rx="14" fill="#eef3fc" stroke="#cfddf4"/>
+ <rect x="704" y="350" width="312" height="418" rx="14" fill="#f3f4f6" stroke="#d4d8df"/>
+ <g fill="none" stroke="#64748b" stroke-width="2" stroke-linejoin="round">
+  <path d="M520 312V334H180V350"/>
+  <path d="M520 312V350"/>
+  <path d="M520 334H860V350"/>
+ </g>
+ <g font-size="14" font-weight="700" fill="#475569">
+  <text x="180" y="376">ПРОКСИ-ТРАФИК</text>
+  <text x="520" y="376">УПРАВЛЕНИЕ</text>
+  <text x="860" y="376">САЙТ И ДАННЫЕ</text>
+ </g>
+ <g fill="none" stroke="#64748b" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)">
+  <path d="M180 378V394"/>
+  <path d="M520 378V394"/>
+  <path d="M860 378V394"/>
+  <path d="M180 458V500"/>
+  <path d="M180 564V606"/>
+  <path d="M520 458V482"/>
+  <path d="M520 534V557"/>
+  <path d="M520 621V645"/>
+  <path d="M662 437H690V532H718"/>
+ </g>
+ <g stroke-width="1.5">
+  <rect x="38" y="398" width="284" height="60" rx="10" fill="#fff" stroke="#7ab99a"/>
+  <rect x="38" y="504" width="284" height="60" rx="10" fill="#fff" stroke="#7ab99a"/>
+  <rect x="38" y="610" width="284" height="60" rx="10" fill="#d9f3e5" stroke="#7ab99a"/>
+  <rect x="378" y="398" width="284" height="60" rx="10" fill="#fff" stroke="#8ba9d5"/>
+  <rect x="378" y="486" width="284" height="48" rx="10" fill="#fff" stroke="#8ba9d5"/>
+  <rect x="378" y="561" width="284" height="60" rx="10" fill="#fff" stroke="#8ba9d5"/>
+  <rect x="378" y="649" width="284" height="68" rx="10" fill="#dbeafe" stroke="#8ba9d5"/>
+  <rect x="718" y="398" width="284" height="60" rx="10" fill="#fff" stroke="#a9b3c1"/>
+  <rect x="722" y="504" width="280" height="60" rx="10" fill="#fff" stroke="#a9b3c1"/>
+ </g>
+ <g font-size="18" font-weight="700">
+  <text x="180" y="424">forwardproxy</text>
+  <text x="180" y="530">nftables</text>
+  <text x="180" y="646">Публичный Интернет</text>
+  <text x="520" y="424">Go Panel</text>
+  <text x="520" y="516">Unix-сокет</text>
+  <text x="520" y="587">Manager Bridge · root</text>
+  <text x="520" y="675">naiveproxy-manager</text>
+  <text x="860" y="424">Decoy</text>
+  <text x="862" y="530">SQLite</text>
+ </g>
+ <g font-size="14" fill="#475569">
+  <text x="180" y="446">Авторизация и ACL</text>
+  <text x="180" y="552">Исходящий фильтр</text>
+  <text x="520" y="446">127.0.0.1:8787</text>
+  <text x="520" y="609">Разрешённые операции</text>
+  <text x="520" y="699">Управляемые изменения</text>
+  <text x="860" y="446">Статическая HTML-заглушка</text>
+  <text x="862" y="552">Журнал и уведомления</text>
+ </g>
+ <text x="180" y="735" font-size="13" fill="#475569">Обязательная политика назначения</text>
+ <text x="520" y="735" font-size="13" fill="#475569">Обновления: отдельно через root CLI</text>
+ <text x="860" y="735" font-size="13" fill="#475569">Не участвуют в прокси-туннелях</text>
+</g>
+</svg>

@@ -58,20 +58,9 @@ NaïveProxy Manager — самостоятельный менеджер серв
 <a id="architecture"></a>
 ## Архитектура
 
-```mermaid
-flowchart TD
-    Client["Клиент NaiveProxy / sing-box / Shadowrocket"] --> Caddy["Caddy · HTTPS :443"]
-    Browser["Браузер администратора"] --> Caddy
-    Caddy --> ACL["forwardproxy · авторизация и ACL"]
-    ACL --> FW["nftables · исходящий фильтр"]
-    FW --> Internet["Публичный Интернет"]
-    Caddy --> Panel["Go Panel · 127.0.0.1:8787"]
-    Caddy --> Decoy["Статическая HTML-заглушка"]
-    Panel --> Socket["Unix-сокет"]
-    Socket --> Bridge["Manager Bridge · root"]
-    Bridge --> Manager["naiveproxy-manager · управляемые операции"]
-    Panel --> DB["SQLite · журнал и уведомления"]
-```
+<p align="center">
+  <img src="docs/assets/architecture.svg" alt="Архитектура NaïveProxy Manager: Caddy, forwardproxy, nftables, Go Panel, Manager Bridge, Decoy и SQLite" width="100%">
+</p>
 
 Caddy — публичная точка входа. Прокси-туннели обрабатывает forwardproxy, а запросы к случайному base path панели передаются на локальный Go backend. React-интерфейс встраивается в бинарник панели.
 
