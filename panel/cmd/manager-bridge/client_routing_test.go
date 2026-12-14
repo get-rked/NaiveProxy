@@ -201,3 +201,22 @@ func TestCombinedCountryAndServiceRouting(t *testing.T) {
   if !found{t.Fatalf("missing DNS %+v",check)}
  }
 }
+
+func TestRoutingReadAfterBridgeRestartPreservesSavedConfiguration(t *testing.T) {
+ dir:=t.TempDir()
+ b:=bridge{subscriptionFile:filepath.Join(dir,"subscriptions.json")}
+ for _,raw:=range []string{
+  `{"enabled":false,"routing_version":2,"rules":[],"block_torrent":false,"sniff":false,"split_dns":false,"interval":"6h","direct_dns":"8.8.8.8","proxy_dns":"9.9.9.9"}`,
+  `{"enabled":true,"routing_version":2,"rules":[{"action":"proxy","kind":"domain","value":"example.org"},{"action":"block","kind":"geo","value":"by"}],"block_torrent":false,"sniff":false,"split_dns":true,"interval":"6h","direct_dns":"8.8.8.8","proxy_dns":"9.9.9.9"}`,
+ } {
+  if err:=os.WriteFile(b.clientRoutingPath(),[]byte(raw),0600);err!=nil{t.Fatal(err)}
+  restarted:=bridge{subscriptionFile:b.subscriptionFile}
+  p,err:=restarted.readClientRouting();if err!=nil{t.Fatal(err)}
+  if p.Rules==nil||p.BlockTorrent||p.Sniff||p.DirectDNS!="8.8.8.8"||p.ProxyDNS!="9.9.9.9"||p.Interval!="6h"{t.Fatalf("saved configuration reset: %+v",p)}
+  if p.Enabled {
+   if len(p.Rules)!=2||p.Rules[0]!=(clientRouteRule{Action:"proxy",Kind:"domain",Value:"example.org"})||p.Rules[1]!=(clientRouteRule{Action:"block",Kind:"geo",Value:"by"}){t.Fatalf("custom rules changed: %+v",p.Rules)}
+  }else if len(p.Rules)!=0{t.Fatal("empty table was restored to defaults")}
+  if _,err:=singBoxSubscriptionWithRouting("naive+https://alice:dummy-password@proxy.example.com:443",p);err!=nil{t.Fatal(err)}
+  saved,err:=os.ReadFile(b.clientRoutingPath());if err!=nil||string(saved)!=raw{t.Fatal("reading or exporting rewrote saved routing",err)}
+ }
+}

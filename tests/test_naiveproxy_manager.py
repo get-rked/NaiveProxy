@@ -1621,6 +1621,53 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("restore_target 'panel-state'", rollback)
 
 
+    def test_update_layout_and_client_export_preserve_routing_file(self) -> None:
+        root = self.temp / "installed"
+        state = root / "panel-data"
+        state.mkdir(parents=True)
+        routing = state / "client-routing.json"
+        # Test both a deliberately empty table and a customized ordered table.
+        configs = [
+            {"routing_version": 2, "enabled": False, "rules": [], "block_torrent": False},
+            {"routing_version": 2, "enabled": True, "rules": [
+                {"action": "proxy", "kind": "domain", "value": "custom.example.org"},
+                {"action": "block", "kind": "geo", "value": "by"},
+            ], "block_torrent": False, "direct_dns": "8.8.8.8", "proxy_dns": "9.9.9.9"},
+        ]
+        # Exercise the actual filesystem functions in a disposable directory;
+        # strip ownership options to allow running as an unprivileged CI user.
+        code = r'''
+install(){
+  local -a args=()
+  while (( $# )); do
+    case "$1" in
+      -o|-g) shift 2 ;;
+      *) args+=("$1"); shift ;;
+    esac
+  done
+  command install "${args[@]}"
+}
+chown(){ :; }
+stage_client_bundle(){ printf 'test export\n' >"$3/client.txt"; }
+install_layout
+replace_client_bundle "$SETTINGS_FILE" "$USERS_FILE"
+'''
+        env = dict(os.environ, NAIVEPROXY_MANAGER_SOURCE_ONLY="1",
+                   NAIVEPROXY_MANAGER_TEST_MODE="1",
+                   NAIVEPROXY_MANAGER_INSTALL_ROOT=to_msys(root),
+                   NAIVEPROXY_MANAGER_PANEL_STATE_DIR=to_msys(state))
+        for config in configs:
+            with self.subTest(config=config):
+                raw = (json.dumps(config, indent=2) + "\n").encode()
+                routing.write_bytes(raw)
+                routing.chmod(0o600)
+                command = f"source {to_msys(SCRIPT)!r};\n" + code
+                result = subprocess.run([str(BASH), "-lc", command], env=env,
+                                        capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(routing.read_bytes(), raw)
+                self.assertTrue((root / "clients" / "client.txt").is_file())
+
     def test_cli_migration_and_cleanup_boundaries(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
         self.assertIn("/usr/local/bin/naiveproxy-manager", source)

@@ -2048,6 +2048,8 @@ install_layout() {
      [[ -e "$PANEL_AUTH_DIR" && ! -d "$PANEL_AUTH_DIR" ]]; then
     die 'Путь состояния панели занят не каталогом.'
   fi
+  # Persistent client-routing.json and subscriptions.json belong to the bridge.
+  # Never recreate this directory or seed default routing during an update.
   install -d -m 0750 -o root -g "$PANEL_GROUP" -- "$PANEL_STATE_DIR"
   chown root:"$PANEL_GROUP" "$PANEL_STATE_DIR"
   chmod 0750 "$PANEL_STATE_DIR"
