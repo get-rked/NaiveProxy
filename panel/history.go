@@ -24,7 +24,8 @@ func openHistory(path string)(*historyStore,error){
  "CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY,at INTEGER NOT NULL,source TEXT NOT NULL,action TEXT NOT NULL,target TEXT NOT NULL,status TEXT NOT NULL)",
  "CREATE TABLE IF NOT EXISTS audit_settings (id INTEGER PRIMARY KEY CHECK(id=1),retention_days INTEGER NOT NULL,max_mib INTEGER NOT NULL,rotation_mib INTEGER NOT NULL)",
  "INSERT OR IGNORE INTO audit_settings VALUES(1,30,20,2)",
- "CREATE TABLE IF NOT EXISTS notices (key TEXT PRIMARY KEY,title TEXT NOT NULL,detail TEXT NOT NULL,level TEXT NOT NULL,at INTEGER NOT NULL,seen INTEGER NOT NULL DEFAULT 0,active INTEGER NOT NULL DEFAULT 1)"}{
+ "CREATE TABLE IF NOT EXISTS notices (key TEXT PRIMARY KEY,title TEXT NOT NULL,detail TEXT NOT NULL,level TEXT NOT NULL,at INTEGER NOT NULL,seen INTEGER NOT NULL DEFAULT 0,active INTEGER NOT NULL DEFAULT 1)",
+ "CREATE TABLE IF NOT EXISTS notice_dismissals (key TEXT PRIMARY KEY,level TEXT NOT NULL,at INTEGER NOT NULL)"}{
   if _,err=db.Exec(q);err!=nil{db.Close();return nil,err}
  };
  store:=&historyStore{db:db,path:path}
@@ -66,6 +67,8 @@ func(h *historyStore) maintainEvents(ctx context.Context,now int64)error{
  if auditDays<1||auditDays>365{return errors.New("invalid audit retention")}
  if _,err=tx.ExecContext(ctx,"DELETE FROM audit WHERE at<?",now-int64(auditDays)*86400);err!=nil{return err}
  if _,err=tx.ExecContext(ctx,"DELETE FROM notices WHERE active=0 AND at<?",now-90*86400);err!=nil{return err}
+ // Failed operation alerts are replayed from the last 24 hours of audit data.
+ if _,err=tx.ExecContext(ctx,"DELETE FROM notice_dismissals WHERE key LIKE 'operation:%' AND at<?",now-24*86400);err!=nil{return err}
  if err=tx.Commit();err!=nil{return err};return h.enforceAuditBudget(ctx)
 }
 func(h *historyStore) compactEvents(ctx context.Context)error{
@@ -118,15 +121,36 @@ func(s *server) auditAPI(w http.ResponseWriter,r *http.Request){
  writeJSON(w,200,map[string]any{"events":entries,"bridge_available":err==nil})
 }
 func(h *historyStore)notice(key,title,detail,level string){
- _,_ = h.db.Exec("INSERT INTO notices(key,title,detail,level,at) VALUES(?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET title=excluded.title,detail=excluded.detail,level=excluded.level,active=1,seen=CASE WHEN active=0 THEN 0 ELSE seen END,at=CASE WHEN active=0 THEN excluded.at ELSE at END",key,title,detail,level,time.Now().Unix())
+ if err:=h.recordNotice(key,title,detail,level);err!=nil{log.Printf("notification insert: %v",err)}
 }
-func(h *historyStore)resolve(key string){_,_=h.db.Exec("UPDATE notices SET active=0 WHERE key=?",key)}
+func(h *historyStore)recordNotice(key,title,detail,level string)error{
+ tx,err:=h.db.Begin();if err!=nil{return err};defer tx.Rollback()
+ // A change in severity is a new alert. Login failures are individual events,
+ // not periodically replayed conditions, so a new failure is never suppressed.
+ if _,err=tx.Exec("DELETE FROM notice_dismissals WHERE key=? AND (level<>? OR key LIKE 'login:%')",key,level);err!=nil{return err}
+ if _,err=tx.Exec("INSERT INTO notices(key,title,detail,level,at) SELECT ?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM notice_dismissals WHERE key=?) ON CONFLICT(key) DO UPDATE SET title=excluded.title,detail=excluded.detail,level=excluded.level,active=1,seen=CASE WHEN active=0 THEN 0 ELSE seen END,at=CASE WHEN active=0 THEN excluded.at ELSE at END",key,title,detail,level,time.Now().Unix(),key);err!=nil{return err}
+ return tx.Commit()
+}
+func(h *historyStore)resolve(key string){
+ tx,err:=h.db.Begin();if err!=nil{return};defer tx.Rollback()
+ if _,err=tx.Exec("UPDATE notices SET active=0 WHERE key=?",key);err!=nil{return}
+ if _,err=tx.Exec("DELETE FROM notice_dismissals WHERE key=?",key);err!=nil{return}
+ if err=tx.Commit();err!=nil{log.Printf("notification resolve: %v",err)}
+}
+func(h *historyStore)clearNotices(ctx context.Context)error{
+ tx,err:=h.db.BeginTx(ctx,nil);if err!=nil{return err};defer tx.Rollback()
+ // Retain only minimal deduplication state for unresolved recurring conditions.
+ // Notification content and read state are deleted, not merely hidden.
+ if _,err=tx.ExecContext(ctx,"INSERT INTO notice_dismissals(key,level,at) SELECT key,level,? FROM notices WHERE active=1 AND key NOT LIKE 'login:%' ON CONFLICT(key) DO UPDATE SET level=excluded.level,at=excluded.at",time.Now().Unix());err!=nil{return err}
+ if _,err=tx.ExecContext(ctx,"DELETE FROM notices");err!=nil{return err}
+ return tx.Commit()
+}
 func(s *server)refreshUserNotices(users []panelUser){
  active:=map[string]bool{};now:=time.Now();for _,u:=range users{
   key:="quota:"+u.Username;if u.TrafficLimitBytes>0&&float64(u.UsedBytes)/float64(u.TrafficLimitBytes)>=.8{active[key]=true;s.history.notice(key,"Лимит трафика",u.Username+": использовано не менее 80%","warning")}
   key="expiry:"+u.Username;if t,e:=time.Parse(time.RFC3339,u.ExpiresAt);e==nil&&t.Before(now.Add(72*time.Hour)){active[key]=true;level:="warning";detail:=u.Username+": срок истекает в течение 3 дней";if t.Before(now){level="error";detail=u.Username+": срок истёк"};s.history.notice(key,"Срок действия",detail,level)}
  }
- rows,e:=s.history.db.Query("SELECT key FROM notices WHERE active=1 AND (key LIKE 'quota:%' OR key LIKE 'expiry:%')");if e!=nil{return};var stale []string;for rows.Next(){var k string;if rows.Scan(&k)==nil&&!active[k]{stale=append(stale,k)}};rows.Close();for _,k:=range stale{s.history.resolve(k)}
+ rows,e:=s.history.db.Query("SELECT key FROM notices WHERE active=1 AND (key LIKE 'quota:%' OR key LIKE 'expiry:%') UNION SELECT key FROM notice_dismissals WHERE key LIKE 'quota:%' OR key LIKE 'expiry:%'");if e!=nil{return};var stale []string;for rows.Next(){var k string;if rows.Scan(&k)==nil&&!active[k]{stale=append(stale,k)}};rows.Close();for _,k:=range stale{s.history.resolve(k)}
 }
 func(s *server)refreshHealthNotices(ctx context.Context){
  c,cancel:=context.WithTimeout(ctx,30*time.Second);defer cancel()
@@ -166,4 +190,13 @@ func(s *server)readNotification(w http.ResponseWriter,r *http.Request){
  if len(in.Key)>256{http.Error(w,"invalid key",400);return};var err error
  if in.Key=="all"{_,err=s.history.db.Exec("UPDATE notices SET seen=1")}else{_,err=s.history.db.Exec("UPDATE notices SET seen=1 WHERE key=?",in.Key)}
  if err!=nil{http.Error(w,"cannot mark notification",503);return};writeJSON(w,200,map[string]string{"status":"ok"})
+}
+
+func(s *server)clearNotifications(w http.ResponseWriter,r *http.Request){
+ if s.history==nil{http.Error(w,"notifications unavailable",503);return}
+ var input *struct{}
+ if !strictSecurityJSON(w,r,&input){return}
+ if input==nil{http.Error(w,"invalid request",400);return}
+ if err:=s.history.clearNotices(r.Context());err!=nil{log.Printf("clear notifications: %v",err);http.Error(w,"cannot clear notifications",503);return}
+ writeJSON(w,200,map[string]string{"status":"ok"})
 }

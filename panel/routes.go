@@ -62,6 +62,7 @@ func (s *server) routes() http.Handler {
  mux.Handle("GET /api/audit/export", s.auth.require(http.HandlerFunc(s.auditExportAPI)))
  mux.Handle("GET /api/notifications", s.auth.require(http.HandlerFunc(s.notificationsAPI)))
  mux.Handle("POST /api/notifications/read", s.auth.require(s.auth.csrf(http.HandlerFunc(s.readNotification))))
+ mux.Handle("POST /api/notifications/clear", s.auth.require(s.auth.csrf(http.HandlerFunc(s.clearNotifications))))
  mux.Handle("GET /api/security", s.auth.require(http.HandlerFunc(s.auth.securityInfo)))
  mux.Handle("POST /api/security/totp/setup", s.auth.require(s.auth.csrf(http.HandlerFunc(s.auth.setupTOTP))))
  mux.Handle("POST /api/security/totp/enable", s.auth.require(s.auth.csrf(http.HandlerFunc(s.auth.enableTOTP))))
