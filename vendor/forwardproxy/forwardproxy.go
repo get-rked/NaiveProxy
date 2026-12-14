@@ -95,6 +95,7 @@ type Handler struct {
 	ACL []ACLRule `json:"acl,omitempty"`
 	// Managed installation security policy, independent of custom ACL order.
 	HardenedACL bool `json:"hardened_acl,omitempty"`
+	ACLPreset string `json:"acl_preset,omitempty"`
 	ProtectedHosts []string `json:"protected_hosts,omitempty"`
 	protectedIPs map[string]bool
 
@@ -159,6 +160,9 @@ func (h *Handler) Provision(ctx caddy.Context) error {
 	}
 
 	// Managed upstreams cannot bypass local destination validation.
+	if !validACLPreset(h.ACLPreset) || (h.ACLPreset != "" && !h.HardenedACL) {
+		return errors.New("invalid hardened ACL preset")
+	}
 	if h.HardenedACL {
 		if h.Upstream != "" {
 			return errors.New("upstream is incompatible with mandatory hardened ACL")

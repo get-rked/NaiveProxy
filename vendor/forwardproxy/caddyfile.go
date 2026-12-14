@@ -197,6 +197,11 @@ func (h *Handler) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 			}
 			h.Upstream = args[0]
 
+		case "acl_preset":
+			args := d.RemainingArgs()
+			if len(args) != 1 || args[0] == "" || !validACLPreset(args[0]) || h.ACLPreset != "" { return d.ArgErr() }
+			h.ACLPreset = args[0]
+
 		case "hardened_acl":
 			if h.HardenedACL { return d.Err("hardened_acl specified twice") }
 			h.HardenedACL = true

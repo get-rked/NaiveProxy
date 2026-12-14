@@ -163,12 +163,32 @@ var hardenedDenyCIDRs = []string{
 	"fec0::/10",
 	"ff00::/8",
 }
-var hardenedNetworks = func() []*net.IPNet {
-	var networks []*net.IPNet
-	for _, value := range hardenedDenyCIDRs {
-		_, network, err := net.ParseCIDR(value)
-		if err != nil { panic(err) }
-		networks = append(networks, network)
+// Only documentation/discard/obsolete identity prefixes are optional.
+// Private, metadata, benchmark, translation and local addresses remain blocked.
+func aclPresetIncludes(preset, cidr string) bool {
+	switch cidr {
+	case "192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "2001:db8::/32", "3fff::/20":
+		return preset != "basic"
+	case "100::/64", "100:0:0:1::/64", "2001:10::/28":
+		return preset != "basic" && preset != "balanced"
+	default:
+		return true
+	}
+}
+
+func validACLPreset(preset string) bool {
+	return preset == "" || preset == "basic" || preset == "balanced" || preset == "maximum"
+}
+
+var hardenedNetworks = func() map[string][]*net.IPNet {
+	networks := make(map[string][]*net.IPNet)
+	for _, preset := range []string{"basic", "balanced", "maximum"} {
+		for _, value := range hardenedDenyCIDRs {
+			if !aclPresetIncludes(preset, value) { continue }
+			_, network, err := net.ParseCIDR(value)
+			if err != nil { panic(err) }
+			networks[preset] = append(networks[preset], network)
+		}
 	}
 	return networks
 }()
@@ -177,10 +197,12 @@ func canonicalACLHost(host string) string {
 	return strings.ToLower(strings.TrimSuffix(host, "."))
 }
 
-func hardenedDestinationDenied(ip net.IP) bool {
+func hardenedDestinationDenied(ip net.IP, preset string) bool {
 	if v4 := ip.To4(); v4 != nil { ip = v4 }
 	if ip == nil || !ip.IsGlobalUnicast() { return true }
-	for _, network := range hardenedNetworks {
+	networks, ok := hardenedNetworks[preset]
+	if !ok { networks = hardenedNetworks["maximum"] }
+	for _, network := range networks {
 		if network.Contains(ip) { return true }
 	}
 	return false
@@ -226,5 +248,5 @@ func (h Handler) protectedHost(host string) bool {
 }
 
 func (h Handler) hardenedIPDenied(ip net.IP) bool {
-	return hardenedDestinationDenied(ip) || h.protectedIPs[ip.String()]
+	return hardenedDestinationDenied(ip, h.ACLPreset) || h.protectedIPs[ip.String()]
 }

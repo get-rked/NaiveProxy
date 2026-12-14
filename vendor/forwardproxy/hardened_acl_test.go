@@ -47,3 +47,17 @@ func TestHardenedACLDirective(t *testing.T) {
  if err:=h.UnmarshalCaddyfile(d);err!=nil {t.Fatal(err)}
  if !h.HardenedACL||len(h.ProtectedHosts)!=3 {t.Fatalf("bad directive: %+v",h.ProtectedHosts)}
 }
+
+func TestACLPresetsRetainMandatoryProtection(t *testing.T) {
+ for _, preset := range []string{"basic","balanced","maximum"} {
+  h := Handler{HardenedACL:true, ACLPreset:preset, aclRules:[]aclRule{&aclAllRule{allow:true}}}
+  for _, cidr := range hardenedDenyCIDRs {
+   ip, _, err := net.ParseCIDR(cidr)
+   if err != nil { t.Fatal(err) }
+   if h.hostIsAllowed("public.example",ip) == aclPresetIncludes(preset,cidr) { t.Fatalf("%s: wrong policy for %s",preset,cidr) }
+  }
+  for _, ip := range []string{"::ffff:127.0.0.1","169.254.169.254","64:ff9b::a00:1","10.0.0.1"} {
+   if h.hostIsAllowed("public.example",net.ParseIP(ip)) {t.Fatalf("%s allowed %s",preset,ip)}
+  }
+ }
+}
