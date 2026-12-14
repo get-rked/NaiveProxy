@@ -457,7 +457,6 @@ python3 -m unittest discover -s tests -p 'test_naiveproxy_manager.py'
 
 Для интеграционных проверок Caddy и nftables требуется изолированное Linux-окружение с подходящими правами. Не запускайте тесты, изменяющие системные службы и сетевые правила, на рабочем VPS. Используйте существующие GitHub Actions: Manager CI и Frontend build.
 
-Дополнительные материалы: [архитектура панели](PANEL_INTEGRATION.md), [миграция архитектуры](PANEL_ARCHITECTURE_MIGRATION.md), [локальная сборка панели](panel/README.md), [происхождение forwardproxy](vendor/forwardproxy/UPSTREAM.md).
 
 <a id="limitations"></a>
 ## Ограничения и лицензии
