@@ -297,6 +297,7 @@ func singBoxSubscriptionWithRouting(rawLink string, routing clientRouting) (stri
 		"username": username,
 		"password": password,
 		"insecure_concurrency": 0,
+		"extra_headers": map[string]string{"User-Agent": "sing-box"},
 		"quic": false,
 		"domain_resolver": "bootstrap-dns",
 		"tls": map[string]any{"enabled": true, "server_name": server},

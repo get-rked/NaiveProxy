@@ -1282,6 +1282,7 @@ for index, (username, password) in enumerate(users, 1):
             "username": username,
             "password": password,
             "insecure_concurrency": 0,
+            "extra_headers": {"User-Agent": "sing-box"},
             "quic": False,
             "tls": {"enabled": True, "server_name": domain},
         }]
@@ -1318,6 +1319,7 @@ for index, (username, password) in enumerate(users, 1):
                 "username": username,
                 "password": password,
                 "insecure_concurrency": 0,
+                "extra_headers": {"User-Agent": "sing-box"},
                 "quic": True,
                 "quic_congestion_control": "bbr",
                 "tls": {"enabled": True, "server_name": domain},

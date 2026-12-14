@@ -535,9 +535,14 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         native_h3 = json.loads(
             (output / "native-001-alice-h3.json").read_text(encoding="utf-8")
         )
+        sing_h2 = json.loads(
+            (output / "sing-box-001-alice-h2.json").read_text(encoding="utf-8")
+        )
         sing_h3 = json.loads(
             (output / "sing-box-001-alice-h3.json").read_text(encoding="utf-8")
         )
+        for profile in (sing_h2, sing_h3):
+            self.assertEqual(profile["outbounds"][0]["extra_headers"], {"User-Agent": "sing-box"})
         self.assertTrue(native_h2["proxy"].startswith("https://"))
         self.assertTrue(native_h3["proxy"].startswith("quic://"))
         self.assertTrue(sing_h3["outbounds"][0]["quic"])

@@ -470,6 +470,7 @@ func TestBridgeIssuesStableSubscriptionAndServesCurrentClientLinks(t *testing.T)
 			Username string `json:"username"`
 			Password string `json:"password"`
 			InsecureConcurrency int `json:"insecure_concurrency"`
+			ExtraHeaders map[string]string `json:"extra_headers"`
 			QUIC bool `json:"quic"`
 			DomainResolver string `json:"domain_resolver"`
 			TLS struct { Enabled bool `json:"enabled"`; ServerName string `json:"server_name"` } `json:"tls"`
@@ -488,6 +489,7 @@ func TestBridgeIssuesStableSubscriptionAndServesCurrentClientLinks(t *testing.T)
 	if len(singBox.Outbounds) != 3 { t.Fatalf("expected Naive, direct and subscription-direct outbounds, got %d", len(singBox.Outbounds)) }
 	if control := singBox.Outbounds[2]; control.Type != "direct" || control.Tag != "subscription-direct" || control.DomainResolver != "bootstrap-dns" { t.Fatal("subscription direct outbound missing") }
 	node := singBox.Outbounds[0]
+	if node.ExtraHeaders["User-Agent"] != "sing-box" || len(node.ExtraHeaders) != 1 { t.Fatal("missing sing-box CONNECT User-Agent") }
 	if node.Type != "naive" || node.Tag != "naive-out" || node.Server != "proxy.example.com" || node.ServerPort != 443 || node.Username != "alice" || node.Password != "secret" || node.InsecureConcurrency != 0 || node.QUIC || node.DomainResolver != "bootstrap-dns" || !node.TLS.Enabled || node.TLS.ServerName != "proxy.example.com" {
 		t.Fatalf("sing-box outbound does not match NaiveProxy HTTP/2 transport: %+v", node)
 	}
