@@ -15,10 +15,14 @@ html,body,#root{min-height:100%;margin:0}
 .section-alert{margin-bottom:16px}
 .cert-note{margin-top:16px}
 .shell>.ant-layout{min-width:0}
-.panel-sider{position:sticky!important;top:0;align-self:flex-start;height:100vh;height:100dvh;border-inline-end:1px solid var(--atlas-line)}
+/* Keep the sidebar attached to the viewport, not to the document scroll container. */
+.panel-sider{position:fixed!important;top:0;left:0;z-index:100;height:100vh;height:100dvh;border-inline-end:1px solid var(--atlas-line)}
+.panel-sider.ant-layout-sider-collapsed{visibility:hidden;pointer-events:none}
+@media(min-width:992px){.shell>.panel-sider:not(.ant-layout-sider-collapsed)+.ant-layout{margin-inline-start:242px}}
+
 .panel-sider .ant-layout-sider-children{display:flex;flex-direction:column;height:100%;overflow:hidden}
 .panel-sider .brand{flex-shrink:0}
-.panel-navigation.ant-menu-inline{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;border-inline-end:0;scrollbar-width:thin;padding-block:4px}
+.panel-navigation.ant-menu-inline{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior-y:contain;border-inline-end:0;scrollbar-width:thin;padding-block:4px}
 .panel-navigation.ant-menu-inline .ant-menu-item,.panel-navigation.ant-menu-inline .ant-menu-submenu-title{display:flex;align-items:center;min-height:40px;height:auto;line-height:20px;padding-block:10px}
 .panel-navigation .ant-menu-title-content{min-width:0;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:break-word}
 .panel-navigation .ant-menu-item-icon{flex-shrink:0}
@@ -188,7 +192,7 @@ html,body,#root{min-height:100%;margin:0}
 .panel-sider .brand-icon{background:#6178e3;color:#fff;width:40px;height:40px;border-radius:10px}
 .panel-sider .brand small{font-size:9px;color:var(--atlas-side-text);letter-spacing:1.6px}
 .brand-accent{color:#adbeff}
-.workspace-label{padding:10px 20px;font-size:10px;color:var(--atlas-side-text);letter-spacing:.8px;font-weight:650}
+.workspace-label{flex-shrink:0;padding:10px 20px;font-size:10px;color:var(--atlas-side-text);letter-spacing:.8px;font-weight:650}
 .panel-navigation.ant-menu-dark{background:var(--atlas-side);padding-inline:8px}
 .panel-navigation .ant-menu-item-selected{border-inline-start:3px solid #adbeff}
 .panel-navigation .ant-menu-submenu .ant-menu{background:var(--atlas-side)!important}
