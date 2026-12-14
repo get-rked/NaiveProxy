@@ -1074,6 +1074,7 @@ if users:
         acl_mode = egress["acl_mode"]
         lines.append("            acl {")
         lines.append("                deny " + " ".join(hardened_denies))
+        lines.append("                deny " + " ".join(q(host) for host in protected))
         custom = egress.get("acl_custom", [])
         if acl_mode == "custom_deny" and custom:
             lines.append("                deny " + " ".join(custom))
@@ -2146,7 +2147,7 @@ render_egress_firewall() {
   uid=$(id -u "$SERVICE_USER") || return 1
   [[ "$uid" =~ ^[0-9]+$ && "$uid" != 0 ]] || return 1
   python_bin=$(find_python) || return 1
-  "$python_bin" - "$uid" "$PANEL_PORT" "${HARDENED_ACL_CIDRS[@]}" >"$target" <<'PY'
+  "$python_bin" - "$uid" "$PANEL_PORT" "${HARDENED_ACL_CIDRS[@]}" >"$target" <<'PY' || return 1
 import ipaddress
 import pathlib
 import sys
@@ -2157,7 +2158,9 @@ print("delete table inet naiveproxy_egress")
 print("table inet naiveproxy_egress {")
 print(" chain output {")
 print("  type filter hook output priority filter; policy accept;")
-print(f"  meta skuid != {uid} return")
+print(f"  meta skuid {uid} jump guard")
+print(" }")
+print(" chain guard {")
 print("  ct direction reply return")
 print(f"  ip daddr 127.0.0.1 tcp dport {panel_port} return")
 # DNS may use a private resolver (including systemd-resolved on loopback).
@@ -2859,14 +2862,14 @@ install_candidate_config() {
 
 install_candidate_service() {
   local unit_temp firewall_temp
-  firewall_temp=$(mktemp "${RUNTIME_DIR}/naiveproxy-egress.XXXXXX")
+  firewall_temp=$(mktemp "${RUNTIME_DIR}/naiveproxy-egress.XXXXXX") || return 1
   render_egress_firewall "$firewall_temp" || { error 'Не удалось подготовить защиту исходящих подключений.'; return 1; }
   /usr/sbin/nft -c -f "$firewall_temp" || { error 'Ядро не поддерживает обязательный фильтр исходящих подключений.'; return 1; }
-  install_file_atomically "$firewall_temp" "${CONFIG_DIR}/egress.nft" 0600 root root
-  unit_temp=$(mktemp "${RUNTIME_DIR}/naiveproxy-candidate.XXXXXX.service")
-  render_service_unit "$unit_temp"
-  validate_service_unit "$unit_temp"
-  install_file_atomically "$unit_temp" "$SERVICE_FILE" 0644 root root
+  install_file_atomically "$firewall_temp" "${CONFIG_DIR}/egress.nft" 0600 root root || return 1
+  unit_temp=$(mktemp "${RUNTIME_DIR}/naiveproxy-candidate.XXXXXX.service") || return 1
+  render_service_unit "$unit_temp" || return 1
+  validate_service_unit "$unit_temp" || return 1
+  install_file_atomically "$unit_temp" "$SERVICE_FILE" 0644 root root || return 1
   systemctl daemon-reload
 }
 
@@ -3296,7 +3299,7 @@ write_manifest() {
   local python_bin
   python_bin=$(find_python) || die 'Для manifest нужен Python 3.'
   "$python_bin" - "$target" "$APP_VERSION" "$CONFIG_DIR" \
-    "$CADDY_BIN" "$CADDY_CONFIG" "$SETTINGS_FILE" "$USERS_FILE" \
+    "$CADDY_BIN" "$CADDY_CONFIG" "$SETTINGS_FILE" "$USERS_FILE" "${CONFIG_DIR}/egress.nft" \
     "$SERVICE_FILE" "$SELF_INSTALL_PATH" "$MANAGED_CERT" "$MANAGED_KEY" \
     "$WEB_ROOT" "$OUTPUT_DIR" "$PANEL_BIN" "$PANEL_SERVICE_FILE" "$PANEL_STATUS_FILE" "$PANEL_STATE_DIR" <<'PY'
 import hashlib
@@ -3603,7 +3606,7 @@ apply_installation() {
   systemctl enable "$SERVICE_NAME" >/dev/null
   systemctl restart "$SERVICE_NAME"
   /usr/sbin/nft list table inet naiveproxy_egress >/dev/null ||
-    die 'Защита исходящих соединений Caddy не активна.'
+    { error 'Защита исходящих соединений Caddy не активна.'; return 1; }
   maybe_fail 'service_started'
   update_progress health
   run_local_health_checks
@@ -5103,6 +5106,7 @@ diagnose_installation() {
   health_item 'Наличие manifest.json' test -f "$MANIFEST_FILE"
   health_item 'Целостность управляемых файлов' verify_manifest_drift
   health_item 'Модуль forwardproxy' caddy_has_forwardproxy "$CADDY_BIN"
+  health_item 'Защита исходящих соединений Caddy' /usr/sbin/nft list table inet naiveproxy_egress
   health_item 'Конфигурация Caddy (синтаксис)' validate_panel_user_candidate
   health_item 'Конфигурация Caddy (проверка модулей и TLS)' runuser -u "$SERVICE_USER" -- env "HOME=$CADDY_DATA_DIR" "XDG_DATA_HOME=$CADDY_DATA_DIR" "XDG_CONFIG_HOME=$CADDY_DATA_DIR" "$CADDY_BIN" validate --config "$CADDY_CONFIG" --adapter caddyfile
   health_item 'DNS A/AAAA обоих доменов' validate_dns

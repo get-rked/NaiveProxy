@@ -455,7 +455,8 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("ExecStartPre=+/usr/sbin/nft -f", unit)
         self.assertIn("ExecStopPost=-+/usr/sbin/nft delete table inet naiveproxy_egress", unit)
         firewall = source.split("render_egress_firewall() {", 1)[1].split("\n}", 1)[0]
-        self.assertIn("meta skuid !=", firewall)
+        self.assertIn("meta skuid {uid} jump guard", firewall)
+        self.assertIn("chain guard", firewall)
         self.assertIn("ct direction reply return", firewall)
         self.assertIn("fib daddr type local counter reject", firewall)
         self.assertNotIn("flush ruleset", firewall)

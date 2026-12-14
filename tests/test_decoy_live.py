@@ -103,10 +103,10 @@ ReadWritePaths={root}/data/caddy
                 # while the allowed panel port and other users are unaffected.
                 import socket
                 with socket.socket() as blocked, socket.socket() as allowed:
-                    blocked.bind(("127.0.0.1", 0))
-                    blocked.listen()
                     allowed.bind(("127.0.0.1", 8787))
                     allowed.listen()
+                    blocked.bind(("127.0.0.1", 0))
+                    blocked.listen()
                     connect = "import socket,sys; socket.create_connection(('127.0.0.1',int(sys.argv[1])),2).close()"
                     run("python3", "-c", connect, str(blocked.getsockname()[1]))
                     denied = subprocess.run(["runuser", "-u", "naiveproxy", "--", "python3", "-c", connect, str(blocked.getsockname()[1])], capture_output=True)
