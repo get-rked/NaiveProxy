@@ -1205,6 +1205,32 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         )
         self.assertNotEqual(bad.returncode, 0)
 
+    def test_caddy_cli_sets_managed_environment_without_global_changes(self) -> None:
+        fake = self.temp / "caddy-env-check"
+        fake.write_text(
+            "#!/usr/bin/env bash\n"
+            '[[ "$HOME" == "$EXPECTED_CADDY_HOME" && "$XDG_DATA_HOME" == "$HOME" && "$XDG_CONFIG_HOME" == "$HOME" ]] || exit 21\n'
+            '[[ "$1" == version ]] || exit 22\n'
+            'printf "v2.11.4\\n"\n'
+            'exit "${EXPECTED_EXIT:-0}"\n'.replace("\\$", "$"),
+            encoding="utf-8",
+        )
+        fake.chmod(0o700)
+        home = self.temp / "managed-caddy"
+        code = (
+            "export NAIVEPROXY_MANAGER_SOURCE_ONLY=1; "
+            f"source {to_msys(SCRIPT)!r}; "
+            "unset HOME XDG_DATA_HOME XDG_CONFIG_HOME; "
+            f"CADDY_DATA_DIR={to_msys(home)!r}; export EXPECTED_CADDY_HOME=\"$CADDY_DATA_DIR\"; "
+            f"caddy_cli {to_msys(fake)!r} version; "
+            '[[ ! -v HOME && ! -v XDG_DATA_HOME && ! -v XDG_CONFIG_HOME ]]; '
+            "export EXPECTED_EXIT=19; "
+            f"if caddy_cli {to_msys(fake)!r} version; then exit 99; else [[ $? == 19 ]]; fi"
+        )
+        result = subprocess.run([str(BASH), "-lc", code], capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["v2.11.4", "v2.11.4"])
+
     def test_caddy_module_check_avoids_pipefail_sigpipe(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
         helper = source.split("caddy_has_forwardproxy() {", 1)[1].split(

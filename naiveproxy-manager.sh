@@ -241,10 +241,18 @@ have() {
   command -v "$1" >/dev/null 2>&1
 }
 
+# Caddy CLI checks can run from a systemd bridge or a minimal environment
+# without HOME. Use the same managed paths as the actual Caddy service.
+# Scope the variables to Caddy only; do not change Go/npm or root's HOME.
+caddy_cli() {
+  env "HOME=${CADDY_DATA_DIR}" "XDG_DATA_HOME=${CADDY_DATA_DIR}" \
+    "XDG_CONFIG_HOME=${CADDY_DATA_DIR}" "$@"
+}
+
 caddy_has_forwardproxy() {
   local binary=$1
   local modules
-  modules=$("$binary" list-modules --versions 2>/dev/null) || return 1
+  modules=$(caddy_cli "$binary" list-modules --versions 2>/dev/null) || return 1
   grep -Fq 'http.handlers.forward_proxy' <<<"$modules"
 }
 
@@ -267,7 +275,7 @@ caddy_has_user_accounting() {
     }
 }
 CADDY
-  if "$binary" adapt --config "$config" --adapter caddyfile >/dev/null 2>&1; then
+  if caddy_cli "$binary" adapt --config "$config" --adapter caddyfile >/dev/null 2>&1; then
     rm -f -- "$config"
     return 0
   fi
@@ -1878,12 +1886,12 @@ prepare_candidate_binary() {
   prepare_source_built_caddy "$build_dir"
   local candidate=$PREPARED_CANDIDATE
   [[ -x "$candidate" ]] || die 'Кандидат Caddy не создан.'
-  "$candidate" version >/dev/null
+  caddy_cli "$candidate" version >/dev/null
   caddy_has_forwardproxy "$candidate" ||
     die 'Собранный Caddy не содержит http.handlers.forward_proxy.'
   caddy_has_user_accounting "$candidate" ||
     die 'Собранный Caddy не поддерживает policy_file и usage_file; установка остановлена до замены рабочей версии.'
-  grep -Fq "${CADDY_CORE_VERSION#v}" <<<"$("$candidate" version)" ||
+  grep -Fq "${CADDY_CORE_VERSION#v}" <<<"$(caddy_cli "$candidate" version)" ||
     die 'Версия собранного Caddy не совпадает с закреплённой.'
   maybe_fail 'binary_staged'
 }
@@ -2979,7 +2987,7 @@ validate_panel_user_candidate() {
   [[ -x "$CADDY_BIN" && -f "$CADDY_CONFIG" && ! -L "$CADDY_CONFIG" ]] ||
     die 'Файлы кандидата конфигурации отсутствуют.'
   # Adapt parses the generated Caddyfile without opening TLS private keys.
-  "$CADDY_BIN" adapt --config "$CADDY_CONFIG" --adapter caddyfile >/dev/null 2>&1 ||
+  caddy_cli "$CADDY_BIN" adapt --config "$CADDY_CONFIG" --adapter caddyfile >/dev/null 2>&1 ||
     die 'Caddyfile не прошёл синтаксическую проверку.'
 }
 
@@ -4208,7 +4216,7 @@ stage_installed_binary() {
     # The legacy installation has no verifiable module revision. Rebuild once.
     return 1
   fi
-  installed_version=$("$CADDY_BIN" version 2>/dev/null) || return 1
+  installed_version=$(caddy_cli "$CADDY_BIN" version 2>/dev/null) || return 1
   grep -Fq "${CADDY_CORE_VERSION}" <<<"$installed_version" || return 1
   # The global installer lock protects this validated live binary. Reuse
   # the path instead of copying it into /run (which can be RAM-backed).
@@ -4564,7 +4572,7 @@ PY
   local candidate decoy_root decoy_dir
   candidate=$(mktemp "${RUNTIME_DIR}/decoy-caddy.XXXXXX")
   render_caddyfile "$SETTINGS_FILE" "$USERS_FILE" "$PANEL_BASEPATH" >"$candidate"
-  "$CADDY_BIN" adapt --config "$candidate" --adapter caddyfile >/dev/null
+  caddy_cli "$CADDY_BIN" adapt --config "$candidate" --adapter caddyfile >/dev/null
   DECOY_ERROR_STAGE=43
   begin_decoy_transaction
   decoy_root="${CONFIG_DIR}/decoys"
@@ -4751,7 +4759,7 @@ doc["egress"]["acl_preset"]=sys.argv[3]
 with open(sys.argv[2],"w",encoding="utf-8") as f: json.dump(doc,f,ensure_ascii=False,indent=2,sort_keys=True);f.write("\n")
 PY
   render_caddyfile "$plan" "$USERS_FILE" "$PANEL_BASEPATH" >"$candidate"
-  "$CADDY_BIN" adapt --config "$candidate" --adapter caddyfile >/dev/null
+  caddy_cli "$CADDY_BIN" adapt --config "$candidate" --adapter caddyfile >/dev/null
   render_egress_firewall "$firewall"
   begin_acl_transaction
   install_file_atomically "$plan" "$SETTINGS_FILE" 0600 root root
@@ -5208,7 +5216,7 @@ show_installation_status() {
   printf 'Сервис active: %s\n' "$(service_is_active && printf yes || printf no)"
   printf 'Сервис enabled: %s\n' "$(service_is_enabled && printf yes || printf no)"
   if [[ -x "$CADDY_BIN" ]]; then
-    printf 'Caddy: %s\n' "$("$CADDY_BIN" version 2>/dev/null || printf unknown)"
+    printf 'Caddy: %s\n' "$(caddy_cli "$CADDY_BIN" version 2>/dev/null || printf unknown)"
     printf 'Forwardproxy module: %s\n' \
       "$(caddy_has_forwardproxy "$CADDY_BIN" && printf yes || printf no)"
   fi
