@@ -22,7 +22,7 @@ readonly APP_VERSION='0.0.0'
 readonly FORWARDPROXY_UPSTREAM_COMMIT='d62c80d3dd2c706b6b87579844d2397bddd18317'
 readonly FORWARDPROXY_DIR='vendor/forwardproxy'
 # Immutable repository snapshot containing the adapted, build-tested vendored module.
-readonly FORWARDPROXY_SOURCE_REF='25320e91cb48776b3d5616001650d56f266e30b9'
+readonly FORWARDPROXY_SOURCE_REF='61138906e702d826ff6507f0be8f7079d9308a08'
 readonly NAIVE_CLIENT_RELEASE='v150.0.7871.63-1'
 
 # Default secure build: current patched Caddy with the pinned naïve plugin commit.
@@ -42,6 +42,42 @@ readonly BRIDGE_SERVICE_NAME='naiveproxy-manager-bridge.service'
 readonly PANEL_USER='naiveproxy-panel'
 readonly PANEL_GROUP='naiveproxy-panel'
 readonly PANEL_PORT='8787'
+# Explicit special-purpose deny policy. Keep in sync with vendored acl.go;
+# includes translation/tunnel prefixes because this VPS requires IPv4.
+readonly -a HARDENED_ACL_CIDRS=(
+  '0.0.0.0/8'
+  '10.0.0.0/8'
+  '100.64.0.0/10'
+  '127.0.0.0/8'
+  '169.254.0.0/16'
+  '172.16.0.0/12'
+  '192.0.0.0/24'
+  '192.0.2.0/24'
+  '192.88.99.0/24'
+  '192.168.0.0/16'
+  '198.18.0.0/15'
+  '198.51.100.0/24'
+  '203.0.113.0/24'
+  '224.0.0.0/4'
+  '240.0.0.0/4'
+  '255.255.255.255/32'
+  '168.63.129.16/32'
+  '::/96'
+  '::1/128'
+  '64:ff9b::/96'
+  '64:ff9b:1::/48'
+  '100::/64'
+  '100:0:0:1::/64'
+  '2001::/32'
+  '2001:db8::/32'
+  '2002::/16'
+  '3fff::/20'
+  '5f00::/16'
+  'fc00::/7'
+  'fe80::/10'
+  'fec0::/10'
+  'ff00::/8'
+)
 # Immutable panel source snapshot; advance this ref when publishing panel changes.
 # Track the active development branch so panel updates do not require manually advancing a pinned commit.
 readonly PANEL_SOURCE_REF='refs/heads/feature/panel-architecture-migration'
@@ -629,8 +665,6 @@ validate_settings() {
   [[ "$OPEN_HTTP_PORT" == 'true' || "$OPEN_HTTP_PORT" == 'false' ]] || die 'Некорректный режим TCP/80.'
   [[ "$SERVER_BUILD_MODE" == 'source_patched' ]] ||
     die 'Некорректный режим сборки Caddy.'
-  [[ -z "$UPSTREAM_URL" || ( "$TARGET_PORTS_MODE" == 'unrestricted' && "$ACL_MODE" == 'plugin_default' ) ]] ||
-    die 'Upstream несовместим с ports и ACL: выберите unrestricted + plugin default.'
   if [[ "$TLS_MODE" == 'existing' ]]; then
     is_safe_absolute_path "$SOURCE_CERT_PATH" || die 'Некорректный путь сертификата.'
     is_safe_absolute_path "$SOURCE_KEY_PATH" || die 'Некорректный путь ключа.'
@@ -884,12 +918,15 @@ render_caddyfile() {
   local panel_basepath=${3:-}
   local python_bin
   python_bin=$(find_python) || die 'Для рендеринга Caddyfile нужен Python 3.'
-  "$python_bin" - "$plan_file" "$users_file" "$panel_basepath" "$USER_POLICY_FILE" "$USER_USAGE_FILE" "$CONFIG_DIR/decoys" "$PANEL_DECOY_DOMAIN" "$PANEL_DECOY_STAGE_FILE" <<'PY'
+  "$python_bin" - "$plan_file" "$users_file" "$panel_basepath" "$USER_POLICY_FILE" "$USER_USAGE_FILE" "$CONFIG_DIR/decoys" "$PANEL_DECOY_DOMAIN" "$PANEL_DECOY_STAGE_FILE" "${HARDENED_ACL_CIDRS[@]}" <<'PY'
 import json
 import re
 import sys
 
 plan_path, users_path, panel_basepath, policy_path, usage_path, decoys_path, staged_domain, staged_html = sys.argv[1:9]
+hardened_denies = sys.argv[9:]
+if not hardened_denies:
+    raise SystemExit("missing mandatory hardened ACL")
 if panel_basepath and not re.fullmatch(r"[A-Za-z0-9_-]{32,64}", panel_basepath):
     raise SystemExit("invalid panel base path")
 with open(plan_path, "r", encoding="utf-8") as fh:
@@ -1027,21 +1064,14 @@ if users:
         lines.append(f"            serve_pac {q(pac['path'])}")
 
     if egress.get("upstream"):
-        lines.append(f"            upstream {q(egress['upstream'])}")
+        raise SystemExit("upstream incompatible with mandatory hardened ACL")
     else:
+        protected = [server["domain"]] + ([privacy["probe_secret"]] if privacy.get("probe_secret") else [])
+        lines.append("            hardened_acl " + " ".join(q(host) for host in protected))
         if egress["target_ports_mode"] != "unrestricted":
             ports = " ".join(str(item) for item in egress["target_ports"])
             lines.append(f"            ports {ports}")
         acl_mode = egress["acl_mode"]
-        hardened_denies = [
-            "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10",
-            "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
-            "192.0.0.0/24", "192.0.2.0/24", "192.168.0.0/16",
-            "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24",
-            "224.0.0.0/4", "240.0.0.0/4", "255.255.255.255/32",
-            "::/128", "::1/128", "64:ff9b:1::/48",
-            "100::/64", "2001:db8::/32", "fc00::/7", "fe80::/10", "ff00::/8",
-        ]
         lines.append("            acl {")
         lines.append("                deny " + " ".join(hardened_denies))
         custom = egress.get("acl_custom", [])
@@ -1371,7 +1401,7 @@ install_dependencies() {
   export DEBIAN_FRONTEND=noninteractive
   apt-get -o DPkg::Lock::Timeout=300 update
   apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends \
-    ca-certificates curl dnsutils git iproute2 openssl python3 qrencode tar xz-utils util-linux
+    ca-certificates curl dnsutils git iproute2 nftables openssl python3 qrencode tar xz-utils util-linux
   maybe_fail 'dependencies'
 }
 
@@ -2108,13 +2138,63 @@ install_layout() {
   install -d -m 0700 -o root -g root -- "$AUDIT_DIR"
 }
 
+# Filter only connections initiated by the dedicated Caddy UID. The service
+# still needs its localhost panel backend and configured DNS resolvers.
+# The separate table is atomically replaced and never flushes other tables.
+render_egress_firewall() {
+  local target=$1 uid python_bin
+  uid=$(id -u "$SERVICE_USER") || return 1
+  [[ "$uid" =~ ^[0-9]+$ && "$uid" != 0 ]] || return 1
+  python_bin=$(find_python) || return 1
+  "$python_bin" - "$uid" "$PANEL_PORT" "${HARDENED_ACL_CIDRS[@]}" >"$target" <<'PY'
+import ipaddress
+import pathlib
+import sys
+uid, panel_port = map(int, sys.argv[1:3])
+networks = [ipaddress.ip_network(value) for value in sys.argv[3:]]
+print("add table inet naiveproxy_egress")
+print("delete table inet naiveproxy_egress")
+print("table inet naiveproxy_egress {")
+print(" chain output {")
+print("  type filter hook output priority filter; policy accept;")
+print(f"  meta skuid != {uid} return")
+print("  ct direction reply return")
+print(f"  ip daddr 127.0.0.1 tcp dport {panel_port} return")
+# DNS may use a private resolver (including systemd-resolved on loopback).
+# Restrict the exception to the configured resolvers and DNS port.
+resolvers = set()
+for line in pathlib.Path("/etc/resolv.conf").read_text().splitlines():
+    fields = line.split()
+    if len(fields) >= 2 and fields[0] == "nameserver":
+        try:
+            address = ipaddress.ip_address(fields[1].split("%", 1)[0])
+        except ValueError:
+            continue
+        if address.version == 6 and address.ipv4_mapped:
+            address = address.ipv4_mapped
+        resolvers.add(address)
+for address in sorted(resolvers, key=lambda a: (a.version, int(a))):
+    family = "ip" if address.version == 4 else "ip6"
+    for protocol in ("udp", "tcp"):
+        print(f"  {family} daddr {address} {protocol} dport 53 return")
+# Dynamic local routes protect public addresses actually assigned to this VPS.
+print("  fib daddr type local counter reject")
+for network in networks:
+    family = "ip" if network.version == 4 else "ip6"
+    print(f"  {family} daddr {network} counter reject")
+print(" }")
+print("}")
+PY
+  chmod 0600 "$target"
+}
+
 render_service_unit() {
   local target=$1
   cat <<EOF >"$target"
 [Unit]
 Description=NaiveProxy Caddy forward proxy
 Documentation=https://github.com/klzgrad/naiveproxy
-After=network-online.target naiveproxy-panel.service
+After=network-online.target naiveproxy-panel.service nftables.service ufw.service
 Wants=network-online.target naiveproxy-panel.service
 
 [Service]
@@ -2124,7 +2204,9 @@ Group=${SERVICE_GROUP}
 Environment=HOME=${CADDY_DATA_DIR}
 Environment=XDG_DATA_HOME=${CADDY_DATA_DIR}
 Environment=XDG_CONFIG_HOME=${CADDY_DATA_DIR}
+ExecStartPre=+/usr/sbin/nft -f ${CONFIG_DIR}/egress.nft
 ExecStart=${CADDY_BIN} run --environ --config ${CADDY_CONFIG} --adapter caddyfile
+ExecStopPost=-+/usr/sbin/nft delete table inet naiveproxy_egress
 TimeoutStopSec=90s
 KillMode=control-group
 LimitNOFILE=1048576
@@ -2776,7 +2858,11 @@ install_candidate_config() {
 
 
 install_candidate_service() {
-  local unit_temp
+  local unit_temp firewall_temp
+  firewall_temp=$(mktemp "${RUNTIME_DIR}/naiveproxy-egress.XXXXXX")
+  render_egress_firewall "$firewall_temp" || { error 'Не удалось подготовить защиту исходящих подключений.'; return 1; }
+  /usr/sbin/nft -c -f "$firewall_temp" || { error 'Ядро не поддерживает обязательный фильтр исходящих подключений.'; return 1; }
+  install_file_atomically "$firewall_temp" "${CONFIG_DIR}/egress.nft" 0600 root root
   unit_temp=$(mktemp "${RUNTIME_DIR}/naiveproxy-candidate.XXXXXX.service")
   render_service_unit "$unit_temp"
   validate_service_unit "$unit_temp"
@@ -3503,7 +3589,7 @@ apply_installation() {
   maybe_fail 'config_committed'
   install_candidate_panel_service
   install_candidate_bridge_service
-  install_candidate_service
+  install_candidate_service || { error 'Установка защиты Caddy не завершена.'; return 1; }
   validate_live_candidate
   apply_firewall
   install_self_copy
@@ -3516,6 +3602,8 @@ apply_installation() {
   maybe_fail 'panel_started'
   systemctl enable "$SERVICE_NAME" >/dev/null
   systemctl restart "$SERVICE_NAME"
+  /usr/sbin/nft list table inet naiveproxy_egress >/dev/null ||
+    die 'Защита исходящих соединений Caddy не активна.'
   maybe_fail 'service_started'
   update_progress health
   run_local_health_checks

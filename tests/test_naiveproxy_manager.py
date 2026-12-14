@@ -357,6 +357,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn('basic_auth "alice" "Abcdefghijk1_234"', config)
         self.assertIn('probe_resistance "probe.example.com"', config)
         self.assertIn("ports 80 443", config)
+        self.assertIn('hardened_acl "proxy.example.com" "probe.example.com"', config)
         self.assertIn("169.254.0.0/16", config)
         self.assertIn("192.0.2.0/24", config)
         self.assertIn("198.51.100.0/24", config)
@@ -417,7 +418,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("img-src * data: blob:;", config)
         self.assertIn("sandbox; default-src", config)
 
-    def test_upstream_omits_acl_and_ports(self) -> None:
+    def test_renderer_rejects_upstream_without_acl(self) -> None:
         self.write_plan(
             base_plan(
                 egress__upstream="https://hop-user:hop-pass@next.example.com:443",
@@ -426,13 +427,38 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
                 egress__acl_mode="plugin_default",
             )
         )
-        config = self.render_config()
-        self.assertIn(
-            'upstream "https://hop-user:hop-pass@next.example.com:443"',
-            config,
+        result = self.run_manager(
+            "--internal-render-config", to_msys(self.plan_path), to_msys(self.users_path), check=False
         )
-        self.assertNotIn("\n            ports ", config)
-        self.assertNotIn("\n            acl {", config)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("mandatory hardened ACL", result.stderr)
+
+    def test_hardened_acl_matches_vendored_policy(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        vendor = (SCRIPT.parent / "vendor/forwardproxy/acl.go").read_text(encoding="utf-8")
+        shell = source.split("readonly -a HARDENED_ACL_CIDRS=(", 1)[1].split("\n)", 1)[0]
+        go = vendor.split("var hardenedDenyCIDRs = []string{", 1)[1].split("\n}", 1)[0]
+        import re
+        shell_ranges = set(re.findall(r"'([^']+)'", shell))
+        go_ranges = set(re.findall(r'"([^"]+)"', go))
+        self.assertEqual(shell_ranges, go_ranges)
+        config = self.render_config()
+        for value in shell_ranges:
+            self.assertIn(value, config)
+        self.assertIn("100:0:0:1::/64", shell_ranges)
+        self.assertIn("3fff::/20", shell_ranges)
+        self.assertIn("5f00::/16", shell_ranges)
+
+    def test_caddy_egress_firewall_is_scoped_and_mandatory(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        unit = source.split("render_service_unit() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("ExecStartPre=+/usr/sbin/nft -f", unit)
+        self.assertIn("ExecStopPost=-+/usr/sbin/nft delete table inet naiveproxy_egress", unit)
+        firewall = source.split("render_egress_firewall() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("meta skuid !=", firewall)
+        self.assertIn("ct direction reply return", firewall)
+        self.assertIn("fib daddr type local counter reject", firewall)
+        self.assertNotIn("flush ruleset", firewall)
 
     def test_allowlist_ends_with_deny_all(self) -> None:
         self.write_plan(

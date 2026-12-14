@@ -72,6 +72,11 @@ def main():
                 run("bash", str(SCRIPT), "--internal-render-config", str(settings), str(users), BASE, env=env, stdout=f)
             run("chgrp", "naiveproxy", str(config))
             config.chmod(0o640)
+            firewall = root / "config/egress.nft"
+            if subprocess.run(["nft", "list", "table", "inet", "naiveproxy_egress"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+                raise SystemExit("Existing NaiveProxy egress table")
+            run("bash", "-c", 'export NAIVEPROXY_MANAGER_SOURCE_ONLY=1; source "$1"; render_egress_firewall "$2"', "_", str(SCRIPT), str(firewall), env=env)
+            run("nft", "-c", "-f", str(firewall))
             UNIT.write_text(f"""[Unit]
 Description=NaiveProxy disposable Decoy integration test
 [Service]
@@ -81,7 +86,9 @@ Type=notify
 Environment=HOME={root}/data/caddy
 Environment=XDG_DATA_HOME={root}/data/caddy
 Environment=XDG_CONFIG_HOME={root}/data/caddy
+ExecStartPre=+/usr/sbin/nft -f {firewall}
 ExecStart={binary} run --config {config} --adapter caddyfile
+ExecStopPost=-+/usr/sbin/nft delete table inet naiveproxy_egress
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=true
@@ -91,6 +98,20 @@ ReadWritePaths={root}/data/caddy
             try:
                 run("systemctl", "daemon-reload")
                 run("systemctl", "start", SERVICE)
+                run("nft", "list", "table", "inet", "naiveproxy_egress")
+                # Verify a real local listener cannot be reached by the Caddy UID,
+                # while the allowed panel port and other users are unaffected.
+                import socket
+                with socket.socket() as blocked, socket.socket() as allowed:
+                    blocked.bind(("127.0.0.1", 0))
+                    blocked.listen()
+                    allowed.bind(("127.0.0.1", 8787))
+                    allowed.listen()
+                    connect = "import socket,sys; socket.create_connection(('127.0.0.1',int(sys.argv[1])),2).close()"
+                    run("python3", "-c", connect, str(blocked.getsockname()[1]))
+                    denied = subprocess.run(["runuser", "-u", "naiveproxy", "--", "python3", "-c", connect, str(blocked.getsockname()[1])], capture_output=True)
+                    assert denied.returncode != 0, "Caddy UID escaped local egress policy"
+                    run("runuser", "-u", "naiveproxy", "--", "python3", "-c", connect, "8787")
                 run("bash", "-c", 'export NAIVEPROXY_MANAGER_SOURCE_ONLY=1; source "$1"; write_manifest "$MANIFEST_FILE"; chmod 0600 "$MANIFEST_FILE"', "_", str(SCRIPT), env=env)
                 # Reproduce stale unrelated client artifact: Decoy updates must not
                 # regenerate clients or fail just because this old entry is gone.
@@ -159,6 +180,7 @@ ReadWritePaths={root}/data/caddy
                 print("Verified first publication, both domains, update without restart, and unchanged users/settings.")
             finally:
                 subprocess.run(["systemctl", "stop", SERVICE], check=False)
+                subprocess.run(["nft", "delete", "table", "inet", "naiveproxy_egress"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 UNIT.unlink(missing_ok=True)
                 subprocess.run(["systemctl", "daemon-reload"], check=False)
     finally:
