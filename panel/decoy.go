@@ -2,6 +2,8 @@ package main
 
 import (
  "encoding/json"
+ "errors"
+ "mime"
  "io"
  "log"
  "net/http"
@@ -26,11 +28,47 @@ func (s *server) decoyConfig(w http.ResponseWriter,r *http.Request){
 func (s *server) updateDecoy(w http.ResponseWriter,r *http.Request){
  r.Body=http.MaxBytesReader(w,r.Body,320*1024)
  var input panelDecoyUpdate
- d:=json.NewDecoder(r.Body);d.DisallowUnknownFields()
- if d.Decode(&input)!=nil||d.Decode(new(any))!=io.EOF{writeJSON(w,http.StatusBadRequest,map[string]string{"error":"invalid decoy configuration"});return}
+ mediaType,_,_:=mime.ParseMediaType(r.Header.Get("Content-Type"))
+ if mediaType=="multipart/form-data"{
+  var err error
+  input,err=readDecoyUpload(r)
+  if err!=nil{writeJSON(w,http.StatusBadRequest,map[string]string{"error":"Нужен один файл index.html (UTF-8, до 48 КБ) и домен"});return}
+ }else{
+  // Preserve compatibility with previously installed frontends.
+  d:=json.NewDecoder(r.Body);d.DisallowUnknownFields()
+  if d.Decode(&input)!=nil||d.Decode(new(any))!=io.EOF{writeJSON(w,http.StatusBadRequest,map[string]string{"error":"invalid decoy configuration"});return}
+ }
  input.Domain=strings.ToLower(strings.TrimSuffix(strings.TrimSpace(input.Domain),"."))
- if !validDecoyDomain(input.Domain)||!utf8.ValidString(input.HTML)||len(input.HTML)==0||len(input.HTML)>48*1024||strings.ContainsRune(input.HTML,0){writeJSON(w,http.StatusBadRequest,map[string]string{"error":"invalid domain or HTML content"});return}
+ if !validDecoyDomain(input.Domain)||!utf8.ValidString(input.HTML)||strings.TrimSpace(input.HTML)==""||len(input.HTML)>48*1024||strings.ContainsRune(input.HTML,0){writeJSON(w,http.StatusBadRequest,map[string]string{"error":"invalid domain or HTML content"});return}
  result,err:=(panelServices{manager:s.manager}).UpdateDecoy(r.Context(),input)
  if err!=nil{log.Printf("start decoy change: %v",err);writeJSON(w,http.StatusServiceUnavailable,map[string]string{"error":"Не удалось запустить применение HTML-заглушки"});return}
  writeJSON(w,http.StatusAccepted,result)
+}
+
+ // Stream the upload into bounded memory. Never use client filenames as paths
+ // and never write temporary multipart files on the panel host.
+func readDecoyUpload(r *http.Request)(panelDecoyUpdate,error){
+ var input panelDecoyUpdate
+ invalid:=errors.New("invalid decoy upload")
+ reader,err:=r.MultipartReader();if err!=nil{return input,invalid}
+ seenDomain,seenFile:=false,false
+ for {
+  part,err:=reader.NextPart()
+  if err==io.EOF{break}
+  if err!=nil{return input,invalid}
+  switch part.FormName(){
+  case "domain":
+   if seenDomain||part.FileName()!=""{return input,invalid}
+   b,err:=io.ReadAll(io.LimitReader(part,254));if err!=nil||len(b)>253{return input,invalid}
+   input.Domain=string(b);seenDomain=true
+  case "file":
+   if seenFile||part.FileName()!="index.html"{return input,invalid}
+   b,err:=io.ReadAll(io.LimitReader(part,48*1024+1));if err!=nil||len(b)>48*1024||!utf8.Valid(b){return input,invalid}
+   input.HTML=string(b);seenFile=true
+  default:return input,invalid
+  }
+  if err:=part.Close();err!=nil{return input,invalid}
+ }
+ if !seenDomain||!seenFile{return input,invalid}
+ return input,nil
 }

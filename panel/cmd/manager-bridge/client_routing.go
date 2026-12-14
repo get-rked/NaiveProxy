@@ -232,6 +232,18 @@ func routingMatches(list []string) []map[string]any {
  return matches
 }
 
+// Country codes use their country-code domain suffix as well as GeoIP.
+// The existing Russian/Belarusian IDN aliases and UK ccTLD are preserved.
+func countryDomainSuffixes(code string) []string {
+ switch code {
+ case "ru": return []string{"ru","su","xn--p1ai"}
+ case "by": return []string{"by","xn--90ais"}
+ case "gb": return []string{"uk","gb"}
+ }
+ if len(code)==2 && code[0]>='a' && code[0]<='z' && code[1]>='a' && code[1]<='z' {return []string{code}}
+ return nil
+}
+
 func applyClientRouting(config map[string]any,p clientRouting) {
  route:=config["route"].(map[string]any)
  route["default_domain_resolver"]="remote-dns"
@@ -284,6 +296,9 @@ func applyClientRouting(config map[string]any,p clientRouting) {
  emit:=func(r clientRouteRule){
   // Separate domain and address predicates: sing-box otherwise ANDs fields.
   match:=func(m map[string]any,address bool,server string){addDNS(clone(m),r.Action,server,address);addRoute(m,r.Action)}
+  geoIP:=func(code string){tag:="geo-"+code;addSet(tag,"geoip/"+code);match(map[string]any{"rule_set":[]string{tag}},true,"")}
+  geoSite:=func(code string){tag:="geosite-"+code;addSet(tag,"geosite/"+code);match(map[string]any{"rule_set":[]string{tag}},false,"")}
+  appleIP:=func(){match(map[string]any{"ip_cidr":[]string{"17.0.0.0/8","2403:300::/32","2620:149::/32","2a01:b740::/32"}},true,"")}
   switch r.Kind {
   case "domain":match(map[string]any{"domain_suffix":[]string{r.Value}},false,"")
   case "ip":match(map[string]any{"ip_cidr":[]string{r.Value}},true,"")
@@ -291,15 +306,15 @@ func applyClientRouting(config map[string]any,p clientRouting) {
    tag:="asn-"+strings.TrimPrefix(r.Value,"as");addSet(tag,"")
    match(map[string]any{"rule_set":[]string{tag}},true,"")
   case "country":
-   tag:="geo-"+r.Value;addSet(tag,"geoip/"+r.Value)
-   suffixes:=[]string{"by","xn--90ais"};if r.Value=="ru"{suffixes=[]string{"ru","su","xn--p1ai"}}
-   match(map[string]any{"domain_suffix":suffixes},false,"")
-   match(map[string]any{"rule_set":[]string{tag}},true,"")
+   match(map[string]any{"domain_suffix":countryDomainSuffixes(r.Value)},false,"")
+   geoIP(r.Value)
   case "geo":
    if r.Value=="private"{match(map[string]any{"domain_suffix":localSuffixes},false,"bootstrap-dns");addRoute(map[string]any{"ip_is_private":true},r.Action);break}
-   tag:="geo-"+r.Value;addSet(tag,"geoip/"+r.Value);match(map[string]any{"rule_set":[]string{tag}},true,"")
+   if suffixes:=countryDomainSuffixes(r.Value);len(suffixes)>0 {match(map[string]any{"domain_suffix":suffixes},false,"")} else if routingcatalog.HasGeoSite(r.Value){geoSite(r.Value)}
+   geoIP(r.Value)
   case "geosite":
-   tag:="geosite-"+r.Value;addSet(tag,"geosite/"+r.Value);match(map[string]any{"rule_set":[]string{tag}},false,"")
+   geoSite(r.Value)
+   if r.Value=="apple"{appleIP()}else if r.Value!="private"&&routingcatalog.HasGeoIPSet(r.Value){geoIP(r.Value)}
   case "lan":
    match(map[string]any{"domain_suffix":localSuffixes},false,"bootstrap-dns")
    addRoute(map[string]any{"ip_is_private":true},r.Action)
@@ -311,7 +326,7 @@ func applyClientRouting(config map[string]any,p clientRouting) {
    match(map[string]any{"rule_set":[]string{"apple"}},false,"")
    // Apple publishes these owned network ranges for services and APNs:
    // https://support.apple.com/en-us/101555 (Firewalls).
-   match(map[string]any{"ip_cidr":[]string{"17.0.0.0/8","2403:300::/32","2620:149::/32","2a01:b740::/32"}},true,"")
+   appleIP()
   case "torrent":
    addSet("torrent-public","geosite/category-public-tracker")
    addSet("torrent-private","geosite/category-pt")

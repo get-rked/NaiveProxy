@@ -20,3 +20,7 @@ export const $ = async <T = unknown>(url: string, init: RequestInit = {}): Promi
 const csrfToken = (): string => sessionStorage.getItem("np-csrf-token") || "";
 export const post = <TResponse = unknown, TPayload = unknown>(url: string, data: TPayload): Promise<TResponse> =>
   $<TResponse>(url, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken() }, body: JSON.stringify(data) });
+
+// Browser-generated multipart boundary must not be overridden.
+export const postForm = <TResponse = unknown>(url: string, data: FormData): Promise<TResponse> =>
+  $<TResponse>(url, { method: "POST", headers: { "X-CSRF-Token": csrfToken() }, body: data });

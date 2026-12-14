@@ -181,3 +181,23 @@ func TestTechnicalRoutingCatalogAndTorrentSwitch(t *testing.T) {
  p.Rules=[]clientRouteRule{{Action:"direct",Kind:"geo",Value:"../../bad"}}
  if p.validate()==nil{t.Fatal("invalid geo accepted")}
 }
+
+func TestCombinedCountryAndServiceRouting(t *testing.T) {
+ p:=defaultClientRouting();p.RoutingVersion=2;p.BlockTorrent=false
+ p.Rules=[]clientRouteRule{{Action:"direct",Kind:"geo",Value:"by"},{Action:"proxy",Kind:"geo",Value:"de"},{Action:"block",Kind:"geosite",Value:"apple"},{Action:"direct",Kind:"geosite",Value:"telegram"}}
+ if err:=p.validate();err!=nil{t.Fatal(err)}
+ raw,err:=singBoxSubscriptionWithRouting("naive+https://alice:dummy-password@proxy.example.com:443",p);if err!=nil{t.Fatal(err)}
+ var cfg struct{Route struct{Rules []map[string]any};DNS struct{Rules []map[string]any}}
+ if err=json.Unmarshal([]byte(raw),&cfg);err!=nil{t.Fatal(err)}
+ contains:=func(r map[string]any,key,value string)bool{a,_:=r[key].([]any);for _,v:=range a{if v==value{return true}};return false}
+ for _,check:=range []struct{key,value,action,outbound string}{
+ {"domain_suffix","by","route","direct"},{"domain_suffix","xn--90ais","route","direct"},{"rule_set","geo-by","route","direct"},{"domain_suffix","de","route","naive-out"},{"rule_set","geo-de","route","naive-out"},{"rule_set","geosite-apple","reject",""},{"ip_cidr","17.0.0.0/8","reject",""},{"rule_set","geosite-telegram","route","direct"},{"rule_set","geo-telegram","route","direct"},
+ }{
+  found:=false;for _,r:=range cfg.Route.Rules{if contains(r,check.key,check.value)&&r["action"]==check.action&&(check.outbound==""||r["outbound"]==check.outbound){found=true}}
+  if !found{t.Fatalf("missing route %+v",check)}
+ }
+ for _,check:=range []struct{key,value,action string;response bool}{{"domain_suffix","by","route",false},{"rule_set","geo-by","route",true},{"rule_set","geosite-apple","reject",false},{"ip_cidr","17.0.0.0/8","reject",true},{"rule_set","geo-telegram","route",true}}{
+  found:=false;for _,r:=range cfg.DNS.Rules{response,_:=r["match_response"].(bool);if contains(r,check.key,check.value)&&r["action"]==check.action&&response==check.response{found=true}}
+  if !found{t.Fatalf("missing DNS %+v",check)}
+ }
+}

@@ -2,6 +2,8 @@ package main
 
 import (
  "encoding/json"
+ "bytes"
+ "mime/multipart"
  "net/http"
  "net/http/httptest"
  "strings"
@@ -39,4 +41,31 @@ func TestDecoyHTTPThroughManagerSocket(t *testing.T) {
   w=httptest.NewRecorder();s.updateDecoy(w,httptest.NewRequest(http.MethodPost,"/api/decoy/update",strings.NewReader(bad)))
   if w.Code!=400{t.Fatalf("invalid request accepted: %d",w.Code)}
  }
+}
+
+func TestDecoyMultipartUpload(t *testing.T){
+ html:="\ufeff<!doctype html>\r\n<h1>Привет</h1>\r\n"
+ calls:=0
+ path:=startManagerTestSocket(t,func(req managerRequest)managerResponse{
+  calls++
+  var p panelDecoyUpdate
+  if req.Operation!="decoy.update"||json.Unmarshal(req.Payload,&p)!=nil||p.Domain!="proxy.example.com"||p.HTML!=html{t.Errorf("upload was changed: %+v",p)}
+  return managerResponse{OK:true,Data:json.RawMessage(`{"operation_id":"`+strings.Repeat("a",64)+`","status":"accepted"}`)}
+ })
+ s:=&server{manager:newManagerClient(path)}
+ submit:=func(name,content string,duplicate bool)int{
+  var b bytes.Buffer;form:=multipart.NewWriter(&b)
+  if err:=form.WriteField("domain","proxy.example.com");err!=nil{t.Fatal(err)}
+  file,err:=form.CreateFormFile("file",name);if err!=nil{t.Fatal(err)}
+  if _,err=file.Write([]byte(content));err!=nil{t.Fatal(err)}
+  if duplicate{if err=form.WriteField("domain","probe.example.com");err!=nil{t.Fatal(err)}}
+  if err=form.Close();err!=nil{t.Fatal(err)}
+  r:=httptest.NewRequest(http.MethodPost,"/api/decoy/update",&b);r.Header.Set("Content-Type",form.FormDataContentType())
+  w:=httptest.NewRecorder();s.updateDecoy(w,r);return w.Code
+ }
+ if code:=submit("index.html",html,false);code!=202{t.Fatalf("upload failed: %d",code)}
+ for _,item:=range []struct{name,content string;duplicate bool}{{"wrong.html",html,false},{"index.html","",false},{"index.html","\xff",false},{"index.html",strings.Repeat("x",48*1024+1),false},{"index.html",html,true}}{
+  if code:=submit(item.name,item.content,item.duplicate);code!=400{t.Fatalf("invalid upload accepted: %d",code)}
+ }
+ if calls!=1{t.Fatalf("invalid upload reached manager: %d",calls)}
 }
