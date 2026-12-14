@@ -22,7 +22,7 @@ readonly APP_VERSION='0.0.0'
 readonly FORWARDPROXY_UPSTREAM_COMMIT='d62c80d3dd2c706b6b87579844d2397bddd18317'
 readonly FORWARDPROXY_DIR='vendor/forwardproxy'
 # Immutable repository snapshot containing the adapted, build-tested vendored module.
-readonly FORWARDPROXY_SOURCE_REF='61138906e702d826ff6507f0be8f7079d9308a08'
+readonly FORWARDPROXY_SOURCE_REF='d60f014baebd822d3ebf04b659d2ed9494631815'
 readonly NAIVE_CLIENT_RELEASE='v150.0.7871.63-1'
 
 # Default secure build: current patched Caddy with the pinned naïve plugin commit.
@@ -69,6 +69,8 @@ readonly -a HARDENED_ACL_CIDRS=(
   '100::/64'
   '100:0:0:1::/64'
   '2001::/32'
+  '2001:2::/48'
+  '2001:10::/28'
   '2001:db8::/32'
   '2002::/16'
   '3fff::/20'
@@ -146,6 +148,7 @@ TEST_MODE="${NAIVEPROXY_MANAGER_TEST_MODE:-0}"
 FAILPOINT="${NAIVEPROXY_MANAGER_FAILPOINT:-}"
 
 DOMAIN=''
+PROTECTED_SERVER_IPS=''
 LISTEN_PORT='443'
 TLS_MODE='acme'
 ACME_EMAIL=''
@@ -695,8 +698,9 @@ write_plan_json() {
     "$HIDE_IP" "$HIDE_VIA" "$TARGET_PORTS_MODE" "$TARGET_PORTS" \
     "$ACL_MODE" "$ACL_CUSTOM" "$UPSTREAM_URL" "$DIAL_TIMEOUT" \
     "$MAX_IDLE_CONNS" "$MAX_IDLE_CONNS_PER_HOST" \
-    "$MANAGE_UFW" "$OPEN_HTTP_PORT" "$INSTALL_MODE" "$SERVER_BUILD_MODE" |
+    "$MANAGE_UFW" "$OPEN_HTTP_PORT" "$INSTALL_MODE" "$SERVER_BUILD_MODE" "$PROTECTED_SERVER_IPS" |
     "$python_bin" -c '
+import ipaddress
 import json
 import sys
 
@@ -713,7 +717,7 @@ keys = [
     "acl_mode", "acl_custom", "upstream_url", "dial_timeout",
     "max_idle_conns", "max_idle_conns_per_host",
     "manage_ufw", "open_http_port", "install_mode",
-    "server_build_mode",
+    "server_build_mode", "protected_server_ips",
 ]
 if len(values) != len(keys):
     raise SystemExit(f"expected {len(keys)} values, got {len(values)}")
@@ -727,6 +731,7 @@ document = {
         "listen_port": int(v["listen_port"]),
         "http3": as_bool("http3_enabled"),
         "auto_https_redirects": as_bool("auto_https_redirects"),
+        "protected_addresses": [str(ipaddress.ip_address(item)) for item in v["protected_server_ips"].split()],
     },
     "tls": {
         "mode": v["tls_mode"],
@@ -789,6 +794,7 @@ load_settings() {
   local -a values=()
   mapfile -d '' -t values < <(
     "$python_bin" -c '
+import ipaddress
 import json
 import sys
 
@@ -802,6 +808,10 @@ def boolean(path, value):
         raise SystemExit(f"{path} must be a JSON boolean")
     return "true" if value else "false"
 
+protected = d["server"].get("protected_addresses", [])
+if type(protected) is not list or len(protected) > 2 or any(type(v) is not str or "%" in v for v in protected):
+    raise SystemExit("invalid protected server addresses")
+protected = [str(ipaddress.ip_address(v)) for v in protected]
 fields = [
     d["server"]["domain"],
     str(d["server"]["listen_port"]),
@@ -833,12 +843,13 @@ fields = [
     boolean("firewall.open_http_port", d["firewall"]["open_http_port"]),
     d.get("install_mode", "guided"),
     d.get("server_build_mode", "source_patched"),
+    " ".join(protected),
 ]
 for field in fields:
     sys.stdout.buffer.write(str(field).encode("utf-8") + b"\0")
 ' "$source"
   )
-  (( ${#values[@]} == 30 )) || die 'settings.json имеет неполный контракт.'
+  (( ${#values[@]} == 31 )) || die 'settings.json имеет неполный контракт.'
   DOMAIN=${values[0]}
   LISTEN_PORT=${values[1]}
   TLS_MODE=${values[2]}
@@ -869,6 +880,7 @@ for field in fields:
   OPEN_HTTP_PORT=${values[27]}
   INSTALL_MODE=${values[28]}
   SERVER_BUILD_MODE=${values[29]}
+  PROTECTED_SERVER_IPS=${values[30]}
   # Migrate legacy manifests: builds now always use the repository-local module.
   if [[ "$SERVER_BUILD_MODE" == 'upstream_prebuilt' ]]; then
     SERVER_BUILD_MODE='source_patched'
@@ -919,6 +931,7 @@ render_caddyfile() {
   local python_bin
   python_bin=$(find_python) || die 'Для рендеринга Caddyfile нужен Python 3.'
   "$python_bin" - "$plan_file" "$users_file" "$panel_basepath" "$USER_POLICY_FILE" "$USER_USAGE_FILE" "$CONFIG_DIR/decoys" "$PANEL_DECOY_DOMAIN" "$PANEL_DECOY_STAGE_FILE" "${HARDENED_ACL_CIDRS[@]}" <<'PY'
+import ipaddress
 import json
 import re
 import sys
@@ -1067,6 +1080,10 @@ if users:
         raise SystemExit("upstream incompatible with mandatory hardened ACL")
     else:
         protected = [server["domain"]] + ([privacy["probe_secret"]] if privacy.get("probe_secret") else [])
+        addresses = server.get("protected_addresses", [])
+        if type(addresses) is not list or len(addresses) > 2 or any(type(v) is not str or "%" in v for v in addresses):
+            raise SystemExit("invalid protected server addresses")
+        protected += [str(ipaddress.ip_address(value)) for value in addresses]
         lines.append("            hardened_acl " + " ".join(q(host) for host in protected))
         if egress["target_ports_mode"] != "unrestricted":
             ports = " ".join(str(item) for item in egress["target_ports"])
@@ -1577,7 +1594,7 @@ resolve_public_ipv6() {
 }
 
 validate_dns() {
-  local domain public_v4 record
+  local domain public_v4 public_v6='' python_bin record
   public_v4=$(resolve_public_ipv4) || die 'Не удалось определить публичный IPv4 VPS.'
   for domain in "$DOMAIN" "$PROBE_SECRET"; do
     info "Проверяю DNS для домена ${domain}."
@@ -1590,8 +1607,9 @@ validate_dns() {
     local -a records_v6=()
     mapfile -t records_v6 < <(dig +short AAAA "$domain" | awk '/:/')
     if (( ${#records_v6[@]} > 0 )); then
-      local public_v6 python_bin
-      public_v6=$(resolve_public_ipv6) || die "У ${domain} есть AAAA-запись, но VPS не имеет рабочего публичного IPv6."
+      if [[ -z "$public_v6" ]]; then
+        public_v6=$(resolve_public_ipv6) || die "У ${domain} есть AAAA-запись, но VPS не имеет рабочего публичного IPv6."
+      fi
       python_bin=$(find_python) || die 'Для проверки IPv6 нужен Python 3.'
       if ! "$python_bin" - "$public_v6" "${records_v6[@]}" <<'PY'
 import ipaddress
@@ -1605,6 +1623,10 @@ PY
       fi
     fi
   done
+  # Keep the verified NAT/public addresses in the managed settings, not
+  # merely in volatile DNS. Future Caddy restarts retain the deny policy.
+  PROTECTED_SERVER_IPS="$public_v4"
+  if [[ -n "$public_v6" ]]; then PROTECTED_SERVER_IPS+=" $public_v6"; fi
   success 'Обе DNS-записи ведут на текущий VPS.'
 }
 service_is_active() {
@@ -2193,7 +2215,7 @@ PY
 
 render_service_unit() {
   local target=$1
-  cat <<EOF >"$target"
+  cat <<EOF >"$target" || return 1
 [Unit]
 Description=NaiveProxy Caddy forward proxy
 Documentation=https://github.com/klzgrad/naiveproxy
@@ -2743,16 +2765,22 @@ install_file_atomically() {
   local owner=$4
   local group=$5
   local parent temp
-  parent=$(dirname "$target")
+  parent=$(dirname "$target") || return 1
   if [[ -e "$parent" || -L "$parent" ]]; then
     [[ -d "$parent" && ! -L "$parent" ]] ||
-      die "Небезопасный родительский каталог для атомарной установки: ${parent}"
+      { error "Небезопасный родительский каталог для атомарной установки: ${parent}"; return 1; }
   else
-    install -d -m 0755 -- "$parent"
+    install -d -m 0755 -- "$parent" || return 1
   fi
-  temp=$(mktemp "${parent}/.$(basename "$target").new.XXXXXX")
-  install -m "$mode" -o "$owner" -g "$group" -- "$source" "$temp"
-  mv -fT -- "$temp" "$target"
+  temp=$(mktemp "${parent}/.$(basename "$target").new.XXXXXX") || return 1
+  if ! install -m "$mode" -o "$owner" -g "$group" -- "$source" "$temp"; then
+    rm -f -- "$temp"
+    return 1
+  fi
+  if ! mv -fT -- "$temp" "$target"; then
+    rm -f -- "$temp"
+    return 1
+  fi
 }
 
 prepare_tls_assets() {

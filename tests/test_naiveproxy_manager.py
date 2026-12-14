@@ -449,6 +449,31 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("3fff::/20", shell_ranges)
         self.assertIn("5f00::/16", shell_ranges)
 
+    def test_verified_public_addresses_persist_in_acl(self) -> None:
+        self.write_plan(base_plan(server__protected_addresses=["192.0.2.11", "2001:db8::11"]))
+        config = self.render_config()
+        self.assertIn('hardened_acl "proxy.example.com" "probe.example.com" "192.0.2.11" "2001:db8::11"', config)
+        self.assertIn('deny "proxy.example.com" "probe.example.com" "192.0.2.11" "2001:db8::11"', config)
+        self.write_plan(base_plan(server__protected_addresses=["not-an-address"]))
+        result = self.run_manager(
+            "--internal-render-config", to_msys(self.plan_path), to_msys(self.users_path), check=False
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("hardened_acl ", result.stdout)
+
+    def test_atomic_install_cannot_mask_failed_copy(self) -> None:
+        dest = self.temp / "protected-file"
+        dest.write_text("unchanged", encoding="utf-8")
+        code = (
+            "export NAIVEPROXY_MANAGER_SOURCE_ONLY=1; "
+            f"source {to_msys(SCRIPT)!r}; "
+            "install(){ return 19; }; "
+            f"if install_file_atomically missing {to_msys(dest)!r} 0600 root root; then exit 99; else exit 17; fi"
+        )
+        result = subprocess.run([str(BASH), "-lc", code], capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 17, result.stdout + result.stderr)
+        self.assertEqual(dest.read_text(encoding="utf-8"), "unchanged")
+
     def test_caddy_egress_firewall_is_scoped_and_mandatory(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
         unit = source.split("render_service_unit() {", 1)[1].split("\n}", 1)[0]
