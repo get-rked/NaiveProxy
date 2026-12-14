@@ -86,7 +86,7 @@ export default function RoutingPage(){
   <Button type="primary" loading={saving} disabled={!cfg||!dirty} onClick={()=>void save()}>Сохранить</Button>
  </Space>}>{cfg&&<Space direction="vertical" size="middle" style={{width:"100%"}}>
   <Space wrap><Switch checked={cfg.enabled} disabled={saving} onChange={enabled=>patch({enabled})}/><Typography.Text strong>Включить клиентскую маршрутизацию</Typography.Text>{dirty&&<Tag color="gold">Не сохранено</Tag>}</Space>
-  <Space wrap><Typography.Text strong>Заблокировать BitTorrent</Typography.Text><Switch checked={cfg.block_torrent} disabled={saving} onChange={block_torrent=>patch({block_torrent,...(block_torrent?{sniff:true}:{})})}/></Space>
+  <Space wrap><Switch checked={cfg.block_torrent} disabled={saving} onChange={block_torrent=>patch({block_torrent,...(block_torrent?{sniff:true}:{})})}/><Typography.Text strong>Заблокировать BitTorrent</Typography.Text></Space>
   <Space wrap><Switch checked={cfg.sniff||hasTorrent} disabled={saving||hasTorrent} onChange={sniff=>patch({sniff})}/><Typography.Text>Определение домена и протокола (Sniffing)</Typography.Text>{hasTorrent&&<Typography.Text type="secondary">Требуется для BitTorrent</Typography.Text>}</Space>
   <Space wrap><Typography.Text>Обновление наборов правил</Typography.Text><Select style={{width:130}} value={cfg.interval} disabled={saving} onChange={interval=>patch({interval})} options={["1h","6h","12h","24h","48h"].map(v=>({value:v,label:v.replace("h"," ч")}))}/></Space>
  </Space>}</Card>
