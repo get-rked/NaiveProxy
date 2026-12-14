@@ -1870,18 +1870,26 @@ prepare_panel_binary() {
   [[ -n "$frontend_dir" && -f "${frontend_dir}/package.json" ]] ||
     die 'В закреплённом исходном архиве не найдены исходники Vite frontend.'
 
-  info 'Устанавливаю зависимости frontend и собираю интерфейс через Vite.'
+  info 'Устанавливаю зависимости frontend.'
   (
-    cd "$frontend_dir"
-    env PATH="${node_root}/bin:${ORIGINAL_PATH}" "$node_bin" "$npm_bin" install --no-audit --no-fund --no-progress
-    env PATH="${node_root}/bin:${ORIGINAL_PATH}" "$node_bin" "$npm_bin" run build
-  )
+    cd "$frontend_dir" || die 'Не удалось открыть исходники frontend.'
+    env PATH="${node_root}/bin:${ORIGINAL_PATH}" "$node_bin" "$npm_bin" install --no-audit --no-fund --no-progress ||
+      die 'Не удалось установить зависимости frontend.'
+    info 'Проверяю frontend: функциональные тесты (npm test).'
+    env PATH="${node_root}/bin:${ORIGINAL_PATH}" "$node_bin" "$npm_bin" test ||
+      die 'Тесты frontend не пройдены. Установка новой версии остановлена.'
+    success 'Тесты frontend пройдены.'
+    info 'Проверяю TypeScript и собираю интерфейс через Vite.'
+    env PATH="${node_root}/bin:${ORIGINAL_PATH}" "$node_bin" "$npm_bin" run build ||
+      die 'Проверка TypeScript или сборка Vite не пройдена.'
+    success 'TypeScript и сборка Vite проверены.'
+  ) || die 'Проверка frontend завершилась ошибкой; новая версия не установлена.'
   [[ -s "${source_dir}/web/dist/index.html" ]] ||
     die 'Vite не создал panel/web/dist/index.html.'
   find "${source_dir}/web/dist/assets" -maxdepth 1 -type f \( -name '*.js' -o -name '*.css' \) -size +0c | grep -q . ||
     die 'Vite не создал JS/CSS assets панели.'
 
-  info 'Собираю изолированный бинарный файл панели.'
+  info 'Подготавливаю зависимости backend и manager bridge.'
   local -a go_env=(
     "GOROOT=${go_root}"
     "PATH=${go_root}/bin:${node_root}/bin:${ORIGINAL_PATH}"
@@ -1893,16 +1901,24 @@ prepare_panel_binary() {
     'GOFLAGS=-p=1'
   )
   (
-    cd "$source_dir"
-    env "${go_env[@]}" "$go_bin" mod tidy
-    env "${go_env[@]}" "$go_bin" test ./...
-    env "${go_env[@]}" "$go_bin" build -trimpath -ldflags '-s -w' -o "${build_dir}/naiveproxy-panel" .
-    env "${go_env[@]}" "$go_bin" build -trimpath -ldflags '-s -w' -o "${build_dir}/naiveproxy-manager-bridge" ./cmd/manager-bridge
-  )
+    cd "$source_dir" || die 'Не удалось открыть исходники backend.'
+    env "${go_env[@]}" "$go_bin" mod tidy ||
+      die 'Не удалось подготовить зависимости backend.'
+    info 'Проверяю backend и manager bridge: Go-тесты всех пакетов без кеша результатов.'
+    env "${go_env[@]}" "$go_bin" test ./... -count=1 ||
+      die 'Go-тесты не пройдены. Установка новой версии остановлена.'
+    success 'Go-тесты backend и manager bridge пройдены.'
+    info 'Собираю бинарные файлы панели и manager bridge.'
+    env "${go_env[@]}" "$go_bin" build -trimpath -ldflags '-s -w' -o "${build_dir}/naiveproxy-panel" . ||
+      die 'Не удалось собрать backend панели.'
+    env "${go_env[@]}" "$go_bin" build -trimpath -ldflags '-s -w' -o "${build_dir}/naiveproxy-manager-bridge" ./cmd/manager-bridge ||
+      die 'Не удалось собрать manager bridge.'
+  ) || die 'Проверка или сборка backend завершилась ошибкой; новая версия не установлена.'
   PREPARED_PANEL_CANDIDATE="${build_dir}/naiveproxy-panel"
   PREPARED_BRIDGE_CANDIDATE="${build_dir}/naiveproxy-manager-bridge"
   [[ -x "$PREPARED_PANEL_CANDIDATE" && -x "$PREPARED_BRIDGE_CANDIDATE" ]] ||
     die 'Не удалось собрать бинарные файлы панели и bridge.'
+  success 'Предустановочные тесты и сборка панели завершены успешно.'
 }
 stage_installed_panel_binary() {
   [[ -x "$PANEL_BIN" && ! -L "$PANEL_BIN" ]] ||

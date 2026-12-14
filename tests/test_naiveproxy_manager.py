@@ -1587,17 +1587,26 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("PANEL_SOURCE_REF", panel_builder)
         self.assertIn('"$node_bin" "$npm_bin" install', panel_builder)
         self.assertIn('"$node_bin" "$npm_bin" run build', panel_builder)
+        self.assertIn('"$node_bin" "$npm_bin" test ||', panel_builder)
+        self.assertLess(panel_builder.index('"$node_bin" "$npm_bin" test ||'),
+                        panel_builder.index('"$node_bin" "$npm_bin" run build'))
         self.assertIn('verify_download "$node_archive" "$node_sha"', panel_builder)
         self.assertIn("Vite", panel_builder)
-        self.assertIn('test ./...', panel_builder)
+        self.assertIn('"$go_bin" test ./... -count=1 ||', panel_builder)
+        self.assertLess(panel_builder.index('"$go_bin" test ./... -count=1 ||'),
+                        panel_builder.index('"$go_bin" build -trimpath'))
         self.assertIn('"$go_bin" build -trimpath', panel_builder)
         self.assertEqual(panel_builder.count('"$go_bin" build -trimpath'), 2)
 
         interactive_install = source.split("run_install_flow() {", 1)[1].split("\n}", 1)[0]
         self.assertIn("prepare_panel_binary", interactive_install)
+        self.assertLess(interactive_install.index("prepare_panel_binary"),
+                        interactive_install.index("apply_installation"))
 
         noninteractive_update = source.split("apply_noninteractive_loaded_plan() {", 1)[1].split("\n}", 1)[0]
         self.assertIn("prepare_panel_binary", noninteractive_update)
+        self.assertLess(noninteractive_update.index("prepare_panel_binary"),
+                        noninteractive_update.index("apply_installation"))
         self.assertNotIn("stage_installed_panel_binary", noninteractive_update)
         self.assertIn("prepare_panel_auth_candidate", noninteractive_update)
 
