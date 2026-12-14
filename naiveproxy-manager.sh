@@ -2529,22 +2529,24 @@ commit_transaction() {
 prune_completed_update_snapshots() {
   (( LOCK_ACQUIRED == 1 )) || return 1
   [[ ! -e "$TRANSACTION_FILE" && ! -L "$TRANSACTION_FILE" ]] || return 1
+  if [[ ! -e "$BACKUP_ROOT" && ! -L "$BACKUP_ROOT" ]]; then return 0; fi
   [[ -d "$BACKUP_ROOT" && ! -L "$BACKUP_ROOT" ]] || return 1
   [[ "$(stat -c '%u:%a' -- "$BACKUP_ROOT")" == "$(id -u):700" ]] || return 1
-  local path name kept=0
+  local path name kept=0 current=${1:-} keep=2
+  if [[ -n "$current" ]]; then keep=1; fi
   local -a snapshots=()
   mapfile -d '' -t snapshots < <(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -name 'transaction-*' -print0 | sort -zr)
   for path in "${snapshots[@]}"; do
     name=${path##*/}
     [[ "$name" =~ ^transaction-[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9]{6}$ ]] || continue
-    [[ "$path" != "$CURRENT_BACKUP" ]] || continue
+    [[ "$path" != "$current" ]] || continue
     [[ -d "$path" && ! -L "$path" && -f "$path/status" && ! -L "$path/status" &&
        -f "$path/present.list" && ! -L "$path/present.list" &&
        -d "$path/payload" && ! -L "$path/payload" ]] || continue
     [[ "$(stat -c '%u:%a' -- "$path")" == "$(id -u):700" ]] || continue
     [[ "$(cat -- "$path/status")" == committed ]] || continue
-    if (( kept < 1 )); then
-      kept=1
+    if (( kept < keep )); then
+      kept=$((kept+1))
       continue
     fi
     rm -rf --one-file-system -- "$path" || return 1
@@ -3499,7 +3501,7 @@ apply_installation() {
   write_installed_release
   install_manifest
   commit_transaction
-  prune_completed_update_snapshots || warn 'Не удалось очистить старые автоматические снимки; установка сохранена.'
+  prune_completed_update_snapshots "$CURRENT_BACKUP" || warn 'Не удалось очистить старые автоматические снимки; установка сохранена.'
   remove_legacy_management_link
   if [[ -n "$PANEL_CREDENTIALS_FILE" && -f "$PANEL_CREDENTIALS_FILE" ]]; then
     local panel_login panel_password panel_url python_bin
@@ -4070,6 +4072,7 @@ run_install_flow() {
 
   local candidate_binary
   if [[ "$existing" == 'true' ]]; then
+    prune_completed_update_snapshots || warn 'Не удалось очистить старые автоматические снимки перед сборкой.'
     candidate_binary=$(stage_installed_binary || true)
   fi
   if [[ -z "${candidate_binary:-}" ]]; then
@@ -5028,7 +5031,8 @@ cleanup_managed_garbage() {
   if [[ -d "$PANEL_AUTH_DIR/geo-cache" && ! -L "$PANEL_AUTH_DIR" && ! -L "$PANEL_AUTH_DIR/geo-cache" ]]; then
     find "$PANEL_AUTH_DIR/geo-cache" -maxdepth 1 -type f -name '.geo-*' -mmin +1440 -delete
   fi
-  success 'Временные файлы сборки и менеджера очищены. Сертификаты, базы, журналы и бэкапы сохранены.'
+  prune_completed_update_snapshots || die 'Не удалось очистить старые автоматические снимки.'
+  success 'Временные файлы и устаревшие автоматические снимки очищены. Два последних полных снимка, ручные бэкапы, сертификаты, базы и журналы сохранены.'
 }
 
 remove_all_managed_ufw_rules() {
@@ -5296,6 +5300,7 @@ apply_noninteractive_loaded_plan() {
   if [[ -f "$MANIFEST_FILE" ]]; then
     verify_manifest_drift >/dev/null ||
       die 'Обнаружен config drift; non-interactive apply запрещён.'
+    prune_completed_update_snapshots || warn 'Не удалось очистить старые автоматические снимки перед сборкой.'
     candidate_binary=$(stage_installed_binary || true)
   fi
   if [[ -z "${candidate_binary:-}" ]]; then

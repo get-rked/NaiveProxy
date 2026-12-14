@@ -1051,7 +1051,8 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
             f"CURRENT_BACKUP={to_msys(root / names[-1])!r}; LOCK_ACQUIRED=1; "
             'touch "$TRANSACTION_FILE"; '
             'if prune_completed_update_snapshots; then exit 10; fi; '
-            'rm "$TRANSACTION_FILE"; prune_completed_update_snapshots'
+            'rm "$TRANSACTION_FILE"; prune_completed_update_snapshots "$CURRENT_BACKUP"; '
+            'prune_completed_update_snapshots'
         )
         subprocess.run([str(BASH), "-lc", code], check=True, timeout=30, capture_output=True)
         self.assertEqual({p.name for p in root.iterdir()}, set(names[2:] + [
