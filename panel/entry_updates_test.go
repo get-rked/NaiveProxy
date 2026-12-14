@@ -71,3 +71,17 @@ func TestUpdateCheckCooldownAllowsLaterEntry(t *testing.T){
  if _,ok:=s.beginUpdateCheck(now.Add(59*time.Second));ok{t.Fatal("cooldown ignored")}
  if _,ok:=s.beginUpdateCheck(now.Add(61*time.Second));!ok{t.Fatal("later entry blocked")}
 }
+
+func TestUpdateSourceSelectionSeparateFromInstalledRelease(t *testing.T){
+ s, _:=testServer(t)
+ installed:=releaseInfo{Commit:strings.Repeat("a",40),Branch:"refs/heads/main"}
+ path:=filepath.Join(filepath.Dir(s.statusFile),"update-source")
+ if branch,err:=s.targetUpdateBranch(installed);err!=nil||branch!="main"{t.Fatalf("default source: %q %v",branch,err)}
+ if err:=os.WriteFile(path,[]byte("refs/heads/feature/test\n"),0644);err!=nil{t.Fatal(err)}
+ if branch,err:=s.targetUpdateBranch(installed);err!=nil||branch!="feature/test"{t.Fatalf("selected source: %q %v",branch,err)}
+ if installed.Branch!="refs/heads/main"{t.Fatal("installed branch changed")}
+ for _,bad:=range []string{"refs/tags/main","refs/heads/../main","refs/heads/a//b","https://example.com"}{
+  if err:=os.WriteFile(path,[]byte(bad),0644);err!=nil{t.Fatal(err)}
+  if _,err:=s.targetUpdateBranch(installed);err==nil{t.Fatalf("invalid source accepted: %s",bad)}
+ }
+}

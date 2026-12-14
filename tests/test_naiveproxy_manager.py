@@ -1881,11 +1881,12 @@ cli_dispatch "$@"
     def test_stable_update_pins_commit_and_rejects_downgrade(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
         runner = source.split("run_stable_update() {", 1)[1].split("\n}", 1)[0]
-        self.assertIn("refs/heads/main", runner)
-        self.assertIn('git ls-remote https://github.com/get-rked/NaiveProxy.git "$PANEL_SOURCE_REF"', runner)
+        self.assertIn('selected=$(read_update_source)', runner)
+        self.assertIn('latest=$(resolve_update_head "$source_ref")', runner)
         self.assertIn('[[ "$latest" == "$requested" ]]', runner)
-        self.assertIn('[[ "$compare" == ahead ]]', runner)
-        self.assertLess(runner.index('[[ "$compare" == ahead ]]'), runner.index("raw.githubusercontent.com"))
+        self.assertIn('update_relation_allowed "$compare" "$installed_ref" "$source_ref" "$allow_switch"', runner)
+        self.assertLess(runner.index('update_relation_allowed'), runner.index("raw.githubusercontent.com"))
+        self.assertIn("readonly UPDATE_SOURCE_SCHEMA=1", runner)
         self.assertIn('NAIVEPROXY_MANAGER_PINNED_RELEASE="$requested"', runner)
         self.assertIn('--apply-manifest "$SETTINGS_FILE" "$USERS_FILE" --yes', runner)
         self.assertIn('write_update_status "$requested" failed error', runner)
@@ -1902,11 +1903,30 @@ cli_dispatch "$@"
         source = SCRIPT.read_text(encoding="utf-8")
         cli = source.split("cli_update_command() {", 1)[1].split("\n}", 1)[0]
         self.assertIn("cli_installed_guard", cli)
-        self.assertIn('git ls-remote https://github.com/get-rked/NaiveProxy.git "$PANEL_SOURCE_REF"', cli)
-        self.assertIn('[[ "$relation" == ahead ]]', cli)
+        self.assertIn('source_ref=$(read_update_source)', cli)
+        self.assertIn('latest=$(resolve_update_head "$source_ref")', cli)
+        self.assertIn('update_relation_allowed "$relation" "$installed_ref" "$source_ref" "$allow_switch"', cli)
         self.assertLess(cli.index('if [[ "$1" == --check ]]'), cli.index("systemd-run"))
         self.assertIn('systemd-run --unit=naiveproxy-stable-update --collect --wait --pipe', cli)
-        self.assertIn('"$SELF_INSTALL_PATH" --internal-update-stable "$latest"', cli)
+        self.assertIn('"$SELF_INSTALL_PATH" --internal-update-stable "$latest" "$source_ref" "$allow_switch"', cli)
+
+    def test_update_source_validation_and_explicit_branch_switch(self) -> None:
+        code = r'''
+valid_update_source_ref refs/heads/main
+valid_update_source_ref refs/heads/feature/test
+for bad in refs/tags/main refs/heads/../main refs/heads/-bad refs/heads/test..test 'refs/heads/a b' 'refs/heads/*'; do
+  if valid_update_source_ref "$bad"; then exit 10; fi
+done
+update_relation_allowed ahead refs/heads/main refs/heads/main 0
+update_relation_allowed diverged refs/heads/main refs/heads/feature/test 1
+update_relation_allowed behind refs/heads/feature/test refs/heads/main 1
+if update_relation_allowed behind refs/heads/main refs/heads/main 1; then exit 11; fi
+if update_relation_allowed diverged refs/heads/main refs/heads/feature/test 0; then exit 12; fi
+if update_relation_allowed unknown refs/heads/main refs/heads/feature/test 1; then exit 13; fi
+'''
+        command = f"export NAIVEPROXY_MANAGER_SOURCE_ONLY=1; source {to_msys(SCRIPT)!r};\n" + code
+        subprocess.run([str(BASH), "-lc", command], check=True, timeout=30, capture_output=True)
+
 
     def test_live_audit_files_are_not_config_drift(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")

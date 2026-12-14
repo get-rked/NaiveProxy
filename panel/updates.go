@@ -10,10 +10,12 @@ import (
  "os"
  "path/filepath"
  "regexp"
+ "strings"
  "sync"
  "time"
 )
 var updateSHA=regexp.MustCompile("^[a-f0-9]{40}$")
+var updateBranch=regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$")
 type releaseInfo struct{Commit string `json:"commit"`;Branch string `json:"branch"`;Caddy string `json:"caddy"`;Forwardproxy string `json:"forwardproxy"`}
 type updateInfo struct{TargetBranch string `json:"target_branch"`;Installed releaseInfo `json:"installed"`;Latest string `json:"latest"`;Available bool `json:"available"`;Relation string `json:"relation"`;CheckedAt time.Time `json:"checked_at"`;Error string `json:"error,omitempty"`}
 const updateCheckMinInterval=60*time.Second
@@ -41,6 +43,24 @@ func(s *server) installedRelease()releaseInfo{
  raw,err:=os.ReadFile(filepath.Join(filepath.Dir(s.statusFile),"release.json"));if err==nil&&len(raw)<4096{_=json.Unmarshal(raw,&info)}
  if !updateSHA.MatchString(info.Commit){info.Commit=""};return info
 }
+func validUpdateBranch(branch string)bool{
+ if !updateBranch.MatchString(branch)||strings.Contains(branch,"..")||strings.HasSuffix(branch,"."){return false}
+ for _,part:=range strings.Split(branch,"/"){if part==""||strings.HasPrefix(part,".")||strings.HasSuffix(part,".lock"){return false}}
+ return true
+}
+func(s *server) targetUpdateBranch(installed releaseInfo)(string,error){
+ path:=filepath.Join(filepath.Dir(s.statusFile),"update-source")
+ st,err:=os.Lstat(path)
+ if os.IsNotExist(err){
+  branch:=strings.TrimPrefix(installed.Branch,"refs/heads/")
+  if validUpdateBranch(branch){return branch,nil};return "main",nil
+ }
+ if err!=nil||!st.Mode().IsRegular()||st.Mode().Perm()!=0644||st.Size()>212{return "",errors.New("invalid update source")}
+ raw,err:=os.ReadFile(path)
+ ref:=strings.TrimSpace(string(raw));branch:=strings.TrimPrefix(ref,"refs/heads/")
+ if err!=nil||ref==branch||!validUpdateBranch(branch){return "",errors.New("invalid update source")}
+ return branch,nil
+}
 func githubJSON(ctx context.Context,path string,out any)error{
  req,err:=http.NewRequestWithContext(ctx,"GET","https://api.github.com/repos/get-rked/NaiveProxy/"+path,nil);if err!=nil{return err}
  req.Header.Set("Accept","application/vnd.github+json");req.Header.Set("User-Agent","NaiveProxy-Manager")
@@ -56,16 +76,15 @@ func(s *server) checkUpdates(ctx context.Context)updateInfo{
 func(s *server) performUpdateCheck(ctx context.Context)updateInfo{
  fetch:=s.updates.fetch;if fetch==nil{fetch=githubJSON}
  v:=updateInfo{Installed:s.installedRelease()}
- // Follow the installed release channel. Only the two supported repository
- // branches can be selected; the browser cannot supply a branch or URL.
- v.TargetBranch="main"
- if v.Installed.Branch=="refs/heads/feature/panel-architecture-migration"{v.TargetBranch="feature/panel-architecture-migration"}
+ // The browser cannot supply a branch or URL; selection is made by root CLI.
+ target,sourceErr:=s.targetUpdateBranch(v.Installed)
+ v.TargetBranch=target
  var latest struct{SHA string `json:"sha"`}
- if err:=fetch(ctx,"commits/"+url.PathEscape(v.TargetBranch),&latest);err!=nil||!updateSHA.MatchString(latest.SHA){v.Error="Не удалось проверить ветку обновлений"}else{
+ if sourceErr!=nil{v.Error="Некорректный источник обновлений"}else if err:=fetch(ctx,"commits/"+url.PathEscape(v.TargetBranch),&latest);err!=nil||!updateSHA.MatchString(latest.SHA){v.Error="Не удалось проверить ветку обновлений"}else{
   v.Latest=latest.SHA
   if v.Installed.Commit==""{v.Relation="unknown";v.Error="Версия установки неизвестна. Обновитесь установщиком один раз."}else if v.Installed.Commit==v.Latest{v.Relation="identical"}else{
    var comp struct{Status string `json:"status"`}
-   if err:=fetch(ctx,"compare/"+url.PathEscape(v.Installed.Commit+"..."+v.Latest),&comp);err!=nil{v.Error="Не удалось сравнить версии"}else{v.Relation=comp.Status;v.Available=comp.Status=="ahead";if !v.Available{v.Error="Ветка не является продолжением установленной версии; понижение версии запрещено."}}
+   if err:=fetch(ctx,"compare/"+url.PathEscape(v.Installed.Commit+"..."+v.Latest),&comp);err!=nil{v.Error="Не удалось сравнить версии"}else{v.Relation=comp.Status;v.Available=comp.Status=="ahead";if !v.Available{if (comp.Status=="behind"||comp.Status=="diverged")&&v.Installed.Branch!="refs/heads/"+v.TargetBranch{v.Error="Для перехода на другую ветку используйте CLI с --allow-branch-switch."}else{v.Error="Ветка не является продолжением установленной версии; понижение версии запрещено."}}}
   }
  }
  v.CheckedAt=time.Now().UTC()

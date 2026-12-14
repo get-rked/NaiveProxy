@@ -45,6 +45,7 @@ readonly PANEL_PORT='8787'
 # Immutable panel source snapshot; advance this ref when publishing panel changes.
 # Track the active development branch so panel updates do not require manually advancing a pinned commit.
 readonly PANEL_SOURCE_REF='refs/heads/feature/panel-architecture-migration'
+readonly UPDATE_SOURCE_SCHEMA=1
 
 INSTALL_ROOT="${NAIVEPROXY_MANAGER_INSTALL_ROOT:-/opt/NaiveProxy}"
 CONFIG_DIR="${NAIVEPROXY_MANAGER_CONFIG_DIR:-${INSTALL_ROOT}/config}"
@@ -5546,7 +5547,10 @@ cli_usage() {
   panel reset-totp --yes                   Отключить TOTP (аварийный доступ root)
 
   update --check                          Проверить обновление из текущей ветки
+  update --source                         Показать выбранный источник обновлений
+  update --source BRANCH                  Выбрать ветку репозитория (root)
   update --yes                            Установить обновление (root)
+  update --yes --allow-branch-switch       Явно разрешить переход между расходящимися ветками
   status                                  Состояние установки
   diagnose                                Healthcheck (код 1 при ошибках)
   cleanup                                 Очистить временные файлы
@@ -5740,32 +5744,111 @@ cli_dispatch() {
   esac
 }
 
+# Source selection is persistent local state, not part of the installed release.
+valid_update_source_ref() {
+  local ref=$1 branch
+  [[ "$ref" == refs/heads/* ]] || return 1
+  branch=${ref#refs/heads/}
+  [[ "$branch" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$ ]] &&
+    git check-ref-format "$ref" >/dev/null 2>&1
+}
+
+read_update_source() {
+  local file="${PANEL_STATE_DIR}/update-source" ref
+  if [[ ! -e "$file" && ! -L "$file" ]]; then
+    printf '%s\n' "$PANEL_SOURCE_REF"
+    return 0
+  fi
+  [[ -f "$file" && ! -L "$file" && "$(stat -c '%u:%a:%s' -- "$file")" =~ ^0:644:[0-9]{1,3}$ ]] ||
+    die 'Небезопасный файл источника обновлений.'
+  ref=$(cat -- "$file")
+  valid_update_source_ref "$ref" || die 'Некорректный сохранённый источник обновлений.'
+  printf '%s\n' "$ref"
+}
+
+resolve_update_head() {
+  local ref=$1 result sha actual
+  valid_update_source_ref "$ref" || die 'Недопустимое имя ветки.'
+  result=$(git ls-remote --exit-code --refs https://github.com/get-rked/NaiveProxy.git "$ref") ||
+    die 'Ветка не найдена или GitHub недоступен.'
+  IFS=$'\t' read -r sha actual <<<"$result"
+  [[ "$sha" =~ ^[a-f0-9]{40}$ && "$actual" == "$ref" && "$result" != *$'\n'* ]] ||
+    die 'Не удалось однозначно определить коммит ветки.'
+  printf '%s\n' "$sha"
+}
+
+select_update_source() {
+  local ref="refs/heads/${1#refs/heads/}" candidate latest
+  valid_update_source_ref "$ref" || die 'Недопустимое имя ветки.'
+  noninteractive_guard
+  if systemctl is-active --quiet naiveproxy-stable-update.service; then
+    die 'Смена источника запрещена во время обновления.'
+  fi
+  latest=$(resolve_update_head "$ref") || die 'Источник не изменён.'
+  [[ -d "$PANEL_STATE_DIR" && ! -L "$PANEL_STATE_DIR" ]] ||
+    die 'Каталог состояния панели не найден.'
+  candidate=$(mktemp "${RUNTIME_DIR}/update-source.XXXXXX")
+  printf '%s\n' "$ref" >"$candidate"
+  install_file_atomically "$candidate" "${PANEL_STATE_DIR}/update-source" 0644 root root
+  rm -f -- "$candidate"
+  success "Источник обновлений: ${ref#refs/heads/} (${latest:0:8}). Установленная версия не изменена."
+}
+
+update_relation_allowed() {
+  local relation=$1 installed_ref=$2 selected_ref=$3 allow_switch=$4
+  [[ "$relation" == ahead ]] && return 0
+  [[ "$allow_switch" == 1 && "$installed_ref" != "$selected_ref" &&
+     ( "$relation" == behind || "$relation" == diverged ) ]]
+}
+
 cli_update_command() {
-  [[ $# == 1 && ( "$1" == --check || "$1" == --yes ) ]] ||
-    die 'Использование: naiveproxy-manager update --check | --yes'
+  local allow_switch=0
+  if [[ "${1:-}" == --source ]]; then
+    [[ $# -le 2 ]] || die 'Использование: naiveproxy-manager update --source [BRANCH]'
+    cli_installed_guard
+    if [[ $# == 2 ]]; then select_update_source "$2"; else
+      local ref
+      ref=$(read_update_source) || die 'Не удалось прочитать источник.'
+      printf '%s\n' "${ref#refs/heads/}"
+    fi
+    return 0
+  fi
+  if [[ $# == 2 && "$1" == --yes && "$2" == --allow-branch-switch ]]; then
+    allow_switch=1
+  else
+    [[ $# == 1 && ( "$1" == --check || "$1" == --yes ) ]] ||
+      die 'Использование: naiveproxy-manager update --check | --yes [--allow-branch-switch] | --source [BRANCH]'
+  fi
   cli_installed_guard
-  [[ "$PANEL_SOURCE_REF" == refs/heads/main || "$PANEL_SOURCE_REF" == refs/heads/feature/panel-architecture-migration ]] ||
-    die 'Недопустимая ветка обновления.'
-  local installed latest relation
+  local installed installed_ref latest relation source_ref
+  source_ref=$(read_update_source) || die 'Не удалось прочитать источник.'
   [[ -f "${PANEL_STATE_DIR}/release.json" && ! -L "${PANEL_STATE_DIR}/release.json" ]] ||
     die 'Версия установки неизвестна. Один раз обновитесь обычным установщиком.'
   installed=$("$(find_python)" -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' "${PANEL_STATE_DIR}/release.json")
+  installed_ref=$("$(find_python)" -c 'import json,sys; print(json.load(open(sys.argv[1]))["branch"])' "${PANEL_STATE_DIR}/release.json")
   [[ "$installed" =~ ^[a-f0-9]{40}$ ]] || die 'Версия установки неизвестна.'
-  latest=$(git ls-remote https://github.com/get-rked/NaiveProxy.git "$PANEL_SOURCE_REF")
-  latest=${latest%%$'\t'*}
-  [[ "$latest" =~ ^[a-f0-9]{40}$ ]] || die 'Не удалось определить доступную версию.'
-  printf 'Ветка: %s\nУстановлено: %s\nДоступно: %s\n' "${PANEL_SOURCE_REF#refs/heads/}" "$installed" "$latest"
+  latest=$(resolve_update_head "$source_ref") || die 'Не удалось проверить источник.'
+  printf 'Источник: %s\nУстановленная ветка: %s\nУстановлено: %s\nДоступно: %s\n' "${source_ref#refs/heads/}" "${installed_ref#refs/heads/}" "$installed" "$latest"
   if [[ "$installed" == "$latest" ]]; then info 'Установлена актуальная версия.'; return 0; fi
   relation=$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 \
     "https://api.github.com/repos/get-rked/NaiveProxy/compare/${installed}...${latest}" |
     "$(find_python)" -c 'import json,sys; print(json.load(sys.stdin)["status"])')
-  [[ "$relation" == ahead ]] || die 'Ветка не является продолжением установленной версии; понижение версии запрещено.'
+  if ! update_relation_allowed "$relation" "$installed_ref" "$source_ref" "$allow_switch"; then
+    if update_relation_allowed "$relation" "$installed_ref" "$source_ref" 1; then
+      if [[ "$1" == --check ]]; then
+        info 'Ветка расходится с установленной. Для явного перехода: naiveproxy-manager update --yes --allow-branch-switch'
+        return 0
+      fi
+      die 'Для перехода на расходящуюся ветку требуется --allow-branch-switch.'
+    fi
+    die 'Ветка не является продолжением установленной версии; понижение версии в пределах одной ветки запрещено.'
+  fi
   if [[ "$1" == --check ]]; then info 'Доступно обновление. Для установки: naiveproxy-manager update --yes'; return 0; fi
   # The root caller owns the service, which survives the bridge/panel restart.
   # Do not acquire the installer lock here: the child owns that lock.
   systemd-run --unit=naiveproxy-stable-update --collect --wait --pipe \
     --property=Type=exec --property=RuntimeMaxSec=3600 --property=TimeoutStopSec=120 \
-    "$SELF_INSTALL_PATH" --internal-update-stable "$latest"
+    "$SELF_INSTALL_PATH" --internal-update-stable "$latest" "$source_ref" "$allow_switch"
 }
 
 write_update_status() {
@@ -5787,20 +5870,26 @@ update_progress() {
 
 write_installed_release() {
   [[ "$PREPARED_PANEL_COMMIT" =~ ^[a-f0-9]{40}$ ]] || return 0
-  local temp
+  local temp release_ref="$PANEL_SOURCE_REF"
+  if [[ -n "${NAIVEPROXY_MANAGER_SELECTED_SOURCE:-}" && "${NAIVEPROXY_MANAGER_PINNED_RELEASE:-}" == "$PREPARED_PANEL_COMMIT" ]]; then
+    release_ref=$NAIVEPROXY_MANAGER_SELECTED_SOURCE
+    valid_update_source_ref "$release_ref" || die 'Некорректная ветка установленной версии.'
+  fi
   temp=$(mktemp "${RUNTIME_DIR}/release.XXXXXX")
-  printf '{"commit":"%s","branch":"%s","caddy":"%s","forwardproxy":"%s"}\n' "$PREPARED_PANEL_COMMIT" "$PANEL_SOURCE_REF" "$CADDY_CORE_VERSION" "$FORWARDPROXY_SOURCE_REF" >"$temp"
+  printf '{"commit":"%s","branch":"%s","caddy":"%s","forwardproxy":"%s"}\n' "$PREPARED_PANEL_COMMIT" "$release_ref" "$CADDY_CORE_VERSION" "$FORWARDPROXY_SOURCE_REF" >"$temp"
   install_file_atomically "$temp" "${PANEL_STATE_DIR}/release.json" 0644 root root
 }
 # Root CLI owns the update service. No web or Manager Bridge RPC can start it.
 run_stable_update() {
   require_root
   assert_runtime_paths
-  [[ $# == 1 && "$1" =~ ^[a-f0-9]{40}$ ]] || die 'Недопустимый коммит обновления.'
-  local requested=$1 latest installed compare temp script_file rc=0
-  [[ "$PANEL_SOURCE_REF" == refs/heads/main || "$PANEL_SOURCE_REF" == refs/heads/feature/panel-architecture-migration ]] || die 'Недопустимая ветка обновления.'
+  [[ $# == 3 && "$1" =~ ^[a-f0-9]{40}$ && "$3" =~ ^[01]$ ]] || die 'Недопустимые параметры обновления.'
+  local requested=$1 source_ref=$2 allow_switch=$3 latest installed installed_ref compare temp script_file rc=0 selected
+  selected=$(read_update_source) || die 'Не удалось прочитать источник.'
+  [[ "$selected" == "$source_ref" ]] && valid_update_source_ref "$source_ref" || die 'Источник обновлений изменился.'
   [[ -f "$SETTINGS_FILE" && -f "$USERS_FILE" && -f "${PANEL_STATE_DIR}/release.json" ]] || die 'Неизвестная версия установки.'
   installed=$("$(find_python)" -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' "${PANEL_STATE_DIR}/release.json")
+  installed_ref=$("$(find_python)" -c 'import json,sys; print(json.load(open(sys.argv[1]))["branch"])' "${PANEL_STATE_DIR}/release.json")
   [[ "$installed" =~ ^[a-f0-9]{40}$ && "$installed" != "$requested" ]] || die 'Обновление не требуется.'
   # This directory is private and is not part of the installer staging area.
   temp=$(mktemp -d "${STATE_DIR}/stable-update.XXXXXX")
@@ -5813,17 +5902,22 @@ run_stable_update() {
   (
     trap - ERR EXIT INT TERM
     set -Eeuo pipefail
-    latest=$(git ls-remote https://github.com/get-rked/NaiveProxy.git "$PANEL_SOURCE_REF")
-    latest=${latest%%$'\t'*}
+    latest=$(resolve_update_head "$source_ref")
     [[ "$latest" == "$requested" ]]
     download_file "https://api.github.com/repos/get-rked/NaiveProxy/compare/${installed}...${requested}" "$temp/compare.json"
     compare=$("$(find_python)" -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"])' "$temp/compare.json")
-    [[ "$compare" == ahead ]]
+    update_relation_allowed "$compare" "$installed_ref" "$source_ref" "$allow_switch"
     write_update_status "$requested" running download
     download_file "https://raw.githubusercontent.com/get-rked/NaiveProxy/${requested}/naiveproxy-manager.sh" "$script_file"
     chmod 0700 "$script_file"
     bash -n "$script_file"
-    NAIVEPROXY_MANAGER_UPDATE_COMMIT="$requested" NAIVEPROXY_MANAGER_PINNED_RELEASE="$requested" bash "$script_file" --apply-manifest "$SETTINGS_FILE" "$USERS_FILE" --yes
+    # An older installer would remove the source-selection command and
+    # silently return to its hardcoded branch. Do not lose the management path.
+    if [[ -e "${PANEL_STATE_DIR}/update-source" || "$source_ref" != "$installed_ref" ]]; then
+      grep -Fxq 'readonly UPDATE_SOURCE_SCHEMA=1' "$script_file" ||
+        die 'Выбранная версия ещё не поддерживает переключение источника. Сначала перенесите поддержку в целевую ветку.'
+    fi
+    NAIVEPROXY_MANAGER_SELECTED_SOURCE="$source_ref" NAIVEPROXY_MANAGER_UPDATE_COMMIT="$requested" NAIVEPROXY_MANAGER_PINNED_RELEASE="$requested" bash "$script_file" --apply-manifest "$SETTINGS_FILE" "$USERS_FILE" --yes
   ) &
   local child=$!
   if wait "$child"; then write_update_status "$requested" succeeded complete; audit_cli update.stable succeeded || true; else rc=$?; write_update_status "$requested" failed error; audit_cli update.stable failed || true; fi
