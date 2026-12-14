@@ -16,7 +16,7 @@ SCRIPT_DIR=$(dirname -- "$SCRIPT_PATH")
 readonly APP_NAME='NaiveProxy Manager'
 readonly APP_ID='naiveproxy-manager'
 readonly MANAGER_PID=$BASHPID
-readonly APP_VERSION='0.0.0'
+readonly APP_VERSION='1.0.0'
 
 # Forwardproxy source is maintained in this repository; the commit below identifies its upstream origin.
 readonly FORWARDPROXY_UPSTREAM_COMMIT='d62c80d3dd2c706b6b87579844d2397bddd18317'
