@@ -251,10 +251,9 @@ func applyClientRouting(config map[string]any,p clientRouting) {
  dns:=config["dns"].(map[string]any)
  var rules,dnsRules,addressDNSRules,sets []any
  rows:=p.orderedRules()
- hasTorrent,localDirect:=p.BlockTorrent,false
+ hasTorrent:=p.BlockTorrent
  for _,r:=range rows {
   if r.Kind=="torrent"{hasTorrent=true}
-  if (r.Kind=="lan"||r.Kind=="geo"&&r.Value=="private")&&r.Action=="direct"{localDirect=true}
  }
  if p.Sniff||hasTorrent {rules=append(rules,map[string]any{"action":"sniff"})}
  rules=append(rules,map[string]any{"port":53,"action":"hijack-dns"})
@@ -338,16 +337,10 @@ func applyClientRouting(config map[string]any,p clientRouting) {
    match(map[string]any{"domain_suffix":[]string{"bittorrent.com","utorrent.com","qbittorrent.org","transmissionbt.com","thepiratebay.org","rutor.info","rutor.org","nnmclub.to","nnm-club.me","nyaa.si","torrentgalaxy.to","yts.mx","eztv.re"}},false,"")
   }
  }
- // A selected torrent block is applied before manual Direct/Global modes,
- // so these modes cannot unintentionally send detected P2P through Naive.
+ // Apply the selected torrent block before the ordered administrator rules.
+ // Do not emit Clash mode conditions: every connection must follow the
+ // configured table regardless of any previously cached client mode.
  if p.BlockTorrent{emit(clientRouteRule{Action:"block",Kind:"torrent"})}
- rules=append(rules,
-  map[string]any{"clash_mode":"Direct","action":"route","outbound":"direct"},
-  map[string]any{"clash_mode":"Global","network":"udp","action":"reject"},
-  map[string]any{"clash_mode":"Global","action":"route","outbound":"naive-out"})
- dnsRules=append(dnsRules,map[string]any{"clash_mode":"Global","action":"route","server":"remote-dns"})
- if localDirect {dnsRules=append(dnsRules,map[string]any{"clash_mode":"Direct","domain_suffix":localSuffixes,"action":"route","server":"bootstrap-dns"})}
- dnsRules=append(dnsRules,map[string]any{"clash_mode":"Direct","action":"route","server":"direct-dns"})
  rules=append(rules,map[string]any{"action":"resolve"})
  for _,r:=range rows {emit(r)}
  if len(addressDNSRules)>0 {
@@ -362,5 +355,5 @@ func applyClientRouting(config map[string]any,p clientRouting) {
  rules=append(rules,map[string]any{"network":"udp","action":"reject"})
  route["rules"]=rules
  dns["rules"]=dnsRules
- config["experimental"]=map[string]any{"cache_file":map[string]any{"enabled":true},"clash_api":map[string]any{"default_mode":"Rule"}}
+ config["experimental"]=map[string]any{"cache_file":map[string]any{"enabled":true}}
 }
