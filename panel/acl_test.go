@@ -5,6 +5,7 @@ import (
  "net/http"
  "net/http/httptest"
  "strings"
+ "sync/atomic"
  "testing"
 )
 
@@ -34,10 +35,10 @@ func TestForwardProxyACLHTTPDoesNotInventRulesOnFailure(t *testing.T) {
 
 func TestACLPresetUpdateRequiresAuthCSRFAndOnlyAllowsPresets(t *testing.T){
  s,credentials:=testServer(t)
- var calls int
+ var calls atomic.Int32
  id:=strings.Repeat("a",64)
  s.manager=newManagerClient(startManagerTestSocket(t,func(req managerRequest)managerResponse{
-  calls++
+  calls.Add(1)
   if req.Operation!="acl.update"||string(req.Payload)!=`{"preset":"balanced"}`{t.Errorf("unexpected request: %+v",req)}
   return managerResponse{OK:true,Data:json.RawMessage(`{"status":"accepted","operation_id":"`+id+`"}`)}
  }))
@@ -54,5 +55,5 @@ func TestACLPresetUpdateRequiresAuthCSRFAndOnlyAllowsPresets(t *testing.T){
   if code:=send(body,cookie,csrf);code!=400{t.Fatalf("%s: %d",body,code)}
  }
  if code:=send(`{"preset":"balanced"}`,cookie,csrf);code!=202{t.Fatal(code)}
- if calls!=1{t.Fatalf("unexpected bridge calls: %d",calls)}
+ if calls.Load()!=1{t.Fatalf("unexpected bridge calls: %d",calls.Load())}
 }
