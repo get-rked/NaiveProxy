@@ -1,6 +1,6 @@
 <a id="top"></a>
 <p align="center">
-  <img src="docs/assets/naiveproxy-manager.svg" alt="NaïveProxy Manager" width="600">
+  <img src="docs/assets/naiveproxy-manager-silver.svg" alt="NaïveProxy Manager" width="600">
 </p>
 
 <h1 align="center">NaïveProxy Manager</h1>
