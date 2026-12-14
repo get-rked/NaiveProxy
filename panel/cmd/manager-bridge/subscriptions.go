@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"net/url"
 	"path/filepath"
@@ -338,11 +339,59 @@ func singBoxSubscriptionWithRouting(rawLink string, routing clientRouting) (stri
 		},
 	}
 	applyClientRouting(result, routing)
+	// Subscription refresh is an ordinary HTTPS request made by the client
+	// while TUN is active. The server's mandatory ACL denies its own address.
+	// Keep the control-plane HTTPS connection direct, even with routing off.
+	addSubscriptionDirectRoute(result, server, port)
 	encoded, err := json.MarshalIndent(result, "", "  ")
 	if err != nil {
 		return "", err
 	}
 	return string(encoded) + "\n", nil
+}
+
+// Match only the configured subscription host and HTTPS TCP port. Never
+// exempt an entire DNS suffix or the server's IP range from the proxy ACL.
+func addSubscriptionDirectRoute(config map[string]any, server string, port int) {
+	const tag = "subscription-direct"
+	host := strings.ToLower(strings.TrimSuffix(server, "."))
+	match := map[string]any{"network": "tcp", "port": port, "action": "route", "outbound": tag}
+	if ip := net.ParseIP(host); ip != nil {
+		bits := "/128"
+		if ip.To4() != nil { bits = "/32" }
+		match["ip_cidr"] = []string{ip.String() + bits}
+	} else {
+		match["domain"] = []string{host}
+		dns := config["dns"].(map[string]any)
+		rules, _ := dns["rules"].([]any)
+		dns["rules"] = append([]any{map[string]any{"domain": []string{host}, "action": "route", "server": "bootstrap-dns"}}, rules...)
+	}
+	outbounds := config["outbounds"].([]any)
+	config["outbounds"] = append(outbounds, map[string]any{"type": "direct", "tag": tag, "domain_resolver": "bootstrap-dns"})
+	route := config["route"].(map[string]any)
+	rules := route["rules"].([]any)
+	index := len(rules)
+	sniffed := false
+	for i, raw := range rules {
+		rule := raw.(map[string]any)
+		if rule["action"] == "sniff" { sniffed = true }
+		// Keep DNS interception and the mandatory BitTorrent reject first.
+		// Insert before generic resolution, the administrator table, or the
+		// default UDP rejection in a profile with routing disabled.
+		if rule["action"] == "resolve" || (rule["action"] == "reject" && rule["network"] == "udp") {
+			index = i
+			break
+		}
+	}
+	extra := []any{}
+	if !sniffed && net.ParseIP(host) == nil {
+		// When general sniffing is disabled, identify only TLS on this port.
+		extra = append(extra, map[string]any{"network": "tcp", "port": port, "action": "sniff", "sniffer": []string{"tls"}})
+	}
+	extra = append(extra, match)
+	updated := append([]any{}, rules[:index]...)
+	updated = append(updated, extra...)
+	route["rules"] = append(updated, rules[index:]...)
 }
 
 func quoteJSON(value string) string {

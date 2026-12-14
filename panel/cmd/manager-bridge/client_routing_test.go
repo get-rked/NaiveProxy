@@ -309,3 +309,32 @@ func TestTorrentSwitchForcesSniffEvenWhenDisabledInSettings(t *testing.T){
  raw,err:=singBoxSubscriptionWithRouting("naive+https://alice:dummy-password@proxy.example.com:443",p);if err!=nil{t.Fatal(err)}
  if !strings.Contains(raw,`"action": "sniff"`)||!strings.Contains(raw,`"protocol": "bittorrent"`){t.Fatal("missing torrent detection")}
 }
+
+func TestSubscriptionRefreshBypassesOwnServerACL(t *testing.T) {
+ for _,enabled:=range []bool{false,true}{
+  for _,sniff:=range []bool{false,true}{
+   for _,split:=range []bool{false,true}{
+    p:=defaultClientRouting();p.Enabled=enabled;p.Sniff=sniff;p.BlockTorrent=false;p.SplitDNS=split
+    p.RoutingVersion=2;p.Rules=[]clientRouteRule{{Action:"block",Kind:"domain",Value:"example.com"}}
+    if err:=p.validate();err!=nil{t.Fatal(err)}
+    raw,err:=singBoxSubscriptionWithRouting("naive+https://alice:dummy-password@proxy.example.com:8443",p);if err!=nil{t.Fatal(err)}
+    var cfg struct{Route struct{Rules []map[string]any;Final string};DNS struct{Rules []map[string]any;Final string};Outbounds []map[string]any}
+    if err=json.Unmarshal([]byte(raw),&cfg);err!=nil{t.Fatal(err)}
+    if cfg.Route.Final!="naive-out"||cfg.DNS.Final!="remote-dns"{t.Fatal("default route or DNS changed")}
+    if len(cfg.DNS.Rules)==0||!reflect.DeepEqual(cfg.DNS.Rules[0],map[string]any{"domain":[]any{"proxy.example.com"},"action":"route","server":"bootstrap-dns"}){t.Fatal("subscription DNS must be direct and take priority")}
+    found:=false;seenSniff:=false
+    for _,r:=range cfg.Route.Rules{
+     if r["action"]=="sniff"{seenSniff=true}
+     if r["outbound"]=="subscription-direct"{
+      want:=map[string]any{"domain":[]any{"proxy.example.com"},"network":"tcp","port":float64(8443),"action":"route","outbound":"subscription-direct"}
+      if found||!seenSniff||!reflect.DeepEqual(r,want){t.Fatalf("incorrect direct exception: %+v",r)}
+      found=true
+     }
+     if r["action"]=="resolve"||r["action"]=="reject"&&r["network"]=="udp"||r["domain_suffix"]!=nil{if !found{t.Fatal("subscription route must precede generic rules")}}
+    }
+    if !found{t.Fatal("missing subscription route")}
+    if len(cfg.Outbounds)!=3||!reflect.DeepEqual(cfg.Outbounds[2],map[string]any{"type":"direct","tag":"subscription-direct","domain_resolver":"bootstrap-dns"}){t.Fatal("missing direct bootstrap outbound")}
+   }
+  }
+ }
+}
