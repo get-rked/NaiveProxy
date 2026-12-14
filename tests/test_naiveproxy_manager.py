@@ -1648,6 +1648,57 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertNotIn("stage_installed_panel_binary", noninteractive_update)
         self.assertIn("prepare_panel_auth_candidate", noninteractive_update)
 
+    def test_failed_panel_tests_stop_build_even_in_conditional_context(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        builder = source.split("prepare_panel_binary() {", 1)[1].split("\n}", 1)[0]
+        # Execute the real production command groups with fake toolchains.
+        # A failing test followed by a successful build must never succeed.
+        frontend = builder.split("  info 'Устанавливаю зависимости frontend.'\n", 1)[1].split(
+            '  [[ -s "${source_dir}/web/dist/index.html" ]]', 1)[0]
+        backend = builder.split('    cd "$source_dir" ||', 1)[1].split(
+            '  PREPARED_PANEL_CANDIDATE=', 1)[0]
+        backend = '  (\n    cd "$source_dir" ||' + backend
+        prefix = (
+            "export NAIVEPROXY_MANAGER_SOURCE_ONLY=1; "
+            f"source {to_msys(SCRIPT)!r}; "
+            f"build_dir={to_msys(self.temp)!r}; source_dir=$build_dir; frontend_dir=$build_dir; "
+            "node_root=$build_dir; node_bin=bash; npm_bin=$build_dir/fake-tool; "
+            "go_bin=$build_dir/fake-tool; go_env=(); "
+        )
+        fake = self.temp / "fake-tool"
+        fake.write_text(
+            "#!/usr/bin/env bash\n"
+            'printf "tool:%s\\n" "$1"\n'
+            'if [[ "$1" == test ]]; then exit 17; fi\n'
+            'exit 0\n', encoding="utf-8")
+        fake.chmod(0o700)
+        for label, group in (("frontend", frontend), ("backend", backend)):
+            with self.subTest(stage=label):
+                code = prefix + "\nexercise() {\n" + group + "\nprintf 'UNSAFE_CONTINUATION\\n'\n}\n" + (
+                    "if exercise; then exit 99; else exit 17; fi\n")
+                result = subprocess.run([str(BASH), "-lc", code], capture_output=True,
+                                        text=True, timeout=30)
+                self.assertEqual(result.returncode, 17, result.stdout + result.stderr)
+                self.assertIn("tool:test", result.stdout)
+                self.assertNotIn("tool:build", result.stdout)
+                self.assertNotIn("tool:run", result.stdout)
+                self.assertNotIn("UNSAFE_CONTINUATION", result.stdout)
+                self.assertNotIn("пройдены", result.stdout)
+
+    def test_installation_rejects_unverified_panel_before_transaction(self) -> None:
+        code = (
+            "export NAIVEPROXY_MANAGER_SOURCE_ONLY=1; "
+            f"source {to_msys(SCRIPT)!r}; "
+            "ensure_service_identity(){ echo UNSAFE_MUTATION; }; "
+            "ensure_panel_identity(){ echo UNSAFE_MUTATION; }; "
+            "begin_transaction(){ echo UNSAFE_TRANSACTION; }; "
+            "update_progress(){ :; }; "
+            "if apply_installation dummy dummy dummy dummy; then exit 99; else exit 17; fi"
+        )
+        result = subprocess.run([str(BASH), "-lc", code], capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 17, result.stdout + result.stderr)
+        self.assertNotIn("UNSAFE_", result.stdout)
+
     def test_panel_update_preserves_existing_admin_auth_state(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
         auth = source.split("prepare_panel_auth_candidate() {", 1)[1].split("\n}", 1)[0]

@@ -93,6 +93,7 @@ USER_USAGE_FILE="${CADDY_DATA_DIR}/user-usage.json"
 
 PREPARED_PANEL_CANDIDATE=''
 PREPARED_PANEL_COMMIT=''
+PANEL_PREPARATION_STATE='pending'
 PREPARED_BRIDGE_CANDIDATE=''
 PANEL_AUTH_CANDIDATE=''
 PANEL_BASEPATH=''
@@ -1804,6 +1805,8 @@ prepare_candidate_binary() {
 }
 
 prepare_panel_binary() {
+  PANEL_PREPARATION_STATE='pending'
+  PREPARED_PANEL_COMMIT=''
   update_progress panel
   ensure_runtime_dir
   ensure_build_root
@@ -1881,24 +1884,26 @@ prepare_panel_binary() {
   [[ -n "$frontend_dir" && -f "${frontend_dir}/package.json" ]] ||
     die 'В закреплённом исходном архиве не найдены исходники Vite frontend.'
 
+  # The compound command is an OR-list: Bash suppresses errexit inside it.
+  # Each critical step must explicitly exit the subshell on failure.
   info 'Устанавливаю зависимости frontend.'
   (
-    cd "$frontend_dir" || die 'Не удалось открыть исходники frontend.'
+    cd "$frontend_dir" || { error 'Не удалось открыть исходники frontend.'; exit 1; }
     env PATH="${node_root}/bin:${ORIGINAL_PATH}" npm_config_cache="${build_dir}/npm-cache" "$node_bin" "$npm_bin" install --no-audit --no-fund --no-progress ||
-      die 'Не удалось установить зависимости frontend.'
+      { error 'Не удалось установить зависимости frontend.'; exit 1; }
     info 'Проверяю frontend: функциональные тесты (npm test).'
     env PATH="${node_root}/bin:${ORIGINAL_PATH}" npm_config_cache="${build_dir}/npm-cache" "$node_bin" "$npm_bin" test ||
-      die 'Тесты frontend не пройдены. Установка новой версии остановлена.'
+      { error 'Тесты frontend не пройдены. Установка новой версии остановлена.'; exit 1; }
     success 'Тесты frontend пройдены.'
     info 'Проверяю TypeScript и собираю интерфейс через Vite.'
     env PATH="${node_root}/bin:${ORIGINAL_PATH}" npm_config_cache="${build_dir}/npm-cache" "$node_bin" "$npm_bin" run build ||
-      die 'Проверка TypeScript или сборка Vite не пройдена.'
+      { error 'Проверка TypeScript или сборка Vite не пройдена.'; exit 1; }
     success 'TypeScript и сборка Vite проверены.'
-  ) || die 'Проверка frontend завершилась ошибкой; новая версия не установлена.'
+  ) || { error 'Проверка frontend завершилась ошибкой; новая версия не установлена.'; return 1; }
   [[ -s "${source_dir}/web/dist/index.html" ]] ||
-    die 'Vite не создал panel/web/dist/index.html.'
+    { error 'Vite не создал panel/web/dist/index.html.'; return 1; }
   find "${source_dir}/web/dist/assets" -maxdepth 1 -type f \( -name '*.js' -o -name '*.css' \) -size +0c | grep -q . ||
-    die 'Vite не создал JS/CSS assets панели.'
+    { error 'Vite не создал JS/CSS assets панели.'; return 1; }
 
   # Vite assets are already embedded in panel/web/dist. Free the JS toolchain
   # and dependencies before Go compilation and the rollback snapshot.
@@ -1917,23 +1922,23 @@ prepare_panel_binary() {
     'GOFLAGS=-p=1'
   )
   (
-    cd "$source_dir" || die 'Не удалось открыть исходники backend.'
+    cd "$source_dir" || { error 'Не удалось открыть исходники backend.'; exit 1; }
     env "${go_env[@]}" "$go_bin" mod tidy ||
-      die 'Не удалось подготовить зависимости backend.'
+      { error 'Не удалось подготовить зависимости backend.'; exit 1; }
     info 'Проверяю backend и manager bridge: Go-тесты всех пакетов без кеша результатов.'
     env "${go_env[@]}" "$go_bin" test ./... -count=1 ||
-      die 'Go-тесты не пройдены. Установка новой версии остановлена.'
+      { error 'Go-тесты не пройдены. Установка новой версии остановлена.'; exit 1; }
     success 'Go-тесты backend и manager bridge пройдены.'
     info 'Собираю бинарные файлы панели и manager bridge.'
     env "${go_env[@]}" "$go_bin" build -trimpath -ldflags '-s -w' -o "${build_dir}/naiveproxy-panel" . ||
-      die 'Не удалось собрать backend панели.'
+      { error 'Не удалось собрать backend панели.'; exit 1; }
     env "${go_env[@]}" "$go_bin" build -trimpath -ldflags '-s -w' -o "${build_dir}/naiveproxy-manager-bridge" ./cmd/manager-bridge ||
-      die 'Не удалось собрать manager bridge.'
-  ) || die 'Проверка или сборка backend завершилась ошибкой; новая версия не установлена.'
+      { error 'Не удалось собрать manager bridge.'; exit 1; }
+  ) || { error 'Проверка или сборка backend завершилась ошибкой; новая версия не установлена.'; return 1; }
   PREPARED_PANEL_CANDIDATE="${build_dir}/naiveproxy-panel"
   PREPARED_BRIDGE_CANDIDATE="${build_dir}/naiveproxy-manager-bridge"
   [[ -x "$PREPARED_PANEL_CANDIDATE" && -x "$PREPARED_BRIDGE_CANDIDATE" ]] ||
-    die 'Не удалось собрать бинарные файлы панели и bridge.'
+    { error 'Не удалось собрать бинарные файлы панели и bridge.'; return 1; }
   # Only the two tested binaries (and optional Caddy candidate) are needed
   # from here onward. Remove toolchains, source trees and caches now.
   rm -rf --one-file-system -- "$source_root" "${build_dir}/gopath" \
@@ -1941,15 +1946,33 @@ prepare_panel_binary() {
   if [[ -n "$PREPARED_CANDIDATE" ]]; then
     rm -rf --one-file-system -- "$(dirname "$PREPARED_CANDIDATE")/toolchain"
   fi
+  PANEL_PREPARATION_STATE='tested'
   success 'Предустановочные тесты и сборка панели завершены успешно; временные кеши удалены.'
 }
 stage_installed_panel_binary() {
+  PANEL_PREPARATION_STATE='pending'
+  PREPARED_PANEL_COMMIT=''
   [[ -x "$PANEL_BIN" && ! -L "$PANEL_BIN" ]] ||
     die 'Установленная панель отсутствует; выполните обновление менеджера.'
   [[ -x "$BRIDGE_BIN" && ! -L "$BRIDGE_BIN" ]] ||
     die 'Установленный manager bridge отсутствует; выполните обновление менеджера.'
   PREPARED_PANEL_CANDIDATE=$PANEL_BIN
   PREPARED_BRIDGE_CANDIDATE=$BRIDGE_BIN
+  PANEL_PREPARATION_STATE='reused'
+}
+
+require_prepared_panel() {
+  case "$PANEL_PREPARATION_STATE" in
+    tested)
+      [[ "$PREPARED_PANEL_COMMIT" =~ ^[a-f0-9]{40}$ &&
+         -x "$PREPARED_PANEL_CANDIDATE" && ! -L "$PREPARED_PANEL_CANDIDATE" &&
+         -x "$PREPARED_BRIDGE_CANDIDATE" && ! -L "$PREPARED_BRIDGE_CANDIDATE" ]] || return 1 ;;
+    reused)
+      [[ "${1:-}" == reuse &&
+         "$PREPARED_PANEL_CANDIDATE" == "$PANEL_BIN" && -x "$PANEL_BIN" && ! -L "$PANEL_BIN" &&
+         "$PREPARED_BRIDGE_CANDIDATE" == "$BRIDGE_BIN" && -x "$BRIDGE_BIN" && ! -L "$BRIDGE_BIN" ]] || return 1 ;;
+    *) return 1 ;;
+  esac
 }
 
 # Restore reserved numeric identities from the last successful uninstall so
@@ -3457,6 +3480,8 @@ apply_installation() {
   local plan_file=$2
   local users_file=$3
   local caddy_file=$4
+  # Fail closed before the first managed mutation, independently of errexit.
+  require_prepared_panel "${5:-fresh}" || { error 'Установка запрещена: панель не прошла обязательные проверки.'; return 1; }
 
   update_progress backup
   # Service identities must exist before transaction snapshots and file installation.
@@ -4080,6 +4105,7 @@ run_install_flow() {
     candidate_binary=$PREPARED_CANDIDATE
   fi
   prepare_panel_binary
+  require_prepared_panel fresh || { error 'Обновление остановлено: обязательные тесты не пройдены.'; return 1; }
   prepare_panel_auth_candidate
 
   local -a artifacts=()
@@ -4142,13 +4168,14 @@ apply_state_change() {
   local candidate_binary
   candidate_binary=$(stage_installed_binary) || die 'Установленный Caddy не прошёл проверку.'
   if [[ -x "$PANEL_BIN" && -x "$BRIDGE_BIN" ]]; then stage_installed_panel_binary; else prepare_panel_binary; fi
+  require_prepared_panel reuse || { error 'Панель не подготовлена.'; return 1; }
   prepare_panel_auth_candidate
   local -a artifacts=()
   prepare_plan_artifacts
   artifacts=("$PREPARED_PLAN_FILE" "$PREPARED_USERS_FILE" "$PREPARED_CADDY_FILE")
   [[ -s "${artifacts[0]}" && -s "${artifacts[1]}" && -s "${artifacts[2]}" ]] ||
     die 'Не удалось подготовить plan artifacts.'
-  apply_installation "$candidate_binary" "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
+  apply_installation "$candidate_binary" "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}" reuse
 }
 
 parse_panel_connection_change_request() {
@@ -5311,6 +5338,7 @@ apply_noninteractive_loaded_plan() {
   # pinned panel release so an existing server receives the current frontend,
   # backend and manager bridge. The auth candidate below preserves admin state.
   prepare_panel_binary
+  require_prepared_panel fresh || { error 'Обновление остановлено: обязательные тесты не пройдены.'; return 1; }
   prepare_panel_auth_candidate
   local -a artifacts=()
   prepare_plan_artifacts
