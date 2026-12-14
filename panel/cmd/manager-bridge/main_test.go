@@ -485,7 +485,8 @@ func TestBridgeIssuesStableSubscriptionAndServesCurrentClientLinks(t *testing.T)
 		} `json:"dns"`
 	}
 	if err := json.Unmarshal([]byte(jsonContent.Content), &singBox); err != nil { t.Fatalf("invalid sing-box JSON: %v", err) }
-	if len(singBox.Outbounds) != 2 { t.Fatalf("expected Naive and direct outbounds, got %d", len(singBox.Outbounds)) }
+	if len(singBox.Outbounds) != 3 { t.Fatalf("expected Naive, direct and subscription-direct outbounds, got %d", len(singBox.Outbounds)) }
+	if control := singBox.Outbounds[2]; control.Type != "direct" || control.Tag != "subscription-direct" || control.DomainResolver != "bootstrap-dns" { t.Fatal("subscription direct outbound missing") }
 	node := singBox.Outbounds[0]
 	if node.Type != "naive" || node.Tag != "naive-out" || node.Server != "proxy.example.com" || node.ServerPort != 443 || node.Username != "alice" || node.Password != "secret" || node.InsecureConcurrency != 0 || node.QUIC || node.DomainResolver != "bootstrap-dns" || !node.TLS.Enabled || node.TLS.ServerName != "proxy.example.com" {
 		t.Fatalf("sing-box outbound does not match NaiveProxy HTTP/2 transport: %+v", node)
