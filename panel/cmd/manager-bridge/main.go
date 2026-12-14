@@ -28,7 +28,8 @@ import (
 )
 
 const maxMessageSize = 128 * 1024
-const maxDecoyMessageSize = 640 * 1024
+// A request carries a single HTML document (up to sixfold JSON escaping).
+const maxDecoyMessageSize = 6 * decoyHTMLLimit + 64 * 1024
 const maxConcurrentBridgeConnections = 32
 const managerCommandTimeout = 300 * time.Second
 
@@ -155,11 +156,15 @@ func (b bridge) handle(req request) response {
 		if len(req.Payload) != 0 && string(req.Payload) != "null" {
 			return response{Error: "operation does not accept a payload"}
 		}
+		preset, err := b.readACLPreset()
+		if err != nil { return response{Error: "ACL preset configuration is unavailable"} }
 		rules, err := b.readForwardProxyACL()
 		if err != nil {
 			return response{Error: "forwardproxy ACL configuration is unavailable"}
 		}
-		return response{OK: true, Data: map[string]any{"rules": rules}}
+		return response{OK: true, Data: map[string]any{"rules": rules, "preset": preset}}
+	case "acl.update":
+		return b.startConnectionChange(req)
 	case "users.create", "users.delete", "users.rotate", "users.rename", "users.reset-traffic":
 		return b.startUserChange(req)
 	case "users.update":
@@ -201,14 +206,22 @@ func (b bridge) startConnectionChange(req request) response {
 	if b.managerCommand == "" || b.operations == nil {
 		return response{Error: "connection management is unavailable"}
 	}
-	var payload connectionChangePayload
 	decoder := json.NewDecoder(bytes.NewReader(req.Payload))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&payload); err != nil || decoder.Decode(new(any)) != io.EOF ||
-		payload.HTTP3 == nil || !validConnectionDomain(payload.Domain) {
-		return response{Error: "invalid connection change request"}
+	switch req.Operation {
+	case "acl.update":
+		var payload struct { Preset string `json:"preset"` }
+		if err := decoder.Decode(&payload); err != nil || decoder.Decode(new(any)) != io.EOF || !validACLPreset(payload.Preset) {
+			return response{Error:"invalid ACL preset"}
+		}
+	case "connection.update":
+		var payload connectionChangePayload
+		if err := decoder.Decode(&payload); err != nil || decoder.Decode(new(any)) != io.EOF ||
+			payload.HTTP3 == nil || !validConnectionDomain(payload.Domain) {
+			return response{Error: "invalid connection change request"}
+		}
+	default: return response{Error:"invalid configuration change"}
 	}
-	payload.Domain = strings.ToLower(strings.TrimSuffix(payload.Domain, "."))
 	if err := validateManagerCommand(b.managerCommand); err != nil {
 		return response{Error: "connection management is unavailable"}
 	}
@@ -257,7 +270,15 @@ func (b bridge) runConnectionChange(id string, encoded []byte) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	command := exec.CommandContext(ctx, b.managerCommand, "--internal-panel-connection-change")
+	var req request
+	if err := json.Unmarshal(encoded, &req); err != nil { b.updateOperation(id,"failed"); return }
+	var arg string
+	switch req.Operation {
+	case "connection.update": arg = "--internal-panel-connection-change"
+	case "acl.update": arg = "--internal-panel-acl-change"
+	default: b.updateOperation(id,"failed"); return
+	}
+	command := exec.CommandContext(ctx, b.managerCommand, arg)
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	command.Cancel = func() error {
 		if command.Process == nil {
@@ -653,6 +674,28 @@ type forwardProxyACLRule struct {
 	Subjects []string `json:"subjects"`
 }
 
+func validACLPreset(value string) bool {
+	return value == "basic" || value == "balanced" || value == "maximum"
+}
+
+func (b bridge) readACLPreset() (string, error) {
+	path := filepath.Join(b.installRoot,"config","settings.json")
+	fd,err:=syscall.Open(path,syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW|syscall.O_NONBLOCK,0)
+	if err!=nil{return "",err}
+	file:=os.NewFile(uintptr(fd),path)
+	if file==nil{_ = syscall.Close(fd);return "",errors.New("settings unavailable")}
+	defer file.Close()
+	st,err:=file.Stat()
+	if err!=nil||!st.Mode().IsRegular()||st.Mode().Perm()!=0600||st.Size()>1<<20{return "",errors.New("unsafe settings file")}
+	if os.Geteuid()==0{owner,ok:=st.Sys().(*syscall.Stat_t);if !ok||owner.Uid!=0{return "",errors.New("settings must be root-owned")}}
+	var doc struct { Egress *struct{ Preset *string `json:"acl_preset"` } `json:"egress"` }
+	decoder:=json.NewDecoder(io.LimitReader(file,1<<20))
+	if err:=decoder.Decode(&doc);err!=nil||decoder.Decode(new(any))!=io.EOF||doc.Egress==nil{return "",errors.New("invalid ACL settings")}
+	if doc.Egress.Preset==nil{return "maximum",nil}
+	if !validACLPreset(*doc.Egress.Preset){return "",errors.New("invalid ACL preset")}
+	return *doc.Egress.Preset,nil
+}
+
 func (b bridge) readForwardProxyACL() ([]forwardProxyACLRule, error) {
 	path := filepath.Join(b.installRoot, "config", "Caddyfile")
 	info, err := os.Lstat(path)
@@ -688,6 +731,10 @@ func (b bridge) readForwardProxyACL() ([]forwardProxyACLRule, error) {
 		}
 	}
 	if err := scanner.Err(); err != nil { return nil, err }
+	if !foundForwardProxy {
+		// With no configured users the generated Caddyfile has no proxy handler.
+		if snapshot,err:=b.readSnapshot();err==nil&&len(snapshot.Usernames)==0{return []forwardProxyACLRule{},nil}
+	}
 	if !foundForwardProxy || len(rules) == 0 { return nil, errors.New("forwardproxy ACL rules were not found") }
 	return rules, nil
 }

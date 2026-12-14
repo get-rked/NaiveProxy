@@ -3,6 +3,7 @@ package forwardproxy
 import (
 	"encoding/base64"
 	"log"
+	"net"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -195,6 +196,22 @@ func (h *Handler) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 				return d.Err("upstream directive specified more than once")
 			}
 			h.Upstream = args[0]
+
+		case "acl_preset":
+			args := d.RemainingArgs()
+			if len(args) != 1 || args[0] == "" || !validACLPreset(args[0]) || h.ACLPreset != "" { return d.ArgErr() }
+			h.ACLPreset = args[0]
+
+		case "hardened_acl":
+			if h.HardenedACL { return d.Err("hardened_acl specified twice") }
+			h.HardenedACL = true
+			h.ProtectedHosts = d.RemainingArgs()
+			for _, host := range h.ProtectedHosts {
+				if err := isValidDomainLite(canonicalACLHost(host)); err != nil {
+					// IP literals (including IPv6) are also accepted.
+					if net.ParseIP(host) == nil { return d.Err("invalid protected hostname") }
+				}
+			}
 
 		case "acl":
 			for nesting := d.Nesting(); d.NextBlock(nesting); {

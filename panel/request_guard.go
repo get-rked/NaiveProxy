@@ -17,6 +17,7 @@ const (
  requestWrite
  requestPublic
  requestAssets
+ requestDecoy
  requestClassCount
 )
 type requestPolicy struct{ipRate,ipBurst,globalRate,globalBurst float64;parallel int}
@@ -27,6 +28,8 @@ var requestPolicies=[requestClassCount]requestPolicy{
  {60,30,240,60,8},
  {120,40,600,100,12},
  {240,80,1200,240,24},
+ // Bound memory use for large authenticated HTML uploads and reads.
+ {60,12,120,24,1},
 }
 const maxRateClients=4096
 type requestBucket struct{tokens float64;last time.Time}
@@ -76,6 +79,7 @@ func(s *server)classifyRequest(r *http.Request)requestClass{
  if strings.HasPrefix(path,"/assets/")||path=="/"||path=="/login"||path=="/api/health"{return requestAssets}
  if strings.HasPrefix(path,"/api/"){
   if _,_,ok:=s.auth.session(r);ok{
+   if path=="/api/decoy"||path=="/api/decoy/update"{return requestDecoy}
    if r.Method==http.MethodGet||r.Method==http.MethodHead{return requestRead}
    return requestWrite
   }
@@ -101,7 +105,7 @@ func(s *server)protectHTTP(next http.Handler)http.Handler{
   if r.Method!=http.MethodGet&&r.Method!=http.MethodHead{
    limit:=int64(64*1024)
    if r.URL.Path=="/api/login"{limit=4096}
-   if r.URL.Path=="/api/decoy/update"{limit=320*1024}
+   if r.URL.Path=="/api/decoy/update"{limit=decoyBodyLimit(r)}
    if r.ContentLength>limit{http.Error(w,"request body too large",http.StatusRequestEntityTooLarge);return}
    r.Body=http.MaxBytesReader(w,r.Body,limit)
   }

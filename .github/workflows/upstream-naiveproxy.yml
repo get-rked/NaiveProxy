@@ -32,8 +32,13 @@ jobs:
             --with "github.com/caddyserver/forwardproxy=$GITHUB_WORKSPACE/vendor/forwardproxy"
           "$RUNNER_TEMP/caddy-vendored" list-modules --versions | grep -F 'http.handlers.forward_proxy'
           ! go version -m "$RUNNER_TEMP/caddy-vendored" | grep -F 'github.com/klzgrad/forwardproxy'
-      - name: Test real Decoy publication through Caddy
-        run: sudo env CADDY_TEST_BINARY="$RUNNER_TEMP/caddy-vendored" python3 tests/test_decoy_live.py
+      - name: Test real Decoy publication through Caddy and egress firewall
+        run: |
+          if ! command -v nft >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends nftables
+          fi
+          sudo env CADDY_TEST_BINARY="$RUNNER_TEMP/caddy-vendored" python3 tests/test_decoy_live.py
       - name: Verify Caddy module uses repository-local forwardproxy
         run: |
           grep -Fq "readonly FORWARDPROXY_DIR='vendor/forwardproxy'" naiveproxy-manager.sh
@@ -90,7 +95,14 @@ jobs:
           for asset in "$source_dir"/web/dist/assets/*.js; do node --check "$asset"; done
           cd "$source_dir"
           go mod tidy
-          go test ./...
+          # Reproduce the installer environment: restrictive permissions
+          # and a deep Go temp directory, not just the runner's default /tmp.
+          (
+            umask 077
+            export GOTMPDIR="$RUNNER_TEMP/installer-layout/opt/NaiveProxy/.build/panel-build.integration/go-tmp"
+            mkdir -p "$GOTMPDIR"
+            go test ./... -count=1
+          )
           go test -race ./...
           go build -o "$RUNNER_TEMP/naiveproxy-panel-pinned" .
           go build -o "$RUNNER_TEMP/naiveproxy-manager-bridge-pinned" ./cmd/manager-bridge
@@ -111,7 +123,7 @@ jobs:
           (cd panel && go mod tidy && go test . -run '^TestGeoProfile$' -count=1)
           (cd panel && GEO_MMDB_LIVE_TEST=1 go test . -run '^TestGeoLiveSources$' -count=1 -timeout=8m)
           "$core_dir/sing-box" rule-set compile --output "$RUNNER_TEMP/geo-test.srs" "$SING_BOX_TEST_CONFIG_DIR/geo-test.json"
-          for profile in base-routing routing disabled-routing geo-profile; do
+          for profile in base-routing routing table-routing disabled-routing geo-profile; do
             "$core_dir/sing-box" check -c "$SING_BOX_TEST_CONFIG_DIR/$profile-1.14.json"
           done
       - name: Bash syntax

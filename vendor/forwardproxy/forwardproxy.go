@@ -93,6 +93,11 @@ type Handler struct {
 
 	// Access control list.
 	ACL []ACLRule `json:"acl,omitempty"`
+	// Managed installation security policy, independent of custom ACL order.
+	HardenedACL bool `json:"hardened_acl,omitempty"`
+	ACLPreset string `json:"acl_preset,omitempty"`
+	ProtectedHosts []string `json:"protected_hosts,omitempty"`
+	protectedIPs map[string]bool
 
 	// Ports to be allowed to connect to (if non-empty).
 	AllowedPorts []int `json:"allowed_ports,omitempty"`
@@ -152,6 +157,19 @@ func (h *Handler) Provision(ctx caddy.Context) error {
 		MaxIdleConnsPerHost: h.MaxIdleConnsPerHost,
 		IdleConnTimeout:     60 * time.Second,
 		TLSHandshakeTimeout: 10 * time.Second,
+	}
+
+	// Managed upstreams cannot bypass local destination validation.
+	if !validACLPreset(h.ACLPreset) || (h.ACLPreset != "" && !h.HardenedACL) {
+		return errors.New("invalid hardened ACL preset")
+	}
+	if h.HardenedACL {
+		if h.Upstream != "" {
+			return errors.New("upstream is incompatible with mandatory hardened ACL")
+		}
+		if err := h.prepareProtectedDestinations(context.Background()); err != nil { return err }
+		// Do not permit a process environment proxy to bypass destination checks.
+		h.httpTransport.Proxy = nil
 	}
 
 	// access control lists
@@ -530,8 +548,14 @@ func (h Handler) dialContextCheckACL(ctx context.Context, network, hostPort stri
 		return nil, caddyhttp.Error(http.StatusBadRequest, err)
 	}
 
+	if h.HardenedACL && h.protectedHost(host) {
+		return nil, caddyhttp.Error(http.StatusForbidden, errors.New("protected local destination"))
+	}
 	if h.upstream != nil {
-		// if upstreaming -- do not resolve locally nor check acl
+		if h.HardenedACL {
+			return nil, caddyhttp.Error(http.StatusForbidden, errors.New("upstream forbidden by hardened ACL"))
+		}
+		// Legacy standalone configurations only: upstream resolves its target.
 		conn, err = h.dialContext(ctx, network, hostPort)
 		if err != nil {
 			// return conn, &proxyError{S: err.Error(), Code: http.StatusBadGateway}
@@ -584,6 +608,7 @@ match:
 }
 
 func (h Handler) hostIsAllowed(hostname string, ip net.IP) bool {
+	if h.HardenedACL && (h.protectedHost(hostname) || h.hardenedIPDenied(ip)) { return false }
 	for _, rule := range h.aclRules {
 		switch rule.tryMatch(ip, hostname) {
 		case aclDecisionDeny:

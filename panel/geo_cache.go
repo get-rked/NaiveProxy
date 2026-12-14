@@ -14,12 +14,14 @@ import (
  "os"
  "path/filepath"
  "regexp"
+ "sort"
  "strconv"
  "strings"
  "sync"
  "time"
 
  "github.com/oschwald/maxminddb-golang"
+ "naiveproxy-panel/internal/routingcatalog"
 )
 
 const geoCDN = "https://cdn.jsdelivr.net/gh/Loyalsoldier/geoip@release/"
@@ -27,6 +29,7 @@ const geoRaw = "https://raw.githubusercontent.com/Loyalsoldier/geoip/release/"
 const geoLimit = 64 << 20
 
 var geoFiles = []string{"Country-without-asn.mmdb", "GeoLite2-ASN.mmdb"}
+var geoCountryTag = regexp.MustCompile(`^geo-[a-z]{2}$`)
 var geoASNTag = regexp.MustCompile(`^asn-[1-9][0-9]{0,9}$`)
 var geoASNInput = regexp.MustCompile(`^as[0-9]+$`)
 
@@ -83,7 +86,8 @@ func decodeGeoDB(name string,data []byte) (geoDB,error) {
   if isASN {
    if record.ASN!=0 {tag="asn-"+strconv.FormatUint(uint64(record.ASN),10)}
   } else {
-   switch strings.ToLower(record.Country.ISOCode) {case "ru":tag="geo-ru";case "by":tag="geo-by"}
+   code:=strings.ToLower(record.Country.ISOCode)
+   if len(code)==2&&code[0]>='a'&&code[0]<='z'&&code[1]>='a'&&code[1]<='z'{tag="geo-"+code}
   }
   if tag!="" {
    // A global /0 prefix cannot be a legitimate selected country or ASN rule.
@@ -171,7 +175,7 @@ func (g *geoCache) run(ctx context.Context) {
 func (g *geoCache) rule(tag string) ([]string,bool) {
  if g==nil{return nil,false}
  name:=geoFiles[0]
- if geoASNTag.MatchString(tag){name=geoFiles[1]}else if tag!="geo-ru"&&tag!="geo-by"{return nil,false}
+ if geoASNTag.MatchString(tag){name=geoFiles[1]}else if !geoCountryTag.MatchString(tag){return nil,false}
  g.mu.RLock();defer g.mu.RUnlock()
  values,ok:=g.db[name].prefixes[tag]
  return values,ok&&len(values)>0
@@ -180,9 +184,18 @@ func (g *geoCache) rule(tag string) ([]string,bool) {
 // Reject unknown ASNs before committing global routing settings. A typo must
 // not make every user's remote profile unavailable.
 func validateGeoASNSettings(payload []byte,g *geoCache) error {
- var p struct {Direct []string;Proxy []string;Reject []string}
+ var p struct {Direct []string;Proxy []string;Reject []string;Rules []struct{Kind string;Value string}}
  if err:=json.Unmarshal(payload,&p);err!=nil{return errors.New("invalid routing settings")}
- for _,list:=range [][]string{p.Direct,p.Proxy,p.Reject} {
+ lists:=[][]string{p.Direct,p.Proxy,p.Reject}
+ if p.Rules!=nil {
+  var values []string
+  for _,row:=range p.Rules{
+   if row.Kind=="asn"{values=append(values,row.Value)}
+   if row.Kind=="geo"{code:=strings.ToLower(strings.TrimSpace(row.Value));if _,ok:=g.rule("geo-"+code);!ok&&!routingcatalog.HasGeoIPSet(code){return fmt.Errorf("GeoIP %s отсутствует в базе Country",code)}}
+  }
+  lists=[][]string{values}
+ }
+ for _,list:=range lists {
   for _,value:=range list {
    v:=strings.TrimPrefix(strings.ToLower(strings.TrimSpace(value)),".")
    if !geoASNInput.MatchString(v){continue}
@@ -224,7 +237,11 @@ func (s *server) geoStatus(w http.ResponseWriter,r *http.Request) {
   if !db.built.IsZero(){status.DatabaseAt=db.built.Format(time.RFC3339)}
   databases=append(databases,status)
  }
- writeJSON(w,http.StatusOK,map[string]any{"refreshing":g.refreshing,"databases":databases})
+ countries:=map[string]bool{}
+ for _,code:=range routingcatalog.Countries(){countries[code]=true}
+ for tag:=range g.db[geoFiles[0]].prefixes{if geoCountryTag.MatchString(tag){countries[strings.TrimPrefix(tag,"geo-")]=true}}
+ codes:=make([]string,0,len(countries));for code:=range countries{codes=append(codes,code)};sort.Strings(codes)
+ writeJSON(w,http.StatusOK,map[string]any{"refreshing":g.refreshing,"databases":databases,"countries":codes,"geo_named":routingcatalog.GeoNamed(),"geosites":routingcatalog.GeoSites()})
 }
 
 func (s *server) geoRefresh(w http.ResponseWriter,r *http.Request) {
@@ -244,11 +261,12 @@ func rewriteGeoProfile(content,base string,g *geoCache) (string,error) {
  for _,raw:=range sets {
   item,ok:=raw.(map[string]any);if !ok{continue}
   tag,_:=item["tag"].(string)
-  if tag!="geo-ru" && tag!="geo-by" && !geoASNTag.MatchString(tag){continue}
+  if !geoCountryTag.MatchString(tag) && !geoASNTag.MatchString(tag){continue}
   if _,ok:=g.rule(tag);!ok {
    // Country can use the author's precompiled SRS before the first sync.
    // An unknown ASN must not silently bypass its configured routing action.
    if geoASNTag.MatchString(tag){return "",errors.New("ASN rule unavailable")}
+   if !routingcatalog.HasCountry(strings.TrimPrefix(tag,"geo-")){return "",errors.New("country rule unavailable")}
    continue
   }
   outbounds,_:=profile["outbounds"].([]any)

@@ -22,7 +22,7 @@ readonly APP_VERSION='0.0.0'
 readonly FORWARDPROXY_UPSTREAM_COMMIT='d62c80d3dd2c706b6b87579844d2397bddd18317'
 readonly FORWARDPROXY_DIR='vendor/forwardproxy'
 # Immutable repository snapshot containing the adapted, build-tested vendored module.
-readonly FORWARDPROXY_SOURCE_REF='25320e91cb48776b3d5616001650d56f266e30b9'
+readonly FORWARDPROXY_SOURCE_REF='bc62a03e1c153a23df98c398902aeeb2b1d5f957'
 readonly NAIVE_CLIENT_RELEASE='v150.0.7871.63-1'
 
 # Default secure build: current patched Caddy with the pinned naïve plugin commit.
@@ -42,9 +42,48 @@ readonly BRIDGE_SERVICE_NAME='naiveproxy-manager-bridge.service'
 readonly PANEL_USER='naiveproxy-panel'
 readonly PANEL_GROUP='naiveproxy-panel'
 readonly PANEL_PORT='8787'
+# Explicit special-purpose deny policy. Keep in sync with vendored acl.go;
+# includes translation/tunnel prefixes because this VPS requires IPv4.
+readonly -a HARDENED_ACL_CIDRS=(
+  '0.0.0.0/8'
+  '10.0.0.0/8'
+  '100.64.0.0/10'
+  '127.0.0.0/8'
+  '169.254.0.0/16'
+  '172.16.0.0/12'
+  '192.0.0.0/24'
+  '192.0.2.0/24'
+  '192.88.99.0/24'
+  '192.168.0.0/16'
+  '198.18.0.0/15'
+  '198.51.100.0/24'
+  '203.0.113.0/24'
+  '224.0.0.0/4'
+  '240.0.0.0/4'
+  '255.255.255.255/32'
+  '168.63.129.16/32'
+  '::/96'
+  '::1/128'
+  '64:ff9b::/96'
+  '64:ff9b:1::/48'
+  '100::/64'
+  '100:0:0:1::/64'
+  '2001::/32'
+  '2001:2::/48'
+  '2001:10::/28'
+  '2001:db8::/32'
+  '2002::/16'
+  '3fff::/20'
+  '5f00::/16'
+  'fc00::/7'
+  'fe80::/10'
+  'fec0::/10'
+  'ff00::/8'
+)
 # Immutable panel source snapshot; advance this ref when publishing panel changes.
 # Track the active development branch so panel updates do not require manually advancing a pinned commit.
 readonly PANEL_SOURCE_REF='refs/heads/main'
+readonly UPDATE_SOURCE_SCHEMA=1
 
 INSTALL_ROOT="${NAIVEPROXY_MANAGER_INSTALL_ROOT:-/opt/NaiveProxy}"
 CONFIG_DIR="${NAIVEPROXY_MANAGER_CONFIG_DIR:-${INSTALL_ROOT}/config}"
@@ -92,6 +131,7 @@ USER_USAGE_FILE="${CADDY_DATA_DIR}/user-usage.json"
 
 PREPARED_PANEL_CANDIDATE=''
 PREPARED_PANEL_COMMIT=''
+PANEL_PREPARATION_STATE='pending'
 PREPARED_BRIDGE_CANDIDATE=''
 PANEL_AUTH_CANDIDATE=''
 PANEL_BASEPATH=''
@@ -108,6 +148,7 @@ TEST_MODE="${NAIVEPROXY_MANAGER_TEST_MODE:-0}"
 FAILPOINT="${NAIVEPROXY_MANAGER_FAILPOINT:-}"
 
 DOMAIN=''
+PROTECTED_SERVER_IPS=''
 LISTEN_PORT='443'
 TLS_MODE='acme'
 ACME_EMAIL=''
@@ -128,6 +169,7 @@ HIDE_VIA='true'
 TARGET_PORTS_MODE='web'
 TARGET_PORTS='80 443'
 ACL_MODE='hardened'
+ACL_PRESET='maximum'
 ACL_CUSTOM=''
 UPSTREAM_URL=''
 DIAL_TIMEOUT='30s'
@@ -199,10 +241,18 @@ have() {
   command -v "$1" >/dev/null 2>&1
 }
 
+# Caddy CLI checks can run from a systemd bridge or a minimal environment
+# without HOME. Use the same managed paths as the actual Caddy service.
+# Scope the variables to Caddy only; do not change Go/npm or root's HOME.
+caddy_cli() {
+  env "HOME=${CADDY_DATA_DIR}" "XDG_DATA_HOME=${CADDY_DATA_DIR}" \
+    "XDG_CONFIG_HOME=${CADDY_DATA_DIR}" "$@"
+}
+
 caddy_has_forwardproxy() {
   local binary=$1
   local modules
-  modules=$("$binary" list-modules --versions 2>/dev/null) || return 1
+  modules=$(caddy_cli "$binary" list-modules --versions 2>/dev/null) || return 1
   grep -Fq 'http.handlers.forward_proxy' <<<"$modules"
 }
 
@@ -225,7 +275,7 @@ caddy_has_user_accounting() {
     }
 }
 CADDY
-  if "$binary" adapt --config "$config" --adapter caddyfile >/dev/null 2>&1; then
+  if caddy_cli "$binary" adapt --config "$config" --adapter caddyfile >/dev/null 2>&1; then
     rm -f -- "$config"
     return 0
   fi
@@ -573,7 +623,26 @@ create_generated_users() {
   done
 }
 
+valid_acl_preset() {
+  case "$1" in basic|balanced|maximum) return 0 ;; *) return 1 ;; esac
+}
+
+acl_preset_ranges() {
+  local preset=$1 range
+  valid_acl_preset "$preset" || return 1
+  for range in "${HARDENED_ACL_CIDRS[@]}"; do
+    case "$range" in
+      192.0.2.0/24|198.51.100.0/24|203.0.113.0/24|2001:db8::/32|3fff::/20)
+        [[ "$preset" != basic ]] || continue ;;
+      100::/64|100:0:0:1::/64|2001:10::/28)
+        [[ "$preset" == maximum ]] || continue ;;
+    esac
+    printf '%s\n' "$range"
+  done
+}
+
 validate_settings() {
+  valid_acl_preset "$ACL_PRESET" || { error 'Некорректный пресет ACL.'; return 1; }
   is_valid_domain "$DOMAIN" || die 'Некорректный домен.'
   DOMAIN=${DOMAIN,,}
   is_valid_port "$LISTEN_PORT" || die 'Некорректный порт сервера.'
@@ -627,8 +696,6 @@ validate_settings() {
   [[ "$OPEN_HTTP_PORT" == 'true' || "$OPEN_HTTP_PORT" == 'false' ]] || die 'Некорректный режим TCP/80.'
   [[ "$SERVER_BUILD_MODE" == 'source_patched' ]] ||
     die 'Некорректный режим сборки Caddy.'
-  [[ -z "$UPSTREAM_URL" || ( "$TARGET_PORTS_MODE" == 'unrestricted' && "$ACL_MODE" == 'plugin_default' ) ]] ||
-    die 'Upstream несовместим с ports и ACL: выберите unrestricted + plugin default.'
   if [[ "$TLS_MODE" == 'existing' ]]; then
     is_safe_absolute_path "$SOURCE_CERT_PATH" || die 'Некорректный путь сертификата.'
     is_safe_absolute_path "$SOURCE_KEY_PATH" || die 'Некорректный путь ключа.'
@@ -659,8 +726,9 @@ write_plan_json() {
     "$HIDE_IP" "$HIDE_VIA" "$TARGET_PORTS_MODE" "$TARGET_PORTS" \
     "$ACL_MODE" "$ACL_CUSTOM" "$UPSTREAM_URL" "$DIAL_TIMEOUT" \
     "$MAX_IDLE_CONNS" "$MAX_IDLE_CONNS_PER_HOST" \
-    "$MANAGE_UFW" "$OPEN_HTTP_PORT" "$INSTALL_MODE" "$SERVER_BUILD_MODE" |
+    "$MANAGE_UFW" "$OPEN_HTTP_PORT" "$INSTALL_MODE" "$SERVER_BUILD_MODE" "$PROTECTED_SERVER_IPS" "$ACL_PRESET" |
     "$python_bin" -c '
+import ipaddress
 import json
 import sys
 
@@ -677,7 +745,7 @@ keys = [
     "acl_mode", "acl_custom", "upstream_url", "dial_timeout",
     "max_idle_conns", "max_idle_conns_per_host",
     "manage_ufw", "open_http_port", "install_mode",
-    "server_build_mode",
+    "server_build_mode", "protected_server_ips", "acl_preset",
 ]
 if len(values) != len(keys):
     raise SystemExit(f"expected {len(keys)} values, got {len(values)}")
@@ -691,6 +759,7 @@ document = {
         "listen_port": int(v["listen_port"]),
         "http3": as_bool("http3_enabled"),
         "auto_https_redirects": as_bool("auto_https_redirects"),
+        "protected_addresses": [str(ipaddress.ip_address(item)) for item in v["protected_server_ips"].split()],
     },
     "tls": {
         "mode": v["tls_mode"],
@@ -720,6 +789,7 @@ document = {
         "target_ports_mode": v["target_ports_mode"],
         "target_ports": [int(item) for item in v["target_ports"].split()] if v["target_ports"] else [],
         "acl_mode": v["acl_mode"],
+        "acl_preset": v["acl_preset"],
         "acl_custom": v["acl_custom"].split() if v["acl_custom"] else [],
         "upstream": v["upstream_url"],
         "dial_timeout": v["dial_timeout"],
@@ -753,6 +823,7 @@ load_settings() {
   local -a values=()
   mapfile -d '' -t values < <(
     "$python_bin" -c '
+import ipaddress
 import json
 import sys
 
@@ -766,6 +837,10 @@ def boolean(path, value):
         raise SystemExit(f"{path} must be a JSON boolean")
     return "true" if value else "false"
 
+protected = d["server"].get("protected_addresses", [])
+if type(protected) is not list or len(protected) > 2 or any(type(v) is not str or "%" in v for v in protected):
+    raise SystemExit("invalid protected server addresses")
+protected = [str(ipaddress.ip_address(v)) for v in protected]
 fields = [
     d["server"]["domain"],
     str(d["server"]["listen_port"]),
@@ -797,12 +872,14 @@ fields = [
     boolean("firewall.open_http_port", d["firewall"]["open_http_port"]),
     d.get("install_mode", "guided"),
     d.get("server_build_mode", "source_patched"),
+    " ".join(protected),
+    d["egress"].get("acl_preset", "maximum"),
 ]
 for field in fields:
     sys.stdout.buffer.write(str(field).encode("utf-8") + b"\0")
 ' "$source"
   )
-  (( ${#values[@]} == 30 )) || die 'settings.json имеет неполный контракт.'
+  (( ${#values[@]} == 32 )) || { error 'settings.json имеет неполный контракт.'; return 1; }
   DOMAIN=${values[0]}
   LISTEN_PORT=${values[1]}
   TLS_MODE=${values[2]}
@@ -833,6 +910,8 @@ for field in fields:
   OPEN_HTTP_PORT=${values[27]}
   INSTALL_MODE=${values[28]}
   SERVER_BUILD_MODE=${values[29]}
+  PROTECTED_SERVER_IPS=${values[30]}
+  ACL_PRESET=${values[31]}
   # Migrate legacy manifests: builds now always use the repository-local module.
   if [[ "$SERVER_BUILD_MODE" == 'upstream_prebuilt' ]]; then
     SERVER_BUILD_MODE='source_patched'
@@ -880,14 +959,23 @@ render_caddyfile() {
   local plan_file=$1
   local users_file=$2
   local panel_basepath=${3:-}
-  local python_bin
-  python_bin=$(find_python) || die 'Для рендеринга Caddyfile нужен Python 3.'
-  "$python_bin" - "$plan_file" "$users_file" "$panel_basepath" "$USER_POLICY_FILE" "$USER_USAGE_FILE" "$CONFIG_DIR/decoys" "$PANEL_DECOY_DOMAIN" "$PANEL_DECOY_STAGE_FILE" <<'PY'
+  local python_bin preset ranges
+  local -a selected_ranges
+  python_bin=$(find_python) || return 1
+  preset=$("$python_bin" -c 'import json,sys; print(json.load(open(sys.argv[1]))["egress"].get("acl_preset","maximum"))' "$plan_file") || return 1
+  ranges=$(acl_preset_ranges "$preset") || { error 'Некорректный пресет ACL.'; return 1; }
+  mapfile -t selected_ranges <<<"$ranges"
+  "$python_bin" - "$plan_file" "$users_file" "$panel_basepath" "$USER_POLICY_FILE" "$USER_USAGE_FILE" "$CONFIG_DIR/decoys" "$PANEL_DECOY_DOMAIN" "$PANEL_DECOY_STAGE_FILE" "$preset" "${selected_ranges[@]}" <<'PY'
+import ipaddress
 import json
 import re
 import sys
 
 plan_path, users_path, panel_basepath, policy_path, usage_path, decoys_path, staged_domain, staged_html = sys.argv[1:9]
+acl_preset = sys.argv[9]
+hardened_denies = sys.argv[10:]
+if not hardened_denies:
+    raise SystemExit("missing mandatory hardened ACL")
 if panel_basepath and not re.fullmatch(r"[A-Za-z0-9_-]{32,64}", panel_basepath):
     raise SystemExit("invalid panel base path")
 with open(plan_path, "r", encoding="utf-8") as fh:
@@ -993,7 +1081,7 @@ for index, (domain, directory) in enumerate(sorted(decoy_dirs.items())):
         raise SystemExit("invalid decoy site directory")
     if page.exists() and (page.is_symlink() or not page.is_file()):
         raise SystemExit("invalid decoy HTML file")
-    if page.exists() and page.stat().st_size > 48 * 1024:
+    if page.exists() and page.stat().st_size > 2 * 1024 * 1024:
         raise SystemExit("decoy HTML exceeds size limit")
     if not page.exists() and not (staged_domain == domain and staged_html):
         continue
@@ -1025,23 +1113,24 @@ if users:
         lines.append(f"            serve_pac {q(pac['path'])}")
 
     if egress.get("upstream"):
-        lines.append(f"            upstream {q(egress['upstream'])}")
+        raise SystemExit("upstream incompatible with mandatory hardened ACL")
     else:
+        protected = [server["domain"]] + ([privacy["probe_secret"]] if privacy.get("probe_secret") else [])
+        addresses = server.get("protected_addresses", [])
+        if type(addresses) is not list or len(addresses) > 2 or any(type(v) is not str or "%" in v for v in addresses):
+            raise SystemExit("invalid protected server addresses")
+        protected += [str(ipaddress.ip_address(value)) for value in addresses]
+        if egress.get("acl_preset", "maximum") != acl_preset:
+            raise SystemExit("ACL preset changed while rendering")
+        lines.append("            hardened_acl " + " ".join(q(host) for host in protected))
+        lines.append("            acl_preset " + acl_preset)
         if egress["target_ports_mode"] != "unrestricted":
             ports = " ".join(str(item) for item in egress["target_ports"])
             lines.append(f"            ports {ports}")
         acl_mode = egress["acl_mode"]
-        hardened_denies = [
-            "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10",
-            "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
-            "192.0.0.0/24", "192.0.2.0/24", "192.168.0.0/16",
-            "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24",
-            "224.0.0.0/4", "240.0.0.0/4", "255.255.255.255/32",
-            "::/128", "::1/128", "64:ff9b:1::/48",
-            "100::/64", "2001:db8::/32", "fc00::/7", "fe80::/10", "ff00::/8",
-        ]
         lines.append("            acl {")
         lines.append("                deny " + " ".join(hardened_denies))
+        lines.append("                deny " + " ".join(q(host) for host in protected))
         custom = egress.get("acl_custom", [])
         if acl_mode == "custom_deny" and custom:
             lines.append("                deny " + " ".join(custom))
@@ -1369,7 +1458,7 @@ install_dependencies() {
   export DEBIAN_FRONTEND=noninteractive
   apt-get -o DPkg::Lock::Timeout=300 update
   apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends \
-    ca-certificates curl dnsutils git iproute2 openssl python3 qrencode tar xz-utils util-linux
+    ca-certificates curl dnsutils git iproute2 nftables openssl python3 qrencode tar xz-utils util-linux
   maybe_fail 'dependencies'
 }
 
@@ -1544,7 +1633,7 @@ resolve_public_ipv6() {
 }
 
 validate_dns() {
-  local domain public_v4 record
+  local domain public_v4 public_v6='' python_bin record
   public_v4=$(resolve_public_ipv4) || die 'Не удалось определить публичный IPv4 VPS.'
   for domain in "$DOMAIN" "$PROBE_SECRET"; do
     info "Проверяю DNS для домена ${domain}."
@@ -1557,8 +1646,9 @@ validate_dns() {
     local -a records_v6=()
     mapfile -t records_v6 < <(dig +short AAAA "$domain" | awk '/:/')
     if (( ${#records_v6[@]} > 0 )); then
-      local public_v6 python_bin
-      public_v6=$(resolve_public_ipv6) || die "У ${domain} есть AAAA-запись, но VPS не имеет рабочего публичного IPv6."
+      if [[ -z "$public_v6" ]]; then
+        public_v6=$(resolve_public_ipv6) || die "У ${domain} есть AAAA-запись, но VPS не имеет рабочего публичного IPv6."
+      fi
       python_bin=$(find_python) || die 'Для проверки IPv6 нужен Python 3.'
       if ! "$python_bin" - "$public_v6" "${records_v6[@]}" <<'PY'
 import ipaddress
@@ -1572,6 +1662,10 @@ PY
       fi
     fi
   done
+  # Keep the verified NAT/public addresses in the managed settings, not
+  # merely in volatile DNS. Future Caddy restarts retain the deny policy.
+  PROTECTED_SERVER_IPS="$public_v4"
+  if [[ -n "$public_v6" ]]; then PROTECTED_SERVER_IPS+=" $public_v6"; fi
   success 'Обе DNS-записи ведут на текущий VPS.'
 }
 service_is_active() {
@@ -1677,6 +1771,7 @@ resolve_forwardproxy_module() {
   install -d -m 0700 -- "$source_root"
   download_file "$source_url" "$archive"
   tar -xzf "$archive" -C "$source_root"
+  rm -f -- "$archive"
 
   local manifest_path
   manifest_path=$(find "$source_root" -type f -path "*/${FORWARDPROXY_DIR}/go.mod" -print -quit)
@@ -1724,6 +1819,7 @@ prepare_source_built_caddy() {
   install -d -m 0700 -- "${build_dir}/toolchain" "${build_dir}/xcaddy"
   tar -xzf "$go_archive" -C "${build_dir}/toolchain"
   tar -xzf "$xcaddy_archive" -C "${build_dir}/xcaddy"
+  rm -f -- "$go_archive" "$xcaddy_archive"
   local go_bin="${build_dir}/toolchain/go/bin/go"
   local xcaddy_bin="${build_dir}/xcaddy/xcaddy"
   [[ -x "$go_bin" && -x "$xcaddy_bin" ]] || die 'Не удалось распаковать toolchain.'
@@ -1750,6 +1846,7 @@ prepare_source_built_caddy() {
   fi
 
   info "Собираю Caddy ${CADDY_CORE_VERSION} с закреплённым naïve forwardproxy."
+  install -d -m 0700 -- "${build_dir}/go-tmp"
   # shellcheck disable=SC2030,SC2031
   (
     cd "$build_dir"
@@ -1758,6 +1855,7 @@ prepare_source_built_caddy() {
     export GOTOOLCHAIN=local
     export GOPATH="${build_dir}/gopath"
     export GOCACHE="${build_dir}/gocache"
+    export GOTMPDIR="${build_dir}/go-tmp"
     export CGO_ENABLED=0
     export GOMAXPROCS=1
     export GOFLAGS='-p=1'
@@ -1771,6 +1869,9 @@ prepare_source_built_caddy() {
     BUILD_SWAP_FILE=''
   fi
   PREPARED_CANDIDATE="${build_dir}/caddy-candidate"
+  # Preserve only the candidate and Go toolchain needed by the panel.
+  rm -rf --one-file-system -- "${build_dir}/gopath" "${build_dir}/gocache" \
+    "${build_dir}/go-tmp" "${build_dir}/xcaddy" "${build_dir}/forwardproxy-source"
 }
 
 
@@ -1785,17 +1886,19 @@ prepare_candidate_binary() {
   prepare_source_built_caddy "$build_dir"
   local candidate=$PREPARED_CANDIDATE
   [[ -x "$candidate" ]] || die 'Кандидат Caddy не создан.'
-  "$candidate" version >/dev/null
+  caddy_cli "$candidate" version >/dev/null
   caddy_has_forwardproxy "$candidate" ||
     die 'Собранный Caddy не содержит http.handlers.forward_proxy.'
   caddy_has_user_accounting "$candidate" ||
     die 'Собранный Caddy не поддерживает policy_file и usage_file; установка остановлена до замены рабочей версии.'
-  grep -Fq "${CADDY_CORE_VERSION#v}" <<<"$("$candidate" version)" ||
+  grep -Fq "${CADDY_CORE_VERSION#v}" <<<"$(caddy_cli "$candidate" version)" ||
     die 'Версия собранного Caddy не совпадает с закреплённой.'
   maybe_fail 'binary_staged'
 }
 
 prepare_panel_binary() {
+  PANEL_PREPARATION_STATE='pending'
+  PREPARED_PANEL_COMMIT=''
   update_progress panel
   ensure_runtime_dir
   ensure_build_root
@@ -1832,6 +1935,7 @@ prepare_panel_binary() {
     verify_download "$go_archive" "$go_sha"
     install -d -m 0700 -- "${build_dir}/toolchain"
     tar -xzf "$go_archive" -C "${build_dir}/toolchain"
+    rm -f -- "$go_archive"
     go_root="${build_dir}/toolchain/go"
     go_bin="${go_root}/bin/go"
   fi
@@ -1843,6 +1947,7 @@ prepare_panel_binary() {
   verify_download "$node_archive" "$node_sha"
   install -d -m 0700 -- "$node_root"
   tar -xJf "$node_archive" --strip-components=1 -C "$node_root"
+  rm -f -- "$node_archive"
   node_bin="${node_root}/bin/node"
   npm_bin="${node_root}/bin/npm"
   [[ -x "$node_bin" && -x "$npm_bin" ]] || die 'Не удалось подготовить Node.js toolchain для Vite.'
@@ -1863,6 +1968,7 @@ prepare_panel_binary() {
   [[ "$PREPARED_PANEL_COMMIT" =~ ^[a-f0-9]{40}$ ]] || die 'Не удалось определить коммит панели.'
   download_file "https://codeload.github.com/get-rked/NaiveProxy/tar.gz/${PREPARED_PANEL_COMMIT}" "$source_archive"
   tar -xzf "$source_archive" -C "$source_root"
+  rm -f -- "$source_archive"
   source_dir=$(find "$source_root" -mindepth 2 -maxdepth 2 -type d -name panel -print -quit)
   frontend_dir=$(find "$source_root" -mindepth 2 -maxdepth 2 -type d -name frontend -print -quit)
   [[ -n "$source_dir" && -f "${source_dir}/go.mod" ]] ||
@@ -1870,47 +1976,95 @@ prepare_panel_binary() {
   [[ -n "$frontend_dir" && -f "${frontend_dir}/package.json" ]] ||
     die 'В закреплённом исходном архиве не найдены исходники Vite frontend.'
 
-  info 'Устанавливаю зависимости frontend и собираю интерфейс через Vite.'
+  # The compound command is an OR-list: Bash suppresses errexit inside it.
+  # Each critical step must explicitly exit the subshell on failure.
+  info 'Устанавливаю зависимости frontend.'
   (
-    cd "$frontend_dir"
-    env PATH="${node_root}/bin:${ORIGINAL_PATH}" "$node_bin" "$npm_bin" install --no-audit --no-fund --no-progress
-    env PATH="${node_root}/bin:${ORIGINAL_PATH}" "$node_bin" "$npm_bin" run build
-  )
+    cd "$frontend_dir" || { error 'Не удалось открыть исходники frontend.'; exit 1; }
+    env PATH="${node_root}/bin:${ORIGINAL_PATH}" npm_config_cache="${build_dir}/npm-cache" "$node_bin" "$npm_bin" install --no-audit --no-fund --no-progress ||
+      { error 'Не удалось установить зависимости frontend.'; exit 1; }
+    info 'Проверяю frontend: функциональные тесты (npm test).'
+    env PATH="${node_root}/bin:${ORIGINAL_PATH}" npm_config_cache="${build_dir}/npm-cache" "$node_bin" "$npm_bin" test ||
+      { error 'Тесты frontend не пройдены. Установка новой версии остановлена.'; exit 1; }
+    success 'Тесты frontend пройдены.'
+    info 'Проверяю TypeScript и собираю интерфейс через Vite.'
+    env PATH="${node_root}/bin:${ORIGINAL_PATH}" npm_config_cache="${build_dir}/npm-cache" "$node_bin" "$npm_bin" run build ||
+      { error 'Проверка TypeScript или сборка Vite не пройдена.'; exit 1; }
+    success 'TypeScript и сборка Vite проверены.'
+  ) || { error 'Проверка frontend завершилась ошибкой; новая версия не установлена.'; return 1; }
   [[ -s "${source_dir}/web/dist/index.html" ]] ||
-    die 'Vite не создал panel/web/dist/index.html.'
+    { error 'Vite не создал panel/web/dist/index.html.'; return 1; }
   find "${source_dir}/web/dist/assets" -maxdepth 1 -type f \( -name '*.js' -o -name '*.css' \) -size +0c | grep -q . ||
-    die 'Vite не создал JS/CSS assets панели.'
+    { error 'Vite не создал JS/CSS assets панели.'; return 1; }
 
-  info 'Собираю изолированный бинарный файл панели.'
+  # Vite assets are already embedded in panel/web/dist. Free the JS toolchain
+  # and dependencies before Go compilation and the rollback snapshot.
+  rm -rf --one-file-system -- "${frontend_dir}/node_modules" "${build_dir}/npm-cache" "$node_root"
+  info 'Подготавливаю зависимости backend и manager bridge.'
+  install -d -m 0700 -- "${build_dir}/go-tmp"
   local -a go_env=(
     "GOROOT=${go_root}"
-    "PATH=${go_root}/bin:${node_root}/bin:${ORIGINAL_PATH}"
+    "PATH=${go_root}/bin:${ORIGINAL_PATH}"
     'GOTOOLCHAIN=local'
     "GOPATH=${build_dir}/gopath"
     "GOCACHE=${build_dir}/gocache"
+    "GOTMPDIR=${build_dir}/go-tmp"
     'CGO_ENABLED=0'
     'GOMAXPROCS=1'
     'GOFLAGS=-p=1'
   )
   (
-    cd "$source_dir"
-    env "${go_env[@]}" "$go_bin" mod tidy
-    env "${go_env[@]}" "$go_bin" test ./...
-    env "${go_env[@]}" "$go_bin" build -trimpath -ldflags '-s -w' -o "${build_dir}/naiveproxy-panel" .
-    env "${go_env[@]}" "$go_bin" build -trimpath -ldflags '-s -w' -o "${build_dir}/naiveproxy-manager-bridge" ./cmd/manager-bridge
-  )
+    cd "$source_dir" || { error 'Не удалось открыть исходники backend.'; exit 1; }
+    env "${go_env[@]}" "$go_bin" mod tidy ||
+      { error 'Не удалось подготовить зависимости backend.'; exit 1; }
+    info 'Проверяю backend и manager bridge: Go-тесты всех пакетов без кеша результатов.'
+    env "${go_env[@]}" "$go_bin" test ./... -count=1 ||
+      { error 'Go-тесты не пройдены. Установка новой версии остановлена.'; exit 1; }
+    success 'Go-тесты backend и manager bridge пройдены.'
+    info 'Собираю бинарные файлы панели и manager bridge.'
+    env "${go_env[@]}" "$go_bin" build -trimpath -ldflags '-s -w' -o "${build_dir}/naiveproxy-panel" . ||
+      { error 'Не удалось собрать backend панели.'; exit 1; }
+    env "${go_env[@]}" "$go_bin" build -trimpath -ldflags '-s -w' -o "${build_dir}/naiveproxy-manager-bridge" ./cmd/manager-bridge ||
+      { error 'Не удалось собрать manager bridge.'; exit 1; }
+  ) || { error 'Проверка или сборка backend завершилась ошибкой; новая версия не установлена.'; return 1; }
   PREPARED_PANEL_CANDIDATE="${build_dir}/naiveproxy-panel"
   PREPARED_BRIDGE_CANDIDATE="${build_dir}/naiveproxy-manager-bridge"
   [[ -x "$PREPARED_PANEL_CANDIDATE" && -x "$PREPARED_BRIDGE_CANDIDATE" ]] ||
-    die 'Не удалось собрать бинарные файлы панели и bridge.'
+    { error 'Не удалось собрать бинарные файлы панели и bridge.'; return 1; }
+  # Only the two tested binaries (and optional Caddy candidate) are needed
+  # from here onward. Remove toolchains, source trees and caches now.
+  rm -rf --one-file-system -- "$source_root" "${build_dir}/gopath" \
+    "${build_dir}/gocache" "${build_dir}/go-tmp" "${build_dir}/toolchain"
+  if [[ -n "$PREPARED_CANDIDATE" ]]; then
+    rm -rf --one-file-system -- "$(dirname "$PREPARED_CANDIDATE")/toolchain"
+  fi
+  PANEL_PREPARATION_STATE='tested'
+  success 'Предустановочные тесты и сборка панели завершены успешно; временные кеши удалены.'
 }
 stage_installed_panel_binary() {
+  PANEL_PREPARATION_STATE='pending'
+  PREPARED_PANEL_COMMIT=''
   [[ -x "$PANEL_BIN" && ! -L "$PANEL_BIN" ]] ||
     die 'Установленная панель отсутствует; выполните обновление менеджера.'
   [[ -x "$BRIDGE_BIN" && ! -L "$BRIDGE_BIN" ]] ||
     die 'Установленный manager bridge отсутствует; выполните обновление менеджера.'
   PREPARED_PANEL_CANDIDATE=$PANEL_BIN
   PREPARED_BRIDGE_CANDIDATE=$BRIDGE_BIN
+  PANEL_PREPARATION_STATE='reused'
+}
+
+require_prepared_panel() {
+  case "$PANEL_PREPARATION_STATE" in
+    tested)
+      [[ "$PREPARED_PANEL_COMMIT" =~ ^[a-f0-9]{40}$ &&
+         -x "$PREPARED_PANEL_CANDIDATE" && ! -L "$PREPARED_PANEL_CANDIDATE" &&
+         -x "$PREPARED_BRIDGE_CANDIDATE" && ! -L "$PREPARED_BRIDGE_CANDIDATE" ]] || return 1 ;;
+    reused)
+      [[ "${1:-}" == reuse &&
+         "$PREPARED_PANEL_CANDIDATE" == "$PANEL_BIN" && -x "$PANEL_BIN" && ! -L "$PANEL_BIN" &&
+         "$PREPARED_BRIDGE_CANDIDATE" == "$BRIDGE_BIN" && -x "$BRIDGE_BIN" && ! -L "$BRIDGE_BIN" ]] || return 1 ;;
+    *) return 1 ;;
+  esac
 }
 
 # Restore reserved numeric identities from the last successful uninstall so
@@ -2032,6 +2186,8 @@ install_layout() {
      [[ -e "$PANEL_AUTH_DIR" && ! -d "$PANEL_AUTH_DIR" ]]; then
     die 'Путь состояния панели занят не каталогом.'
   fi
+  # Persistent client-routing.json and subscriptions.json belong to the bridge.
+  # Never recreate this directory or seed default routing during an update.
   install -d -m 0750 -o root -g "$PANEL_GROUP" -- "$PANEL_STATE_DIR"
   chown root:"$PANEL_GROUP" "$PANEL_STATE_DIR"
   chmod 0750 "$PANEL_STATE_DIR"
@@ -2044,13 +2200,68 @@ install_layout() {
   install -d -m 0700 -o root -g root -- "$AUDIT_DIR"
 }
 
+# Filter only connections initiated by the dedicated Caddy UID. The service
+# still needs its localhost panel backend and configured DNS resolvers.
+# The separate table is atomically replaced and never flushes other tables.
+render_egress_firewall() {
+  local target=$1 uid python_bin ranges
+  local -a selected_ranges
+  ranges=$(acl_preset_ranges "$ACL_PRESET") || return 1
+  mapfile -t selected_ranges <<<"$ranges"
+  uid=$(id -u "$SERVICE_USER") || return 1
+  [[ "$uid" =~ ^[0-9]+$ && "$uid" != 0 ]] || return 1
+  python_bin=$(find_python) || return 1
+  "$python_bin" - "$uid" "$PANEL_PORT" "${selected_ranges[@]}" >"$target" <<'PY' || return 1
+import ipaddress
+import pathlib
+import sys
+uid, panel_port = map(int, sys.argv[1:3])
+networks = [ipaddress.ip_network(value) for value in sys.argv[3:]]
+print("add table inet naiveproxy_egress")
+print("delete table inet naiveproxy_egress")
+print("table inet naiveproxy_egress {")
+print(" chain output {")
+print("  type filter hook output priority filter; policy accept;")
+print(f"  meta skuid {uid} jump guard")
+print(" }")
+print(" chain guard {")
+print("  ct direction reply return")
+print(f"  ip daddr 127.0.0.1 tcp dport {panel_port} return")
+# DNS may use a private resolver (including systemd-resolved on loopback).
+# Restrict the exception to the configured resolvers and DNS port.
+resolvers = set()
+for line in pathlib.Path("/etc/resolv.conf").read_text().splitlines():
+    fields = line.split()
+    if len(fields) >= 2 and fields[0] == "nameserver":
+        try:
+            address = ipaddress.ip_address(fields[1].split("%", 1)[0])
+        except ValueError:
+            continue
+        if address.version == 6 and address.ipv4_mapped:
+            address = address.ipv4_mapped
+        resolvers.add(address)
+for address in sorted(resolvers, key=lambda a: (a.version, int(a))):
+    family = "ip" if address.version == 4 else "ip6"
+    for protocol in ("udp", "tcp"):
+        print(f"  {family} daddr {address} {protocol} dport 53 return")
+# Dynamic local routes protect public addresses actually assigned to this VPS.
+print("  fib daddr type local counter reject")
+for network in networks:
+    family = "ip" if network.version == 4 else "ip6"
+    print(f"  {family} daddr {network} counter reject")
+print(" }")
+print("}")
+PY
+  chmod 0600 "$target"
+}
+
 render_service_unit() {
   local target=$1
-  cat <<EOF >"$target"
+  cat <<EOF >"$target" || return 1
 [Unit]
 Description=NaiveProxy Caddy forward proxy
 Documentation=https://github.com/klzgrad/naiveproxy
-After=network-online.target naiveproxy-panel.service
+After=network-online.target naiveproxy-panel.service nftables.service ufw.service
 Wants=network-online.target naiveproxy-panel.service
 
 [Service]
@@ -2060,7 +2271,9 @@ Group=${SERVICE_GROUP}
 Environment=HOME=${CADDY_DATA_DIR}
 Environment=XDG_DATA_HOME=${CADDY_DATA_DIR}
 Environment=XDG_CONFIG_HOME=${CADDY_DATA_DIR}
+ExecStartPre=+/usr/sbin/nft -f ${CONFIG_DIR}/egress.nft
 ExecStart=${CADDY_BIN} run --environ --config ${CADDY_CONFIG} --adapter caddyfile
+ExecStopPost=-+/usr/sbin/nft delete table inet naiveproxy_egress
 TimeoutStopSec=90s
 KillMode=control-group
 LimitNOFILE=1048576
@@ -2216,7 +2429,7 @@ snapshot_target() {
   local target=$2
   local payload="${CURRENT_BACKUP}/payload"
   if [[ -e "$target" || -L "$target" ]]; then
-    cp -a -- "$target" "${payload}/${label}"
+    cp -a --reflink=auto -- "$target" "${payload}/${label}"
     printf '%s\n' "$label" >>"${CURRENT_BACKUP}/present.list"
   fi
 }
@@ -2253,7 +2466,7 @@ begin_panel_user_transaction() {
 restore_panel_user_target() {
   local label=$1 target=$2
   case "$label:$target" in
-    "panel-settings:$SETTINGS_FILE"|"panel-users:$USERS_FILE"|"panel-user-policy:$USER_POLICY_FILE"|"panel-user-usage:$USER_USAGE_FILE"|"panel-caddyfile:$CADDY_CONFIG"|"panel-status:$PANEL_STATUS_FILE"|"panel-clients:$OUTPUT_DIR"|"panel-manifest:$MANIFEST_FILE"|"decoy-sites:${CONFIG_DIR}/decoys") ;;
+    "panel-settings:$SETTINGS_FILE"|"panel-users:$USERS_FILE"|"panel-user-policy:$USER_POLICY_FILE"|"panel-user-usage:$USER_USAGE_FILE"|"panel-caddyfile:$CADDY_CONFIG"|"panel-status:$PANEL_STATUS_FILE"|"panel-clients:$OUTPUT_DIR"|"panel-manifest:$MANIFEST_FILE"|"decoy-sites:${CONFIG_DIR}/decoys"|"acl-egress:${CONFIG_DIR}/egress.nft") ;;
     *) return 1 ;;
   esac
   rm -rf -- "$target"
@@ -2392,6 +2605,10 @@ rollback_firewall_rules() {
 }
 
 rollback_transaction() {
+  if [[ "${TRANSACTION_SCOPE:-full}" == 'acl' ]]; then
+    rollback_acl_transaction
+    return $?
+  fi
   if [[ "${TRANSACTION_SCOPE:-full}" == 'decoy' ]]; then
     rollback_decoy_transaction
     return $?
@@ -2483,6 +2700,36 @@ commit_transaction() {
   TRANSACTION_ARMED=0
 }
 
+# Keep the current completed rollback snapshot plus one previous full snapshot.
+# Never touch manual archives, incomplete transactions, or other backup types.
+prune_completed_update_snapshots() {
+  (( LOCK_ACQUIRED == 1 )) || return 1
+  [[ ! -e "$TRANSACTION_FILE" && ! -L "$TRANSACTION_FILE" ]] || return 1
+  if [[ ! -e "$BACKUP_ROOT" && ! -L "$BACKUP_ROOT" ]]; then return 0; fi
+  [[ -d "$BACKUP_ROOT" && ! -L "$BACKUP_ROOT" ]] || return 1
+  [[ "$(stat -c '%u:%a' -- "$BACKUP_ROOT")" == "$(id -u):700" ]] || return 1
+  local path name kept=0 current=${1:-} keep=2
+  if [[ -n "$current" ]]; then keep=1; fi
+  local -a snapshots=()
+  mapfile -d '' -t snapshots < <(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -name 'transaction-*' -print0 | sort -zr)
+  for path in "${snapshots[@]}"; do
+    name=${path##*/}
+    [[ "$name" =~ ^transaction-[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9]{6}$ ]] || continue
+    [[ "$path" != "$current" ]] || continue
+    [[ -d "$path" && ! -L "$path" && -f "$path/status" && ! -L "$path/status" &&
+       -f "$path/present.list" && ! -L "$path/present.list" &&
+       -d "$path/payload" && ! -L "$path/payload" ]] || continue
+    [[ "$(stat -c '%u:%a' -- "$path")" == "$(id -u):700" ]] || continue
+    [[ "$(cat -- "$path/status")" == committed ]] || continue
+    if (( kept < keep )); then
+      kept=$((kept+1))
+      continue
+    fi
+    rm -rf --one-file-system -- "$path" || return 1
+  done
+  return 0
+}
+
 handle_error() {
   local exit_code=$1
   local line=$2
@@ -2564,16 +2811,22 @@ install_file_atomically() {
   local owner=$4
   local group=$5
   local parent temp
-  parent=$(dirname "$target")
+  parent=$(dirname "$target") || return 1
   if [[ -e "$parent" || -L "$parent" ]]; then
     [[ -d "$parent" && ! -L "$parent" ]] ||
-      die "Небезопасный родительский каталог для атомарной установки: ${parent}"
+      { error "Небезопасный родительский каталог для атомарной установки: ${parent}"; return 1; }
   else
-    install -d -m 0755 -- "$parent"
+    install -d -m 0755 -- "$parent" || return 1
   fi
-  temp=$(mktemp "${parent}/.$(basename "$target").new.XXXXXX")
-  install -m "$mode" -o "$owner" -g "$group" -- "$source" "$temp"
-  mv -fT -- "$temp" "$target"
+  temp=$(mktemp "${parent}/.$(basename "$target").new.XXXXXX") || return 1
+  if ! install -m "$mode" -o "$owner" -g "$group" -- "$source" "$temp"; then
+    rm -f -- "$temp"
+    return 1
+  fi
+  if ! mv -fT -- "$temp" "$target"; then
+    rm -f -- "$temp"
+    return 1
+  fi
 }
 
 prepare_tls_assets() {
@@ -2682,11 +2935,15 @@ install_candidate_config() {
 
 
 install_candidate_service() {
-  local unit_temp
-  unit_temp=$(mktemp "${RUNTIME_DIR}/naiveproxy-candidate.XXXXXX.service")
-  render_service_unit "$unit_temp"
-  validate_service_unit "$unit_temp"
-  install_file_atomically "$unit_temp" "$SERVICE_FILE" 0644 root root
+  local unit_temp firewall_temp
+  firewall_temp=$(mktemp "${RUNTIME_DIR}/naiveproxy-egress.XXXXXX") || return 1
+  render_egress_firewall "$firewall_temp" || { error 'Не удалось подготовить защиту исходящих подключений.'; return 1; }
+  /usr/sbin/nft -c -f "$firewall_temp" || { error 'Ядро не поддерживает обязательный фильтр исходящих подключений.'; return 1; }
+  install_file_atomically "$firewall_temp" "${CONFIG_DIR}/egress.nft" 0600 root root || return 1
+  unit_temp=$(mktemp "${RUNTIME_DIR}/naiveproxy-candidate.XXXXXX.service") || return 1
+  render_service_unit "$unit_temp" || return 1
+  validate_service_unit "$unit_temp" || return 1
+  install_file_atomically "$unit_temp" "$SERVICE_FILE" 0644 root root || return 1
   systemctl daemon-reload
 }
 
@@ -2730,7 +2987,7 @@ validate_panel_user_candidate() {
   [[ -x "$CADDY_BIN" && -f "$CADDY_CONFIG" && ! -L "$CADDY_CONFIG" ]] ||
     die 'Файлы кандидата конфигурации отсутствуют.'
   # Adapt parses the generated Caddyfile without opening TLS private keys.
-  "$CADDY_BIN" adapt --config "$CADDY_CONFIG" --adapter caddyfile >/dev/null 2>&1 ||
+  caddy_cli "$CADDY_BIN" adapt --config "$CADDY_CONFIG" --adapter caddyfile >/dev/null 2>&1 ||
     die 'Caddyfile не прошёл синтаксическую проверку.'
 }
 
@@ -3116,7 +3373,7 @@ write_manifest() {
   local python_bin
   python_bin=$(find_python) || die 'Для manifest нужен Python 3.'
   "$python_bin" - "$target" "$APP_VERSION" "$CONFIG_DIR" \
-    "$CADDY_BIN" "$CADDY_CONFIG" "$SETTINGS_FILE" "$USERS_FILE" \
+    "$CADDY_BIN" "$CADDY_CONFIG" "$SETTINGS_FILE" "$USERS_FILE" "${CONFIG_DIR}/egress.nft" \
     "$SERVICE_FILE" "$SELF_INSTALL_PATH" "$MANAGED_CERT" "$MANAGED_KEY" \
     "$WEB_ROOT" "$OUTPUT_DIR" "$PANEL_BIN" "$PANEL_SERVICE_FILE" "$PANEL_STATUS_FILE" "$PANEL_STATE_DIR" <<'PY'
 import hashlib
@@ -3386,6 +3643,8 @@ apply_installation() {
   local plan_file=$2
   local users_file=$3
   local caddy_file=$4
+  # Fail closed before the first managed mutation, independently of errexit.
+  require_prepared_panel "${5:-fresh}" || { error 'Установка запрещена: панель не прошла обязательные проверки.'; return 1; }
 
   update_progress backup
   # Service identities must exist before transaction snapshots and file installation.
@@ -3397,7 +3656,9 @@ apply_installation() {
   install_admin_recovery_keys
   prepare_tls_assets
   replace_static_site
-  install_file_atomically "$candidate_binary" "$CADDY_BIN" 0755 root root
+  if [[ "$candidate_binary" != "$CADDY_BIN" ]]; then
+    install_file_atomically "$candidate_binary" "$CADDY_BIN" 0755 root root
+  fi
   install_candidate_panel "$PREPARED_PANEL_CANDIDATE"
   install_candidate_bridge "$PREPARED_BRIDGE_CANDIDATE"
   install_candidate_panel_auth "$PANEL_AUTH_CANDIDATE"
@@ -3405,7 +3666,7 @@ apply_installation() {
   maybe_fail 'config_committed'
   install_candidate_panel_service
   install_candidate_bridge_service
-  install_candidate_service
+  install_candidate_service || { error 'Установка защиты Caddy не завершена.'; return 1; }
   validate_live_candidate
   apply_firewall
   install_self_copy
@@ -3418,6 +3679,8 @@ apply_installation() {
   maybe_fail 'panel_started'
   systemctl enable "$SERVICE_NAME" >/dev/null
   systemctl restart "$SERVICE_NAME"
+  /usr/sbin/nft list table inet naiveproxy_egress >/dev/null ||
+    { error 'Защита исходящих соединений Caddy не активна.'; return 1; }
   maybe_fail 'service_started'
   update_progress health
   run_local_health_checks
@@ -3428,6 +3691,7 @@ apply_installation() {
   write_installed_release
   install_manifest
   commit_transaction
+  prune_completed_update_snapshots "$CURRENT_BACKUP" || warn 'Не удалось очистить старые автоматические снимки; установка сохранена.'
   remove_legacy_management_link
   if [[ -n "$PANEL_CREDENTIALS_FILE" && -f "$PANEL_CREDENTIALS_FILE" ]]; then
     local panel_login panel_password panel_url python_bin
@@ -3437,7 +3701,6 @@ apply_installation() {
     panel_url="https://${DOMAIN}/${PANEL_BASEPATH}/login"
     printf '\nДоступ к панели (сохраните эти данные сейчас):\nURL: %s\nЛогин: %s\nПароль: %s\n\n' "$panel_url" "$panel_login" "$panel_password" >&2
   fi
-  success "NaiveProxy установлен. Файлы подключения сохранены в: ${OUTPUT_DIR}"
 }
 
 prompt_domain() {
@@ -3953,13 +4216,11 @@ stage_installed_binary() {
     # The legacy installation has no verifiable module revision. Rebuild once.
     return 1
   fi
-  installed_version=$("$CADDY_BIN" version 2>/dev/null) || return 1
+  installed_version=$(caddy_cli "$CADDY_BIN" version 2>/dev/null) || return 1
   grep -Fq "${CADDY_CORE_VERSION}" <<<"$installed_version" || return 1
-  ensure_runtime_dir
-  local candidate
-  candidate=$(mktemp "${RUNTIME_DIR}/caddy-existing.XXXXXX")
-  install -m 0700 -- "$CADDY_BIN" "$candidate"
-  printf '%s' "$candidate"
+  # The global installer lock protects this validated live binary. Reuse
+  # the path instead of copying it into /run (which can be RAM-backed).
+  printf '%s' "$CADDY_BIN"
 }
 
 confirm_drift_if_needed() {
@@ -4001,6 +4262,7 @@ run_install_flow() {
 
   local candidate_binary
   if [[ "$existing" == 'true' ]]; then
+    prune_completed_update_snapshots || warn 'Не удалось очистить старые автоматические снимки перед сборкой.'
     candidate_binary=$(stage_installed_binary || true)
   fi
   if [[ -z "${candidate_binary:-}" ]]; then
@@ -4008,6 +4270,7 @@ run_install_flow() {
     candidate_binary=$PREPARED_CANDIDATE
   fi
   prepare_panel_binary
+  require_prepared_panel fresh || { error 'Обновление остановлено: обязательные тесты не пройдены.'; return 1; }
   prepare_panel_auth_candidate
 
   local -a artifacts=()
@@ -4070,13 +4333,14 @@ apply_state_change() {
   local candidate_binary
   candidate_binary=$(stage_installed_binary) || die 'Установленный Caddy не прошёл проверку.'
   if [[ -x "$PANEL_BIN" && -x "$BRIDGE_BIN" ]]; then stage_installed_panel_binary; else prepare_panel_binary; fi
+  require_prepared_panel reuse || { error 'Панель не подготовлена.'; return 1; }
   prepare_panel_auth_candidate
   local -a artifacts=()
   prepare_plan_artifacts
   artifacts=("$PREPARED_PLAN_FILE" "$PREPARED_USERS_FILE" "$PREPARED_CADDY_FILE")
   [[ -s "${artifacts[0]}" && -s "${artifacts[1]}" && -s "${artifacts[2]}" ]] ||
     die 'Не удалось подготовить plan artifacts.'
-  apply_installation "$candidate_binary" "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
+  apply_installation "$candidate_binary" "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}" reuse
 }
 
 parse_panel_connection_change_request() {
@@ -4308,7 +4572,7 @@ PY
   local candidate decoy_root decoy_dir
   candidate=$(mktemp "${RUNTIME_DIR}/decoy-caddy.XXXXXX")
   render_caddyfile "$SETTINGS_FILE" "$USERS_FILE" "$PANEL_BASEPATH" >"$candidate"
-  "$CADDY_BIN" adapt --config "$candidate" --adapter caddyfile >/dev/null
+  caddy_cli "$CADDY_BIN" adapt --config "$candidate" --adapter caddyfile >/dev/null
   DECOY_ERROR_STAGE=43
   begin_decoy_transaction
   decoy_root="${CONFIG_DIR}/decoys"
@@ -4360,7 +4624,10 @@ parse_panel_decoy_change_request() {
   parsed=$("$(find_python)" -c '
 import base64, json, re, sys
 try:
-    request=json.load(sys.stdin)
+    limit=6*2*1024*1024+64*1024
+    raw=sys.stdin.buffer.read(limit+1)
+    if len(raw)>limit: raise ValueError()
+    request=json.loads(raw)
     if type(request) is not dict or set(request)!={"operation","payload"} or request["operation"]!="decoy.update": raise ValueError()
     p=request["payload"]
     if type(p) is not dict or set(p)!={"domain","html"}: raise ValueError()
@@ -4368,7 +4635,7 @@ try:
     if type(domain) is not str or not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?",domain): raise ValueError()
     labels=domain.split(".")
     if len(domain)>253 or any(not x or len(x)>63 or x[0]=="-" or x[-1]=="-" for x in labels): raise ValueError()
-    if type(html) is not str or not html or len(html.encode("utf-8"))>48*1024 or chr(0) in html: raise ValueError()
+    if type(html) is not str or not html or len(html.encode("utf-8"))>2*1024*1024 or chr(0) in html: raise ValueError()
     print(domain)
     print(base64.b64encode(html.encode("utf-8")).decode("ascii"))
 except Exception:
@@ -4395,6 +4662,119 @@ panel_decoy_change_command() {
   apply_panel_decoy_state >/dev/null
   rm -f -- "$PANEL_DECOY_STAGE_FILE"
   PANEL_DECOY_STAGE_FILE=''
+  printf '{"ok":true}\n'
+}
+
+# Only snapshot ACL-related configuration; do not copy binaries, clients,
+# accounting or restart the bridge which owns this operation.
+begin_acl_transaction() {
+  install -d -m 0700 -o root -g root -- "$BACKUP_ROOT"
+  CURRENT_BACKUP=$(mktemp -d "${BACKUP_ROOT}/acl-transaction-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")
+  install -d -m 0700 -- "${CURRENT_BACKUP}/payload"
+  : >"${CURRENT_BACKUP}/present.list"
+  service_is_active && SERVICE_WAS_ACTIVE=1 || SERVICE_WAS_ACTIVE=0
+  printf 'service_active=%s\n' "$SERVICE_WAS_ACTIVE" >"${CURRENT_BACKUP}/service.state"
+  snapshot_target 'panel-settings' "$SETTINGS_FILE"
+  snapshot_target 'panel-caddyfile' "$CADDY_CONFIG"
+  snapshot_target 'acl-egress' "${CONFIG_DIR}/egress.nft"
+  snapshot_target 'panel-manifest' "$MANIFEST_FILE"
+  local marker_tmp
+  marker_tmp=$(mktemp "${STATE_DIR}/.transaction.XXXXXX")
+  printf '{"schema_version":1,"status":"in_progress","scope":"acl","backup":%s}\n' \
+    "$(printf '%s' "$CURRENT_BACKUP" | "$(find_python)" -c 'import json,sys; print(json.dumps(sys.stdin.read()))')" >"$marker_tmp"
+  chown root:"$SERVICE_GROUP" "$marker_tmp"
+  chmod 0640 "$marker_tmp"
+  mv -fT "$marker_tmp" "$TRANSACTION_FILE"
+  TRANSACTION_SCOPE='acl'
+  TRANSACTION_ARMED=1
+  TRANSACTION_COMMITTED=0
+  maybe_fail 'backup_created'
+}
+
+rollback_acl_transaction() {
+  (( TRANSACTION_ARMED == 1 && TRANSACTION_COMMITTED == 0 )) || return 0
+  (( ROLLBACK_IN_PROGRESS == 0 )) || return 0
+  ROLLBACK_IN_PROGRESS=1
+  set +e
+  local failed=0
+  systemctl stop "$SERVICE_NAME" >/dev/null 2>&1 || failed=1
+  if service_is_active; then
+    failed=1
+  else
+    restore_panel_user_target 'panel-settings' "$SETTINGS_FILE" || failed=1
+    restore_panel_user_target 'panel-caddyfile' "$CADDY_CONFIG" || failed=1
+    restore_panel_user_target 'acl-egress' "${CONFIG_DIR}/egress.nft" || failed=1
+    restore_panel_user_target 'panel-manifest' "$MANIFEST_FILE" || failed=1
+    if (( SERVICE_WAS_ACTIVE == 1 && failed == 0 )); then
+      systemctl start "$SERVICE_NAME" >/dev/null 2>&1 || failed=1
+      service_is_active || failed=1
+    fi
+  fi
+  if (( failed == 0 )); then rm -f -- "$TRANSACTION_FILE" || failed=1; fi
+  set -e
+  ROLLBACK_IN_PROGRESS=0
+  if (( failed != 0 )); then
+    error 'Откат ACL не завершён; сохранён маркер транзакции.'
+    return 1
+  fi
+  TRANSACTION_ARMED=0
+  TRANSACTION_SCOPE='full'
+}
+
+panel_acl_change_command() {
+  noninteractive_guard
+  local selected plan candidate firewall
+  selected=$("$(find_python)" -c '
+import json,sys
+def unique(pairs):
+    result={}
+    for key,value in pairs:
+        if key in result: raise ValueError("duplicate key")
+        result[key]=value
+    return result
+raw=sys.stdin.buffer.read(4097)
+if len(raw)>4096: raise SystemExit("oversized request")
+d=json.loads(raw,object_pairs_hook=unique)
+if type(d) is not dict or set(d)!={"operation","payload"} or d["operation"]!="acl.update": raise SystemExit("invalid request")
+p=d["payload"]
+if type(p) is not dict or set(p)!={"preset"} or p["preset"] not in ("basic","balanced","maximum"): raise SystemExit("invalid preset")
+print(p["preset"])
+') || die 'Некорректный запрос ACL.'
+  valid_acl_preset "$selected" || die 'Неизвестный пресет ACL.'
+  load_settings
+  load_users
+  [[ -f "$MANIFEST_FILE" && ! -L "$MANIFEST_FILE" && -f "${CONFIG_DIR}/egress.nft" && ! -L "${CONFIG_DIR}/egress.nft" ]] ||
+    die 'Сначала обновите сервер до версии с системным ACL.'
+  verify_manifest_drift >/dev/null || die 'Обнаружено внешнее изменение управляемой конфигурации.'
+  if [[ "$selected" == "$ACL_PRESET" ]]; then printf '{"ok":true}\n'; return 0; fi
+  ACL_PRESET=$selected
+  read_panel_basepath
+  plan=$(mktemp "${RUNTIME_DIR}/acl-plan.XXXXXX")
+  candidate=$(mktemp "${RUNTIME_DIR}/acl-caddy.XXXXXX")
+  firewall=$(mktemp "${RUNTIME_DIR}/acl-egress.XXXXXX")
+  "$(find_python)" - "$SETTINGS_FILE" "$plan" "$selected" <<'PY'
+import json,sys
+with open(sys.argv[1],encoding="utf-8") as f: doc=json.load(f)
+doc["egress"]["acl_preset"]=sys.argv[3]
+with open(sys.argv[2],"w",encoding="utf-8") as f: json.dump(doc,f,ensure_ascii=False,indent=2,sort_keys=True);f.write("\n")
+PY
+  render_caddyfile "$plan" "$USERS_FILE" "$PANEL_BASEPATH" >"$candidate"
+  caddy_cli "$CADDY_BIN" adapt --config "$candidate" --adapter caddyfile >/dev/null
+  render_egress_firewall "$firewall"
+  begin_acl_transaction
+  install_file_atomically "$plan" "$SETTINGS_FILE" 0600 root root
+  install_file_atomically "$candidate" "$CADDY_CONFIG" 0640 root "$SERVICE_GROUP"
+  install_file_atomically "$firewall" "${CONFIG_DIR}/egress.nft" 0600 root root
+  maybe_fail 'config_committed'
+  # The bridge intentionally has no CAP_NET_ADMIN. The existing root
+  # ExecStartPre applies nft atomically and prevents Caddy startup on failure.
+  systemctl restart "$SERVICE_NAME"
+  service_is_active || die 'Не удалось запустить Caddy с выбранным ACL.'
+  run_panel_user_health_checks >&2
+  install_manifest
+  commit_transaction
+  # A successful ACL change needs no historical full backup.
+  rm -rf --one-file-system -- "$CURRENT_BACKUP" || warn 'Не удалось удалить завершённый снимок ACL.'
   printf '{"ok":true}\n'
 }
 
@@ -4836,7 +5216,7 @@ show_installation_status() {
   printf 'Сервис active: %s\n' "$(service_is_active && printf yes || printf no)"
   printf 'Сервис enabled: %s\n' "$(service_is_enabled && printf yes || printf no)"
   if [[ -x "$CADDY_BIN" ]]; then
-    printf 'Caddy: %s\n' "$("$CADDY_BIN" version 2>/dev/null || printf unknown)"
+    printf 'Caddy: %s\n' "$(caddy_cli "$CADDY_BIN" version 2>/dev/null || printf unknown)"
     printf 'Forwardproxy module: %s\n' \
       "$(caddy_has_forwardproxy "$CADDY_BIN" && printf yes || printf no)"
   fi
@@ -4913,6 +5293,7 @@ diagnose_installation() {
   health_item 'Наличие manifest.json' test -f "$MANIFEST_FILE"
   health_item 'Целостность управляемых файлов' verify_manifest_drift
   health_item 'Модуль forwardproxy' caddy_has_forwardproxy "$CADDY_BIN"
+  health_item 'Защита исходящих соединений Caddy' /usr/sbin/nft list table inet naiveproxy_egress
   health_item 'Конфигурация Caddy (синтаксис)' validate_panel_user_candidate
   health_item 'Конфигурация Caddy (проверка модулей и TLS)' runuser -u "$SERVICE_USER" -- env "HOME=$CADDY_DATA_DIR" "XDG_DATA_HOME=$CADDY_DATA_DIR" "XDG_CONFIG_HOME=$CADDY_DATA_DIR" "$CADDY_BIN" validate --config "$CADDY_CONFIG" --adapter caddyfile
   health_item 'DNS A/AAAA обоих доменов' validate_dns
@@ -4956,7 +5337,8 @@ cleanup_managed_garbage() {
   if [[ -d "$PANEL_AUTH_DIR/geo-cache" && ! -L "$PANEL_AUTH_DIR" && ! -L "$PANEL_AUTH_DIR/geo-cache" ]]; then
     find "$PANEL_AUTH_DIR/geo-cache" -maxdepth 1 -type f -name '.geo-*' -mmin +1440 -delete
   fi
-  success 'Временные файлы сборки и менеджера очищены. Сертификаты, базы, журналы и бэкапы сохранены.'
+  prune_completed_update_snapshots || die 'Не удалось очистить старые автоматические снимки.'
+  success 'Временные файлы и устаревшие автоматические снимки очищены. Два последних полных снимка, ручные бэкапы, сертификаты, базы и журналы сохранены.'
 }
 
 remove_all_managed_ufw_rules() {
@@ -5145,7 +5527,10 @@ with open(sys.argv[1], "r", encoding="utf-8") as fh:
     print(json.load(fh)["backup"])
 ' "$TRANSACTION_FILE")
   scope=$("$python_bin" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("scope", "full"))' "$TRANSACTION_FILE")
-  if [[ "$scope" == 'decoy' ]]; then
+  if [[ "$scope" == 'acl' ]]; then
+    [[ "$backup" == "${BACKUP_ROOT}/acl-transaction-"* && -d "$backup" && ! -L "$backup" ]] ||
+      die 'Найдена повреждённая транзакция ACL.'
+  elif [[ "$scope" == 'decoy' ]]; then
     [[ "$backup" == "${BACKUP_ROOT}/decoy-transaction-"* && -d "$backup" && ! -L "$backup" ]] ||
       die 'Найдена повреждённая транзакция HTML-заглушки.'
   elif [[ "$scope" == 'panel_users' ]]; then
@@ -5224,6 +5609,7 @@ apply_noninteractive_loaded_plan() {
   if [[ -f "$MANIFEST_FILE" ]]; then
     verify_manifest_drift >/dev/null ||
       die 'Обнаружен config drift; non-interactive apply запрещён.'
+    prune_completed_update_snapshots || warn 'Не удалось очистить старые автоматические снимки перед сборкой.'
     candidate_binary=$(stage_installed_binary || true)
   fi
   if [[ -z "${candidate_binary:-}" ]]; then
@@ -5234,6 +5620,7 @@ apply_noninteractive_loaded_plan() {
   # pinned panel release so an existing server receives the current frontend,
   # backend and manager bridge. The auth candidate below preserves admin state.
   prepare_panel_binary
+  require_prepared_panel fresh || { error 'Обновление остановлено: обязательные тесты не пройдены.'; return 1; }
   prepare_panel_auth_candidate
   local -a artifacts=()
   prepare_plan_artifacts
@@ -5526,7 +5913,10 @@ cli_usage() {
   panel reset-totp --yes                   Отключить TOTP (аварийный доступ root)
 
   update --check                          Проверить обновление из текущей ветки
+  update --source                         Показать выбранный источник обновлений
+  update --source BRANCH                  Выбрать ветку репозитория (root)
   update --yes                            Установить обновление (root)
+  update --yes --allow-branch-switch       Явно разрешить переход между расходящимися ветками
   status                                  Состояние установки
   diagnose                                Healthcheck (код 1 при ошибках)
   cleanup                                 Очистить временные файлы
@@ -5720,32 +6110,111 @@ cli_dispatch() {
   esac
 }
 
+# Source selection is persistent local state, not part of the installed release.
+valid_update_source_ref() {
+  local ref=$1 branch
+  [[ "$ref" == refs/heads/* ]] || return 1
+  branch=${ref#refs/heads/}
+  [[ "$branch" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$ ]] &&
+    git check-ref-format "$ref" >/dev/null 2>&1
+}
+
+read_update_source() {
+  local file="${PANEL_STATE_DIR}/update-source" ref
+  if [[ ! -e "$file" && ! -L "$file" ]]; then
+    printf '%s\n' "$PANEL_SOURCE_REF"
+    return 0
+  fi
+  [[ -f "$file" && ! -L "$file" && "$(stat -c '%u:%a:%s' -- "$file")" =~ ^0:644:[0-9]{1,3}$ ]] ||
+    die 'Небезопасный файл источника обновлений.'
+  ref=$(cat -- "$file")
+  valid_update_source_ref "$ref" || die 'Некорректный сохранённый источник обновлений.'
+  printf '%s\n' "$ref"
+}
+
+resolve_update_head() {
+  local ref=$1 result sha actual
+  valid_update_source_ref "$ref" || die 'Недопустимое имя ветки.'
+  result=$(git ls-remote --exit-code --refs https://github.com/get-rked/NaiveProxy.git "$ref") ||
+    die 'Ветка не найдена или GitHub недоступен.'
+  IFS=$'\t' read -r sha actual <<<"$result"
+  [[ "$sha" =~ ^[a-f0-9]{40}$ && "$actual" == "$ref" && "$result" != *$'\n'* ]] ||
+    die 'Не удалось однозначно определить коммит ветки.'
+  printf '%s\n' "$sha"
+}
+
+select_update_source() {
+  local ref="refs/heads/${1#refs/heads/}" candidate latest
+  valid_update_source_ref "$ref" || die 'Недопустимое имя ветки.'
+  noninteractive_guard
+  if systemctl is-active --quiet naiveproxy-stable-update.service; then
+    die 'Смена источника запрещена во время обновления.'
+  fi
+  latest=$(resolve_update_head "$ref") || die 'Источник не изменён.'
+  [[ -d "$PANEL_STATE_DIR" && ! -L "$PANEL_STATE_DIR" ]] ||
+    die 'Каталог состояния панели не найден.'
+  candidate=$(mktemp "${RUNTIME_DIR}/update-source.XXXXXX")
+  printf '%s\n' "$ref" >"$candidate"
+  install_file_atomically "$candidate" "${PANEL_STATE_DIR}/update-source" 0644 root root
+  rm -f -- "$candidate"
+  success "Источник обновлений: ${ref#refs/heads/} (${latest:0:8}). Установленная версия не изменена."
+}
+
+update_relation_allowed() {
+  local relation=$1 installed_ref=$2 selected_ref=$3 allow_switch=$4
+  [[ "$relation" == ahead ]] && return 0
+  [[ "$allow_switch" == 1 && "$installed_ref" != "$selected_ref" &&
+     ( "$relation" == behind || "$relation" == diverged ) ]]
+}
+
 cli_update_command() {
-  [[ $# == 1 && ( "$1" == --check || "$1" == --yes ) ]] ||
-    die 'Использование: naiveproxy-manager update --check | --yes'
+  local allow_switch=0
+  if [[ "${1:-}" == --source ]]; then
+    [[ $# -le 2 ]] || die 'Использование: naiveproxy-manager update --source [BRANCH]'
+    cli_installed_guard
+    if [[ $# == 2 ]]; then select_update_source "$2"; else
+      local ref
+      ref=$(read_update_source) || die 'Не удалось прочитать источник.'
+      printf '%s\n' "${ref#refs/heads/}"
+    fi
+    return 0
+  fi
+  if [[ $# == 2 && "$1" == --yes && "$2" == --allow-branch-switch ]]; then
+    allow_switch=1
+  else
+    [[ $# == 1 && ( "$1" == --check || "$1" == --yes ) ]] ||
+      die 'Использование: naiveproxy-manager update --check | --yes [--allow-branch-switch] | --source [BRANCH]'
+  fi
   cli_installed_guard
-  [[ "$PANEL_SOURCE_REF" == refs/heads/main || "$PANEL_SOURCE_REF" == refs/heads/feature/panel-architecture-migration ]] ||
-    die 'Недопустимая ветка обновления.'
-  local installed latest relation
+  local installed installed_ref latest relation source_ref
+  source_ref=$(read_update_source) || die 'Не удалось прочитать источник.'
   [[ -f "${PANEL_STATE_DIR}/release.json" && ! -L "${PANEL_STATE_DIR}/release.json" ]] ||
     die 'Версия установки неизвестна. Один раз обновитесь обычным установщиком.'
   installed=$("$(find_python)" -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' "${PANEL_STATE_DIR}/release.json")
+  installed_ref=$("$(find_python)" -c 'import json,sys; print(json.load(open(sys.argv[1]))["branch"])' "${PANEL_STATE_DIR}/release.json")
   [[ "$installed" =~ ^[a-f0-9]{40}$ ]] || die 'Версия установки неизвестна.'
-  latest=$(git ls-remote https://github.com/get-rked/NaiveProxy.git "$PANEL_SOURCE_REF")
-  latest=${latest%%$'\t'*}
-  [[ "$latest" =~ ^[a-f0-9]{40}$ ]] || die 'Не удалось определить доступную версию.'
-  printf 'Ветка: %s\nУстановлено: %s\nДоступно: %s\n' "${PANEL_SOURCE_REF#refs/heads/}" "$installed" "$latest"
+  latest=$(resolve_update_head "$source_ref") || die 'Не удалось проверить источник.'
+  printf 'Источник: %s\nУстановленная ветка: %s\nУстановлено: %s\nДоступно: %s\n' "${source_ref#refs/heads/}" "${installed_ref#refs/heads/}" "$installed" "$latest"
   if [[ "$installed" == "$latest" ]]; then info 'Установлена актуальная версия.'; return 0; fi
   relation=$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 \
     "https://api.github.com/repos/get-rked/NaiveProxy/compare/${installed}...${latest}" |
     "$(find_python)" -c 'import json,sys; print(json.load(sys.stdin)["status"])')
-  [[ "$relation" == ahead ]] || die 'Ветка не является продолжением установленной версии; понижение версии запрещено.'
+  if ! update_relation_allowed "$relation" "$installed_ref" "$source_ref" "$allow_switch"; then
+    if update_relation_allowed "$relation" "$installed_ref" "$source_ref" 1; then
+      if [[ "$1" == --check ]]; then
+        info 'Ветка расходится с установленной. Для явного перехода: naiveproxy-manager update --yes --allow-branch-switch'
+        return 0
+      fi
+      die 'Для перехода на расходящуюся ветку требуется --allow-branch-switch.'
+    fi
+    die 'Ветка не является продолжением установленной версии; понижение версии в пределах одной ветки запрещено.'
+  fi
   if [[ "$1" == --check ]]; then info 'Доступно обновление. Для установки: naiveproxy-manager update --yes'; return 0; fi
   # The root caller owns the service, which survives the bridge/panel restart.
   # Do not acquire the installer lock here: the child owns that lock.
   systemd-run --unit=naiveproxy-stable-update --collect --wait --pipe \
     --property=Type=exec --property=RuntimeMaxSec=3600 --property=TimeoutStopSec=120 \
-    "$SELF_INSTALL_PATH" --internal-update-stable "$latest"
+    "$SELF_INSTALL_PATH" --internal-update-stable "$latest" "$source_ref" "$allow_switch"
 }
 
 write_update_status() {
@@ -5767,20 +6236,28 @@ update_progress() {
 
 write_installed_release() {
   [[ "$PREPARED_PANEL_COMMIT" =~ ^[a-f0-9]{40}$ ]] || return 0
-  local temp
+  local temp release_ref="$PANEL_SOURCE_REF"
+  if [[ -n "${NAIVEPROXY_MANAGER_SELECTED_SOURCE:-}" && "${NAIVEPROXY_MANAGER_PINNED_RELEASE:-}" == "$PREPARED_PANEL_COMMIT" ]]; then
+    release_ref=$NAIVEPROXY_MANAGER_SELECTED_SOURCE
+    valid_update_source_ref "$release_ref" || die 'Некорректная ветка установленной версии.'
+  fi
   temp=$(mktemp "${RUNTIME_DIR}/release.XXXXXX")
-  printf '{"commit":"%s","branch":"%s","caddy":"%s","forwardproxy":"%s"}\n' "$PREPARED_PANEL_COMMIT" "$PANEL_SOURCE_REF" "$CADDY_CORE_VERSION" "$FORWARDPROXY_SOURCE_REF" >"$temp"
+  printf '{"commit":"%s","branch":"%s","caddy":"%s","forwardproxy":"%s"}\n' "$PREPARED_PANEL_COMMIT" "$release_ref" "$CADDY_CORE_VERSION" "$FORWARDPROXY_SOURCE_REF" >"$temp"
   install_file_atomically "$temp" "${PANEL_STATE_DIR}/release.json" 0644 root root
 }
 # Root CLI owns the update service. No web or Manager Bridge RPC can start it.
 run_stable_update() {
   require_root
   assert_runtime_paths
-  [[ $# == 1 && "$1" =~ ^[a-f0-9]{40}$ ]] || die 'Недопустимый коммит обновления.'
-  local requested=$1 latest installed compare temp script_file rc=0
-  [[ "$PANEL_SOURCE_REF" == refs/heads/main || "$PANEL_SOURCE_REF" == refs/heads/feature/panel-architecture-migration ]] || die 'Недопустимая ветка обновления.'
+  [[ $# == 3 && "$1" =~ ^[a-f0-9]{40}$ && "$3" =~ ^[01]$ ]] || die 'Недопустимые параметры обновления.'
+  local requested=$1 source_ref=$2 allow_switch=$3 latest installed installed_ref compare temp script_file rc=0 selected
+  selected=$(read_update_source) || die 'Не удалось прочитать источник.'
+  if [[ "$selected" != "$source_ref" ]] || ! valid_update_source_ref "$source_ref"; then
+    die 'Источник обновлений изменился.'
+  fi
   [[ -f "$SETTINGS_FILE" && -f "$USERS_FILE" && -f "${PANEL_STATE_DIR}/release.json" ]] || die 'Неизвестная версия установки.'
   installed=$("$(find_python)" -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' "${PANEL_STATE_DIR}/release.json")
+  installed_ref=$("$(find_python)" -c 'import json,sys; print(json.load(open(sys.argv[1]))["branch"])' "${PANEL_STATE_DIR}/release.json")
   [[ "$installed" =~ ^[a-f0-9]{40}$ && "$installed" != "$requested" ]] || die 'Обновление не требуется.'
   # This directory is private and is not part of the installer staging area.
   temp=$(mktemp -d "${STATE_DIR}/stable-update.XXXXXX")
@@ -5793,17 +6270,22 @@ run_stable_update() {
   (
     trap - ERR EXIT INT TERM
     set -Eeuo pipefail
-    latest=$(git ls-remote https://github.com/get-rked/NaiveProxy.git "$PANEL_SOURCE_REF")
-    latest=${latest%%$'\t'*}
+    latest=$(resolve_update_head "$source_ref")
     [[ "$latest" == "$requested" ]]
     download_file "https://api.github.com/repos/get-rked/NaiveProxy/compare/${installed}...${requested}" "$temp/compare.json"
     compare=$("$(find_python)" -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"])' "$temp/compare.json")
-    [[ "$compare" == ahead ]]
+    update_relation_allowed "$compare" "$installed_ref" "$source_ref" "$allow_switch"
     write_update_status "$requested" running download
     download_file "https://raw.githubusercontent.com/get-rked/NaiveProxy/${requested}/naiveproxy-manager.sh" "$script_file"
     chmod 0700 "$script_file"
     bash -n "$script_file"
-    NAIVEPROXY_MANAGER_UPDATE_COMMIT="$requested" NAIVEPROXY_MANAGER_PINNED_RELEASE="$requested" bash "$script_file" --apply-manifest "$SETTINGS_FILE" "$USERS_FILE" --yes
+    # An older installer would remove the source-selection command and
+    # silently return to its hardcoded branch. Do not lose the management path.
+    if [[ -e "${PANEL_STATE_DIR}/update-source" || "$source_ref" != "$installed_ref" ]]; then
+      grep -Fxq "readonly UPDATE_SOURCE_SCHEMA=$UPDATE_SOURCE_SCHEMA" "$script_file" ||
+        die 'Выбранная версия ещё не поддерживает переключение источника. Сначала перенесите поддержку в целевую ветку.'
+    fi
+    NAIVEPROXY_MANAGER_SELECTED_SOURCE="$source_ref" NAIVEPROXY_MANAGER_UPDATE_COMMIT="$requested" NAIVEPROXY_MANAGER_PINNED_RELEASE="$requested" bash "$script_file" --apply-manifest "$SETTINGS_FILE" "$USERS_FILE" --yes
   ) &
   local child=$!
   if wait "$child"; then write_update_status "$requested" succeeded complete; audit_cli update.stable succeeded || true; else rc=$?; write_update_status "$requested" failed error; audit_cli update.stable failed || true; fi
@@ -5856,6 +6338,10 @@ main() {
     --internal-panel-connection-change)
       [[ $# == 1 ]] || die 'Команда принимает только JSON из stdin.'
       panel_connection_change_command
+      ;;
+    --internal-panel-acl-change)
+      [[ $# == 1 ]] || die 'Команда принимает только JSON из stdin.'
+      panel_acl_change_command
       ;;
     --internal-panel-decoy-change)
       [[ $# == 1 ]] || die 'Команда принимает только JSON из stdin.'

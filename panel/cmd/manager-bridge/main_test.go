@@ -544,12 +544,15 @@ func TestBridgeReadsInstalledForwardProxyACL(t *testing.T) {
 }
 `
  if err:=os.WriteFile(path,[]byte(body),0640);err!=nil{t.Fatal(err)}
+ settingsPath:=filepath.Join(dir,"settings.json")
+ if err:=os.WriteFile(settingsPath,[]byte(`{"egress":{"acl_preset":"balanced"}}`),0600);err!=nil{t.Fatal(err)}
  b:=bridge{installRoot:root}
  result:=b.handle(request{Operation:"acl.get"})
  if !result.OK{t.Fatalf("ACL read failed: %+v",result)}
  raw,err:=json.Marshal(result.Data);if err!=nil{t.Fatal(err)}
- var got struct{Rules []forwardProxyACLRule `json:"rules"`}
+ var got struct{Rules []forwardProxyACLRule `json:"rules"`;Preset string `json:"preset"`}
  if err=json.Unmarshal(raw,&got);err!=nil{t.Fatal(err)}
+ if got.Preset!="balanced"{t.Fatal("incorrect ACL preset")}
  if len(got.Rules)!=2||got.Rules[0].Action!="deny"||strings.Join(got.Rules[0].Subjects," ")!="127.0.0.0/8 169.254.0.0/16 ::1/128"||got.Rules[1].Action!="allow"||strings.Join(got.Rules[1].Subjects," ")!="all"{t.Fatalf("wrong ACL rules or order: %s",raw)}
  if strings.Contains(string(raw),"secret-password"){t.Fatal("Caddyfile credentials leaked")}
  if b.handle(request{Operation:"acl.get",Payload:json.RawMessage(`{"path":"/etc/shadow"}`)}).OK{t.Fatal("ACL accepted a payload")}
@@ -576,4 +579,11 @@ func TestBridgeRejectsUpdateInstallationRPC(t *testing.T){
  b:=bridge{operations:newOperationRegistry()}
  got:=b.handle(request{Operation:"updates.apply",Payload:json.RawMessage(`{"commit":"0123456789abcdef0123456789abcdef01234567"}`)})
  if got.OK||got.Error!="operation is not enabled"{t.Fatalf("update installation RPC still exposed: %+v",got)}
+}
+
+func TestBridgeRejectsInvalidACLPreset(t *testing.T) {
+ b:=bridge{managerCommand:"/bin/true",operations:&operationRegistry{}}
+ for _,payload:=range []string{`{}`,`{"preset":"off"}`,`{"preset":"basic","rules":[]}`,`{"preset":null}`,`{"preset":"maximum"} {}`} {
+  if b.handle(request{Operation:"acl.update",Payload:json.RawMessage(payload)}).OK{t.Fatalf("invalid ACL mutation accepted: %s",payload)}
+ }
 }

@@ -1,4 +1,4 @@
-import React,{useEffect,useState} from "react";
+import React,{useEffect,useRef,useState} from "react";
 import {Button,Layout,Menu,Space,Tag,Typography,Badge} from "antd";
 import {ThemeControl} from "./PanelTheme";
 import BrandLogo from "./BrandLogo";
@@ -42,7 +42,8 @@ export default function AppShell(props:Props){
  const [collapsed,setCollapsed]=useState(()=>window.matchMedia("(max-width: 991px)").matches);
  const [narrow,setNarrow]=useState(()=>window.matchMedia("(max-width: 991px)").matches);
  useEffect(()=>{if(!narrow||collapsed)return;const close=(e:KeyboardEvent)=>{if(e.key==="Escape")setCollapsed(true)};window.addEventListener("keydown",close);return()=>window.removeEventListener("keydown",close)},[narrow,collapsed]);
- const refreshNotices=()=>void $<{items:{read:boolean;active:boolean}[]}>("api/notifications").then(v=>setUnread(v.items.filter(i=>!i.read&&i.active).length)).catch(()=>undefined);
+ const noticeRequest=useRef(0);
+ const refreshNotices=()=>{const id=++noticeRequest.current;void $<{items:{read:boolean;active:boolean}[]}>("api/notifications").then(v=>{if(id===noticeRequest.current)setUnread(v.items.filter(i=>!i.read&&i.active).length)}).catch(()=>undefined)};
  useEffect(()=>{refreshNotices();const timer=window.setInterval(refreshNotices,30000);return()=>window.clearInterval(timer)},[]);
  const current=navigationPage(active).label;
  return <>

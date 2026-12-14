@@ -9,5 +9,10 @@ import (
 
 func validateCaddyConfig(installRoot string)error{
  ctx,cancel:=context.WithTimeout(context.Background(),5*time.Second);defer cancel()
- return exec.CommandContext(ctx,filepath.Join(installRoot,"bin","caddy"),"validate","--config",filepath.Join(installRoot,"config","Caddyfile"),"--adapter","caddyfile").Run()
+ cmd:=exec.CommandContext(ctx,filepath.Join(installRoot,"bin","caddy"),"validate","--config",filepath.Join(installRoot,"config","Caddyfile"),"--adapter","caddyfile")
+ // The bridge may run without HOME; keep Caddy on the same managed paths
+ // as its service, never in the caller's current working directory.
+ home:=filepath.Join(installRoot,"data","caddy")
+ cmd.Env=append(cmd.Environ(),"HOME="+home,"XDG_DATA_HOME="+home,"XDG_CONFIG_HOME="+home)
+ return cmd.Run()
 }

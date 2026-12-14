@@ -357,6 +357,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn('basic_auth "alice" "Abcdefghijk1_234"', config)
         self.assertIn('probe_resistance "probe.example.com"', config)
         self.assertIn("ports 80 443", config)
+        self.assertIn('hardened_acl "proxy.example.com" "probe.example.com"', config)
         self.assertIn("169.254.0.0/16", config)
         self.assertIn("192.0.2.0/24", config)
         self.assertIn("198.51.100.0/24", config)
@@ -417,7 +418,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("img-src * data: blob:;", config)
         self.assertIn("sandbox; default-src", config)
 
-    def test_upstream_omits_acl_and_ports(self) -> None:
+    def test_renderer_rejects_upstream_without_acl(self) -> None:
         self.write_plan(
             base_plan(
                 egress__upstream="https://hop-user:hop-pass@next.example.com:443",
@@ -426,13 +427,82 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
                 egress__acl_mode="plugin_default",
             )
         )
-        config = self.render_config()
-        self.assertIn(
-            'upstream "https://hop-user:hop-pass@next.example.com:443"',
-            config,
+        result = self.run_manager(
+            "--internal-render-config", to_msys(self.plan_path), to_msys(self.users_path), check=False
         )
-        self.assertNotIn("\n            ports ", config)
-        self.assertNotIn("\n            acl {", config)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("mandatory hardened ACL", result.stderr)
+
+    def test_hardened_acl_matches_vendored_policy(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        vendor = (SCRIPT.parent / "vendor/forwardproxy/acl.go").read_text(encoding="utf-8")
+        shell = source.split("readonly -a HARDENED_ACL_CIDRS=(", 1)[1].split("\n)", 1)[0]
+        go = vendor.split("var hardenedDenyCIDRs = []string{", 1)[1].split("\n}", 1)[0]
+        import re
+        shell_ranges = set(re.findall(r"'([^']+)'", shell))
+        go_ranges = set(re.findall(r'"([^"]+)"', go))
+        self.assertEqual(shell_ranges, go_ranges)
+        config = self.render_config()
+        for value in shell_ranges:
+            self.assertIn(value, config)
+        self.assertIn("100:0:0:1::/64", shell_ranges)
+        self.assertIn("3fff::/20", shell_ranges)
+        self.assertIn("5f00::/16", shell_ranges)
+
+    def test_acl_presets_are_nested_and_keep_mandatory_ranges(self) -> None:
+        counts = {"basic": 26, "balanced": 31, "maximum": 34}
+        sets = {}
+        for preset, count in counts.items():
+            self.write_plan(base_plan(egress__acl_preset=preset))
+            config = self.render_config()
+            self.assertIn("acl_preset " + preset, config)
+            line = next(line for line in config.splitlines() if line.strip().startswith("deny 0.0.0.0/8"))
+            ranges = set(line.split()[1:])
+            self.assertEqual(len(ranges), count)
+            for value in ("10.0.0.0/8", "169.254.0.0/16", "fc00::/7", "64:ff9b::/96", "198.18.0.0/15", "168.63.129.16/32"):
+                self.assertIn(value, ranges)
+            sets[preset] = ranges
+        self.assertTrue(sets["basic"] < sets["balanced"] < sets["maximum"])
+        self.write_plan(base_plan(egress__acl_preset="disabled"))
+        result = self.run_manager("--internal-render-config", to_msys(self.plan_path), to_msys(self.users_path), check=False)
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_verified_public_addresses_persist_in_acl(self) -> None:
+        self.write_plan(base_plan(server__protected_addresses=["192.0.2.11", "2001:db8::11"]))
+        config = self.render_config()
+        self.assertIn('hardened_acl "proxy.example.com" "probe.example.com" "192.0.2.11" "2001:db8::11"', config)
+        self.assertIn('deny "proxy.example.com" "probe.example.com" "192.0.2.11" "2001:db8::11"', config)
+        self.write_plan(base_plan(server__protected_addresses=["not-an-address"]))
+        result = self.run_manager(
+            "--internal-render-config", to_msys(self.plan_path), to_msys(self.users_path), check=False
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("hardened_acl ", result.stdout)
+
+    def test_atomic_install_cannot_mask_failed_copy(self) -> None:
+        dest = self.temp / "protected-file"
+        dest.write_text("unchanged", encoding="utf-8")
+        code = (
+            "export NAIVEPROXY_MANAGER_SOURCE_ONLY=1; "
+            f"source {to_msys(SCRIPT)!r}; "
+            "install(){ return 19; }; "
+            f"if install_file_atomically missing {to_msys(dest)!r} 0600 root root; then exit 99; else exit 17; fi"
+        )
+        result = subprocess.run([str(BASH), "-lc", code], capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 17, result.stdout + result.stderr)
+        self.assertEqual(dest.read_text(encoding="utf-8"), "unchanged")
+
+    def test_caddy_egress_firewall_is_scoped_and_mandatory(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        unit = source.split("render_service_unit() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("ExecStartPre=+/usr/sbin/nft -f", unit)
+        self.assertIn("ExecStopPost=-+/usr/sbin/nft delete table inet naiveproxy_egress", unit)
+        firewall = source.split("render_egress_firewall() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("meta skuid {uid} jump guard", firewall)
+        self.assertIn("chain guard", firewall)
+        self.assertIn("ct direction reply return", firewall)
+        self.assertIn("fib daddr type local counter reject", firewall)
+        self.assertNotIn("flush ruleset", firewall)
 
     def test_allowlist_ends_with_deny_all(self) -> None:
         self.write_plan(
@@ -1033,6 +1103,44 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("посторонний IPv4", result.stderr)
 
+    def test_update_snapshot_retention_keeps_manual_and_incomplete_backups(self) -> None:
+        root = self.temp / "retention"
+        root.mkdir(mode=0o700)
+        names = [f"transaction-202612{day:02d}T010101Z-abcdef" for day in range(1, 5)]
+        for name in names + ["transaction-20261205T010101Z-abcdef", "panel-users-transaction-20261201T010101Z-abcdef", "a" * 32]:
+            path = root / name
+            path.mkdir(mode=0o700)
+            (path / "payload").mkdir()
+            (path / "present.list").write_text("config\n")
+            if name != "transaction-20261205T010101Z-abcdef":
+                (path / "status").write_text("committed\n")
+        marker = self.temp / "transaction.json"
+        code = (
+            f"export NAIVEPROXY_MANAGER_SOURCE_ONLY=1; source {to_msys(SCRIPT)!r}; "
+            f"BACKUP_ROOT={to_msys(root)!r}; TRANSACTION_FILE={to_msys(marker)!r}; "
+            f"CURRENT_BACKUP={to_msys(root / names[-1])!r}; LOCK_ACQUIRED=1; "
+            'touch "$TRANSACTION_FILE"; '
+            'if prune_completed_update_snapshots; then exit 10; fi; '
+            'rm "$TRANSACTION_FILE"; prune_completed_update_snapshots "$CURRENT_BACKUP"; '
+            'prune_completed_update_snapshots'
+        )
+        subprocess.run([str(BASH), "-lc", code], check=True, timeout=30, capture_output=True)
+        self.assertEqual({p.name for p in root.iterdir()}, set(names[2:] + [
+            "transaction-20261205T010101Z-abcdef",
+            "panel-users-transaction-20261201T010101Z-abcdef", "a" * 32]))
+
+    def test_build_cache_cleanup_precedes_installation(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        builder = source.split("prepare_panel_binary() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn('npm_config_cache="${build_dir}/npm-cache"', builder)
+        self.assertLess(builder.index('"${frontend_dir}/node_modules"'), builder.index('"$go_bin" test ./...'))
+        self.assertLess(builder.index('"$go_bin" build -trimpath'), builder.index('rm -rf --one-file-system -- "$source_root"'))
+        apply = source.split("apply_installation() {", 1)[1].split("\n}", 1)[0]
+        self.assertLess(apply.index("commit_transaction"), apply.index("prune_completed_update_snapshots"))
+        stage = source.split("stage_installed_binary() {", 1)[1].split("\n}", 1)[0]
+        self.assertNotIn("mktemp", stage)
+        self.assertIn("""printf '%s' "$CADDY_BIN" """.strip(), stage)
+
     def test_installed_binary_reuse_checks_requested_version(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
         stage_body = source.split("stage_installed_binary() {", 1)[1].split(
@@ -1096,6 +1204,32 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
             timeout=30,
         )
         self.assertNotEqual(bad.returncode, 0)
+
+    def test_caddy_cli_sets_managed_environment_without_global_changes(self) -> None:
+        fake = self.temp / "caddy-env-check"
+        fake.write_text(
+            "#!/usr/bin/env bash\n"
+            '[[ "$HOME" == "$EXPECTED_CADDY_HOME" && "$XDG_DATA_HOME" == "$HOME" && "$XDG_CONFIG_HOME" == "$HOME" ]] || exit 21\n'
+            '[[ "$1" == version ]] || exit 22\n'
+            'printf "v2.11.4\\n"\n'
+            'exit "${EXPECTED_EXIT:-0}"\n'.replace("\\$", "$"),
+            encoding="utf-8",
+        )
+        fake.chmod(0o700)
+        home = self.temp / "managed-caddy"
+        code = (
+            "export NAIVEPROXY_MANAGER_SOURCE_ONLY=1; "
+            f"source {to_msys(SCRIPT)!r}; "
+            "unset HOME XDG_DATA_HOME XDG_CONFIG_HOME; "
+            f"CADDY_DATA_DIR={to_msys(home)!r}; export EXPECTED_CADDY_HOME=\"$CADDY_DATA_DIR\"; "
+            f"caddy_cli {to_msys(fake)!r} version; "
+            '[[ ! -v HOME && ! -v XDG_DATA_HOME && ! -v XDG_CONFIG_HOME ]]; '
+            "export EXPECTED_EXIT=19; "
+            f"if caddy_cli {to_msys(fake)!r} version; then exit 99; else [[ $? == 19 ]]; fi"
+        )
+        result = subprocess.run([str(BASH), "-lc", code], capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["v2.11.4", "v2.11.4"])
 
     def test_caddy_module_check_avoids_pipefail_sigpipe(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
@@ -1587,19 +1721,79 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("PANEL_SOURCE_REF", panel_builder)
         self.assertIn('"$node_bin" "$npm_bin" install', panel_builder)
         self.assertIn('"$node_bin" "$npm_bin" run build', panel_builder)
+        self.assertIn('"$node_bin" "$npm_bin" test ||', panel_builder)
+        self.assertLess(panel_builder.index('"$node_bin" "$npm_bin" test ||'),
+                        panel_builder.index('"$node_bin" "$npm_bin" run build'))
         self.assertIn('verify_download "$node_archive" "$node_sha"', panel_builder)
         self.assertIn("Vite", panel_builder)
-        self.assertIn('test ./...', panel_builder)
+        self.assertIn('"$go_bin" test ./... -count=1 ||', panel_builder)
+        self.assertLess(panel_builder.index('"$go_bin" test ./... -count=1 ||'),
+                        panel_builder.index('"$go_bin" build -trimpath'))
         self.assertIn('"$go_bin" build -trimpath', panel_builder)
         self.assertEqual(panel_builder.count('"$go_bin" build -trimpath'), 2)
 
         interactive_install = source.split("run_install_flow() {", 1)[1].split("\n}", 1)[0]
         self.assertIn("prepare_panel_binary", interactive_install)
+        self.assertLess(interactive_install.index("prepare_panel_binary"),
+                        interactive_install.index("apply_installation"))
 
         noninteractive_update = source.split("apply_noninteractive_loaded_plan() {", 1)[1].split("\n}", 1)[0]
         self.assertIn("prepare_panel_binary", noninteractive_update)
+        self.assertLess(noninteractive_update.index("prepare_panel_binary"),
+                        noninteractive_update.index("apply_installation"))
         self.assertNotIn("stage_installed_panel_binary", noninteractive_update)
         self.assertIn("prepare_panel_auth_candidate", noninteractive_update)
+
+    def test_failed_panel_tests_stop_build_even_in_conditional_context(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        builder = source.split("prepare_panel_binary() {", 1)[1].split("\n}", 1)[0]
+        # Execute the real production command groups with fake toolchains.
+        # A failing test followed by a successful build must never succeed.
+        frontend = builder.split("  info 'Устанавливаю зависимости frontend.'\n", 1)[1].split(
+            '  [[ -s "${source_dir}/web/dist/index.html" ]]', 1)[0]
+        backend = builder.split('    cd "$source_dir" ||', 1)[1].split(
+            '  PREPARED_PANEL_CANDIDATE=', 1)[0]
+        backend = '  (\n    cd "$source_dir" ||' + backend
+        prefix = (
+            "export NAIVEPROXY_MANAGER_SOURCE_ONLY=1; "
+            f"source {to_msys(SCRIPT)!r}; "
+            f"build_dir={to_msys(self.temp)!r}; source_dir=$build_dir; frontend_dir=$build_dir; "
+            "node_root=$build_dir; node_bin=bash; npm_bin=$build_dir/fake-tool; "
+            "go_bin=$build_dir/fake-tool; go_env=(); "
+        )
+        fake = self.temp / "fake-tool"
+        fake.write_text(
+            "#!/usr/bin/env bash\n"
+            'printf "tool:%s\\n" "$1"\n'
+            'if [[ "$1" == test ]]; then exit 17; fi\n'
+            'exit 0\n', encoding="utf-8")
+        fake.chmod(0o700)
+        for label, group in (("frontend", frontend), ("backend", backend)):
+            with self.subTest(stage=label):
+                code = prefix + "\nexercise() {\n" + group + "\nprintf 'UNSAFE_CONTINUATION\\n'\n}\n" + (
+                    "if exercise; then exit 99; else exit 17; fi\n")
+                result = subprocess.run([str(BASH), "-lc", code], capture_output=True,
+                                        text=True, timeout=30)
+                self.assertEqual(result.returncode, 17, result.stdout + result.stderr)
+                self.assertIn("tool:test", result.stdout)
+                self.assertNotIn("tool:build", result.stdout)
+                self.assertNotIn("tool:run", result.stdout)
+                self.assertNotIn("UNSAFE_CONTINUATION", result.stdout)
+                self.assertNotIn("пройдены", result.stdout)
+
+    def test_installation_rejects_unverified_panel_before_transaction(self) -> None:
+        code = (
+            "export NAIVEPROXY_MANAGER_SOURCE_ONLY=1; "
+            f"source {to_msys(SCRIPT)!r}; "
+            "ensure_service_identity(){ echo UNSAFE_MUTATION; }; "
+            "ensure_panel_identity(){ echo UNSAFE_MUTATION; }; "
+            "begin_transaction(){ echo UNSAFE_TRANSACTION; }; "
+            "update_progress(){ :; }; "
+            "if apply_installation dummy dummy dummy dummy; then exit 99; else exit 17; fi"
+        )
+        result = subprocess.run([str(BASH), "-lc", code], capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 17, result.stdout + result.stderr)
+        self.assertNotIn("UNSAFE_", result.stdout)
 
     def test_panel_update_preserves_existing_admin_auth_state(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
@@ -1611,6 +1805,53 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("snapshot_target 'panel-state'", transaction)
         self.assertIn("restore_target 'panel-state'", rollback)
 
+
+    def test_update_layout_and_client_export_preserve_routing_file(self) -> None:
+        root = self.temp / "installed"
+        state = root / "panel-data"
+        state.mkdir(parents=True)
+        routing = state / "client-routing.json"
+        # Test both a deliberately empty table and a customized ordered table.
+        configs = [
+            {"routing_version": 2, "enabled": False, "rules": [], "block_torrent": False},
+            {"routing_version": 2, "enabled": True, "rules": [
+                {"action": "proxy", "kind": "domain", "value": "custom.example.org"},
+                {"action": "block", "kind": "geo", "value": "by"},
+            ], "block_torrent": False, "direct_dns": "8.8.8.8", "proxy_dns": "9.9.9.9"},
+        ]
+        # Exercise the actual filesystem functions in a disposable directory;
+        # strip ownership options to allow running as an unprivileged CI user.
+        code = r'''
+install(){
+  local -a args=()
+  while (( $# )); do
+    case "$1" in
+      -o|-g) shift 2 ;;
+      *) args+=("$1"); shift ;;
+    esac
+  done
+  command install "${args[@]}"
+}
+chown(){ :; }
+stage_client_bundle(){ printf 'test export\n' >"$3/client.txt"; }
+install_layout
+replace_client_bundle "$SETTINGS_FILE" "$USERS_FILE"
+'''
+        env = dict(os.environ, NAIVEPROXY_MANAGER_SOURCE_ONLY="1",
+                   NAIVEPROXY_MANAGER_TEST_MODE="1",
+                   NAIVEPROXY_MANAGER_INSTALL_ROOT=to_msys(root),
+                   NAIVEPROXY_MANAGER_PANEL_STATE_DIR=to_msys(state))
+        for config in configs:
+            with self.subTest(config=config):
+                raw = (json.dumps(config, indent=2) + "\n").encode()
+                routing.write_bytes(raw)
+                routing.chmod(0o600)
+                command = f"source {to_msys(SCRIPT)!r};\n" + code
+                result = subprocess.run([str(BASH), "-lc", command], env=env,
+                                        capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(routing.read_bytes(), raw)
+                self.assertTrue((root / "clients" / "client.txt").is_file())
 
     def test_cli_migration_and_cleanup_boundaries(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
@@ -1825,11 +2066,13 @@ cli_dispatch "$@"
     def test_stable_update_pins_commit_and_rejects_downgrade(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
         runner = source.split("run_stable_update() {", 1)[1].split("\n}", 1)[0]
-        self.assertIn("refs/heads/main", runner)
-        self.assertIn('git ls-remote https://github.com/get-rked/NaiveProxy.git "$PANEL_SOURCE_REF"', runner)
+        self.assertIn('selected=$(read_update_source)', runner)
+        self.assertIn('latest=$(resolve_update_head "$source_ref")', runner)
         self.assertIn('[[ "$latest" == "$requested" ]]', runner)
-        self.assertIn('[[ "$compare" == ahead ]]', runner)
-        self.assertLess(runner.index('[[ "$compare" == ahead ]]'), runner.index("raw.githubusercontent.com"))
+        self.assertIn('update_relation_allowed "$compare" "$installed_ref" "$source_ref" "$allow_switch"', runner)
+        self.assertLess(runner.index('update_relation_allowed'), runner.index("raw.githubusercontent.com"))
+        self.assertIn('readonly UPDATE_SOURCE_SCHEMA=$UPDATE_SOURCE_SCHEMA', runner)
+        self.assertIn('readonly UPDATE_SOURCE_SCHEMA=1', source)
         self.assertIn('NAIVEPROXY_MANAGER_PINNED_RELEASE="$requested"', runner)
         self.assertIn('--apply-manifest "$SETTINGS_FILE" "$USERS_FILE" --yes', runner)
         self.assertIn('write_update_status "$requested" failed error', runner)
@@ -1846,11 +2089,30 @@ cli_dispatch "$@"
         source = SCRIPT.read_text(encoding="utf-8")
         cli = source.split("cli_update_command() {", 1)[1].split("\n}", 1)[0]
         self.assertIn("cli_installed_guard", cli)
-        self.assertIn('git ls-remote https://github.com/get-rked/NaiveProxy.git "$PANEL_SOURCE_REF"', cli)
-        self.assertIn('[[ "$relation" == ahead ]]', cli)
+        self.assertIn('source_ref=$(read_update_source)', cli)
+        self.assertIn('latest=$(resolve_update_head "$source_ref")', cli)
+        self.assertIn('update_relation_allowed "$relation" "$installed_ref" "$source_ref" "$allow_switch"', cli)
         self.assertLess(cli.index('if [[ "$1" == --check ]]'), cli.index("systemd-run"))
         self.assertIn('systemd-run --unit=naiveproxy-stable-update --collect --wait --pipe', cli)
-        self.assertIn('"$SELF_INSTALL_PATH" --internal-update-stable "$latest"', cli)
+        self.assertIn('"$SELF_INSTALL_PATH" --internal-update-stable "$latest" "$source_ref" "$allow_switch"', cli)
+
+    def test_update_source_validation_and_explicit_branch_switch(self) -> None:
+        code = r'''
+valid_update_source_ref refs/heads/main
+valid_update_source_ref refs/heads/feature/test
+for bad in refs/tags/main refs/heads/../main refs/heads/-bad refs/heads/test..test 'refs/heads/a b' 'refs/heads/*'; do
+  if valid_update_source_ref "$bad"; then exit 10; fi
+done
+update_relation_allowed ahead refs/heads/main refs/heads/main 0
+update_relation_allowed diverged refs/heads/main refs/heads/feature/test 1
+update_relation_allowed behind refs/heads/feature/test refs/heads/main 1
+if update_relation_allowed behind refs/heads/main refs/heads/main 1; then exit 11; fi
+if update_relation_allowed diverged refs/heads/main refs/heads/feature/test 0; then exit 12; fi
+if update_relation_allowed unknown refs/heads/main refs/heads/feature/test 1; then exit 13; fi
+'''
+        command = f"export NAIVEPROXY_MANAGER_SOURCE_ONLY=1; source {to_msys(SCRIPT)!r};\n" + code
+        subprocess.run([str(BASH), "-lc", command], check=True, timeout=30, capture_output=True)
+
 
     def test_live_audit_files_are_not_config_drift(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
