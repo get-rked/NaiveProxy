@@ -327,14 +327,9 @@ func applyClientRouting(config map[string]any,p clientRouting) {
    // https://support.apple.com/en-us/101555 (Firewalls).
    appleIP()
   case "torrent":
-   addSet("torrent-public","geosite/category-public-tracker")
-   addSet("torrent-private","geosite/category-pt")
-   addSet("torrent-trackers","geosite/tracker")
-   addSet("torrent-rutracker","geosite/rutracker")
-   addSet("torrent-1337x","geosite/1337x")
+   // Match the sniffed peer protocol, not HTTP(S) sites or tracker DNS.
+   // Explicit administrator domain/geosite rules remain independent.
    addRoute(map[string]any{"protocol":"bittorrent"},r.Action)
-   match(map[string]any{"rule_set":[]string{"torrent-public","torrent-private","torrent-trackers","torrent-rutracker","torrent-1337x"}},false,"")
-   match(map[string]any{"domain_suffix":[]string{"bittorrent.com","utorrent.com","qbittorrent.org","transmissionbt.com","thepiratebay.org","rutor.info","rutor.org","nnmclub.to","nnm-club.me","nyaa.si","torrentgalaxy.to","yts.mx","eztv.re"}},false,"")
   }
  }
  // Apply the selected torrent block before the ordered administrator rules.

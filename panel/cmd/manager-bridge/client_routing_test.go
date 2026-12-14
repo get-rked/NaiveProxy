@@ -4,6 +4,7 @@ import (
  "encoding/json"
  "os"
  "path/filepath"
+ "reflect"
  "strings"
  "testing"
 )
@@ -19,7 +20,7 @@ func TestClientRoutingSettingsAndProfiles(t *testing.T) {
  {
   config,err:=singBoxSubscriptionWithRouting("naive+https://alice:dummy-password@proxy.example.com:443",p)
   if err!=nil {t.Fatal(err)}
-  for _,expected:=range []string{"default_domain_resolver","bootstrap-dns","geo-ru","geo-by","category-ads-all","geosite/apple.srs","category-public-tracker","category-pt","bittorrent","example.org","192.0.2.1/32","cache_file"} {
+  for _,expected:=range []string{"default_domain_resolver","bootstrap-dns","geo-ru","geo-by","category-ads-all","geosite/apple.srs","bittorrent","example.org","192.0.2.1/32","cache_file"} {
    if !strings.Contains(config,expected){t.Fatalf("missing %s",expected)}
   }
   assertRuleOnlyProfile(t,config)
@@ -163,7 +164,8 @@ func TestDefaultRouteAndDNSActions(t *testing.T) {
   if tags,ok:=r["rule_set"].([]any);ok{for _,tag:=range tags{dnsActions[tag.(string)]=a+":"+server}}
  }
  for _,tag:=range []string{"geo-ru","geo-by","apple"}{if routeActions[tag]!="route:direct"||dnsActions[tag]!="route:direct-dns"{t.Fatalf("incorrect direct preset %s: %v %v",tag,routeActions,dnsActions)}}
- for _,tag:=range []string{"ads","torrent-public","torrent-private","torrent-trackers","torrent-rutracker","torrent-1337x"}{if routeActions[tag]!="reject:"||dnsActions[tag]!="reject:"{t.Fatalf("incorrect blocked preset %s",tag)}}
+ if routeActions["ads"]!="reject:"||dnsActions["ads"]!="reject:"{t.Fatal("ad blocking changed")}
+ for _,tag:=range []string{"torrent-public","torrent-private","torrent-trackers","torrent-rutracker","torrent-1337x"}{if _,ok:=routeActions[tag];ok{t.Fatalf("torrent domain route emitted: %s",tag)};if _,ok:=dnsActions[tag];ok{t.Fatalf("torrent DNS rule emitted: %s",tag)}}
  if !strings.Contains(raw,"17.0.0.0/8")||!strings.Contains(raw,"77.88.8.8")||!strings.Contains(raw,"1.1.1.1"){t.Fatal("missing Apple IP or DNS defaults")}
 }
 
@@ -175,7 +177,7 @@ func TestTechnicalRoutingCatalogAndTorrentSwitch(t *testing.T) {
   p.BlockTorrent=enabled
   raw,err:=singBoxSubscriptionWithRouting("naive+https://alice:dummy-password@proxy.example.com:443",p);if err!=nil{t.Fatal(err)}
   for _,value:=range []string{"geo-de","geosite-youtube","geosite-category-ads-all","geo-telegram","/srs/de.srs","geosite/youtube.srs","ip_is_private"}{if !strings.Contains(raw,value){t.Fatalf("missing %s",value)}}
-  if strings.Contains(raw,`"protocol": "bittorrent"`)!=enabled||strings.Contains(raw,"torrent-public")!=enabled{t.Fatal("torrent switch ignored")}
+  if strings.Contains(raw,`"protocol": "bittorrent"`)!=enabled||strings.Contains(raw,"torrent-public"){t.Fatal("torrent switch ignored or domain block emitted")}
  }
  p.Rules=[]clientRouteRule{{Action:"direct",Kind:"geosite",Value:"../../bad"}}
  if p.validate()==nil{t.Fatal("unknown geosite accepted")}
@@ -259,4 +261,51 @@ func TestRuleOnlyProfilesWithEmptyAndCustomTable(t *testing.T) {
    }
   }
  }
+}
+
+func TestTorrentSwitchOnlyRejectsSniffedProtocol(t *testing.T) {
+ // Both legacy defaults and administrator-edited tables must preserve website
+ // routing and DNS byte-for-byte, apart from the protocol reject itself.
+ for _,rows:=range [][]clientRouteRule{
+  nil,
+  {},
+  {{Action:"direct",Kind:"domain",Value:"rutracker.org"},
+   {Action:"proxy",Kind:"geosite",Value:"tracker"},
+   {Action:"block",Kind:"domain",Value:"example.org"}},
+ }{
+  p:=defaultClientRouting();p.RoutingVersion=2;p.Rules=rows;p.BlockTorrent=false
+  if err:=p.validate();err!=nil{t.Fatal(err)}
+  profile:=func()map[string]any{
+   t.Helper()
+   raw,err:=singBoxSubscriptionWithRouting("naive+https://alice:dummy-password@proxy.example.com:443",p);if err!=nil{t.Fatal(err)}
+   var cfg map[string]any
+   if err=json.Unmarshal([]byte(raw),&cfg);err!=nil{t.Fatal(err)}
+   return cfg
+  }
+  off:=profile();p.BlockTorrent=true;on:=profile()
+  route:=on["route"].(map[string]any);rules:=route["rules"].([]any)
+  filtered:=make([]any,0,len(rules));count:=0;sniff:=-1;reject:=-1;resolve:=-1
+  for i,item:=range rules{
+   rule:=item.(map[string]any)
+   if rule["action"]=="sniff"{sniff=i}
+   if rule["action"]=="resolve"{resolve=i}
+   if rule["protocol"]=="bittorrent"{
+    count++;reject=i
+    if len(rule)!=2||rule["action"]!="reject"{t.Fatalf("unexpected torrent rule: %+v",rule)}
+    continue
+   }
+   filtered=append(filtered,item)
+  }
+  if count!=1||sniff<0||reject<=sniff||resolve<=reject{t.Fatalf("incorrect torrent rule priority: %+v",rules)}
+  route["rules"]=filtered
+  if !reflect.DeepEqual(on,off){t.Fatal("BitTorrent switch changed unrelated DNS, domain, rule-set or routing configuration")}
+ }
+}
+
+func TestTorrentSwitchForcesSniffEvenWhenDisabledInSettings(t *testing.T){
+ p:=defaultClientRouting();p.Sniff=false;p.BlockTorrent=true;p.Rules=[]clientRouteRule{};p.RoutingVersion=2
+ if err:=p.validate();err!=nil{t.Fatal(err)}
+ if !p.Sniff{t.Fatal("torrent detection requires sniffing")}
+ raw,err:=singBoxSubscriptionWithRouting("naive+https://alice:dummy-password@proxy.example.com:443",p);if err!=nil{t.Fatal(err)}
+ if !strings.Contains(raw,`"action": "sniff"`)||!strings.Contains(raw,`"protocol": "bittorrent"`){t.Fatal("missing torrent detection")}
 }
