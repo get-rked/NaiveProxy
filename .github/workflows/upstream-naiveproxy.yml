@@ -101,7 +101,11 @@ jobs:
             umask 077
             export GOTMPDIR="$RUNNER_TEMP/installer-layout/opt/NaiveProxy/.build/panel-build.integration/go-tmp"
             mkdir -p "$GOTMPDIR"
-            go test ./... -count=1
+            go test ./... -count=1 -coverprofile="$RUNNER_TEMP/panel-coverage.out"
+            go tool cover -func="$RUNNER_TEMP/panel-coverage.out" | tail -1
+            for test_file in cmd/render-clients/main_test.go internal/accounts/accounts_test.go internal/release/github_test.go; do
+              test -s "$test_file" || { echo "Missing tests in $test_file" >&2; exit 1; }
+            done
           )
           go test -race ./...
           go build -o "$RUNNER_TEMP/naiveproxy-panel-pinned" .

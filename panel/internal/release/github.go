@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -25,14 +26,22 @@ func ValidBranch(branch string) bool {
 	return true
 }
 func GitHubJSON(ctx context.Context, path string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, "GET", "https://api.github.com/repos/get-rked/NaiveProxy/"+path, nil)
+	return githubJSON(ctx, "https://api.github.com", path, out, nil)
+}
+
+func githubJSON(ctx context.Context, base, path string, out any, transport http.RoundTripper) error {
+	endpoint, err := url.Parse(base)
+	if err != nil || (endpoint.Scheme != "https" && endpoint.Scheme != "http") || endpoint.Host == "" {
+		return errors.New("invalid API endpoint")
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", base+"/repos/get-rked/NaiveProxy/"+path, nil)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "NaiveProxy-Manager")
-	client := http.Client{Timeout: 12 * time.Second, CheckRedirect: func(r *http.Request, via []*http.Request) error {
-		if r.URL.Scheme != "https" || r.URL.Host != "api.github.com" || len(via) > 2 {
+	client := http.Client{Timeout: 12 * time.Second, Transport: transport, CheckRedirect: func(r *http.Request, via []*http.Request) error {
+		if r.URL.Scheme != endpoint.Scheme || r.URL.Host != endpoint.Host || len(via) > 2 {
 			return errors.New("unsafe redirect")
 		}
 		return nil

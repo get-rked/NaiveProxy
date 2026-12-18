@@ -2,12 +2,21 @@
 package main
 
 import (
-    "log"
-    "os"
-    "naiveproxy-panel/internal/clientconfig"
+	"errors"
+	"log"
+	"naiveproxy-panel/internal/clientconfig"
+	"os"
 )
 
 func main() {
-    if len(os.Args)!=4 { log.Fatal("expected plan, users and output directory") }
-    if err:=clientconfig.Render(os.Args[1],os.Args[2],os.Args[3]);err!=nil { log.Fatal(err) }
+	if err := run(os.Args[1:]); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run(args []string) error {
+	if len(args) != 3 {
+		return errors.New("expected plan, users and output directory")
+	}
+	return clientconfig.Render(args[0], args[1], args[2])
 }
