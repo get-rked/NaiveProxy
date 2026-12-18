@@ -230,7 +230,7 @@ func restoreBackupArchiveAt(root,installRoot,id string)error{
   for _,svc:=range services{if e:=exec.Command("systemctl","stop",svc).Run();e!=nil{failures=append(failures,"stop before rollback "+svc)}}
   for i:=len(applied)-1;i>=0;i--{target:=applied[i];exists,e:=backupArchiveHasTarget(rollbackArchive,target);if e!=nil{failures=append(failures,"inspect "+target);continue};if exists{if e=restoreOneTargetFromArchive(rollbackArchive,target);e!=nil{failures=append(failures,"restore "+target)}}else if e=os.RemoveAll(target);e!=nil{failures=append(failures,"remove "+target)}}
   if e:=exec.Command("systemctl","daemon-reload").Run();e!=nil{failures=append(failures,"systemd daemon-reload")}
-  if e:=exec.Command(filepath.Join(installRoot,"bin","caddy"),"validate","--config",filepath.Join(installRoot,"config","Caddyfile"),"--adapter","caddyfile").Run();e!=nil{failures=append(failures,"validate rollback Caddy configuration")}
+  if e:=validateCaddyConfigWithin(installRoot,30*time.Second);e!=nil{failures=append(failures,"validate rollback Caddy configuration")}
   for _,svc:=range services{
    if previousEnabled[svc]{if e:=exec.Command("systemctl","enable",svc).Run();e!=nil{failures=append(failures,"enable "+svc)}}else{if e:=exec.Command("systemctl","disable",svc).Run();e!=nil{failures=append(failures,"disable "+svc)}}
    if previous[svc]=="active"{if e:=exec.Command("systemctl","start",svc).Run();e!=nil{failures=append(failures,"start "+svc)}else if systemdState(svc)!="active"{failures=append(failures,"verify active "+svc)}}else{if e:=exec.Command("systemctl","stop",svc).Run();e!=nil{failures=append(failures,"stop "+svc)}}
@@ -261,7 +261,7 @@ func restoreBackupArchiveAt(root,installRoot,id string)error{
  }
  if err!=nil{return rollbackAndReport(fmt.Errorf("restore failed: %w",err))}
  if e:=exec.Command("systemctl","daemon-reload").Run();e!=nil{return rollbackAndReport(errors.New("systemd reload failed"))}
- if e:=exec.Command(filepath.Join(installRoot,"bin","caddy"),"validate","--config",filepath.Join(installRoot,"config","Caddyfile"),"--adapter","caddyfile").Run();e!=nil{return rollbackAndReport(errors.New("restored Caddy configuration failed validation"))}
+ if e:=validateCaddyConfigWithin(installRoot,30*time.Second);e!=nil{return rollbackAndReport(errors.New("restored Caddy configuration failed validation"))}
  for _,svc:=range services{if states[svc].Enabled{if e:=exec.Command("systemctl","enable",svc).Run();e!=nil{return rollbackAndReport(fmt.Errorf("could not enable %s",svc))}}else{if e:=exec.Command("systemctl","disable",svc).Run();e!=nil{return rollbackAndReport(fmt.Errorf("could not disable %s",svc))}};if states[svc].Active{if e:=exec.Command("systemctl","start",svc).Run();e!=nil{return rollbackAndReport(fmt.Errorf("service %s failed to start",svc))};if systemdState(svc)!="active"{return rollbackAndReport(fmt.Errorf("service %s did not become active",svc))}}else{_ = exec.Command("systemctl","stop",svc).Run()}}
  if states["naiveproxy-panel.service"].Active{if e:=waitForPanelHealth();e!=nil{return rollbackAndReport(e)}}
  if states["naiveproxy-manager-bridge.service"].Enabled{if e:=exec.Command("systemctl","enable","naiveproxy-manager-bridge.service").Run();e!=nil{return rollbackAndReport(errors.New("could not restore Manager Bridge enabled state"))}}else{if e:=exec.Command("systemctl","disable","naiveproxy-manager-bridge.service").Run();e!=nil{return rollbackAndReport(errors.New("could not restore Manager Bridge enabled state"))}}

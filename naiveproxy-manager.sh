@@ -1664,6 +1664,19 @@ resolve_forwardproxy_module() {
   info "Исходный модуль forwardproxy подготовлен из закреплённого снимка репозитория."
 }
 
+# xcaddy runs the newly built Caddy binary itself to print its version.
+# The transient update service can lack HOME, and the managed Caddy data
+# directory may not exist during a fresh installation. Give the build and
+# its children a private home without changing the live service or caller.
+xcaddy_build() {
+  local build_dir=$1
+  shift
+  local build_home="${build_dir}/build-home"
+  install -d -m 0700 -- "$build_home" || return 1
+  env -u NAIVEPROXY_LIVE_SOCKET "HOME=$build_home" "XDG_DATA_HOME=$build_home" \
+    "XDG_CONFIG_HOME=$build_home" "$@"
+}
+
 prepare_source_built_caddy() {
   local build_dir=$1
   local arch go_arch go_sha xcaddy_sha
@@ -1739,7 +1752,7 @@ prepare_source_built_caddy() {
     export CGO_ENABLED=0
     export GOMAXPROCS=1
     export GOFLAGS='-p=1'
-    "$xcaddy_bin" build "$CADDY_CORE_VERSION" \
+    xcaddy_build "$build_dir" "$xcaddy_bin" build "$CADDY_CORE_VERSION" \
       --output "${build_dir}/caddy-candidate" \
       --with "github.com/caddyserver/forwardproxy=${module_dir}" >&2
   )
@@ -1751,7 +1764,7 @@ prepare_source_built_caddy() {
   PREPARED_CANDIDATE="${build_dir}/caddy-candidate"
   # Preserve only the candidate and Go toolchain needed by the panel.
   rm -rf --one-file-system -- "${build_dir}/gopath" "${build_dir}/gocache" \
-    "${build_dir}/go-tmp" "${build_dir}/xcaddy" "${build_dir}/forwardproxy-source"
+    "${build_dir}/go-tmp" "${build_dir}/xcaddy" "${build_dir}/forwardproxy-source" "${build_dir}/build-home"
 }
 
 

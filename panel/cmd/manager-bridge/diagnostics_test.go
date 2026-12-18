@@ -4,6 +4,7 @@ import (
  "os"
  "path/filepath"
  "testing"
+ "time"
 )
 
 func TestCaddyDiagnosticsUsesManagedEnvironment(t *testing.T){
@@ -24,7 +25,9 @@ func TestCaddyDiagnosticsUsesManagedEnvironment(t *testing.T){
 `
  if err:=os.WriteFile(filepath.Join(bin,"caddy"),[]byte(script),0700);err!=nil{t.Fatal(err)}
  if err:=validateCaddyConfig(root);err!=nil{t.Fatal(err)}
+ if err:=validateCaddyConfigWithin(root,30*time.Second);err!=nil{t.Fatal(err)}
  if os.Getenv("HOME")!=""||os.Getenv("XDG_CONFIG_HOME")!=""||os.Getenv("XDG_DATA_HOME")!=""{t.Fatal("diagnostics modified global environment")}
  if err:=os.WriteFile(filepath.Join(bin,"caddy"),[]byte("#!/bin/sh\nexit 19\n"),0700);err!=nil{t.Fatal(err)}
  if err:=validateCaddyConfig(root);err==nil{t.Fatal("validation failure ignored")}
+ if err:=validateCaddyConfigWithin(root,30*time.Second);err==nil{t.Fatal("backup validation failure ignored")}
 }

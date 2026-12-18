@@ -8,7 +8,11 @@ import (
 )
 
 func validateCaddyConfig(installRoot string)error{
- ctx,cancel:=context.WithTimeout(context.Background(),5*time.Second);defer cancel()
+ return validateCaddyConfigWithin(installRoot,5*time.Second)
+}
+
+func validateCaddyConfigWithin(installRoot string, timeout time.Duration)error{
+ ctx,cancel:=context.WithTimeout(context.Background(),timeout);defer cancel()
  cmd:=exec.CommandContext(ctx,filepath.Join(installRoot,"bin","caddy"),"validate","--config",filepath.Join(installRoot,"config","Caddyfile"),"--adapter","caddyfile")
  // The bridge may run without HOME; keep Caddy on the same managed paths
  // as its service, never in the caller's current working directory.
