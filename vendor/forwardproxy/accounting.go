@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+ "log"
 	"net"
 	"net/http"
  "strings"
@@ -180,7 +181,9 @@ func firstValidForwardedIP(value string) string {
  return ""
 }
 
-type accountingStore struct { mu sync.Mutex; path string; geoIP *geoIPResolver; users map[string]accountUsage; activeClients map[string]map[string]int64; reserved map[string]int64; policyLimits map[string]int64; policyKnown map[string]bool; dirtyBytes int64; lastPersist time.Time; flushStop chan struct{}; flushDone chan struct{}; flushStartOnce sync.Once; flushCloseOnce sync.Once; flushErr error }
+type accountingStore struct {
+ runtimeState
+ mu sync.Mutex; path string; geoIP *geoIPResolver; users map[string]accountUsage; activeClients map[string]map[string]int64; reserved map[string]int64; policyLimits map[string]int64; policyKnown map[string]bool; dirtyBytes int64; lastPersist time.Time; flushStop chan struct{}; flushDone chan struct{}; flushStartOnce sync.Once; flushCloseOnce sync.Once; flushErr error }
 
 func syncLastDeviceMetadata(usage *accountUsage) {
  if usage == nil || len(usage.ActiveDeviceDetails) == 0 { return }
@@ -206,16 +209,20 @@ func deviceNeedsGeoIP(device activeDeviceDetails) bool {
 }
 
 func newAccountingStore(path string) (*accountingStore, error) {
+ return openStore(path,true)
+}
+func openStore(path string, writable bool) (*accountingStore, error) {
 	geoIP, geoErr := openGeoIPResolver()
 	if geoErr != nil { return nil, fmt.Errorf("initialize GeoIP resolver: %w", geoErr) }
 	s := &accountingStore{path:path, geoIP:geoIP, users:make(map[string]accountUsage), activeClients:make(map[string]map[string]int64), reserved:make(map[string]int64), policyLimits:make(map[string]int64), policyKnown:make(map[string]bool), lastPersist:time.Now()}
-	if path == "" { return s, nil }
+	s.geoJobs = make(chan geoJob,512)
+ if path == "" { return s, nil }
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) { return s, nil }
 	if err != nil { _ = geoIP.close(); return nil, err }
 	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0022 != 0 { _ = geoIP.close(); return nil, errors.New("unsafe traffic usage file") }
 	file, err := os.Open(path); if err != nil { _ = geoIP.close(); return nil, err }; defer file.Close()
-	decoder := json.NewDecoder(io.LimitReader(file, 4<<20))
+	decoder := json.NewDecoder(file)
 	var doc accountUsageDocument
 	if err := decoder.Decode(&doc); err != nil { _ = geoIP.close(); return nil, err }
 	if err := decoder.Decode(new(any)); err != io.EOF { _ = geoIP.close(); return nil, errors.New("traffic usage file has trailing data") }
@@ -228,18 +235,7 @@ func newAccountingStore(path string) (*accountingStore, error) {
 		for i := range usage.ActiveDeviceDetails {
 			device := &usage.ActiveDeviceDetails[i]
 			device.Active = false
-			// Retry missing historical GeoIP fields on startup. A previous
-			// provider timeout/rate limit must not permanently blank the panel.
-			if device.RemoteIP != "" && deviceNeedsGeoIP(*device) {
-				geo := geoIP.lookup(device.RemoteIP)
-				if device.CountryCode == "" { device.CountryCode = geo.CountryCode }
-				if device.Country == "" { device.Country = geo.Country }
-				if device.Region == "" { device.Region = geo.Region }
-				if device.City == "" { device.City = geo.City }
-				if device.ASN == 0 { device.ASN = geo.ASN }
-				if device.ASOrganization == "" { device.ASOrganization = geo.ASOrganization }
-				if geoIPInfoHasData(geo) { resetSessions = true }
-			}
+
 		}
 		// Older usage files only stored the most recent client in flat fields.
 		// Restore it as historical device metadata so the panel can display it
@@ -250,7 +246,7 @@ func newAccountingStore(path string) (*accountingStore, error) {
 			if seen.IsZero() {
 				seen = time.Now().UTC()
 			}
-			geo := geoIP.lookup(usage.LastRemoteIP)
+			geo := geoIPInfo{CountryCode:usage.LastCountryCode, Country:usage.LastCountry, City:usage.LastCity, Region:usage.LastRegion, ASN:usage.LastASN, ASOrganization:usage.LastASOrganization}
 			usage.ActiveDeviceDetails = []activeDeviceDetails{{
 				RemoteIP: usage.LastRemoteIP, UserAgent: usage.LastUserAgent,
 				ClientApp: app, ClientVersion: version, OS: osName,
@@ -261,26 +257,22 @@ func newAccountingStore(path string) (*accountingStore, error) {
 			}}
 			resetSessions = true
 		}
-		syncLastDeviceMetadata(&usage)
+		if trimHistory(&usage) { resetSessions=true }
+  syncLastDeviceMetadata(&usage)
 		s.users[username] = usage
 	}
-	if resetSessions || doc.needsMigration { if err := s.persistLocked(); err != nil { _ = geoIP.close(); return nil, err } }
+	if writable && (resetSessions || doc.needsMigration) { if err := s.persistLocked(); err != nil { _ = geoIP.close(); return nil, err } }
 	return s, nil
 }
 
 func loadAccountPolicy(path, username string) (accountPolicy, error) {
-	if path == "" { return accountPolicy{}, nil }
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) { return accountPolicy{}, errors.New("user policy file is missing") }
-	if err != nil { return accountPolicy{}, err }
-	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0022 != 0 { return accountPolicy{}, errors.New("unsafe user policy file") }
-	file, err := os.Open(path); if err != nil { return accountPolicy{}, err }; defer file.Close()
-	decoder := json.NewDecoder(io.LimitReader(file, 1<<20))
-	var doc accountPolicyDocument
-	if err := decoder.Decode(&doc); err != nil { return accountPolicy{}, err }
-	if err := decoder.Decode(new(any)); err != io.EOF { return accountPolicy{}, errors.New("user policy file has trailing data") }
-	policy := doc.Users[username]
-	if policy.TrafficLimitBytes < 0 { return accountPolicy{}, errors.New("invalid user traffic limit") }
+	doc,err:=readPolicies(path)
+ if err!=nil{return accountPolicy{},err}
+ return checkedPolicy(doc.Users[username])
+}
+
+func checkedPolicy(policy accountPolicy)(accountPolicy,error){
+ if policy.TrafficLimitBytes < 0 { return accountPolicy{}, errors.New("invalid user traffic limit") }
 	if policy.ExpiresAt != "" {
 		expires, err := time.Parse(time.RFC3339, policy.ExpiresAt)
 		if err != nil { return accountPolicy{}, errors.New("invalid user expiry") }
@@ -294,28 +286,30 @@ func (s *accountingStore) startFlushLoop() {
 	s.flushStartOnce.Do(func() {
 		s.flushStop = make(chan struct{})
 		s.flushDone = make(chan struct{})
-		go func() {
-			ticker := time.NewTicker(time.Second)
-			defer ticker.Stop()
-			defer close(s.flushDone)
-			flush := func() {
-				s.mu.Lock()
-				defer s.mu.Unlock()
-				if s.dirtyBytes == 0 { return }
-				if err := s.persistLocked(); err != nil { s.flushErr = err } else { s.flushErr = nil }
-			}
-			for {
-				select {
-				case <-ticker.C: flush()
-				case <-s.flushStop: flush(); return
-				}
-			}
-		}()
+		s.startWorkers()
+        go func() {
+            ticker := time.NewTicker(time.Second)
+            defer ticker.Stop()
+            defer close(s.flushDone)
+            for {
+                select {
+                case <-ticker.C:
+                    err:=s.flush()
+                    if err!=nil && s.flushErr==nil { log.Printf("traffic snapshot failed; retrying: %v",err) }
+                    s.flushErr=err
+                case <-s.flushStop:
+                    s.workers.Wait()
+                    s.flushErr = s.flush()
+                    return
+                }
+            }
+        }()
 	})
 }
 
 func (s *accountingStore) close() error {
 	if s.flushStop == nil { return s.geoIP.close() }
+ if s.listener!=nil { _=s.listener.Close() }
 	s.flushCloseOnce.Do(func(){ close(s.flushStop) })
 	<-s.flushDone
 	s.mu.Lock()
@@ -325,7 +319,7 @@ func (s *accountingStore) close() error {
 }
 
 func (s *accountingStore) usage(username string) accountUsage {
-	s.mu.Lock(); defer s.mu.Unlock(); return s.users[username]
+	s.mu.Lock(); defer s.mu.Unlock(); return cloneUsage(s.users[username])
 }
 func parseClientDetails(userAgent string) (app, version, osName string) {
 	ua := strings.TrimSpace(userAgent)
@@ -365,7 +359,8 @@ func parseClientDetails(userAgent string) (app, version, osName string) {
 
 func (s *accountingStore) session(username string, delta int64, remoteIP, userAgent string) error {
 	if username == "" { return nil }
-	s.mu.Lock()
+ if len(userAgent)>512 { userAgent=strings.ToValidUTF8(userAgent[:512],"?") }
+ s.mu.Lock()
 	defer s.mu.Unlock()
 
 	value := s.users[username]
@@ -391,7 +386,7 @@ func (s *accountingStore) session(username string, delta int64, remoteIP, userAg
 			app, version, osName := parseClientDetails(userAgent)
 			geo := geoIPInfo{}
 			if deviceIndex < 0 || deviceNeedsGeoIP(value.ActiveDeviceDetails[deviceIndex]) {
-				geo = s.geoIP.lookup(remoteIP)
+				s.enqueueGeo(username,remoteIP,userAgent)
 			}
 			detail := activeDeviceDetails{
 				RemoteIP: remoteIP, UserAgent: userAgent,
@@ -430,7 +425,11 @@ func (s *accountingStore) session(username string, delta int64, remoteIP, userAg
 			if deviceIndex >= 0 {
 				value.ActiveDeviceDetails[deviceIndex].Active = false
 				value.ActiveDeviceDetails[deviceIndex].LastSeen = now
-			}
+                // Move the closed device to the end of the eviction order.
+                d:=value.ActiveDeviceDetails[deviceIndex]
+                copy(value.ActiveDeviceDetails[deviceIndex:],value.ActiveDeviceDetails[deviceIndex+1:])
+                value.ActiveDeviceDetails[len(value.ActiveDeviceDetails)-1]=d
+            }
 		} else {
 			s.activeClients[username][deviceKey] = remaining
 		}
@@ -441,9 +440,11 @@ func (s *accountingStore) session(username string, delta int64, remoteIP, userAg
 		value.LastRemoteIP = remoteIP
 		value.LastUserAgent = userAgent
 	}
-	syncLastDeviceMetadata(&value)
-	s.users[username] = value
-	return s.persistLocked()
+	trimHistory(&value)
+ syncLastDeviceMetadata(&value)
+ s.users[username] = value
+ s.changed=true
+ return nil
 }
 func (s *accountingStore) setPolicyLimit(username string, limit int64) {
 	s.mu.Lock()
@@ -480,7 +481,7 @@ func (s *accountingStore) commitDirection(username string,reserved,actual int,di
 	if direction == "upload" { value.UploadedBytes += int64(actual) } else if direction == "download" { value.DownloadedBytes += int64(actual) }
 	s.users[username] = value
 	s.dirtyBytes += int64(actual)
-	if s.dirtyBytes >= 16<<20 || time.Since(s.lastPersist) >= time.Second { return s.persistLocked() }
+	s.changed=true
 	return nil
 }
 
@@ -491,15 +492,16 @@ func (s *accountingStore) addBytes(username string, count int64) error {
 	if value.UsedBytes > int64(^uint64(0)>>1)-count { return errors.New("traffic counter overflow") }
 	value.UsedBytes += count; s.users[username] = value
 	s.dirtyBytes += count
-	if s.dirtyBytes >= 16<<20 || time.Since(s.lastPersist) >= time.Second { return s.persistLocked() }
+	s.changed=true
 	return nil
 }
 func (s *accountingStore) snapshot() map[string]accountUsage {
 	s.mu.Lock(); defer s.mu.Unlock()
 	result := make(map[string]accountUsage, len(s.users))
-	for username, value := range s.users { result[username] = value }
+	for username, value := range s.users { result[username] = cloneUsage(value) }
 	return result
 }
+// Only used during initialization and by a detached snapshot writer.
 func (s *accountingStore) persistLocked() error {
 	if s.path == "" { s.dirtyBytes = 0; s.lastPersist = time.Now(); return nil }
 	tmp, err := os.CreateTemp(filepath.Dir(s.path), ".traffic-usage-*"); if err != nil { return err }
@@ -514,14 +516,15 @@ func (s *accountingStore) persistLocked() error {
 	return nil
 }
 
-type quotaTracker struct { mu sync.Mutex; store *accountingStore; username string; policyPath string; limit int64; policyChecked time.Time; cachedPolicy accountPolicy; stop func(); stopOnce sync.Once }
+type quotaTracker struct { key []byte; revoked chan struct{}; mu sync.Mutex; store *accountingStore; username string; policyPath string; limit int64; policyChecked time.Time; cachedPolicy accountPolicy; stop func(); stopOnce sync.Once }
 func (q *quotaTracker) abort() { if q.stop != nil { q.stopOnce.Do(q.stop) } }
 func (q *quotaTracker) reserve(requested int) (int, error) {
 	if requested <= 0 { return 0, nil }
 	q.mu.Lock()
-	defer q.mu.Unlock()
+ defer q.mu.Unlock()
+ select { case <-q.revoked: return 0,errTrafficLimitReached; default: }
 	if q.policyPath != "" && (q.policyChecked.IsZero() || time.Since(q.policyChecked) >= time.Second) {
-		policy, policyErr := loadAccountPolicy(q.policyPath, q.username)
+		policy, policyErr := q.store.policy(q.policyPath, q.username)
 		q.policyChecked = time.Now()
 		if policyErr != nil { go q.abort(); return 0, errTrafficLimitReached }
 		q.cachedPolicy = policy

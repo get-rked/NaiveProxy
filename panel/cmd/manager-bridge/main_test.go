@@ -470,6 +470,7 @@ func TestBridgeIssuesStableSubscriptionAndServesCurrentClientLinks(t *testing.T)
 			Username string `json:"username"`
 			Password string `json:"password"`
 			InsecureConcurrency int `json:"insecure_concurrency"`
+			ExtraHeaders map[string]string `json:"extra_headers"`
 			QUIC bool `json:"quic"`
 			DomainResolver string `json:"domain_resolver"`
 			TLS struct { Enabled bool `json:"enabled"`; ServerName string `json:"server_name"` } `json:"tls"`
@@ -488,6 +489,7 @@ func TestBridgeIssuesStableSubscriptionAndServesCurrentClientLinks(t *testing.T)
 	if len(singBox.Outbounds) != 3 { t.Fatalf("expected Naive, direct and subscription-direct outbounds, got %d", len(singBox.Outbounds)) }
 	if control := singBox.Outbounds[2]; control.Type != "direct" || control.Tag != "subscription-direct" || control.DomainResolver != "bootstrap-dns" { t.Fatal("subscription direct outbound missing") }
 	node := singBox.Outbounds[0]
+	if node.ExtraHeaders["User-Agent"] != "sing-box" || len(node.ExtraHeaders) != 1 { t.Fatal("missing sing-box CONNECT User-Agent") }
 	if node.Type != "naive" || node.Tag != "naive-out" || node.Server != "proxy.example.com" || node.ServerPort != 443 || node.Username != "alice" || node.Password != "secret" || node.InsecureConcurrency != 0 || node.QUIC || node.DomainResolver != "bootstrap-dns" || !node.TLS.Enabled || node.TLS.ServerName != "proxy.example.com" {
 		t.Fatalf("sing-box outbound does not match NaiveProxy HTTP/2 transport: %+v", node)
 	}
@@ -587,4 +589,16 @@ func TestBridgeRejectsInvalidACLPreset(t *testing.T) {
  for _,payload:=range []string{`{}`,`{"preset":"off"}`,`{"preset":"basic","rules":[]}`,`{"preset":null}`,`{"preset":"maximum"} {}`} {
   if b.handle(request{Operation:"acl.update",Payload:json.RawMessage(payload)}).OK{t.Fatalf("invalid ACL mutation accepted: %s",payload)}
  }
+}
+
+func TestBridgeReadsUsageBeyondFourMiB(t *testing.T) {
+    path:=filepath.Join(t.TempDir(),"usage.json")
+    data:=`{"users":{"alice":{"used_bytes":123,"active_device_details":[`+
+        strings.Repeat(`{"remote_ip":"192.0.2.1","user_agent":"`+strings.Repeat("x",1024)+`"},`,4096)+
+        `{"remote_ip":"192.0.2.2"}]}}}`
+    if err:=os.WriteFile(path,[]byte(data),0600);err!=nil { t.Fatal(err) }
+    details,err:=(bridge{usageFile:path}).userDetails([]string{"alice"})
+    if err!=nil || details["alice"].UsedBytes!=123 || len(details["alice"].ActiveDeviceDetails)!=4097 {
+        t.Fatalf("incomplete large snapshot: %v",err)
+    }
 }

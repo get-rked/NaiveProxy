@@ -22,7 +22,7 @@ readonly APP_VERSION='1.0.0'
 readonly FORWARDPROXY_UPSTREAM_COMMIT='d62c80d3dd2c706b6b87579844d2397bddd18317'
 readonly FORWARDPROXY_DIR='vendor/forwardproxy'
 # Immutable repository snapshot containing the adapted, build-tested vendored module.
-readonly FORWARDPROXY_SOURCE_REF='bc62a03e1c153a23df98c398902aeeb2b1d5f957'
+readonly FORWARDPROXY_SOURCE_REF='2ad9078c765eafee2c363c57884fc043cfbcf29b'
 readonly NAIVE_CLIENT_RELEASE='v150.0.7871.63-1'
 
 # Default secure build: current patched Caddy with the pinned naïve plugin commit.
@@ -269,6 +269,7 @@ caddy_has_user_accounting() {
 :443 {
     route {
         forward_proxy {
+            live_users
             policy_file "/tmp/naiveproxy-policy-check.json"
             usage_file "/tmp/naiveproxy-usage-check.json"
         }
@@ -1098,56 +1099,57 @@ for index, (domain, directory) in enumerate(sorted(decoy_dirs.items())):
     ])
 
 
-if users:
-    lines.append("        forward_proxy {")
-    lines.append(f"            policy_file {q(policy_path)}")
-    lines.append(f"            usage_file {q(usage_path)}")
-    for username, password in users:
-        lines.append(f"            basic_auth {q(username)} {q(password)}")
-    if privacy["hide_ip"]:
-        lines.append("            hide_ip")
-    if privacy["hide_via"]:
-        lines.append("            hide_via")
-    lines.append(f"            probe_resistance {q(privacy['probe_secret'])}")
-    if pac["enabled"]:
-        lines.append(f"            serve_pac {q(pac['path'])}")
+# Keep the authenticated handler in deny-all mode even with no accounts.
+lines.append("        forward_proxy {")
+lines.append("            live_users")
+lines.append(f"            policy_file {q(policy_path)}")
+lines.append(f"            usage_file {q(usage_path)}")
+for username, password in users:
+    lines.append(f"            basic_auth {q(username)} {q(password)}")
+if privacy["hide_ip"]:
+    lines.append("            hide_ip")
+if privacy["hide_via"]:
+    lines.append("            hide_via")
+lines.append(f"            probe_resistance {q(privacy['probe_secret'])}")
+if pac["enabled"]:
+    lines.append(f"            serve_pac {q(pac['path'])}")
 
-    if egress.get("upstream"):
-        raise SystemExit("upstream incompatible with mandatory hardened ACL")
+if egress.get("upstream"):
+    raise SystemExit("upstream incompatible with mandatory hardened ACL")
+else:
+    protected = [server["domain"]] + ([privacy["probe_secret"]] if privacy.get("probe_secret") else [])
+    addresses = server.get("protected_addresses", [])
+    if type(addresses) is not list or len(addresses) > 2 or any(type(v) is not str or "%" in v for v in addresses):
+        raise SystemExit("invalid protected server addresses")
+    protected += [str(ipaddress.ip_address(value)) for value in addresses]
+    if egress.get("acl_preset", "maximum") != acl_preset:
+        raise SystemExit("ACL preset changed while rendering")
+    lines.append("            hardened_acl " + " ".join(q(host) for host in protected))
+    lines.append("            acl_preset " + acl_preset)
+    if egress["target_ports_mode"] != "unrestricted":
+        ports = " ".join(str(item) for item in egress["target_ports"])
+        lines.append(f"            ports {ports}")
+    acl_mode = egress["acl_mode"]
+    lines.append("            acl {")
+    lines.append("                deny " + " ".join(hardened_denies))
+    lines.append("                deny " + " ".join(q(host) for host in protected))
+    custom = egress.get("acl_custom", [])
+    if acl_mode == "custom_deny" and custom:
+        lines.append("                deny " + " ".join(custom))
+        lines.append("                allow all")
+    elif acl_mode == "allowlist" and custom:
+        lines.append("                allow " + " ".join(custom))
+        lines.append("                deny all")
     else:
-        protected = [server["domain"]] + ([privacy["probe_secret"]] if privacy.get("probe_secret") else [])
-        addresses = server.get("protected_addresses", [])
-        if type(addresses) is not list or len(addresses) > 2 or any(type(v) is not str or "%" in v for v in addresses):
-            raise SystemExit("invalid protected server addresses")
-        protected += [str(ipaddress.ip_address(value)) for value in addresses]
-        if egress.get("acl_preset", "maximum") != acl_preset:
-            raise SystemExit("ACL preset changed while rendering")
-        lines.append("            hardened_acl " + " ".join(q(host) for host in protected))
-        lines.append("            acl_preset " + acl_preset)
-        if egress["target_ports_mode"] != "unrestricted":
-            ports = " ".join(str(item) for item in egress["target_ports"])
-            lines.append(f"            ports {ports}")
-        acl_mode = egress["acl_mode"]
-        lines.append("            acl {")
-        lines.append("                deny " + " ".join(hardened_denies))
-        lines.append("                deny " + " ".join(q(host) for host in protected))
-        custom = egress.get("acl_custom", [])
-        if acl_mode == "custom_deny" and custom:
-            lines.append("                deny " + " ".join(custom))
-            lines.append("                allow all")
-        elif acl_mode == "allowlist" and custom:
-            lines.append("                allow " + " ".join(custom))
-            lines.append("                deny all")
-        else:
-            lines.append("                allow all")
-        lines.append("            }")
-    lines.extend([
-        f"            dial_timeout {egress['dial_timeout']}",
-        f"            max_idle_conns {egress['max_idle_conns']}",
-        f"            max_idle_conns_per_host {egress['max_idle_conns_per_host']}",
-        "        }",
-        "",
-    ])
+        lines.append("                allow all")
+    lines.append("            }")
+lines.extend([
+    f"            dial_timeout {egress['dial_timeout']}",
+    f"            max_idle_conns {egress['max_idle_conns']}",
+    f"            max_idle_conns_per_host {egress['max_idle_conns_per_host']}",
+    "        }",
+    "",
+])
 
 
 mode = decoy["mode"]
@@ -1182,16 +1184,18 @@ stage_client_bundle() {
   python_bin=$(find_python) || die 'Для генерации клиентских файлов нужен Python 3.'
   [[ -d "$target_dir" && ! -L "$target_dir" ]] || die 'Небезопасный staging-каталог клиентов.'
 
+  if [[ "${NAIVEPROXY_MANAGER_TEST_MODE:-0}" == 1 ]]; then
+    (cd "$SCRIPT_DIR/panel" && PATH="$ORIGINAL_PATH" go run ./cmd/render-clients "$plan_file" "$users_file" "$target_dir")
+  else
+    [[ -x "$BRIDGE_BIN" && ! -L "$BRIDGE_BIN" ]] || die 'Генератор профилей не установлен.'
+    "$BRIDGE_BIN" --render-clients "$plan_file" "$users_file" "$target_dir"
+  fi
   "$python_bin" - "$plan_file" "$users_file" "$target_dir" <<'PY'
-import base64
 import hashlib
 import json
 import os
 import pathlib
-import shutil
-import subprocess
 import sys
-import urllib.parse
 
 plan_path, users_path, target_value = sys.argv[1:4]
 target = pathlib.Path(target_value)
@@ -1206,11 +1210,6 @@ with open(users_path, "r", encoding="utf-8") as fh:
             users.append(tuple(raw.split("\t")))
 
 server = plan["server"]
-domain = server["domain"]
-port = int(server["listen_port"])
-http3 = bool(server["http3"])
-suffix = "" if port == 443 else f":{port}"
-
 def write_secret(path, content):
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     if hasattr(os, "O_NOFOLLOW"):
@@ -1218,125 +1217,6 @@ def write_secret(path, content):
     fd = os.open(path, flags, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(content)
-
-def proxy_url(scheme, username, password):
-    user = urllib.parse.quote(username, safe="")
-    secret = urllib.parse.quote(password, safe="")
-    return f"{scheme}://{user}:{secret}@{domain}{suffix}"
-
-def write_qr(path, value):
-    qrencode = shutil.which("qrencode")
-    if not qrencode:
-        raise SystemExit("qrencode is required to generate client QR codes")
-    subprocess.run(
-        [qrencode, "-t", "PNG", "-o", str(path), value],
-        check=True,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-    )
-    os.chmod(path, 0o600)
-
-def shadowrocket_url(username, password):
-    payload = f"{username}:{password}@{domain}:{port}".encode("utf-8")
-    encoded = base64.b64encode(payload).decode("ascii")
-    label = urllib.parse.quote(username, safe="")
-    return f"http2://{encoded}?padding=1&uot=2&tfo=1#{label}"
-
-def native_share_url(username, password):
-    user = urllib.parse.quote(username, safe="")
-    secret = urllib.parse.quote(password, safe="")
-    label = urllib.parse.quote(username, safe="")
-    return f"naive+https://{user}:{secret}@{domain}:{port}#{label}"
-
-summary = [
-    "NaiveProxy Server Manager",
-    f"Server: {domain}:{port}",
-    f"Recommended native client: {plan['upstream_versions']['recommended_client_release']}",
-    "Keep this file private.",
-    "",
-]
-
-for index, (username, password) in enumerate(users, 1):
-    h2_url = proxy_url("https", username, password)
-    shadowrocket = shadowrocket_url(username, password)
-    native_share = native_share_url(username, password)
-    base_name = f"{index:03d}-{username}"
-    write_secret(target / f"naive-{base_name}.uri", native_share + "\n")
-    write_secret(target / f"shadowrocket-{base_name}.uri", shadowrocket + "\n")
-    write_qr(target / f"naive-{base_name}.png", native_share)
-    write_qr(target / f"shadowrocket-{base_name}.png", shadowrocket)
-    native_h2 = {
-        "listen": "socks://127.0.0.1:1080",
-        "proxy": h2_url,
-    }
-    write_secret(
-        target / f"native-{base_name}-h2.json",
-        json.dumps(native_h2, ensure_ascii=False, indent=2) + "\n",
-    )
-    sing_h2 = {
-        "outbounds": [{
-            "type": "naive",
-            "tag": "naive-h2",
-            "server": domain,
-            "server_port": port,
-            "username": username,
-            "password": password,
-            "insecure_concurrency": 0,
-            "quic": False,
-            "tls": {"enabled": True, "server_name": domain},
-        }]
-    }
-    write_secret(
-        target / f"sing-box-{base_name}-h2.json",
-        json.dumps(sing_h2, ensure_ascii=False, indent=2) + "\n",
-    )
-    summary.extend([
-        f"[{index:03d}] {username}",
-        f"Password: {password}",
-        f"HTTPS/H2: {h2_url}",
-        f"Naive share: {native_share}",
-        f"Shadowrocket: {shadowrocket}",
-        f"Naive QR: naive-{base_name}.png",
-        f"Shadowrocket QR: shadowrocket-{base_name}.png",
-    ])
-    if http3:
-        h3_url = proxy_url("quic", username, password)
-        native_h3 = {
-            "listen": "socks://127.0.0.1:1080",
-            "proxy": h3_url,
-        }
-        write_secret(
-            target / f"native-{base_name}-h3.json",
-            json.dumps(native_h3, ensure_ascii=False, indent=2) + "\n",
-        )
-        sing_h3 = {
-            "outbounds": [{
-                "type": "naive",
-                "tag": "naive-h3",
-                "server": domain,
-                "server_port": port,
-                "username": username,
-                "password": password,
-                "insecure_concurrency": 0,
-                "quic": True,
-                "quic_congestion_control": "bbr",
-                "tls": {"enabled": True, "server_name": domain},
-            }]
-        }
-        write_secret(
-            target / f"sing-box-{base_name}-h3.json",
-            json.dumps(sing_h3, ensure_ascii=False, indent=2) + "\n",
-        )
-        summary.append(f"QUIC/H3: {h3_url}")
-    summary.append("")
-
-if plan["pac"]["enabled"]:
-    summary.append(f"PAC: https://{domain}{suffix}{plan['pac']['path']}")
-    summary.append("")
-
-if not users:
-    summary.extend(["No client accounts are configured.", "The proxy handler is disabled until the first user is added."])
-write_secret(target / "clients.txt", "\n".join(summary))
 
 report = {
     "schema_version": 1,
@@ -1784,6 +1664,19 @@ resolve_forwardproxy_module() {
   info "Исходный модуль forwardproxy подготовлен из закреплённого снимка репозитория."
 }
 
+# xcaddy runs the newly built Caddy binary itself to print its version.
+# The transient update service can lack HOME, and the managed Caddy data
+# directory may not exist during a fresh installation. Give the build and
+# its children a private home without changing the live service or caller.
+xcaddy_build() {
+  local build_dir=$1
+  shift
+  local build_home="${build_dir}/build-home"
+  install -d -m 0700 -- "$build_home" || return 1
+  env -u NAIVEPROXY_LIVE_SOCKET "HOME=$build_home" "XDG_DATA_HOME=$build_home" \
+    "XDG_CONFIG_HOME=$build_home" "$@"
+}
+
 prepare_source_built_caddy() {
   local build_dir=$1
   local arch go_arch go_sha xcaddy_sha
@@ -1859,7 +1752,7 @@ prepare_source_built_caddy() {
     export CGO_ENABLED=0
     export GOMAXPROCS=1
     export GOFLAGS='-p=1'
-    "$xcaddy_bin" build "$CADDY_CORE_VERSION" \
+    xcaddy_build "$build_dir" "$xcaddy_bin" build "$CADDY_CORE_VERSION" \
       --output "${build_dir}/caddy-candidate" \
       --with "github.com/caddyserver/forwardproxy=${module_dir}" >&2
   )
@@ -1871,7 +1764,7 @@ prepare_source_built_caddy() {
   PREPARED_CANDIDATE="${build_dir}/caddy-candidate"
   # Preserve only the candidate and Go toolchain needed by the panel.
   rm -rf --one-file-system -- "${build_dir}/gopath" "${build_dir}/gocache" \
-    "${build_dir}/go-tmp" "${build_dir}/xcaddy" "${build_dir}/forwardproxy-source"
+    "${build_dir}/go-tmp" "${build_dir}/xcaddy" "${build_dir}/forwardproxy-source" "${build_dir}/build-home"
 }
 
 
@@ -2268,6 +2161,9 @@ Wants=network-online.target naiveproxy-panel.service
 Type=notify
 User=${SERVICE_USER}
 Group=${SERVICE_GROUP}
+RuntimeDirectory=naiveproxy-live
+RuntimeDirectoryMode=0700
+Environment=NAIVEPROXY_LIVE_SOCKET=/run/naiveproxy-live/users.sock
 Environment=HOME=${CADDY_DATA_DIR}
 Environment=XDG_DATA_HOME=${CADDY_DATA_DIR}
 Environment=XDG_CONFIG_HOME=${CADDY_DATA_DIR}
@@ -2445,7 +2341,6 @@ begin_panel_user_transaction() {
   snapshot_target 'panel-settings' "$SETTINGS_FILE"
   snapshot_target 'panel-users' "$USERS_FILE"
   snapshot_target 'panel-user-policy' "$USER_POLICY_FILE"
-  snapshot_target 'panel-user-usage' "$USER_USAGE_FILE"
   snapshot_target 'panel-caddyfile' "$CADDY_CONFIG"
   snapshot_target 'panel-status' "$PANEL_STATUS_FILE"
   snapshot_target 'panel-clients' "$OUTPUT_DIR"
@@ -2482,21 +2377,15 @@ rollback_panel_user_transaction() {
   warn 'Откатываю изменение пользователей из сохранённого snapshot.'
   set +e
   local failed=0
-  systemctl stop "$SERVICE_NAME" >/dev/null 2>&1 || true
-  service_is_active && failed=1
   restore_panel_user_target 'panel-settings' "$SETTINGS_FILE" || failed=1
   restore_panel_user_target 'panel-users' "$USERS_FILE" || failed=1
   restore_panel_user_target 'panel-user-policy' "$USER_POLICY_FILE" || failed=1
-  restore_panel_user_target 'panel-user-usage' "$USER_USAGE_FILE" || failed=1
   restore_panel_user_target 'panel-caddyfile' "$CADDY_CONFIG" || failed=1
   restore_panel_user_target 'panel-status' "$PANEL_STATUS_FILE" || failed=1
   restore_panel_user_target 'panel-clients' "$OUTPUT_DIR" || failed=1
   restore_panel_user_target 'panel-manifest' "$MANIFEST_FILE" || failed=1
   if (( SERVICE_WAS_ACTIVE == 1 )); then
-    systemctl restart "$SERVICE_NAME" >/dev/null 2>&1 || failed=1
-    service_is_active || failed=1
-  else
-    service_is_active && failed=1
+    live_user_change sync || failed=1
   fi
   if (( failed == 0 )); then
     rm -f -- "$TRANSACTION_FILE" || failed=1
@@ -3300,7 +3189,7 @@ can_run_default_proxy_health_check() {
 
 verify_proxy_connect_if_supported() {
   if (( ${#USERNAMES[@]} == 0 )); then
-    info 'CONNECT smoke пропущен: пользователей нет, обработчик прокси отключён.'
+    info 'CONNECT smoke пропущен: пользователей нет, доступ закрыт.'
     return 0
   fi
   if can_run_default_proxy_health_check; then
@@ -4276,7 +4165,7 @@ run_install_flow() {
   local -a artifacts=()
   prepare_plan_artifacts
   artifacts=("$PREPARED_PLAN_FILE" "$PREPARED_USERS_FILE" "$PREPARED_CADDY_FILE")
-  [[ -s "${artifacts[0]}" && -s "${artifacts[1]}" && -s "${artifacts[2]}" ]] ||
+  [[ -s "${artifacts[0]}" && -f "${artifacts[1]}" && ! -L "${artifacts[1]}" && ( -s "${artifacts[1]}" || ${#USERNAMES[@]} == 0 ) && -s "${artifacts[2]}" ]] ||
     die 'Не удалось подготовить plan artifacts.'
   apply_installation "$candidate_binary" "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
 }
@@ -4338,7 +4227,7 @@ apply_state_change() {
   local -a artifacts=()
   prepare_plan_artifacts
   artifacts=("$PREPARED_PLAN_FILE" "$PREPARED_USERS_FILE" "$PREPARED_CADDY_FILE")
-  [[ -s "${artifacts[0]}" && -s "${artifacts[1]}" && -s "${artifacts[2]}" ]] ||
+  [[ -s "${artifacts[0]}" && -f "${artifacts[1]}" && ! -L "${artifacts[1]}" && ( -s "${artifacts[1]}" || ${#USERNAMES[@]} == 0 ) && -s "${artifacts[2]}" ]] ||
     die 'Не удалось подготовить plan artifacts.'
   apply_installation "$candidate_binary" "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}" reuse
 }
@@ -4427,7 +4316,7 @@ PY
   local -a artifacts=()
   prepare_plan_artifacts
   artifacts=("$PREPARED_PLAN_FILE" "$PREPARED_USERS_FILE" "$PREPARED_CADDY_FILE")
-  [[ -s "${artifacts[0]}" && -s "${artifacts[1]}" && -s "${artifacts[2]}" ]] ||
+  [[ -s "${artifacts[0]}" && -f "${artifacts[1]}" && ! -L "${artifacts[1]}" && ( -s "${artifacts[1]}" || ${#USERNAMES[@]} == 0 ) && -s "${artifacts[2]}" ]] ||
     die 'Не удалось подготовить новую конфигурацию подключения.'
 
   begin_transaction
@@ -4836,7 +4725,29 @@ run_panel_user_health_checks() {
   wait_for_panel_public_route
   verify_h2_alpn
   verify_listeners
-  verify_proxy_connect_if_supported
+  if [[ "${1:-}" != preflight ]]; then verify_proxy_connect_if_supported; fi
+}
+
+live_user_change() {
+  local pid
+  pid=$(systemctl show --property=MainPID --value "$SERVICE_NAME") || return 1
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
+  "$(find_python)" - "$USERS_FILE" "$pid" "$1" "${2:-}" "${3:-}" <<'PY'
+import json, socket, struct, sys
+path, pid, operation, username, new_username = sys.argv[1:]
+with open(path, encoding="utf-8") as source:
+    users = [line.rstrip("\r\n").split("\t") for line in source if line.strip()]
+with socket.socket(socket.AF_UNIX) as conn:
+    conn.settimeout(16)
+    conn.connect("/run/naiveproxy-live/users.sock")
+    peer = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+    if peer[0] != int(pid):
+        raise SystemExit("unexpected Caddy peer")
+    request = dict(Operation=operation, Username=username, NewUsername=new_username, Users=users)
+    conn.sendall(json.dumps(request).encode() + b"\n")
+    if json.loads(conn.makefile("rb").readline(128)) is not True:
+        raise SystemExit("Caddy rejected live user change")
+PY
 }
 
 apply_panel_user_state() {
@@ -4861,20 +4772,18 @@ PY
   local -a artifacts=()
   prepare_plan_artifacts
   artifacts=("$PREPARED_PLAN_FILE" "$PREPARED_USERS_FILE" "$PREPARED_CADDY_FILE")
-  [[ -s "${artifacts[0]}" && -s "${artifacts[1]}" && -s "${artifacts[2]}" ]] ||
+  [[ -s "${artifacts[0]}" && -f "${artifacts[1]}" && ! -L "${artifacts[1]}" && ( -s "${artifacts[1]}" || ${#USERNAMES[@]} == 0 ) && -s "${artifacts[2]}" ]] ||
     die 'Не удалось подготовить конфигурацию пользователей.'
 
   if (( TRANSACTION_ARMED != 1 )); then begin_panel_user_transaction; fi
   install_candidate_config "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
   maybe_fail 'config_committed'
   validate_panel_user_candidate
-  systemctl restart "$SERVICE_NAME"
-  service_is_active || die 'Служба прокси не запустилась после изменения пользователей.'
-  maybe_fail 'service_started'
-  run_panel_user_health_checks
   replace_client_bundle "${artifacts[0]}" "${artifacts[1]}"
   maybe_fail 'client_bundle_written'
   install_panel_user_manifest
+  run_panel_user_health_checks preflight
+  live_user_change "$1" "$2" "$3" || die 'Не удалось применить изменения пользователей.'
   rm -f -- "$TRANSACTION_FILE"
   printf '%s\n' 'committed' >"${CURRENT_BACKUP}/status"
   TRANSACTION_COMMITTED=1
@@ -4888,44 +4797,8 @@ validate_panel_user_change_request() {
 }
 
 panel_user_reset_traffic() {
-  local username=$1 python_bin
-  [[ ! -L "$USER_USAGE_FILE" ]] || die 'Файл учёта трафика небезопасен.'
-  begin_panel_user_transaction
-  if [[ ! -e "$USER_USAGE_FILE" ]]; then install -m 0640 -o root -g "$SERVICE_GROUP" /dev/null "$USER_USAGE_FILE"; printf '%s\n' '{"users":{}}' >"$USER_USAGE_FILE"; elif [[ ! -f "$USER_USAGE_FILE" ]]; then die 'Файл учёта трафика небезопасен.'; fi
-  python_bin=$(find_python) || die 'Для сброса трафика нужен Python 3.'
-  "$python_bin" - "$USER_USAGE_FILE" "$username" <<'PY'
-import json, os, stat, sys, tempfile
-path, username = sys.argv[1:3]
-st = os.stat(path, follow_symlinks=False)
-if not stat.S_ISREG(st.st_mode) or st.st_mode & 0o022: raise SystemExit("unsafe traffic usage file")
-fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-with os.fdopen(fd, "r", encoding="utf-8") as source: doc = json.load(source)
-users = doc.setdefault("users", {})
-if not isinstance(users, dict): raise SystemExit("invalid traffic usage document")
-entry = users.setdefault(username, {})
-if not isinstance(entry, dict): raise SystemExit("invalid user traffic record")
-for key in ("used_bytes", "uploaded_bytes", "downloaded_bytes"): entry[key] = 0
-entry["active_sessions"] = 0
-directory = os.path.dirname(path)
-tmp_fd, tmp_path = tempfile.mkstemp(prefix=".user-usage-reset-", dir=directory)
-try:
-    os.fchmod(tmp_fd, stat.S_IMODE(st.st_mode))
-    if os.geteuid() == 0: os.fchown(tmp_fd, st.st_uid, st.st_gid)
-    with os.fdopen(tmp_fd, "w", encoding="utf-8") as target:
-        json.dump(doc, target, ensure_ascii=False, separators=(",", ":")); target.write("\n"); target.flush(); os.fsync(target.fileno())
-    os.replace(tmp_path, path)
-    dir_fd = os.open(directory, os.O_RDONLY); os.fsync(dir_fd); os.close(dir_fd)
-finally:
-    if os.path.exists(tmp_path): os.unlink(tmp_path)
-PY
-  systemctl restart "$SERVICE_NAME"
-  service_is_active || die 'Прокси не запустился после сброса трафика.'
-  run_panel_user_health_checks
-  rm -f -- "$TRANSACTION_FILE"
-  printf '%s\n' 'committed' >"${CURRENT_BACKUP}/status"
-  TRANSACTION_COMMITTED=1
-  TRANSACTION_ARMED=0
-  TRANSACTION_SCOPE='full'
+  live_user_change users.reset-traffic "$1" || die 'Не удалось сбросить трафик.'
+
 }
 panel_user_change_command() {
   noninteractive_guard
@@ -4969,7 +4842,7 @@ panel_user_change_command() {
       begin_panel_user_transaction
       USERNAMES[index]=$new_username
       [[ -z "$password" ]] || PASSWORDS[index]=$password
-      install -d -m 0750 -o root -g "$SERVICE_GROUP" -- "$(dirname "$USER_POLICY_FILE")"
+      [[ -d "$CONFIG_DIR" && ! -L "$CONFIG_DIR" ]] || die "Unsafe configuration directory"
       if [[ ! -e "$USER_POLICY_FILE" ]]; then install -m 0640 -o root -g "$SERVICE_GROUP" /dev/null "$USER_POLICY_FILE"; printf '%s\n' '{"users":{}}' >"$USER_POLICY_FILE"; fi
       "$(find_python)" - "$USER_POLICY_FILE" "$username" "$new_username" <<'PY'
 import json, os, stat, sys, tempfile
@@ -4991,28 +4864,6 @@ try:
 finally:
     if os.path.exists(tmp): os.unlink(tmp)
 PY
-      if [[ -f "$USER_USAGE_FILE" && ! -L "$USER_USAGE_FILE" ]]; then
-        "$(find_python)" - "$USER_USAGE_FILE" "$username" "$new_username" <<'PY'
-import json, os, stat, sys, tempfile
-path, old, new = sys.argv[1:4]
-st=os.stat(path,follow_symlinks=False)
-if not stat.S_ISREG(st.st_mode) or st.st_mode & 0o022: raise SystemExit("unsafe traffic usage file")
-with open(path,encoding="utf-8") as source: doc=json.load(source)
-users=doc.setdefault("users",{})
-if old in users:
-    if new in users: raise SystemExit("new username usage already exists")
-    users[new]=users.pop(old)
-fd,tmp=tempfile.mkstemp(prefix=".user-usage-rename-",dir=os.path.dirname(path))
-try:
-    os.fchmod(fd,stat.S_IMODE(st.st_mode))
-    if os.geteuid()==0: os.fchown(fd,st.st_uid,st.st_gid)
-    with os.fdopen(fd,"w",encoding="utf-8") as target:
-        json.dump(doc,target,ensure_ascii=False,separators=(",",":"));target.write("\n");target.flush();os.fsync(target.fileno())
-    os.replace(tmp,path)
-finally:
-    if os.path.exists(tmp): os.unlink(tmp)
-PY
-      fi
       ;;
     users.reset-traffic)
       (( index >= 0 )) || die 'Пользователь не найден.'
@@ -5025,7 +4876,7 @@ PY
       ;;
   esac
 
-  apply_panel_user_state >/dev/null
+  apply_panel_user_state "$operation" "$username" "$new_username" >/dev/null
   printf '{"ok":true,"username":"%s"}\n' "$username"
 }
 
@@ -5046,7 +4897,7 @@ def call(op,payload=None):
         conn.settimeout(8)
         conn.connect(path)
         conn.sendall((json.dumps(request)+"\n").encode())
-        limit=4*1024*1024 if op=="users.list" else 65536
+        limit=64*1024*1024 if op=="users.list" else 65536
         raw=conn.makefile("rb").readline(limit+1)
     if not raw or len(raw)>limit: raise ValueError("invalid bridge response")
     response=json.loads(raw)
@@ -5057,6 +4908,11 @@ def policy(offset):
 try:
     if operation=="health":
         if call("health").get("status")!="available": raise ValueError("bridge unavailable")
+    elif operation=="diagnostics.local":
+        item=call(operation,{"key":args[0]})
+        labels={"ok":" OK ","error":"FAIL","warning":"WARN","skipped":"SKIP"}
+        print("[{}] {} — {}".format(labels[item["status"]],args[1],item["detail"]))
+        if item["status"]=="error": sys.exit(1)
     elif operation in {"users.list","users.show"}:
         data=call("users.list")
         if operation=="users.show":
@@ -5284,7 +5140,7 @@ diagnose_installation() {
   load_users
   read_panel_basepath
   HEALTH_FAILED=0
-  printf '\nHealthcheck NaiveProxy\nПрокси: %s\nProbe: %s\n' "$DOMAIN" "$PROBE_SECRET"
+  printf '\nДиагностика NaiveProxy\n'
   local service
   for service in "$SERVICE_NAME" "$PANEL_SERVICE_NAME" "$BRIDGE_SERVICE_NAME"; do
     health_item "$service: активен" systemctl is-active --quiet "$service"
@@ -5295,7 +5151,7 @@ diagnose_installation() {
   health_item 'Модуль forwardproxy' caddy_has_forwardproxy "$CADDY_BIN"
   health_item 'Защита исходящих соединений Caddy' /usr/sbin/nft list table inet naiveproxy_egress
   health_item 'Конфигурация Caddy (синтаксис)' validate_panel_user_candidate
-  health_item 'Конфигурация Caddy (проверка модулей и TLS)' runuser -u "$SERVICE_USER" -- env "HOME=$CADDY_DATA_DIR" "XDG_DATA_HOME=$CADDY_DATA_DIR" "XDG_CONFIG_HOME=$CADDY_DATA_DIR" "$CADDY_BIN" validate --config "$CADDY_CONFIG" --adapter caddyfile
+  health_item 'Конфигурация Caddy (проверка модулей и TLS)' runuser -u "$SERVICE_USER" -- env -u NAIVEPROXY_LIVE_SOCKET "HOME=$CADDY_DATA_DIR" "XDG_DATA_HOME=$CADDY_DATA_DIR" "XDG_CONFIG_HOME=$CADDY_DATA_DIR" "$CADDY_BIN" validate --config "$CADDY_CONFIG" --adapter caddyfile
   health_item 'DNS A/AAAA обоих доменов' validate_dns
   health_item 'TLS: домен прокси' health_tls "$DOMAIN"
   if [[ -n "$PROBE_SECRET" ]]; then health_item 'TLS: домен probe' health_tls "$PROBE_SECRET"; fi
@@ -5303,6 +5159,12 @@ diagnose_installation() {
   health_item 'TCP/UDP listeners' verify_listeners
   health_item 'Панель: локальный HTTP API' curl -fsS --max-time 5 "http://127.0.0.1:${PANEL_PORT}/api/health"
   health_item 'Manager bridge: Unix socket API' cli_bridge health
+  local check
+  for check in "control:Сокет управления" "storage:Диск" "traffic:Учёт трафика" "policies:Политики" "subscriptions:Подписки" "backups:Резервные копии"; do
+    if ! cli_bridge diagnostics.local "${check%%:*}" "${check#*:}"; then
+      HEALTH_FAILED=$((HEALTH_FAILED+1))
+    fi
+  done
   health_item 'Панель: публичный HTTPS-маршрут' health_panel_route api/health 200
   health_item 'Панель: защита API от неавторизованных запросов' health_panel_route api/status 401
   if can_run_default_proxy_health_check && (( ${#USERNAMES[@]} > 0 )); then
@@ -5625,7 +5487,7 @@ apply_noninteractive_loaded_plan() {
   local -a artifacts=()
   prepare_plan_artifacts
   artifacts=("$PREPARED_PLAN_FILE" "$PREPARED_USERS_FILE" "$PREPARED_CADDY_FILE")
-  [[ -s "${artifacts[0]}" && -s "${artifacts[1]}" && -s "${artifacts[2]}" ]] ||
+  [[ -s "${artifacts[0]}" && -f "${artifacts[1]}" && ! -L "${artifacts[1]}" && ( -s "${artifacts[1]}" || ${#USERNAMES[@]} == 0 ) && -s "${artifacts[2]}" ]] ||
     die 'Не удалось подготовить plan artifacts.'
   apply_installation "$candidate_binary" "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
 }

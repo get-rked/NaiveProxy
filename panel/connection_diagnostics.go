@@ -85,11 +85,15 @@ func (s *server) connectionDiagnostics(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error":"probe domain is unavailable"})
 		return
 	}
-	result := map[string]any{
-		"connection": inspectConnectionTLS(ctx, cfg.Server.Domain, cfg.Server.ListenPort),
-		"probe": inspectConnectionTLS(ctx, probe, cfg.Server.ListenPort),
-	}
-	writeJSON(w, http.StatusOK, result)
+	primary,secondary:=inspectPair(ctx,cfg.Server.Domain,probe,cfg.Server.ListenPort)
+    writeJSON(w,http.StatusOK,map[string]any{"connection":primary,"probe":secondary})
+}
+
+func inspectPair(ctx context.Context,domain,probe string,port int)(connectionDiagnostics,connectionDiagnostics){
+    primary:=make(chan connectionDiagnostics,1)
+    go func(){ primary<-inspectConnectionTLS(ctx,domain,port) }()
+    secondary:=inspectConnectionTLS(ctx,probe,port)
+    return <-primary,secondary
 }
 
 func inspectConnectionTLS(ctx context.Context, domain string, port int) connectionDiagnostics {

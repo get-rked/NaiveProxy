@@ -191,7 +191,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
 
     def test_project_identity_uses_manager_names(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
-        self.assertIn("NaiveProxy Server Manager", source)
+        self.assertIn("NaiveProxy Server Manager", (PROJECT / "panel/internal/clientconfig/config.go").read_text(encoding="utf-8"))
         self.assertIn("NAIVEPROXY_MANAGER_", source)
         self.assertNotIn("NAIVE_WIZARD_", source)
         self.assertNotIn("naiveproxy-server-wizard", source)
@@ -535,9 +535,15 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         native_h3 = json.loads(
             (output / "native-001-alice-h3.json").read_text(encoding="utf-8")
         )
+        sing_h2 = json.loads(
+            (output / "sing-box-001-alice-h2.json").read_text(encoding="utf-8")
+        )
         sing_h3 = json.loads(
             (output / "sing-box-001-alice-h3.json").read_text(encoding="utf-8")
         )
+        for profile in (sing_h2, sing_h3):
+            self.assertEqual(profile["outbounds"][0]["extra_headers"], {"User-Agent": "sing-box"})
+        self.assertEqual((output / "clients.txt").read_text().splitlines()[0], "NaiveProxy Server Manager")
         self.assertTrue(native_h2["proxy"].startswith("https://"))
         self.assertTrue(native_h3["proxy"].startswith("quic://"))
         self.assertTrue(sing_h3["outbounds"][0]["quic"])
@@ -1235,6 +1241,47 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stdout.splitlines(), ["v2.11.4", "v2.11.4"])
 
+    def test_xcaddy_build_passes_private_environment_to_child(self) -> None:
+        build = self.temp / "build"
+        build.mkdir()
+        fake_caddy = self.temp / "candidate"
+        fake_caddy.write_text(
+            "#!/usr/bin/env bash\n"
+            '[[ "$HOME" == "$EXPECTED_BUILD_HOME" && -d "$HOME" ]] || exit 21\n'
+            '[[ "$XDG_DATA_HOME" == "$HOME" && "$XDG_CONFIG_HOME" == "$HOME" ]] || exit 22\n'
+            '[[ ! -v NAIVEPROXY_LIVE_SOCKET && "$1" == version ]] || exit 23\n'
+            'printf "candidate version\\n"\n'
+            'exit "${EXPECTED_EXIT:-0}"\n',
+            encoding="utf-8",
+        )
+        fake_caddy.chmod(0o700)
+        fake_xcaddy = self.temp / "xcaddy"
+        fake_xcaddy.write_text(
+            "#!/usr/bin/env bash\n"
+            '[[ "$1" == build ]] || exit 24\n'
+            'exec "$2" version\n',
+            encoding="utf-8",
+        )
+        fake_xcaddy.chmod(0o700)
+        command = f"xcaddy_build {to_msys(build)!r} {to_msys(fake_xcaddy)!r} build {to_msys(fake_caddy)!r}"
+        code = (
+            "export NAIVEPROXY_MANAGER_SOURCE_ONLY=1; "
+            f"source {to_msys(SCRIPT)!r}; "
+            "unset HOME XDG_DATA_HOME XDG_CONFIG_HOME; "
+            f"export EXPECTED_BUILD_HOME={to_msys(build / 'build-home')!r}; "
+            "export NAIVEPROXY_LIVE_SOCKET=/live/socket; "
+            f"{command}; "
+            '[[ ! -v HOME && ! -v XDG_DATA_HOME && ! -v XDG_CONFIG_HOME ]]; '
+            '[[ "$NAIVEPROXY_LIVE_SOCKET" == /live/socket ]]; '
+            "export EXPECTED_EXIT=19; "
+            f"if {command}; then exit 99; else [[ $? == 19 ]]; fi"
+        )
+        result = subprocess.run([str(BASH), "-lc", code], capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["candidate version", "candidate version"])
+        source = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn('xcaddy_build "$build_dir" "$xcaddy_bin" build', source)
+
     def test_caddy_module_check_avoids_pipefail_sigpipe(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
         helper = source.split("caddy_has_forwardproxy() {", 1)[1].split(
@@ -1566,12 +1613,13 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("invalid panel base path", result.stderr)
 
-    def test_empty_user_list_disables_proxy_and_probe(self) -> None:
+    def test_empty_user_list_retains_closed_live_handler(self) -> None:
         self.write_users([])
         config = self.render_config()
-        self.assertNotIn("forward_proxy {", config)
+        self.assertIn("forward_proxy {", config)
+        self.assertIn("live_users", config)
         self.assertNotIn("basic_auth ", config)
-        self.assertNotIn("probe_resistance ", config)
+        self.assertIn("probe_resistance ", config)
         self.assertIn("file_server", config)
 
     def test_empty_user_list_is_valid(self) -> None:
@@ -1668,6 +1716,11 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("run_panel_user_health_checks", apply)
         self.assertNotIn("validate_live_candidate", apply)
         self.assertIn("install_panel_user_manifest", apply)
+        self.assertIn("live_user_change", apply)
+        self.assertNotIn("systemctl restart", apply)
+        reset = source.split("panel_user_reset_traffic() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("live_user_change users.reset-traffic", reset)
+        self.assertNotIn("systemctl restart", reset)
 
 
     def test_panel_connection_updates_are_dns_validated_and_transactional(self) -> None:

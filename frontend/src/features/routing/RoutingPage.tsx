@@ -1,4 +1,5 @@
-import React,{useEffect,useState} from "react";
+import RoutingTools from "./RoutingTools";
+import React,{useEffect,useState,useMemo} from "react";
 import {Alert,Button,Card,Input,Modal,Popconfirm,Select,Space,Switch,Table,Tabs,Tag,Tooltip,Typography,message} from "antd";
 import {ArrowDownOutlined,ArrowUpOutlined,DeleteOutlined,EditOutlined,PlusOutlined,ReloadOutlined} from "@ant-design/icons";
 import {actions,kinds,defaultRules,normalizeRouting,moveRule,ruleLabel,ruleKey,preset,type Action,type Kind,type Rule,type Routing,type EditorRouting} from "./routingRules";
@@ -31,18 +32,23 @@ export default function RoutingPage(){
  const [cfg,setCfg]=useState<EditorRouting>();const [loading,setLoading]=useState(false);const [saving,setSaving]=useState(false);const [error,setError]=useState("");
  const [geo,setGeo]=useState<GeoStatus>();const [geoError,setGeoError]=useState("");
  const [editor,setEditor]=useState<Editor>();const [editError,setEditError]=useState("");
+ const [previous,setPrevious]=useState<EditorRouting>();
  const [dirty,setDirty]=useState(false);
- const loadGeo=async()=>{try{setGeo(await $<GeoStatus>("api/routing/geo"));setGeoError("")}catch{setGeoError("Не удалось получить состояние GeoIP/ASN")}};
+ const loadGeo=async()=>{try{const latest=await $<GeoStatus>("api/routing/geo");setGeo(old=>old&&JSON.stringify(old)===JSON.stringify(latest)?old:latest);setGeoError("")}catch{setGeoError("Не удалось получить состояние GeoIP/ASN")}};
  const refreshGeo=async()=>{try{await post("api/routing/geo/refresh",{});await loadGeo();message.success("Обновление баз запущено")}catch{message.error("Не удалось запустить обновление баз")}};
- const assign=(p:Routing)=>{setCfg(normalizeRouting(p));setDirty(false)};
+ const assign=(p:Routing)=>{setCfg(normalizeRouting(p));setDirty(false);setPrevious(undefined)};
  const load=async()=>{setLoading(true);setError("");try{assign(await $<Routing>("api/routing"))}catch{setError("Не удалось загрузить параметры маршрутизации")}finally{setLoading(false)}};
- useEffect(()=>{void load();void loadGeo();const timer=window.setInterval(()=>void loadGeo(),10000);return()=>window.clearInterval(timer)},[]);
+ useEffect(()=>{void load();void loadGeo();const timer=window.setInterval(()=>{if(!document.hidden)void loadGeo()},60000);return()=>window.clearInterval(timer)},[]);
+ useEffect(()=>{if(!geo?.refreshing)return;const id=window.setInterval(()=>void loadGeo(),4000);return()=>window.clearInterval(id)},[geo?.refreshing]);
  const rows=cfg?.rules||[];
- const hasTorrent=!!cfg?.block_torrent||rows.some(r=>r.kind==="torrent");
+ const hasTorrent=!!cfg?.block_torrent||rows.some(r=>!r.disabled&&r.kind==="torrent");
+ const {countryOptions,geositeOptions}=useMemo(()=>{
  const countryNames=new Intl.DisplayNames(["ru"],{type:"region"});
  const countryOptions=[{value:"private",label:"geo:private — локальная сеть"},...(geo?.countries||["ru","by"]).map(code=>({value:code,label:"geo:"+code+" — "+(countryNames.of(code.toUpperCase())||code)})),...(geo?.geo_named||[]).filter(code=>code!=="private").map(code=>({value:code,label:"geo:"+code}))];
  const geositeOptions=(geo?.geosites||["apple","category-ads-all"]).map(code=>({value:code,label:"geosite:"+code}));
- const patch=(p:Partial<EditorRouting>)=>{setCfg(old=>old?{...old,...p}:old);setDirty(true)};
+ return {countryOptions,geositeOptions};
+ },[geo]);
+ const patch=(p:Partial<EditorRouting>)=>{setPrevious(cfg);setCfg(old=>old?{...old,...p}:old);setDirty(true)};
  const setRows=(next:Rule[])=>patch({rules:next});
  const reset=()=>patch({enabled:true,block_torrent:true,routing_version:2,split_dns:true,sniff:true,interval:"24h",direct_dns:"77.88.8.8",proxy_dns:"1.1.1.1",proxy_dns_tls_name:"",rules:defaultRules()});
  const openEditor=(index:number)=>{setEditError("");setEditor({index,rule:index<0?preset("direct","domain"): {...rows[index]}})};
@@ -68,8 +74,9 @@ export default function RoutingPage(){
  const cols=[
   {title:"№",width:56,render:(_:unknown,r:TableRule)=>r.index+1},
   {title:"Действие",width:110,render:(_:unknown,r:TableRule)=>{const a=actions.find(a=>a.value===r.action)!;return <Tag color={a.color}>{a.label}</Tag>}},
-  {title:"Тип",width:200,render:(_:unknown,r:TableRule)=>r.fallback?"По умолчанию":r.kind==="torrent"?"protocol:":r.kind},
-  {title:"Правило",render:(_:unknown,r:TableRule)=><Typography.Text code={!r.fallback} style={{overflowWrap:"anywhere"}}>{r.fallback?"Весь остальной трафик (TCP)":ruleLabel(r)}</Typography.Text>},
+  {title:"Вкл.",width:68,render:(_:unknown,r:TableRule)=>r.fallback?null:<Switch size="small" aria-label={"Правило "+(r.index+1)} checked={!r.disabled} disabled={saving} onChange={enabled=>setRows(rows.map((v,i)=>i===r.index?{...v,disabled:!enabled}:v))}/>},
+  {title:"Тип",width:120,render:(_:unknown,r:TableRule)=>r.fallback?"По умолчанию":r.kind==="torrent"?"protocol:":r.kind},
+  {title:"Правило",render:(_:unknown,r:TableRule)=><><Typography.Text disabled={r.disabled} code={!r.fallback} style={{overflowWrap:"anywhere"}}>{r.fallback?"Весь остальной трафик (TCP)":ruleLabel(r)}</Typography.Text>{r.comment&&<div style={{overflowWrap:"anywhere"}}><Typography.Text type="secondary">{r.comment}</Typography.Text></div>}</>},
   {title:"Управление",width:176,render:(_:unknown,r:TableRule)=>r.fallback?<Typography.Text type="secondary">Последнее правило</Typography.Text>:<Space size={2}>
    <Tooltip title="Выше"><Button aria-label="Поднять правило" type="text" size="small" icon={<ArrowUpOutlined/>} disabled={saving||r.index===0} onClick={()=>setRows(moveRule(rows,r.index,r.index-1))}/></Tooltip>
    <Tooltip title="Ниже"><Button aria-label="Опустить правило" type="text" size="small" icon={<ArrowDownOutlined/>} disabled={saving||r.index===rows.length-1} onClick={()=>setRows(moveRule(rows,r.index,r.index+1))}/></Tooltip>
@@ -83,6 +90,7 @@ export default function RoutingPage(){
  {error&&<Alert type="error" showIcon message={error}/>}
  <Card title="Клиентская маршрутизация" loading={loading} extra={<Space wrap>
   <Popconfirm title="Загрузить сохранённые настройки?" description="Несохранённые изменения будут потеряны." disabled={!dirty} onConfirm={()=>void load()}><Button icon={<ReloadOutlined/>} disabled={saving} onClick={()=>{if(!dirty)void load()}}>Обновить</Button></Popconfirm>
+  <Button disabled={saving||!previous} onClick={()=>{if(previous){setCfg(previous);setPrevious(cfg);setDirty(true)}}}>Вернуть предыдущий вариант</Button>
   <Button type="primary" loading={saving} disabled={!cfg||!dirty} onClick={()=>void save()}>Сохранить</Button>
  </Space>}>{cfg&&<Space direction="vertical" size="middle" style={{width:"100%"}}>
   <Space wrap><Switch checked={cfg.enabled} disabled={saving} onChange={enabled=>patch({enabled})}/><Typography.Text strong>Включить клиентскую маршрутизацию</Typography.Text>{dirty&&<Tag color="gold">Не сохранено</Tag>}</Space>
@@ -93,8 +101,14 @@ export default function RoutingPage(){
  <Card title="Правила маршрутизации" extra={cfg&&<Space wrap><Popconfirm title="Восстановить настройки по умолчанию?" description="Текущая таблица и DNS будут заменены. Сохраните изменения для применения." onConfirm={reset}><Button disabled={saving}>По умолчанию</Button></Popconfirm><Button type="primary" icon={<PlusOutlined/>} disabled={saving||rows.length>=100} onClick={()=>openEditor(-1)}>Добавить правило</Button></Space>}>
  {cfg&&<>
   <Typography.Paragraph type="secondary">Правила проверяются сверху вниз. geo: — доменные зоны страны и GeoIP (или именованный сетевой набор), geosite: — домены сервиса и IP, если есть соответствующий набор, domain: — домен и поддомены, ip: — IP/CIDR, asn: — номер автономной системы. DNS сначала сопоставляет домены, затем IP/ASN по ответу резолвера. Блокировка BitTorrent имеет приоритет над правилами таблицы и применяется только к распознанному протоколу, без автоматической блокировки сайтов и DNS.</Typography.Paragraph>
-  <Table<TableRule> size="middle" pagination={false} scroll={{x:760}} rowKey={r=>r.fallback?"fallback":ruleKey(r)} columns={cols} dataSource={[...rows.map((r,index)=>({...r,index})),{action:"proxy",kind:"domain",value:"*",index:rows.length,fallback:true}]}/>
-  <Typography.Paragraph type="secondary" style={{marginTop:8,marginBottom:0}}>Не поддерживаемый NaiveProxy UDP отклоняется. Для Direct UDP разрешён. Блокировка торрентов по протоколу и известным доменам не гарантирует обнаружение зашифрованного или замаскированного трафика.</Typography.Paragraph>
+  <RoutingTools cfg={cfg} busy={saving||loading} onDraft={draft=>{patch(draft);message.success("Черновик загружен. Проверьте правила перед сохранением.")}}/>
+  <Table<TableRule> style={{marginTop:16}} onRow={row=>row.fallback||saving?{}:{
+    draggable:true,
+    onDragStart:e=>e.dataTransfer.setData("application/x-route-index",String(row.index)),
+    onDragOver:e=>e.preventDefault(),
+    onDrop:e=>{e.preventDefault();const index=e.dataTransfer.getData("application/x-route-index");if(/^\d+$/.test(index))setRows(moveRule(rows,Number(index),row.index))}
+  }} size="middle" pagination={false} scroll={{x:760}} rowKey={r=>r.fallback?"fallback":ruleKey(r)} columns={cols} dataSource={[...rows.map((r,index)=>({...r,index})),{action:"proxy",kind:"domain",value:"*",index:rows.length,fallback:true}]}/>
+  <Typography.Paragraph type="secondary" style={{marginTop:8,marginBottom:0}}>Не поддерживаемый NaiveProxy UDP отклоняется. Для Direct UDP разрешён. Блокировка по протоколу не гарантирует обнаружение зашифрованного или замаскированного трафика.</Typography.Paragraph>
  </>}
  </Card>
  <Card title="Двойной DNS">{cfg&&<Space direction="vertical" size="middle" style={{width:"100%"}}>
@@ -118,6 +132,7 @@ export default function RoutingPage(){
   <label style={{display:"grid",gap:6}}>Тип правила<Select<Kind> value={editor.rule.kind} options={kinds} onChange={kind=>edit({kind,value:""})}/></label>
   {editor.rule.kind==="geo"||editor.rule.kind==="geosite"?<label style={{display:"grid",gap:6}}>Набор правил<Select showSearch optionFilterProp="label" placeholder="Поиск по коду или названию" value={editor.rule.value||undefined} options={editor.rule.kind==="geo"?countryOptions:geositeOptions} onChange={value=>edit({value})}/><Typography.Text type="secondary">{editor.rule.kind==="geo"?countryOptions.length+" доступных наборов":geositeOptions.length+" доступных наборов"}</Typography.Text></label>:
   ["domain","ip","asn"].includes(editor.rule.kind)?<label style={{display:"grid",gap:6}}>Значение<Input value={editor.rule.value} placeholder={editor.rule.kind==="asn"?"13335 или AS13335":editor.rule.kind==="ip"?"192.0.2.0/24":"example.org"} onChange={e=>edit({value:e.target.value})}/></label>:<Typography.Text type="secondary">Унаследованное правило BitTorrent. Для блокировки используйте переключатель.</Typography.Text>}
+  <label style={{display:"grid",gap:6}}>Комментарий<Input maxLength={120} value={editor.rule.comment||""} onChange={e=>edit({comment:e.target.value})}/></label>
   {editError&&<Alert type="error" message={editError}/>}
  </Space>}
  </Modal></>

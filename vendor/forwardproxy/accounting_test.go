@@ -36,7 +36,8 @@ func TestAccountingStorePersistsTrafficAndResetsLiveSessions(t *testing.T) {
 	if err := store.addBytes("alice", 12345); err != nil { t.Fatal(err) }
 	if got := store.usage("alice"); got.UsedBytes != 12345 || got.ActiveSessions != 1 || got.LastRemoteIP!="203.0.113.8" || got.LastUserAgent!="ExampleClient/1.0" { t.Fatalf("unexpected live usage: %+v", got) }
 	if err := store.session("alice", -1, "203.0.113.8", "ExampleClient/1.0"); err != nil { t.Fatal(err) }
-	reloaded, err := newAccountingStore(path)
+	if err:=store.flush();err!=nil{t.Fatal(err)}
+ reloaded, err := newAccountingStore(path)
 	if err != nil { t.Fatal(err) }
 	if got := reloaded.usage("alice"); got.UsedBytes != 12345 || got.ActiveSessions != 0 || got.ActiveDevices != 0 || len(got.ActiveDeviceDetails) != 1 || got.ActiveDeviceDetails[0].Active { t.Fatalf("usage or device history was not safely restored: %+v", got) }
 }
@@ -56,6 +57,8 @@ func TestAccountingStorePersistsGeoIPAndDeviceHistory(t *testing.T) {
  if err := store.session("alice", 1, "8.8.8.8", "ExampleClient/1.0"); err != nil { t.Fatal(err) }
  if err := store.session("alice", -1, "8.8.8.8", "ExampleClient/1.0"); err != nil { t.Fatal(err) }
 
+ store.enrich(<-store.geoJobs)
+ if err:=store.flush();err!=nil{t.Fatal(err)}
  raw, err := os.ReadFile(path)
  if err != nil { t.Fatal(err) }
  var doc accountUsageDocument

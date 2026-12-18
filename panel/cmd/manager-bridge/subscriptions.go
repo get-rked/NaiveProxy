@@ -1,6 +1,7 @@
 package main
 
 import (
+ "naiveproxy-panel/internal/clientconfig"
 	"bytes"
 	"crypto/rand"
 	"crypto/subtle"
@@ -289,19 +290,9 @@ func singBoxSubscriptionWithRouting(rawLink string, routing clientRouting) (stri
 	}
 	server := parsed.Hostname()
 	const outboundTag = "naive-out"
-	outbound := map[string]any{
-		"type": "naive",
-		"tag": outboundTag,
-		"server": server,
-		"server_port": port,
-		"username": username,
-		"password": password,
-		"insecure_concurrency": 0,
-		"quic": false,
-		"domain_resolver": "bootstrap-dns",
-		"tls": map[string]any{"enabled": true, "server_name": server},
-	}
-	// sing-box GUI clients on iOS need a complete VPN configuration, not
+	outbound := (clientconfig.Profile{Server:server,Port:port,Username:username,Password:password}).Outbound(outboundTag,false)
+    outbound["domain_resolver"]="bootstrap-dns"
+    // sing-box GUI clients on iOS need a complete VPN configuration, not
 	// merely an outbound definition. The TUN inbound is consumed by the
 	// app's NetworkExtension; route.final sends all traffic through Naive.
 	result := map[string]any{
