@@ -1,6 +1,7 @@
 package main
 
 import (
+ "naiveproxy-panel/internal/clientconfig"
 	"bufio"
 	"bytes"
 	"context"
@@ -935,6 +936,13 @@ func prepareSocket(path, group string) (net.Listener, error) {
 }
 
 func main() {
+    if len(os.Args)==5 && os.Args[1]=="--render-clients" {
+        if err:=clientconfig.Render(os.Args[2],os.Args[3],os.Args[4]);err!=nil {
+            fmt.Fprintln(os.Stderr,"client export failed:",err)
+            os.Exit(1)
+        }
+        return
+    }
 	socket := flag.String("socket", "/run/naiveproxy-manager-panel/panel.sock", "Unix socket path")
 	statusFile := flag.String("status-file", "/opt/NaiveProxy/panel-data/panel-status.json", "sanitized panel status snapshot")
 	clientsDir := flag.String("clients-dir", "/opt/NaiveProxy/clients", "private client export directory")
@@ -1147,7 +1155,9 @@ func readJSONFile(path string, limit int64, output any) error {
 	if err := syscall.Fstat(fd, &stat); err != nil || stat.Mode&syscall.S_IFMT != syscall.S_IFREG || stat.Mode&0022 != 0 {
 		return errors.New("unsafe metadata file")
 	}
-	decoder := json.NewDecoder(io.LimitReader(file, limit))
+	var source io.Reader=file
+    if limit>0 { source=io.LimitReader(file,limit) }
+    decoder := json.NewDecoder(source)
 	if err := decoder.Decode(output); err != nil { return err }
 	if err := decoder.Decode(new(any)); err != io.EOF { return errors.New("metadata has trailing data") }
 	return nil
@@ -1158,7 +1168,7 @@ func (b bridge) userDetails(usernames []string) (map[string]userDetails, error) 
 	usage := accountUsageDocument{Users:map[string]accountUsage{}}
 	if b.policyFile != "" { if _, err := os.Lstat(b.policyFile); err != nil { return nil, err } }
 	if err := readJSONFile(b.policyFile, 1<<20, &policies); err != nil { return nil, err }
-	if err := readJSONFile(b.usageFile, 4<<20, &usage); err != nil { return nil, err }
+	if err := readJSONFile(b.usageFile, 0, &usage); err != nil { return nil, err }
 	result := make(map[string]userDetails, len(usernames))
 	for _, username := range usernames {
 		p, u := policies.Users[username], usage.Users[username]

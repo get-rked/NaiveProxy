@@ -1571,12 +1571,13 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("invalid panel base path", result.stderr)
 
-    def test_empty_user_list_disables_proxy_and_probe(self) -> None:
+    def test_empty_user_list_retains_closed_live_handler(self) -> None:
         self.write_users([])
         config = self.render_config()
-        self.assertNotIn("forward_proxy {", config)
+        self.assertIn("forward_proxy {", config)
+        self.assertIn("live_users", config)
         self.assertNotIn("basic_auth ", config)
-        self.assertNotIn("probe_resistance ", config)
+        self.assertIn("probe_resistance ", config)
         self.assertIn("file_server", config)
 
     def test_empty_user_list_is_valid(self) -> None:
@@ -1673,6 +1674,11 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("run_panel_user_health_checks", apply)
         self.assertNotIn("validate_live_candidate", apply)
         self.assertIn("install_panel_user_manifest", apply)
+        self.assertIn("live_user_change", apply)
+        self.assertNotIn("systemctl restart", apply)
+        reset = source.split("panel_user_reset_traffic() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("live_user_change users.reset-traffic", reset)
+        self.assertNotIn("systemctl restart", reset)
 
 
     def test_panel_connection_updates_are_dns_validated_and_transactional(self) -> None:
