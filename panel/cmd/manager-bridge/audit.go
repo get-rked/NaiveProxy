@@ -167,7 +167,14 @@ func(b bridge) auditList(req request)response{
  if len(req.Payload)!=0&&string(req.Payload)!="null"{return response{Error:"unexpected payload"}}
  lock,err:=b.auditLock();if err!=nil{return response{Error:"audit unavailable"}};defer lock.Close()
  events:=[]auditEvent{}
- for i:=auditpolicy.MaxSegments;i>=0;i--{if err=b.readAuditFile(i,func(v auditEvent,_ []byte){events=append(events,v);if req.Operation!="audit.export"&&len(events)>300{events=events[1:]}});err!=nil{return response{Error:"audit unavailable"}}}
+ if req.Operation=="audit.export" {
+  for i:=auditpolicy.MaxSegments;i>=0;i--{
+   if err=b.readAuditFile(i,func(v auditEvent,_ []byte){events=append(events,v)});err!=nil{return response{Error:"audit unavailable"}}
+  }
+ }else{
+  events,err=b.recentAuditLocked(300)
+  if err!=nil{return response{Error:"audit unavailable"}}
+ }
  return response{OK:true,Data:map[string]any{"events":events}}
 }
 func(b bridge) auditManage(req request)response{

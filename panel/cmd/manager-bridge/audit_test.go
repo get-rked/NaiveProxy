@@ -47,3 +47,25 @@ func TestRootAuditLegacyMigration(t *testing.T){
  got:=b.auditList(request{Operation:"audit.list"});if !got.OK{t.Fatal(got)}
  events:=got.Data.(map[string]any)["events"].([]auditEvent);if len(events)!=1||events[0].Action!="legacy"{t.Fatal(events)}
 }
+
+func TestRootAuditRecentAcrossSegments(t *testing.T) {
+ b:=bridge{auditDir:t.TempDir()}
+ for i:=0;i<2;i++{
+  f,err:=os.OpenFile(b.auditPath(i),os.O_CREATE|os.O_WRONLY,0600)
+  if err!=nil{t.Fatal(err)}
+  for n:=1;n<=211;n++{
+   if err:=json.NewEncoder(f).Encode(auditEvent{At:int64((1-i)*211+n),Action:"users.update",Target:strings.Repeat("x",597+n%73)});err!=nil{t.Fatal(err)}
+  }
+  if _,err:=f.WriteString("{broken record}\n");err!=nil{t.Fatal(err)}
+  if err:=f.Close();err!=nil{t.Fatal(err)}
+ }
+ for op,count:=range map[string]int{"audit.list":300,"audit.export":422}{
+  result:=b.auditList(request{Operation:op})
+  if !result.OK{t.Fatal(result.Error)}
+  events:=result.Data.(map[string]any)["events"].([]auditEvent)
+  if len(events)!=count{t.Fatal(op,len(events))}
+  for i,e:=range events{
+   if e.At!=int64(423-count+i){t.Fatal(op,i,e.At)}
+  }
+ }
+}

@@ -83,4 +83,12 @@ func TestActionsAfterClearAndRestart(t *testing.T){
  poll(0)
  events=append(events,actionEvent{auditEntry{now,"bridge","operation.finish","another","failed"},"five"})
  poll(1)
+ events=append(events,actionEvent{auditEntry{now,"cli","cli.change_panel_basepath_flow","","started"},"six"})
+ poll(1)
+ events=append(events,actionEvent{auditEntry{now,"cli","cli.change_panel_basepath_flow","","completed"},"seven"})
+ poll(2)
+ if err=h.clearNotices(context.Background());err!=nil{t.Fatal(err)}
+ poll(0)
+ events=append(events,actionEvent{auditEntry{now,"cli","cli.change_panel_basepath_flow","","completed"},"eight"})
+ poll(1)
 }

@@ -18,8 +18,17 @@ type actionEvent struct {
 }
 
 var actionLabels = map[string]string{
-	"panel.set-domains": "Изменение доменов", "panel.rotate-basepath": "Смена адреса панели", "panel.reset-admin": "Сброс администратора", "panel.reset-totp": "Сброс второго фактора", "cli.cleanup": "Очистка временных файлов",
-	"users.create": "Создание пользователя", "users.delete": "Удаление пользователя",
+	"cli.change_panel_domains_flow":  "Настройка доменов",
+	"cli.change_panel_basepath_flow": "Настройка адреса панели",
+	"cli.change_panel_admin_flow":    "Настройка администратора",
+	"cli.cleanup_managed_garbage":    "Очистка временных файлов",
+	"audit.clear":                    "Очистка журнала событий",
+	"panel.set-domains":              "Изменение доменов",
+	"panel.rotate-basepath":          "Смена адреса панели",
+	"panel.reset-admin":              "Сброс администратора",
+	"panel.reset-totp":               "Сброс второго фактора",
+	"cli.cleanup":                    "Очистка временных файлов",
+	"users.create":                   "Создание пользователя", "users.delete": "Удаление пользователя",
 	"users.rename": "Переименование пользователя", "users.rotate": "Смена пароля",
 	"users.update": "Изменение лимитов и доступа", "users.reset-traffic": "Сброс трафика",
 	"users.subscription.rotate": "Обновление подписки", "routing.update": "Изменение маршрутизации",
@@ -77,6 +86,8 @@ func (h *historyStore) importActions(ctx context.Context, events []actionEvent, 
 		switch e.Status {
 		case "failed", "error":
 			level, detail = "error", "Ошибка"
+		case "completed":
+			detail = "Завершено"
 		case "ok", "succeeded":
 		default:
 			continue

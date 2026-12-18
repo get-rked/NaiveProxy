@@ -3017,13 +3017,13 @@ install_admin_recovery_keys() {
   install_file_atomically "${ADMIN_RECOVERY_STAGE}/public.pem" "$ADMIN_RECOVERY_PUBLIC_KEY" 0644 root root
 }
 read_panel_basepath() {
-  PANEL_BASEPATH=$("$(find_python)" -c 'import json,re,sys; v=json.load(open(sys.argv[1]))["base_path"]; assert re.fullmatch(r"[A-Za-z0-9_-]{32,64}",v); print(v)' "$PANEL_AUTH_FILE")
+  PANEL_BASEPATH=$("$PANEL_BIN" -auth-file "$PANEL_AUTH_FILE" -print-basepath)
 }
 show_panel_credentials() {
   load_settings
   read_panel_basepath
   printf 'URL: https://%s/%s/login\n' "$DOMAIN" "$PANEL_BASEPATH"
-  "$PANEL_BIN" -auth-file "$PANEL_AUTH_FILE" -admin-recovery-private-key "$ADMIN_RECOVERY_KEY" -show-admin | "$(find_python)" -c 'import json,sys; d=json.load(sys.stdin); print("Логин: "+json.dumps(d["username"],ensure_ascii=False)); print("Пароль: "+json.dumps(d["password"],ensure_ascii=False) if d.get("password") else "Пароль: не сохранён для восстановления. Смените его в панели или сгенерируйте новые данные.")'
+  "$PANEL_BIN" -auth-file "$PANEL_AUTH_FILE" -admin-recovery-private-key "$ADMIN_RECOVERY_KEY" -show-admin | "$PANEL_BIN" -format-credentials recovered
 }
 change_panel_domains_flow() {
   load_settings
@@ -3075,15 +3075,7 @@ prepare_panel_auth_candidate() {
     chmod 0600 "$PANEL_CREDENTIALS_FILE"
     "$PREPARED_PANEL_CANDIDATE" -init-admin -auth-file "$PANEL_AUTH_CANDIDATE" -admin-recovery-public-key "${ADMIN_RECOVERY_STAGE}/public.pem" >"$PANEL_CREDENTIALS_FILE"
   fi
-  PANEL_BASEPATH=$("$(find_python)" - "$PANEL_AUTH_CANDIDATE" <<'PY'
-import json, re, sys
-with open(sys.argv[1], encoding="utf-8") as fh:
-    value = json.load(fh).get("base_path", "")
-if not re.fullmatch(r"[A-Za-z0-9_-]{32,64}", value):
-    raise SystemExit("invalid panel base path in auth file")
-print(value)
-PY
-)
+  PANEL_BASEPATH=$("$PREPARED_PANEL_CANDIDATE" -auth-file "$PANEL_AUTH_CANDIDATE" -print-basepath)
   chmod 0600 "$PANEL_AUTH_CANDIDATE"
 }
 
@@ -3154,12 +3146,8 @@ apply_installation() {
   prune_completed_update_snapshots "$CURRENT_BACKUP" || warn 'Не удалось очистить старые автоматические снимки; установка сохранена.'
   remove_legacy_management_link
   if [[ -n "$PANEL_CREDENTIALS_FILE" && -f "$PANEL_CREDENTIALS_FILE" ]]; then
-    local panel_login panel_password panel_url python_bin
-    python_bin=$(find_python)
-    panel_login=$("$python_bin" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["username"])' "$PANEL_CREDENTIALS_FILE")
-    panel_password=$("$python_bin" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["password"])' "$PANEL_CREDENTIALS_FILE")
-    panel_url="https://${DOMAIN}/${PANEL_BASEPATH}/login"
-    printf '\nДоступ к панели (сохраните эти данные сейчас):\nURL: %s\nЛогин: %s\nПароль: %s\n\n' "$panel_url" "$panel_login" "$panel_password" >&2
+    printf '\nДоступ к панели (сохраните эти данные сейчас):\nURL: https://%s/%s/login\n' "$DOMAIN" "$PANEL_BASEPATH" >&2
+    "$PANEL_BIN" -format-credentials generated <"$PANEL_CREDENTIALS_FILE" >&2
   fi
 }
 
@@ -4738,34 +4726,27 @@ apply_manifest_noninteractive() {
 
 change_panel_basepath_flow() {
   load_settings
-  load_users
+  assert_sensitive_file_security "$USERS_FILE" users.tsv
   [[ -x "$PANEL_BIN" && -f "$PANEL_AUTH_FILE" && ! -L "$PANEL_AUTH_FILE" ]] ||
     die 'Панель или файл авторизации не найдены.'
-  local python_bin candidate plan_file users_file caddy_candidate old_auth old_caddy new_basepath
-  python_bin=$(find_python)
-  new_basepath=$("$python_bin" -c 'import secrets; print(secrets.token_urlsafe(24))')
-  [[ "$new_basepath" =~ ^[A-Za-z0-9_-]{32,64}$ ]] || die 'Не удалось создать безопасный basePath.'
+  local candidate caddy_candidate old_auth old_caddy
   if [[ "${1:-}" != --yes ]]; then
     confirm 'Изменить секретный адрес панели? Старый адрес после применения перестанет работать.' 'no' ||
       { info 'Изменение basePath отменено.'; return 0; }
   fi
   candidate=$(mktemp "${RUNTIME_DIR}/panel-auth-basepath.XXXXXX")
-  plan_file=$(mktemp "${RUNTIME_DIR}/panel-plan-basepath.XXXXXX")
-  users_file=$(mktemp "${RUNTIME_DIR}/panel-users-basepath.XXXXXX")
   caddy_candidate=$(mktemp "${RUNTIME_DIR}/panel-caddy-basepath.XXXXXX")
   old_auth=$(mktemp "${RUNTIME_DIR}/panel-auth-previous.XXXXXX")
   old_caddy=$(mktemp "${RUNTIME_DIR}/panel-caddy-previous.XXXXXX")
   cp -- "$PANEL_AUTH_FILE" "$candidate"
   cp -- "$PANEL_AUTH_FILE" "$old_auth"
   cp -- "$CADDY_CONFIG" "$old_caddy"
-  chmod 0600 "$candidate" "$old_auth" "$old_caddy" "$plan_file" "$users_file" "$caddy_candidate"
-  "$PANEL_BIN" -auth-file "$candidate" -set-basepath "$new_basepath"
-  PANEL_BASEPATH=$new_basepath
-  write_plan_json "$plan_file"
-  write_users_file "$users_file"
-  render_caddyfile "$plan_file" "$users_file" "$PANEL_BASEPATH" >"$caddy_candidate"
-  if ! runuser -u "$SERVICE_USER" -- env "HOME=$CADDY_DATA_DIR" "XDG_DATA_HOME=$CADDY_DATA_DIR" "XDG_CONFIG_HOME=$CADDY_DATA_DIR" \
-      "$CADDY_BIN" adapt --config "$caddy_candidate" --adapter caddyfile --validate >/dev/null; then
+  chmod 0600 "$candidate" "$old_auth" "$old_caddy" "$caddy_candidate"
+  PANEL_BASEPATH=$("$PANEL_BIN" -auth-file "$candidate" -rotate-basepath)
+  render_caddyfile "$SETTINGS_FILE" "$USERS_FILE" "$PANEL_BASEPATH" >"$caddy_candidate"
+  # The root-only staging directory must stay inaccessible to the service.
+  if ! runuser -u "$SERVICE_USER" -- env -u NAIVEPROXY_LIVE_SOCKET "HOME=$CADDY_DATA_DIR" "XDG_DATA_HOME=$CADDY_DATA_DIR" "XDG_CONFIG_HOME=$CADDY_DATA_DIR" \
+      "$CADDY_BIN" adapt --config - --adapter caddyfile --validate <"$caddy_candidate" >/dev/null; then
     die 'Новая конфигурация Caddy не прошла проверку; действующие настройки не изменены.'
   fi
   install_file_atomically "$candidate" "$PANEL_AUTH_FILE" 0600 "$PANEL_USER" "$PANEL_GROUP"
@@ -4790,7 +4771,7 @@ change_panel_admin_flow() {
     die 'Панель или файл авторизации не найдены.'
   load_settings
   read_panel_basepath
-  local candidate old_auth credentials_file python_bin panel_login panel_password panel_url
+  local candidate old_auth credentials_file credentials panel_url
   if [[ "${1:-}" != --yes ]]; then
     confirm 'Сгенерировать новые логин и пароль администратора? Старые данные перестанут работать.' 'no' ||
       { info 'Генерация новых данных администратора отменена.'; return 0; }
@@ -4803,10 +4784,7 @@ change_panel_admin_flow() {
   chmod 0600 "$candidate" "$old_auth" "$credentials_file"
   "$PANEL_BIN" -auth-file "$candidate" -admin-recovery-public-key "$ADMIN_RECOVERY_PUBLIC_KEY" -generate-admin >"$credentials_file" ||
     die 'Не удалось сгенерировать новые данные администратора. Текущие данные сохранены.'
-  python_bin=$(find_python)
-  panel_login=$("$python_bin" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["username"])' "$credentials_file")
-  panel_password=$("$python_bin" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["password"])' "$credentials_file")
-  [[ -n "$panel_login" && -n "$panel_password" ]] ||
+  credentials=$("$PANEL_BIN" -format-credentials generated <"$credentials_file") ||
     die 'Генератор вернул неполные данные. Текущие данные сохранены.'
   install_file_atomically "$candidate" "$PANEL_AUTH_FILE" 0600 "$PANEL_USER" "$PANEL_GROUP"
   if ! systemctl restart "$PANEL_SERVICE_NAME" || ! systemctl is-active --quiet "$PANEL_SERVICE_NAME"; then
@@ -4816,7 +4794,7 @@ change_panel_admin_flow() {
   fi
   install_manifest
   panel_url="https://${DOMAIN}/${PANEL_BASEPATH}/login"
-  printf '\nНовые данные администратора панели (сохраните их сейчас):\nURL: %s\nЛогин: %s\nПароль: %s\n\n' "$panel_url" "$panel_login" "$panel_password" >&2
+  printf '\nНовые данные администратора панели (сохраните их сейчас):\nURL: %s\n%s\n\n' "$panel_url" "$credentials" >&2
   success 'Данные администратора успешно сгенерированы и применены.'
 }
 
