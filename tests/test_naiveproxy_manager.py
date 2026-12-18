@@ -191,7 +191,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
 
     def test_project_identity_uses_manager_names(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
-        self.assertIn("NaiveProxy Server Manager", source)
+        self.assertIn("NaiveProxy Server Manager", (PROJECT / "panel/internal/clientconfig/config.go").read_text(encoding="utf-8"))
         self.assertIn("NAIVEPROXY_MANAGER_", source)
         self.assertNotIn("NAIVE_WIZARD_", source)
         self.assertNotIn("naiveproxy-server-wizard", source)
@@ -543,6 +543,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         )
         for profile in (sing_h2, sing_h3):
             self.assertEqual(profile["outbounds"][0]["extra_headers"], {"User-Agent": "sing-box"})
+        self.assertEqual((output / "clients.txt").read_text().splitlines()[0], "NaiveProxy Server Manager")
         self.assertTrue(native_h2["proxy"].startswith("https://"))
         self.assertTrue(native_h3["proxy"].startswith("quic://"))
         self.assertTrue(sing_h3["outbounds"][0]["quic"])

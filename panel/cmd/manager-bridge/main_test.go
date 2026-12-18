@@ -590,3 +590,15 @@ func TestBridgeRejectsInvalidACLPreset(t *testing.T) {
   if b.handle(request{Operation:"acl.update",Payload:json.RawMessage(payload)}).OK{t.Fatalf("invalid ACL mutation accepted: %s",payload)}
  }
 }
+
+func TestBridgeReadsUsageBeyondFourMiB(t *testing.T) {
+    path:=filepath.Join(t.TempDir(),"usage.json")
+    data:=`{"users":{"alice":{"used_bytes":123,"active_device_details":[`+
+        strings.Repeat(`{"remote_ip":"192.0.2.1","user_agent":"`+strings.Repeat("x",1024)+`"},`,4096)+
+        `{"remote_ip":"192.0.2.2"}]}}}`
+    if err:=os.WriteFile(path,[]byte(data),0600);err!=nil { t.Fatal(err) }
+    details,err:=(bridge{usageFile:path}).userDetails([]string{"alice"})
+    if err!=nil || details["alice"].UsedBytes!=123 || len(details["alice"].ActiveDeviceDetails)!=4097 {
+        t.Fatalf("incomplete large snapshot: %v",err)
+    }
+}

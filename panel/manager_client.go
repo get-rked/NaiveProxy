@@ -1,6 +1,7 @@
 package main
 
 import (
+ "bytes"
 	"bufio"
 	"context"
 	"encoding/json"
@@ -89,7 +90,8 @@ func (c *managerClient) call(ctx context.Context, operation string, payload any,
 	limit:=managerMessageLimit
  payloadLimit:=managerMessageLimit/2
  if operation=="decoy.get"||operation=="decoy.update" {limit=managerDecoyMessageLimit;payloadLimit=decoyRequestLimit-1024}
- if operation=="users.list"||operation=="audit.list" {limit=4*1024*1024}
+ if operation=="users.list" {limit=64*1024*1024}
+ if operation=="audit.list" {limit=4*1024*1024}
  if operation=="audit.export" {limit=40*1024*1024}
  var raw json.RawMessage
 	if payload != nil {
@@ -127,7 +129,7 @@ func (c *managerClient) call(ctx context.Context, operation string, payload any,
 	}
 	if len(line) > limit { return errors.New("manager response is too large") }
 	var response managerResponse
-	decoder := json.NewDecoder(strings.NewReader(string(line)))
+	decoder := json.NewDecoder(bytes.NewReader(line))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&response); err != nil {
 		return errors.New("manager returned an invalid response")

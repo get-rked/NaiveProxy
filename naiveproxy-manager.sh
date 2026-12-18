@@ -22,7 +22,7 @@ readonly APP_VERSION='1.0.0'
 readonly FORWARDPROXY_UPSTREAM_COMMIT='d62c80d3dd2c706b6b87579844d2397bddd18317'
 readonly FORWARDPROXY_DIR='vendor/forwardproxy'
 # Immutable repository snapshot containing the adapted, build-tested vendored module.
-readonly FORWARDPROXY_SOURCE_REF='52731eac2f18e36917c656be1015a3083736247d'
+readonly FORWARDPROXY_SOURCE_REF='2ad9078c765eafee2c363c57884fc043cfbcf29b'
 readonly NAIVE_CLIENT_RELEASE='v150.0.7871.63-1'
 
 # Default secure build: current patched Caddy with the pinned naïve plugin commit.
@@ -1191,15 +1191,11 @@ stage_client_bundle() {
     "$BRIDGE_BIN" --render-clients "$plan_file" "$users_file" "$target_dir"
   fi
   "$python_bin" - "$plan_file" "$users_file" "$target_dir" <<'PY'
-import base64
 import hashlib
 import json
 import os
 import pathlib
-import shutil
-import subprocess
 import sys
-import urllib.parse
 
 plan_path, users_path, target_value = sys.argv[1:4]
 target = pathlib.Path(target_value)
@@ -2332,7 +2328,6 @@ begin_panel_user_transaction() {
   snapshot_target 'panel-settings' "$SETTINGS_FILE"
   snapshot_target 'panel-users' "$USERS_FILE"
   snapshot_target 'panel-user-policy' "$USER_POLICY_FILE"
-  snapshot_target 'panel-user-usage' "$USER_USAGE_FILE"
   snapshot_target 'panel-caddyfile' "$CADDY_CONFIG"
   snapshot_target 'panel-status' "$PANEL_STATUS_FILE"
   snapshot_target 'panel-clients' "$OUTPUT_DIR"
@@ -3181,7 +3176,7 @@ can_run_default_proxy_health_check() {
 
 verify_proxy_connect_if_supported() {
   if (( ${#USERNAMES[@]} == 0 )); then
-    info 'CONNECT smoke пропущен: пользователей нет, обработчик прокси отключён.'
+    info 'CONNECT smoke пропущен: пользователей нет, доступ закрыт.'
     return 0
   fi
   if can_run_default_proxy_health_check; then
@@ -4157,7 +4152,7 @@ run_install_flow() {
   local -a artifacts=()
   prepare_plan_artifacts
   artifacts=("$PREPARED_PLAN_FILE" "$PREPARED_USERS_FILE" "$PREPARED_CADDY_FILE")
-  [[ -s "${artifacts[0]}" && -s "${artifacts[1]}" && -s "${artifacts[2]}" ]] ||
+  [[ -s "${artifacts[0]}" && -f "${artifacts[1]}" && ! -L "${artifacts[1]}" && ( -s "${artifacts[1]}" || ${#USERNAMES[@]} == 0 ) && -s "${artifacts[2]}" ]] ||
     die 'Не удалось подготовить plan artifacts.'
   apply_installation "$candidate_binary" "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
 }
@@ -4219,7 +4214,7 @@ apply_state_change() {
   local -a artifacts=()
   prepare_plan_artifacts
   artifacts=("$PREPARED_PLAN_FILE" "$PREPARED_USERS_FILE" "$PREPARED_CADDY_FILE")
-  [[ -s "${artifacts[0]}" && -s "${artifacts[1]}" && -s "${artifacts[2]}" ]] ||
+  [[ -s "${artifacts[0]}" && -f "${artifacts[1]}" && ! -L "${artifacts[1]}" && ( -s "${artifacts[1]}" || ${#USERNAMES[@]} == 0 ) && -s "${artifacts[2]}" ]] ||
     die 'Не удалось подготовить plan artifacts.'
   apply_installation "$candidate_binary" "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}" reuse
 }
@@ -4308,7 +4303,7 @@ PY
   local -a artifacts=()
   prepare_plan_artifacts
   artifacts=("$PREPARED_PLAN_FILE" "$PREPARED_USERS_FILE" "$PREPARED_CADDY_FILE")
-  [[ -s "${artifacts[0]}" && -s "${artifacts[1]}" && -s "${artifacts[2]}" ]] ||
+  [[ -s "${artifacts[0]}" && -f "${artifacts[1]}" && ! -L "${artifacts[1]}" && ( -s "${artifacts[1]}" || ${#USERNAMES[@]} == 0 ) && -s "${artifacts[2]}" ]] ||
     die 'Не удалось подготовить новую конфигурацию подключения.'
 
   begin_transaction
@@ -4764,7 +4759,7 @@ PY
   local -a artifacts=()
   prepare_plan_artifacts
   artifacts=("$PREPARED_PLAN_FILE" "$PREPARED_USERS_FILE" "$PREPARED_CADDY_FILE")
-  [[ -s "${artifacts[0]}" && -s "${artifacts[1]}" && -s "${artifacts[2]}" ]] ||
+  [[ -s "${artifacts[0]}" && -f "${artifacts[1]}" && ! -L "${artifacts[1]}" && ( -s "${artifacts[1]}" || ${#USERNAMES[@]} == 0 ) && -s "${artifacts[2]}" ]] ||
     die 'Не удалось подготовить конфигурацию пользователей.'
 
   if (( TRANSACTION_ARMED != 1 )); then begin_panel_user_transaction; fi
@@ -4889,7 +4884,7 @@ def call(op,payload=None):
         conn.settimeout(8)
         conn.connect(path)
         conn.sendall((json.dumps(request)+"\n").encode())
-        limit=4*1024*1024 if op=="users.list" else 65536
+        limit=64*1024*1024 if op=="users.list" else 65536
         raw=conn.makefile("rb").readline(limit+1)
     if not raw or len(raw)>limit: raise ValueError("invalid bridge response")
     response=json.loads(raw)
@@ -5468,7 +5463,7 @@ apply_noninteractive_loaded_plan() {
   local -a artifacts=()
   prepare_plan_artifacts
   artifacts=("$PREPARED_PLAN_FILE" "$PREPARED_USERS_FILE" "$PREPARED_CADDY_FILE")
-  [[ -s "${artifacts[0]}" && -s "${artifacts[1]}" && -s "${artifacts[2]}" ]] ||
+  [[ -s "${artifacts[0]}" && -f "${artifacts[1]}" && ! -L "${artifacts[1]}" && ( -s "${artifacts[1]}" || ${#USERNAMES[@]} == 0 ) && -s "${artifacts[2]}" ]] ||
     die 'Не удалось подготовить plan artifacts.'
   apply_installation "$candidate_binary" "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
 }
