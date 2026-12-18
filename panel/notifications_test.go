@@ -56,3 +56,31 @@ func TestClearNotificationsRequiresAuthenticationAndCSRF(t *testing.T){
  var result struct{Items []json.RawMessage `json:"items"`}
  if w.Code!=200||json.Unmarshal(w.Body.Bytes(),&result)!=nil||result.Items==nil||len(result.Items)!=0{t.Fatalf("%d: %s",w.Code,w.Body.String())}
 }
+
+func TestActionsAfterClearAndRestart(t *testing.T){
+ path:=filepath.Join(t.TempDir(),"history.sqlite")
+ h,err:=openHistory(path);if err!=nil{t.Fatal(err)}
+ now:=time.Now().Unix()
+ events:=[]actionEvent{{auditEntry{now,"panel","users.update","alice","ok"},"one"}}
+ poll:=func(want int){
+  t.Helper()
+  if err:=h.importActions(context.Background(),events,now);err!=nil{t.Fatal(err)}
+  var n int
+  if err:=h.db.QueryRow("SELECT count(*) FROM notices WHERE seen=0").Scan(&n);err!=nil||n!=want{t.Fatalf("unread %d, want %d: %v",n,want,err)}
+ }
+ poll(1)
+ if _,err=h.db.Exec("UPDATE notices SET seen=1");err!=nil{t.Fatal(err)}
+ poll(0)
+ if err=h.clearNotices(context.Background());err!=nil{t.Fatal(err)}
+ if err=h.db.Close();err!=nil{t.Fatal(err)}
+ h,err=openHistory(path);if err!=nil{t.Fatal(err)};defer h.db.Close()
+ poll(0)
+ events=append(events,actionEvent{events[0].auditEntry,"two"})
+ poll(1);poll(1)
+ events=append(events,actionEvent{auditEntry{now,"cli","users.rename","alice / job","accepted"},"three"},actionEvent{auditEntry{now,"bridge","operation.finish","job","failed"},"four"})
+ poll(2)
+ if err=h.clearNotices(context.Background());err!=nil{t.Fatal(err)}
+ poll(0)
+ events=append(events,actionEvent{auditEntry{now,"bridge","operation.finish","another","failed"},"five"})
+ poll(1)
+}

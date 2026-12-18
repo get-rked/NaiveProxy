@@ -2,6 +2,8 @@ package main
 
 import (
  "bufio"
+ "crypto/rand"
+ "encoding/hex"
  "bytes"
  "encoding/json"
  "errors"
@@ -18,7 +20,7 @@ import (
  "naiveproxy-panel/internal/auditpolicy"
 )
 
-type auditEvent struct {At int64 `json:"at"`;Source string `json:"source"`;Action string `json:"action"`;Target string `json:"target"`;Status string `json:"status"`}
+type auditEvent struct {At int64 `json:"at"`;Source string `json:"source"`;Action string `json:"action"`;Target string `json:"target"`;Status string `json:"status"`;ID string `json:"event_id,omitempty"`}
 type rootAuditInfo struct {
  Policy auditpolicy.Policy `json:"policy"`
  Bytes int64 `json:"bytes"`
@@ -122,6 +124,9 @@ func(b bridge) maintainAudit()error{
  p,err:=b.readAuditPolicy();if err!=nil{return err};return b.maintainAuditLocked(p,time.Now().Unix())
 }
 func(b bridge) appendAuditLocked(p auditpolicy.Policy,e auditEvent)error{
+ var nonce [16]byte
+ if _,err:=rand.Read(nonce[:]);err!=nil{return err}
+ e.ID=hex.EncodeToString(nonce[:])
  raw,err:=json.Marshal(e);if err!=nil{return err};raw=append(raw,'\n')
  if len(raw)>4096{return errors.New("audit record too large")}
  size,err:=auditSize(b.auditPath(0));if err!=nil{return err}
@@ -138,7 +143,7 @@ func(b bridge) appendAuditLocked(p auditpolicy.Policy,e auditEvent)error{
 func(b bridge) writeAudit(source,action,target,status string)error{
  lock,err:=b.auditLock();if err!=nil{return err};defer lock.Close()
  p,err:=b.readAuditPolicy();if err!=nil{return err}
- return b.appendAuditLocked(p,auditEvent{time.Now().Unix(),source,action,target,status})
+ return b.appendAuditLocked(p,auditEvent{time.Now().Unix(),source,action,target,status,""})
 }
 func(b bridge) appendAudit(source,action,target,status string){
  if err:=b.writeAudit(source,action,target,status);err!=nil{log.Printf("audit append: %v",err)}
@@ -177,12 +182,12 @@ func(b bridge) auditManage(req request)response{
   raw,_:=json.Marshal(next);if err=auditAtomic(b.auditPolicyPath(),raw);err!=nil{return response{Error:"cannot save audit policy"}}
   p=next
   if err=b.maintainAuditLocked(p,time.Now().Unix());err!=nil{return response{Error:"cannot maintain audit"}}
-  if err=b.appendAuditLocked(p,auditEvent{time.Now().Unix(),"bridge","audit.policy.set","","ok"});err!=nil{return response{Error:"cannot record policy change"}}
+  if err=b.appendAuditLocked(p,auditEvent{time.Now().Unix(),"bridge","audit.policy.set","","ok",""});err!=nil{return response{Error:"cannot record policy change"}}
  case "audit.clear":
   if len(req.Payload)!=0&&string(req.Payload)!="null"{return response{Error:"unexpected payload"}}
   for i:=0;i<=auditpolicy.MaxSegments;i++{if _,err=auditSize(b.auditPath(i));err!=nil{return response{Error:"unsafe audit file"}}}
   for i:=0;i<=auditpolicy.MaxSegments;i++{if err=os.Remove(b.auditPath(i));err!=nil&&!os.IsNotExist(err){return response{Error:"cannot clear audit"}}}
-  if err=b.appendAuditLocked(p,auditEvent{time.Now().Unix(),"bridge","audit.clear","","ok"});err!=nil{return response{Error:"cannot record audit clear"}}
+  if err=b.appendAuditLocked(p,auditEvent{time.Now().Unix(),"bridge","audit.clear","","ok",""});err!=nil{return response{Error:"cannot record audit clear"}}
  default:return response{Error:"unknown audit operation"}
  }
  info,err:=b.auditInfoLocked(p);if err!=nil{return response{Error:"audit unavailable"}};return response{OK:true,Data:info}

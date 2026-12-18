@@ -12,7 +12,7 @@ import (
 var releaseSHA=regexp.MustCompile("^[a-f0-9]{40}$")
 type updateJob struct{Stage string `json:"stage"`;Status string `json:"status"`;Commit string `json:"commit"`;At int64 `json:"at"`}
 func stableUpdateMutation(op string)bool{
- switch op{case "users.create","users.delete","users.rename","users.rotate","users.reset-traffic","users.update","users.subscription.rotate","routing.update","connection.update","decoy.update","backups.create","backups.restore","backups.delete":return true};return false
+ switch op{case "users.create","users.delete","users.rename","users.rotate","users.reset-traffic","users.update","users.subscription.rotate","routing.update","acl.update","connection.update","decoy.update","backups.create","backups.restore","backups.delete":return true};return false
 }
 func(b bridge)stableUpdateActive()bool{
  if b.installRoot==""{return false}

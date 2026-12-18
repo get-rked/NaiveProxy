@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import time
 
-from test_naiveproxy_manager import SCRIPT, base_plan
+from test_naiveproxy_manager import SCRIPT, base_plan, build_manager
 
 SERVICE = "naiveproxy-caddy.service"
 UNIT = Path("/etc/systemd/system") / SERVICE
@@ -49,6 +49,7 @@ def main():
             run("chgrp", "naiveproxy", str(key))
             key.chmod(0o640)
             cert.chmod(0o644)
+            build_manager(root / "bin/naiveproxy-manager-bridge")
             binary = root / "bin/caddy"
             shutil.copy2(caddy, binary)
             settings, users, config = (root / "config" / n for n in ("settings.json", "users.tsv", "Caddyfile"))

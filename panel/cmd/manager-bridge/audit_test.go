@@ -13,8 +13,8 @@ func TestRootAuditPolicyRotationRetentionAndClear(t *testing.T){
  p:=auditpolicy.Policy{RetentionDays:7,MaxMiB:4,RotationMiB:1};raw,_:=json.Marshal(p)
  if got:=b.auditManage(request{Operation:"audit.policy.set",Payload:raw});!got.OK{t.Fatal(got)}
  lock,err:=b.auditLock();if err!=nil{t.Fatal(err)}
- if err=b.appendAuditLocked(p,auditEvent{time.Now().Add(-8*24*time.Hour).Unix(),"cli","expired","","ok"});err!=nil{t.Fatal(err)}
- for i:=0;i<800;i++{if err=b.appendAuditLocked(p,auditEvent{time.Now().Unix(),"cli","test",strings.Repeat("x",2800),"ok"});err!=nil{t.Fatal(err)}}
+ if err=b.appendAuditLocked(p,auditEvent{time.Now().Add(-8*24*time.Hour).Unix(),"cli","expired","","ok",""});err!=nil{t.Fatal(err)}
+ for i:=0;i<800;i++{if err=b.appendAuditLocked(p,auditEvent{time.Now().Unix(),"cli","test",strings.Repeat("x",2800),"ok",""});err!=nil{t.Fatal(err)}}
  lock.Close()
  if err=b.maintainAudit();err!=nil{t.Fatal(err)}
  got:=b.auditManage(request{Operation:"audit.policy.get"});if !got.OK{t.Fatal(got)}
@@ -22,7 +22,11 @@ func TestRootAuditPolicyRotationRetentionAndClear(t *testing.T){
  if _,err=os.Stat(b.auditPath(1));err!=nil{t.Fatal("rotation missing",err)}
  exported:=b.auditList(request{Operation:"audit.export"});if !exported.OK{t.Fatal(exported)}
  events:=exported.Data.(map[string]any)["events"].([]auditEvent);if len(events)!=info.Count{t.Fatal(len(events),info.Count)}
- for _,e:=range events{if e.Action=="expired"{t.Fatal("old event retained")}}
+ ids:=map[string]bool{}
+ for _,e:=range events{
+  if len(e.ID)!=32||ids[e.ID]{t.Fatal("missing or reused event ID")}
+  ids[e.ID]=true
+  if e.Action=="expired"{t.Fatal("old event retained")}}
  if got=b.auditManage(request{Operation:"audit.clear"});!got.OK{t.Fatal(got)}
  if info=got.Data.(rootAuditInfo);info.Count!=1{t.Fatal(info)}
 }

@@ -1,7 +1,8 @@
 package main
 
 import (
- "naiveproxy-panel/internal/clientconfig"
+ "naiveproxy-panel/internal/manager"
+ "naiveproxy-panel/internal/accounts"
 	"bufio"
 	"bytes"
 	"context"
@@ -34,8 +35,8 @@ const maxDecoyMessageSize = 6 * decoyHTMLLimit + 64 * 1024
 const maxConcurrentBridgeConnections = 32
 const managerCommandTimeout = 300 * time.Second
 
-var usernamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
-var passwordPattern = regexp.MustCompile(`^[A-Za-z0-9._~!$()*+,=@%/-]{12,128}$`)
+var usernamePattern = accounts.Username
+var passwordPattern = accounts.Password
 var connectionIDPattern = regexp.MustCompile("^[a-z0-9][a-z0-9_-]{0,63}$")
 
 type request struct {
@@ -941,11 +942,13 @@ func prepareSocket(path, group string) (net.Listener, error) {
 }
 
 func main() {
+    if len(os.Args)>1 && os.Args[1]=="--local" {
+        manager.Main(os.Args[2:])
+        return
+    }
+    // Older installers may still use the original entry point during an upgrade.
     if len(os.Args)==5 && os.Args[1]=="--render-clients" {
-        if err:=clientconfig.Render(os.Args[2],os.Args[3],os.Args[4]);err!=nil {
-            fmt.Fprintln(os.Stderr,"client export failed:",err)
-            os.Exit(1)
-        }
+        manager.Main(append([]string{"legacy-clients"},os.Args[2:]...))
         return
     }
 	socket := flag.String("socket", "/run/naiveproxy-manager-panel/panel.sock", "Unix socket path")

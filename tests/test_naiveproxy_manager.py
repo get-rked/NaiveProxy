@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import ast
 import io
 import json
 import os
@@ -19,6 +18,29 @@ import unittest
 PROJECT = Path(__file__).resolve().parents[1]
 SCRIPT = PROJECT / "naiveproxy-manager.sh"
 BASH = Path(os.environ.get("BASH_BIN", shutil.which("bash") or "bash"))
+
+
+def build_manager(target: Path) -> None:
+    # sudo resets PATH in the live Caddy integration job.
+    compiler = shutil.which("go")
+    if not compiler:
+        candidates = sorted(Path("/opt/hostedtoolcache/go").glob("*/x64/bin/go"))
+        compiler = str(candidates[-1]) if candidates else None
+    if not compiler and Path("/usr/local/go/bin/go").is_file():
+        compiler = "/usr/local/go/bin/go"
+    if not compiler:
+        raise RuntimeError("Go is required to exercise the real manager")
+    subprocess.run([compiler, "build", "-o", str(target), "./cmd/manager-bridge"],
+                   cwd=PROJECT / "panel", check=True, timeout=300)
+
+
+def setUpModule():
+    tmp = tempfile.TemporaryDirectory(prefix="np-test-manager-")
+    unittest.addModuleCleanup(tmp.cleanup)
+    binary = Path(tmp.name) / "manager"
+    build_manager(binary)
+    os.environ["NAIVEPROXY_MANAGER_BRIDGE_BIN"] = str(binary)
+    unittest.addModuleCleanup(os.environ.pop, "NAIVEPROXY_MANAGER_BRIDGE_BIN", None)
 
 
 def to_msys(path: Path) -> str:
@@ -440,10 +462,12 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
     def test_hardened_acl_matches_vendored_policy(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
         vendor = (SCRIPT.parent / "vendor/forwardproxy/acl.go").read_text(encoding="utf-8")
-        shell = source.split("readonly -a HARDENED_ACL_CIDRS=(", 1)[1].split("\n)", 1)[0]
+        self.assertIn('manager_local ranges "$1"', source)
+        manager = (PROJECT / "panel/internal/manager/caddy.go").read_text()
+        shell = manager.split("var hardened = []string{", 1)[1].split("\n}", 1)[0]
         go = vendor.split("var hardenedDenyCIDRs = []string{", 1)[1].split("\n}", 1)[0]
         import re
-        shell_ranges = set(re.findall(r"'([^']+)'", shell))
+        shell_ranges = set(re.findall(r'"([^"]+)"', shell))
         go_ranges = set(re.findall(r'"([^"]+)"', go))
         self.assertEqual(shell_ranges, go_ranges)
         config = self.render_config()
@@ -1589,17 +1613,12 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         basepath = "aBcdEF0123456789_aBcdEF0123456789"
         self.write_users([("alice", "Abcdefghijk1_234")])
         config = self.render_config(basepath)
-        source = SCRIPT.read_text(encoding="utf-8")
-        apply = source.split("apply_panel_user_state() {", 1)[1].split(
-            "\n}\n\nvalidate_panel_user_change_request", 1
-        )[0]
-        pattern_line = next(
-            line for line in apply.splitlines() if "match = re.search" in line
-        )
-        pattern = re.search(r"re.search\((r'.*?')", pattern_line).group(1)
-        match = re.search(ast.literal_eval(pattern), config)
-        self.assertIsNotNone(match)
-        self.assertEqual(match.group(1), basepath)
+        path = self.temp / "Caddyfile"
+        path.write_text(config)
+        command = [os.environ["NAIVEPROXY_MANAGER_BRIDGE_BIN"], "--local", "basepath", str(path)]
+        self.assertEqual(subprocess.check_output(command, text=True).strip(), basepath)
+        path.write_text(config + config)
+        self.assertNotEqual(subprocess.run(command,capture_output=True).returncode, 0)
 
     def test_panel_route_rejects_untrusted_basepath(self) -> None:
         self.write_users([])
@@ -1734,8 +1753,12 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         command = source.split("panel_connection_change_command() {", 1)[1].split(
             "\n}", 1
         )[0]
-        self.assertIn("object_pairs_hook=unique_object", parser)
-        self.assertIn("type(http3) is not bool", parser)
+        self.assertIn("manager_local connection.update", parser)
+        binary = os.environ["NAIVEPROXY_MANAGER_BRIDGE_BIN"]
+        for payload in ('"http3":"false"', '"http3":true,"http3":false', '"http3":null'):
+            raw = '{"operation":"connection.update","payload":{"domain":"proxy.example.com",' + payload + '}}'
+            self.assertNotEqual(subprocess.run([binary, "--local", "connection.update"],input=raw,
+                                               text=True, capture_output=True).returncode, 0)
         self.assertIn("validate_connection_dns", apply)
         self.assertNotIn("validate_dns", apply)
         cli = source.split("change_panel_domains_flow() {", 1)[1].split("\n}", 1)[0]
@@ -1931,8 +1954,11 @@ replace_client_bundle "$SETTINGS_FILE" "$USERS_FILE"
         self.assertNotIn('safe_remove_managed_target "$BACKUP_ROOT"', uninstall)
         self.assertIn('remove_legacy_management_link', uninstall)
         health = source.split("diagnose_installation() {", 1)[1].split("\n}", 1)[0]
-        for check in ("validate_dns", "health_tls", "verify_h2_alpn", "verify_listeners", "health_proxy_connect", "cli_bridge health", "api/status 401"):
-            self.assertIn(check, health)
+        self.assertIn("manager_local diagnose", health)
+        checks = (PROJECT / "panel/internal/manager/diagnostics.go").read_text()
+        for check in ('probe("dns")', 'probe("alpn")', 'probe("listeners")', 'connect(plan, users, policy)',
+                      'sock.cli("health", nil)', '"api/status", "401"', 'diagnostics.local', 'verify_hostname'):
+            self.assertIn(check, checks)
 
     def test_legacy_cli_link_removed_only_when_managed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2005,13 +2031,12 @@ replace_client_bundle "$SETTINGS_FILE" "$USERS_FILE"
         code = (
             "export NAIVEPROXY_MANAGER_SOURCE_ONLY=1; "
             f"source {to_msys(SCRIPT)!r}; "
-            "HEALTH_FAILED=0; check_bad(){ false; true; }; "
-            "health_item broken check_bad; health_item good true; "
-            '[[ "$HEALTH_FAILED" == 1 ]]'
+            "load_settings(){ :; }; read_panel_basepath(){ :; }; "
+            'manager_local(){ [[ "$1" == diagnose ]] || exit 99; return 17; }; '
+            'if diagnose_installation --cli; then exit 90; else [[ $? == 17 ]]; fi; '
+            'diagnose_installation --menu'
         )
-        result = subprocess.run([str(BASH), "-lc", code], check=True, timeout=30, text=True, capture_output=True)
-        self.assertIn("[FAIL] broken", result.stdout)
-        self.assertIn("[ OK ] good", result.stdout)
+        subprocess.run([str(BASH), "-lc", code], check=True, timeout=30, text=True, capture_output=True)
 
     def test_decoy_publication_checked_before_commit(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
@@ -2123,12 +2148,12 @@ cli_dispatch "$@"
     def test_stable_update_pins_commit_and_rejects_downgrade(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
         runner = source.split("run_stable_update() {", 1)[1].split("\n}", 1)[0]
-        self.assertIn('selected=$(read_update_source)', runner)
-        self.assertIn('latest=$(resolve_update_head "$source_ref")', runner)
-        self.assertIn('[[ "$latest" == "$requested" ]]', runner)
-        self.assertIn('update_relation_allowed "$compare" "$installed_ref" "$source_ref" "$allow_switch"', runner)
-        self.assertLess(runner.index('update_relation_allowed'), runner.index("raw.githubusercontent.com"))
-        self.assertIn('readonly UPDATE_SOURCE_SCHEMA=$UPDATE_SOURCE_SCHEMA', runner)
+        self.assertLess(runner.index("manager_local update"),runner.index("manager_local download"))
+        self.assertIn('verify "$allow_switch" "$requested" "$source_ref"',runner)
+        self.assertIn('manager_local download "$requested" "$source_ref"',runner)
+        update = (PROJECT / "panel/internal/manager/update.go").read_text()
+        self.assertIn('checkTarget(a[5], head, ref, a[6])',update)
+        self.assertIn('readonly UPDATE_SOURCE_SCHEMA=',update)
         self.assertIn('readonly UPDATE_SOURCE_SCHEMA=1', source)
         self.assertIn('NAIVEPROXY_MANAGER_PINNED_RELEASE="$requested"', runner)
         self.assertIn('--apply-manifest "$SETTINGS_FILE" "$USERS_FILE" --yes', runner)
@@ -2146,12 +2171,11 @@ cli_dispatch "$@"
         source = SCRIPT.read_text(encoding="utf-8")
         cli = source.split("cli_update_command() {", 1)[1].split("\n}", 1)[0]
         self.assertIn("cli_installed_guard", cli)
-        self.assertIn('source_ref=$(read_update_source)', cli)
-        self.assertIn('latest=$(resolve_update_head "$source_ref")', cli)
-        self.assertIn('update_relation_allowed "$relation" "$installed_ref" "$source_ref" "$allow_switch"', cli)
-        self.assertLess(cli.index('if [[ "$1" == --check ]]'), cli.index("systemd-run"))
-        self.assertIn('systemd-run --unit=naiveproxy-stable-update --collect --wait --pipe', cli)
-        self.assertIn('"$SELF_INSTALL_PATH" --internal-update-stable "$latest" "$source_ref" "$allow_switch"', cli)
+        self.assertIn('manager_local update "$PANEL_STATE_DIR" "$PANEL_SOURCE_REF"', cli)
+        update = (PROJECT / "panel/internal/manager/update.go").read_text()
+        self.assertLess(update.index('if mode == "--check"'), update.index('exec.Command("systemd-run"'))
+        self.assertIn('"--unit=naiveproxy-stable-update", "--collect", "--wait", "--pipe"',update)
+        self.assertIn('self, "--internal-update-stable", head, ref, flag',update)
 
     def test_update_source_validation_and_explicit_branch_switch(self) -> None:
         code = r'''

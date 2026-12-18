@@ -4,7 +4,7 @@ import (
  "context"
  "encoding/json"
  "errors"
- "io"
+ "naiveproxy-panel/internal/release"
  "net/http"
  "net/url"
  "os"
@@ -15,7 +15,7 @@ import (
  "time"
 )
 var updateSHA=regexp.MustCompile("^[a-f0-9]{40}$")
-var updateBranch=regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$")
+
 type releaseInfo struct{Commit string `json:"commit"`;Branch string `json:"branch"`;Caddy string `json:"caddy"`;Forwardproxy string `json:"forwardproxy"`}
 type updateInfo struct{TargetBranch string `json:"target_branch"`;Installed releaseInfo `json:"installed"`;Latest string `json:"latest"`;Available bool `json:"available"`;Relation string `json:"relation"`;CheckedAt time.Time `json:"checked_at"`;Error string `json:"error,omitempty"`}
 const updateCheckMinInterval=60*time.Second
@@ -43,38 +43,25 @@ func(s *server) installedRelease()releaseInfo{
  raw,err:=os.ReadFile(filepath.Join(filepath.Dir(s.statusFile),"release.json"));if err==nil&&len(raw)<4096{_=json.Unmarshal(raw,&info)}
  if !updateSHA.MatchString(info.Commit){info.Commit=""};return info
 }
-func validUpdateBranch(branch string)bool{
- if !updateBranch.MatchString(branch)||strings.Contains(branch,"..")||strings.HasSuffix(branch,"."){return false}
- for _,part:=range strings.Split(branch,"/"){if part==""||strings.HasPrefix(part,".")||strings.HasSuffix(part,".lock"){return false}}
- return true
-}
 func(s *server) targetUpdateBranch(installed releaseInfo)(string,error){
  path:=filepath.Join(filepath.Dir(s.statusFile),"update-source")
  st,err:=os.Lstat(path)
  if os.IsNotExist(err){
   branch:=strings.TrimPrefix(installed.Branch,"refs/heads/")
-  if validUpdateBranch(branch){return branch,nil};return "main",nil
+  if release.ValidBranch(branch){return branch,nil};return "main",nil
  }
  if err!=nil||!st.Mode().IsRegular()||st.Mode().Perm()!=0644||st.Size()>212{return "",errors.New("invalid update source")}
  raw,err:=os.ReadFile(path)
  ref:=strings.TrimSpace(string(raw));branch:=strings.TrimPrefix(ref,"refs/heads/")
- if err!=nil||ref==branch||!validUpdateBranch(branch){return "",errors.New("invalid update source")}
+ if err!=nil||ref==branch||!release.ValidBranch(branch){return "",errors.New("invalid update source")}
  return branch,nil
-}
-func githubJSON(ctx context.Context,path string,out any)error{
- req,err:=http.NewRequestWithContext(ctx,"GET","https://api.github.com/repos/get-rked/NaiveProxy/"+path,nil);if err!=nil{return err}
- req.Header.Set("Accept","application/vnd.github+json");req.Header.Set("User-Agent","NaiveProxy-Manager")
- client:=http.Client{Timeout:12*time.Second,CheckRedirect:func(r *http.Request,via []*http.Request)error{if r.URL.Scheme!="https"||r.URL.Host!="api.github.com"||len(via)>2{return errors.New("unsafe redirect")};return nil}}
- res,err:=client.Do(req);if err!=nil{return err};defer res.Body.Close()
- if res.StatusCode!=200{return errors.New("GitHub API unavailable")}
- return json.NewDecoder(io.LimitReader(res.Body,4<<20)).Decode(out)
 }
 func(s *server) checkUpdates(ctx context.Context)updateInfo{
  if v,ok:=s.beginUpdateCheck(time.Now());!ok{return v}
  return s.performUpdateCheck(ctx)
 }
 func(s *server) performUpdateCheck(ctx context.Context)updateInfo{
- fetch:=s.updates.fetch;if fetch==nil{fetch=githubJSON}
+ fetch:=s.updates.fetch;if fetch==nil{fetch=release.GitHubJSON}
  v:=updateInfo{Installed:s.installedRelease()}
  // The browser cannot supply a branch or URL; selection is made by root CLI.
  target,sourceErr:=s.targetUpdateBranch(v.Installed)

@@ -42,44 +42,6 @@ readonly BRIDGE_SERVICE_NAME='naiveproxy-manager-bridge.service'
 readonly PANEL_USER='naiveproxy-panel'
 readonly PANEL_GROUP='naiveproxy-panel'
 readonly PANEL_PORT='8787'
-# Explicit special-purpose deny policy. Keep in sync with vendored acl.go;
-# includes translation/tunnel prefixes because this VPS requires IPv4.
-readonly -a HARDENED_ACL_CIDRS=(
-  '0.0.0.0/8'
-  '10.0.0.0/8'
-  '100.64.0.0/10'
-  '127.0.0.0/8'
-  '169.254.0.0/16'
-  '172.16.0.0/12'
-  '192.0.0.0/24'
-  '192.0.2.0/24'
-  '192.88.99.0/24'
-  '192.168.0.0/16'
-  '198.18.0.0/15'
-  '198.51.100.0/24'
-  '203.0.113.0/24'
-  '224.0.0.0/4'
-  '240.0.0.0/4'
-  '255.255.255.255/32'
-  '168.63.129.16/32'
-  '::/96'
-  '::1/128'
-  '64:ff9b::/96'
-  '64:ff9b:1::/48'
-  '100::/64'
-  '100:0:0:1::/64'
-  '2001::/32'
-  '2001:2::/48'
-  '2001:10::/28'
-  '2001:db8::/32'
-  '2002::/16'
-  '3fff::/20'
-  '5f00::/16'
-  'fc00::/7'
-  'fe80::/10'
-  'fec0::/10'
-  'ff00::/8'
-)
 # Immutable panel source snapshot; advance this ref when publishing panel changes.
 # Track the active development branch so panel updates do not require manually advancing a pinned commit.
 readonly PANEL_SOURCE_REF='refs/heads/feature/panel-architecture-migration'
@@ -629,17 +591,7 @@ valid_acl_preset() {
 }
 
 acl_preset_ranges() {
-  local preset=$1 range
-  valid_acl_preset "$preset" || return 1
-  for range in "${HARDENED_ACL_CIDRS[@]}"; do
-    case "$range" in
-      192.0.2.0/24|198.51.100.0/24|203.0.113.0/24|2001:db8::/32|3fff::/20)
-        [[ "$preset" != basic ]] || continue ;;
-      100::/64|100:0:0:1::/64|2001:10::/28)
-        [[ "$preset" == maximum ]] || continue ;;
-    esac
-    printf '%s\n' "$range"
-  done
+  manager_local ranges "$1"
 }
 
 validate_settings() {
@@ -956,302 +908,23 @@ load_users() {
   validate_user_arrays || die 'users.tsv не прошёл валидацию.'
 }
 
+# During installation use the freshly built candidate, including on upgrades
+# from a release whose installed bridge does not yet support local commands.
+manager_local() {
+  local binary=${PREPARED_BRIDGE_CANDIDATE:-$BRIDGE_BIN}
+  [[ -x "$binary" && ! -L "$binary" ]] || { error 'Не найден Go-модуль управления.'; return 1; }
+  "$binary" --local "$@"
+}
+
 render_caddyfile() {
-  local plan_file=$1
-  local users_file=$2
-  local panel_basepath=${3:-}
-  local python_bin preset ranges
-  local -a selected_ranges
-  python_bin=$(find_python) || return 1
-  preset=$("$python_bin" -c 'import json,sys; print(json.load(open(sys.argv[1]))["egress"].get("acl_preset","maximum"))' "$plan_file") || return 1
-  ranges=$(acl_preset_ranges "$preset") || { error 'Некорректный пресет ACL.'; return 1; }
-  mapfile -t selected_ranges <<<"$ranges"
-  "$python_bin" - "$plan_file" "$users_file" "$panel_basepath" "$USER_POLICY_FILE" "$USER_USAGE_FILE" "$CONFIG_DIR/decoys" "$PANEL_DECOY_DOMAIN" "$PANEL_DECOY_STAGE_FILE" "$preset" "${selected_ranges[@]}" <<'PY'
-import ipaddress
-import json
-import re
-import sys
-
-plan_path, users_path, panel_basepath, policy_path, usage_path, decoys_path, staged_domain, staged_html = sys.argv[1:9]
-acl_preset = sys.argv[9]
-hardened_denies = sys.argv[10:]
-if not hardened_denies:
-    raise SystemExit("missing mandatory hardened ACL")
-if panel_basepath and not re.fullmatch(r"[A-Za-z0-9_-]{32,64}", panel_basepath):
-    raise SystemExit("invalid panel base path")
-with open(plan_path, "r", encoding="utf-8") as fh:
-    plan = json.load(fh)
-
-users = []
-with open(users_path, "r", encoding="utf-8") as fh:
-    for raw in fh:
-        raw = raw.rstrip("\r\n")
-        if not raw:
-            continue
-        username, password = raw.split("\t")
-        users.append((username, password))
-
-def q(value):
-    return json.dumps(str(value), ensure_ascii=False)
-
-server = plan["server"]
-tls = plan["tls"]
-decoy = plan["decoy"]
-privacy = plan["privacy"]
-pac = plan["pac"]
-egress = plan["egress"]
-
-protocols = "h1 h2 h3" if server["http3"] else "h1 h2"
-lines = [
-    "{",
-    "    order forward_proxy first",
-    "    admin off",
-    "    servers {",
-    f"        protocols {protocols}",
-    "    }",
-]
-if not server["auto_https_redirects"]:
-    lines.append("    auto_https disable_redirects")
-if privacy.get("exclude_activity_error_log", True):
-    lines.extend([
-        "    log {",
-        "        exclude http.log.error",
-        "        exclude http.handlers.forward_proxy",
-        "    }",
-    ])
-lines.extend([
-    "}",
-    "",
-    f":443, {', '.join([server['domain']] + ([privacy['probe_secret']] if privacy.get('probe_secret') else []))} {{",
-    "    encode zstd gzip",
-])
-if tls["mode"] == "existing":
-    lines.append(f"    tls {q(tls['certificate'])} {q(tls['private_key'])}")
-elif tls.get("acme_email"):
-    lines.append(f"    tls {q(tls['acme_email'])}")
-
-lines.extend([
-    "",
-    "    route {",
-])
-if panel_basepath:
-    prefix = "/" + panel_basepath
-    lines.extend([
-        f"        handle {q(prefix)} {{",
-        f"            redir {q(prefix + '/')} 308",
-        "        }",
-        f"        handle_path {q(prefix + '/*')} {{",
-        "            reverse_proxy 127.0.0.1:8787 {",
-        "                header_up X-Real-IP {remote_host}",
-        "            }",
-        "        }",
-        "",
-    ])
-# Per-DNS-record HTML decoys are served from isolated read-only directories.
-from pathlib import Path
-decoy_root = Path(decoys_path)
-allowed_decoy_domains = {server['domain'], privacy.get('probe_secret', '')}
-decoy_dirs = {}
-if decoy_root.is_dir() and not decoy_root.is_symlink():
-    for directory in decoy_root.iterdir():
-        if not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?", directory.name) or directory.is_symlink() or not directory.is_dir():
-            raise SystemExit("invalid decoy site directory")
-        if directory.name in allowed_decoy_domains:
-            decoy_dirs[directory.name] = directory
-if staged_domain and staged_html:
-    if staged_domain not in allowed_decoy_domains:
-        raise SystemExit("staged decoy domain is not configured")
-    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?", staged_domain):
-        raise SystemExit("invalid staged decoy domain")
-    decoy_dirs[staged_domain] = decoy_root / staged_domain
-# The decoy shares the panel's hostname; isolate it with an opaque origin.
-def decoy_security_headers():
-    return [
-        "            header {",
-        "                >Content-Security-Policy " + q("sandbox; default-src 'none'; script-src 'none'; connect-src 'none'; style-src 'unsafe-inline' https:; img-src * data: blob:; font-src data: https:; media-src data: https:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
-        '                >X-Content-Type-Options "nosniff"',
-        '                >Referrer-Policy "no-referrer"',
-        '                >X-Frame-Options "DENY"',
-        '                >Cache-Control "no-store"',
-        "            }",
-    ]
-
-for index, (domain, directory) in enumerate(sorted(decoy_dirs.items())):
-    page = directory / "index.html"
-    if directory.exists() and (directory.is_symlink() or not directory.is_dir()):
-        raise SystemExit("invalid decoy site directory")
-    if page.exists() and (page.is_symlink() or not page.is_file()):
-        raise SystemExit("invalid decoy HTML file")
-    if page.exists() and page.stat().st_size > 2 * 1024 * 1024:
-        raise SystemExit("decoy HTML exceeds size limit")
-    if not page.exists() and not (staged_domain == domain and staged_html):
-        continue
-    lines.extend([
-        f"        @decoy_site_{index} {{",
-        f"            host {domain}",
-        "            not method CONNECT",
-        "        }",
-        f"        handle @decoy_site_{index} {{",
-        f"            root * {q(str(directory))}",
-    ] + decoy_security_headers() + [
-        "            file_server",
-        "        }",
-    ])
-
-
-# Keep the authenticated handler in deny-all mode even with no accounts.
-lines.append("        forward_proxy {")
-lines.append("            live_users")
-lines.append(f"            policy_file {q(policy_path)}")
-lines.append(f"            usage_file {q(usage_path)}")
-for username, password in users:
-    lines.append(f"            basic_auth {q(username)} {q(password)}")
-if privacy["hide_ip"]:
-    lines.append("            hide_ip")
-if privacy["hide_via"]:
-    lines.append("            hide_via")
-lines.append(f"            probe_resistance {q(privacy['probe_secret'])}")
-if pac["enabled"]:
-    lines.append(f"            serve_pac {q(pac['path'])}")
-
-if egress.get("upstream"):
-    raise SystemExit("upstream incompatible with mandatory hardened ACL")
-else:
-    protected = [server["domain"]] + ([privacy["probe_secret"]] if privacy.get("probe_secret") else [])
-    addresses = server.get("protected_addresses", [])
-    if type(addresses) is not list or len(addresses) > 2 or any(type(v) is not str or "%" in v for v in addresses):
-        raise SystemExit("invalid protected server addresses")
-    protected += [str(ipaddress.ip_address(value)) for value in addresses]
-    if egress.get("acl_preset", "maximum") != acl_preset:
-        raise SystemExit("ACL preset changed while rendering")
-    lines.append("            hardened_acl " + " ".join(q(host) for host in protected))
-    lines.append("            acl_preset " + acl_preset)
-    if egress["target_ports_mode"] != "unrestricted":
-        ports = " ".join(str(item) for item in egress["target_ports"])
-        lines.append(f"            ports {ports}")
-    acl_mode = egress["acl_mode"]
-    lines.append("            acl {")
-    lines.append("                deny " + " ".join(hardened_denies))
-    lines.append("                deny " + " ".join(q(host) for host in protected))
-    custom = egress.get("acl_custom", [])
-    if acl_mode == "custom_deny" and custom:
-        lines.append("                deny " + " ".join(custom))
-        lines.append("                allow all")
-    elif acl_mode == "allowlist" and custom:
-        lines.append("                allow " + " ".join(custom))
-        lines.append("                deny all")
-    else:
-        lines.append("                allow all")
-    lines.append("            }")
-lines.extend([
-    f"            dial_timeout {egress['dial_timeout']}",
-    f"            max_idle_conns {egress['max_idle_conns']}",
-    f"            max_idle_conns_per_host {egress['max_idle_conns_per_host']}",
-    "        }",
-    "",
-])
-
-
-mode = decoy["mode"]
-if mode == "static":
-    lines.extend([line[4:] for line in decoy_security_headers()])
-    lines.extend([
-        f"        root * {q(decoy['root'])}",
-        "        file_server",
-    ])
-elif mode == "reverse_proxy":
-    lines.extend([line[4:] for line in decoy_security_headers()])
-    lines.append(f"        reverse_proxy {q(decoy['upstream'])}")
-elif mode == "redirect":
-    lines.append(f"        redir {q(decoy['redirect'])} 302")
-else:
-    lines.append('        respond "Not Found" 404')
-
-lines.extend([
-    "    }",
-    "}",
-    "",
-])
-print("\n".join(lines))
-PY
+  manager_local render "$1" "$2" "${3:-}" "$USER_POLICY_FILE" "$USER_USAGE_FILE" \
+    "$CONFIG_DIR/decoys" "$PANEL_DECOY_DOMAIN" "$PANEL_DECOY_STAGE_FILE"
 }
 
 stage_client_bundle() {
-  local plan_file=$1
-  local users_file=$2
-  local target_dir=$3
-  local python_bin
-  python_bin=$(find_python) || die 'Для генерации клиентских файлов нужен Python 3.'
-  [[ -d "$target_dir" && ! -L "$target_dir" ]] || die 'Небезопасный staging-каталог клиентов.'
-
-  if [[ "${NAIVEPROXY_MANAGER_TEST_MODE:-0}" == 1 ]]; then
-    (cd "$SCRIPT_DIR/panel" && PATH="$ORIGINAL_PATH" go run ./cmd/render-clients "$plan_file" "$users_file" "$target_dir")
-  else
-    [[ -x "$BRIDGE_BIN" && ! -L "$BRIDGE_BIN" ]] || die 'Генератор профилей не установлен.'
-    "$BRIDGE_BIN" --render-clients "$plan_file" "$users_file" "$target_dir"
-  fi
-  "$python_bin" - "$plan_file" "$users_file" "$target_dir" <<'PY'
-import hashlib
-import json
-import os
-import pathlib
-import sys
-
-plan_path, users_path, target_value = sys.argv[1:4]
-target = pathlib.Path(target_value)
-with open(plan_path, "r", encoding="utf-8") as fh:
-    plan = json.load(fh)
-
-users = []
-with open(users_path, "r", encoding="utf-8") as fh:
-    for raw in fh:
-        raw = raw.rstrip("\r\n")
-        if raw:
-            users.append(tuple(raw.split("\t")))
-
-server = plan["server"]
-def write_secret(path, content):
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
-    fd = os.open(path, flags, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(content)
-
-report = {
-    "schema_version": 1,
-    "manager_version": plan["manager_version"],
-    "server": server,
-    "tls_mode": plan["tls"]["mode"],
-    "decoy_mode": plan["decoy"]["mode"],
-    "privacy": {
-        "probe_mode": plan["privacy"]["probe_mode"],
-        "hide_ip": plan["privacy"]["hide_ip"],
-        "hide_via": plan["privacy"]["hide_via"],
-    },
-    "egress": {
-        "target_ports_mode": plan["egress"]["target_ports_mode"],
-        "acl_mode": plan["egress"]["acl_mode"],
-        "upstream_configured": bool(plan["egress"]["upstream"]),
-    },
-    "user_count": len(users),
-    "upstream_versions": plan["upstream_versions"],
-}
-write_secret(
-    target / "install-report.json",
-    json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-)
-
-checksum_lines = []
-for path in sorted(target.iterdir()):
-    if path.name == "checksums.sha256" or not path.is_file():
-        continue
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    checksum_lines.append(f"{digest}  {path.name}")
-write_secret(target / "checksums.sha256", "\n".join(checksum_lines) + "\n")
-PY
-  find "$target_dir" -type f -exec chmod 0600 {} +
-  chmod 0700 "$target_dir"
+  [[ -d "$3" && ! -L "$3" ]] || die 'Небезопасный staging-каталог клиентов.'
+  manager_local clients "$1" "$2" "$3" || return 1
+  chmod 0700 "$3"
 }
 
 render_static_site() {
@@ -2756,57 +2429,7 @@ replace_static_site() {
 }
 
 render_panel_status() {
-  local plan_file=$1
-  local users_file=$2
-  local target=$3
-  "$(find_python)" - "$plan_file" "$users_file" "$target" <<'PY'
-import json
-import pathlib
-import sys
-
-with open(sys.argv[1], encoding="utf-8") as fh:
-    plan = json.load(fh)
-with open(sys.argv[2], encoding="utf-8") as fh:
-    usernames = []
-    for line_number, line in enumerate(fh, 1):
-        if not line.strip():
-            continue
-        fields = line.rstrip("\r\n").split("\t")
-        if len(fields) != 2 or not fields[0] or not fields[1]:
-            raise SystemExit(f"invalid user record at line {line_number}")
-        username, password = fields
-        if len(username) > 64 or not username.isascii() or not all(ch.isalnum() or ch in "._-" for ch in username):
-            raise SystemExit(f"invalid username at line {line_number}")
-        usernames.append(username)
-if len(usernames) > 500 or len(set(usernames)) != len(usernames):
-    raise SystemExit("user list exceeds limits or contains duplicate names")
-server = plan["server"]
-protocols = ["http2"]
-if bool(server["http3"]):
-    protocols.append("http3")
-connections = [{
-    "id": "primary",
-    "name": "Основное подключение",
-    "domain": server["domain"],
-    "probe_domain": plan.get("privacy", {}).get("probe_secret", ""),
-    "port": int(server["listen_port"]),
-    "protocols": protocols,
-}]
-status = {
-    "server": {
-        "domain": server["domain"],
-        "http3": bool(server["http3"]),
-        "listen_port": int(server["listen_port"]),
-    },
-    "connections": connections,
-    "users_configured": bool(usernames),
-    "user_count": len(usernames),
-    "usernames": usernames,
-}
-target = pathlib.Path(sys.argv[3])
-target.write_text(json.dumps(status, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
-target.chmod(0o640)
-PY
+  manager_local status "$1" "$2" "$3"
 }
 
 install_candidate_config() {
@@ -2815,8 +2438,8 @@ install_candidate_config() {
   local caddy_file=$3
   local panel_status
   panel_status=$(mktemp "${RUNTIME_DIR}/panel-status.XXXXXX")
-  install_file_atomically "$plan_file" "$SETTINGS_FILE" 0600 root root
-  install_file_atomically "$users_file" "$USERS_FILE" 0600 root root
+  if [[ "$plan_file" != "$SETTINGS_FILE" ]]; then install_file_atomically "$plan_file" "$SETTINGS_FILE" 0600 root root; fi
+  if [[ "$users_file" != "$USERS_FILE" ]]; then install_file_atomically "$users_file" "$USERS_FILE" 0600 root root; fi
   install_file_atomically "$caddy_file" "$CADDY_CONFIG" 0640 root "$SERVICE_GROUP"
   render_panel_status "$plan_file" "$users_file" "$panel_status"
   install_file_atomically "$panel_status" "$PANEL_STATUS_FILE" 0640 root "$PANEL_GROUP"
@@ -3324,65 +2947,13 @@ install_manifest() {
 verify_panel_user_drift() {
   [[ -f "$MANIFEST_FILE" && ! -L "$MANIFEST_FILE" ]] || return 1
   assert_sensitive_file_security "$MANIFEST_FILE" 'manifest.json'
-  "$(find_python)" - "$MANIFEST_FILE" "$CONFIG_DIR" "$SETTINGS_FILE" "$USERS_FILE" "$CADDY_CONFIG" "$PANEL_STATE_DIR" "$PANEL_STATUS_FILE" "$OUTPUT_DIR" <<'PY'
-import hashlib
-import json
-import pathlib
-import sys
-
-manifest_path = pathlib.Path(sys.argv[1])
-with manifest_path.open(encoding="utf-8") as fh:
-    resources = json.load(fh).get("resources", {})
-for raw in sys.argv[2:]:
-    path = pathlib.Path(raw)
-    expected = resources.get(str(path))
-    if expected is None or path.is_symlink() or not path.exists():
-        raise SystemExit(2)
-    stat = path.stat()
-    kind = "directory" if path.is_dir() else "file"
-    if kind != expected.get("kind") or oct(stat.st_mode & 0o777) != expected.get("mode"):
-        raise SystemExit(2)
-    if stat.st_uid != expected.get("uid") or stat.st_gid != expected.get("gid"):
-        raise SystemExit(2)
-    if kind == "file" and hashlib.sha256(path.read_bytes()).hexdigest() != expected.get("sha256"):
-        raise SystemExit(2)
-PY
+  manager_local verify-resources "$MANIFEST_FILE" "$CONFIG_DIR" "$SETTINGS_FILE" "$USERS_FILE" "$CADDY_CONFIG" "$PANEL_STATE_DIR" "$PANEL_STATUS_FILE" "$OUTPUT_DIR"
 }
 
 install_panel_user_manifest() {
   local temp
   temp=$(mktemp "${RUNTIME_DIR}/panel-user-manifest.XXXXXX")
-  "$(find_python)" - "$MANIFEST_FILE" "$temp" "$SETTINGS_FILE" "$USERS_FILE" "$CADDY_CONFIG" "$PANEL_STATUS_FILE" "$CONFIG_DIR" "$PANEL_STATE_DIR" "$OUTPUT_DIR" <<'PY'
-import hashlib
-import json
-import os
-import pathlib
-import sys
-
-source, target, *paths = sys.argv[1:]
-with open(source, encoding="utf-8") as fh:
-    manifest = json.load(fh)
-resources = manifest.setdefault("resources", {})
-for raw in paths:
-    path = pathlib.Path(raw)
-    if path.is_symlink() or not path.exists():
-        raise SystemExit("managed resource is missing or unsafe")
-    stat = path.stat()
-    kind = "directory" if path.is_dir() else "file"
-    entry = {
-        "kind": kind,
-        "mode": oct(stat.st_mode & 0o777),
-        "uid": stat.st_uid,
-        "gid": stat.st_gid,
-    }
-    if kind == "file":
-        entry["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
-    resources[str(path)] = entry
-with open(target, "w", encoding="utf-8") as fh:
-    json.dump(manifest, fh, indent=2, sort_keys=True)
-    fh.write("\n")
-os.chmod(target, 0o640)
-PY
+  manager_local stage-resources "$MANIFEST_FILE" "$temp" "$CONFIG_DIR" "$SETTINGS_FILE" "$USERS_FILE" "$CADDY_CONFIG" "$PANEL_STATE_DIR" "$PANEL_STATUS_FILE" "$OUTPUT_DIR"
   install_file_atomically "$temp" "$MANIFEST_FILE" 0640 root "$SERVICE_GROUP"
 }
 
@@ -4234,45 +3805,7 @@ apply_state_change() {
 
 parse_panel_connection_change_request() {
   local parsed
-  # shellcheck disable=SC2016
-  parsed=$("$(find_python)" -c '
-import json
-import re
-import sys
-
-def unique_object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("duplicate key")
-        result[key] = value
-    return result
-
-try:
-    request = json.load(sys.stdin, object_pairs_hook=unique_object)
-    if type(request) is not dict or set(request) != {"operation", "payload"}:
-        raise ValueError("invalid request")
-    payload = request["payload"]
-    if request["operation"] != "connection.update" or type(payload) is not dict or set(payload) != {"domain", "http3"}:
-        raise ValueError("invalid operation")
-    domain = payload["domain"]
-    http3 = payload["http3"]
-    if type(domain) is not str or type(http3) is not bool:
-        raise ValueError("invalid types")
-    domain = domain.lower()
-    if domain.endswith("."):
-        domain = domain[:-1]
-    labels = domain.split(".")
-    if len(domain) < 4 or len(domain) > 253 or len(labels) < 2 or any(
-        not label or len(label) > 63 or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?", label)
-        for label in labels
-    ):
-        raise ValueError("invalid domain")
-    print(domain)
-    print("true" if http3 else "false")
-except Exception:
-    raise SystemExit("invalid panel connection request")
-') || die 'Запрос изменения подключения имеет неверный формат.'
+  parsed=$(manager_local connection.update) || die 'Некорректное подключение.'
   mapfile -t PANEL_CONNECTION_REQUEST_FIELDS <<<"$parsed"
   (( ${#PANEL_CONNECTION_REQUEST_FIELDS[@]} == 2 )) || die 'Запрос изменения подключения неполон.'
 }
@@ -4302,23 +3835,14 @@ apply_panel_connection_state() {
     validate_existing_certificate
   fi
   if [[ "$CLI_DOMAIN_CHANGE" != 1 ]]; then validate_connection_dns "$PREVIOUS_DOMAIN"; fi
-  PANEL_BASEPATH=$("$(find_python)" - "$CADDY_CONFIG" <<'PY'
-import re
-import sys
-with open(sys.argv[1], encoding="utf-8") as fh:
-    text = fh.read()
-match = re.search(r'handle_path "/([A-Za-z0-9_-]{32,64})/\*" \{', text)
-if not match:
-    raise SystemExit("panel base path could not be read from managed Caddyfile")
-print(match.group(1))
-PY
-)
+  PANEL_BASEPATH=$(manager_local basepath "$CADDY_CONFIG")
   local -a artifacts=()
-  prepare_plan_artifacts
-  artifacts=("$PREPARED_PLAN_FILE" "$PREPARED_USERS_FILE" "$PREPARED_CADDY_FILE")
-  [[ -s "${artifacts[0]}" && -f "${artifacts[1]}" && ! -L "${artifacts[1]}" && ( -s "${artifacts[1]}" || ${#USERNAMES[@]} == 0 ) && -s "${artifacts[2]}" ]] ||
-    die 'Не удалось подготовить новую конфигурацию подключения.'
-
+  local candidate plan
+  candidate=$(mktemp "${RUNTIME_DIR}/Caddyfile.XXXXXX")
+  plan=$(mktemp "${RUNTIME_DIR}/plan.XXXXXX")
+  manager_local connection-plan "$SETTINGS_FILE" "$plan" "$DOMAIN" "$PROBE_SECRET" "$HTTP3_ENABLED" "$PROTECTED_SERVER_IPS"
+  render_caddyfile "$plan" "$USERS_FILE" "$PANEL_BASEPATH" >"$candidate"
+  artifacts=("$plan" "$USERS_FILE" "$candidate")
   begin_transaction
   install_candidate_config "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
   replace_static_site
@@ -4450,14 +3974,7 @@ apply_panel_decoy_state() {
     die 'Установленный Caddy не прошёл проверку.'
   fi
   DECOY_ERROR_STAGE=42
-  PANEL_BASEPATH=$("$(find_python)" - "$CADDY_CONFIG" <<'PY'
-import re,sys
-text=open(sys.argv[1],encoding="utf-8").read()
-match=re.search(r'handle_path "/([A-Za-z0-9_-]{32,64})/\*" \{',text)
-if not match: raise SystemExit("panel base path could not be read")
-print(match.group(1))
-PY
-)
+  PANEL_BASEPATH=$(manager_local basepath "$CADDY_CONFIG")
   local candidate decoy_root decoy_dir
   candidate=$(mktemp "${RUNTIME_DIR}/decoy-caddy.XXXXXX")
   render_caddyfile "$SETTINGS_FILE" "$USERS_FILE" "$PANEL_BASEPATH" >"$candidate"
@@ -4510,26 +4027,7 @@ verify_published_decoy() {
 
 parse_panel_decoy_change_request() {
   local parsed
-  parsed=$("$(find_python)" -c '
-import base64, json, re, sys
-try:
-    limit=6*2*1024*1024+64*1024
-    raw=sys.stdin.buffer.read(limit+1)
-    if len(raw)>limit: raise ValueError()
-    request=json.loads(raw)
-    if type(request) is not dict or set(request)!={"operation","payload"} or request["operation"]!="decoy.update": raise ValueError()
-    p=request["payload"]
-    if type(p) is not dict or set(p)!={"domain","html"}: raise ValueError()
-    domain,html=p["domain"],p["html"]
-    if type(domain) is not str or not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?",domain): raise ValueError()
-    labels=domain.split(".")
-    if len(domain)>253 or any(not x or len(x)>63 or x[0]=="-" or x[-1]=="-" for x in labels): raise ValueError()
-    if type(html) is not str or not html or len(html.encode("utf-8"))>2*1024*1024 or chr(0) in html: raise ValueError()
-    print(domain)
-    print(base64.b64encode(html.encode("utf-8")).decode("ascii"))
-except Exception:
-    raise SystemExit("invalid panel decoy request")
-') || die 'Запрос HTML-заглушки имеет неверный формат.'
+  parsed=$(manager_local decoy.update) || die 'Некорректная HTML-заглушка.'
   mapfile -t PANEL_DECOY_REQUEST_FIELDS <<<"$parsed"
   (( ${#PANEL_DECOY_REQUEST_FIELDS[@]} == 2 )) || die 'Запрос HTML-заглушки неполон.'
 }
@@ -4613,23 +4111,9 @@ rollback_acl_transaction() {
 panel_acl_change_command() {
   noninteractive_guard
   local selected plan candidate firewall
-  selected=$("$(find_python)" -c '
-import json,sys
-def unique(pairs):
-    result={}
-    for key,value in pairs:
-        if key in result: raise ValueError("duplicate key")
-        result[key]=value
-    return result
-raw=sys.stdin.buffer.read(4097)
-if len(raw)>4096: raise SystemExit("oversized request")
-d=json.loads(raw,object_pairs_hook=unique)
-if type(d) is not dict or set(d)!={"operation","payload"} or d["operation"]!="acl.update": raise SystemExit("invalid request")
-p=d["payload"]
-if type(p) is not dict or set(p)!={"preset"} or p["preset"] not in ("basic","balanced","maximum"): raise SystemExit("invalid preset")
-print(p["preset"])
-') || die 'Некорректный запрос ACL.'
-  valid_acl_preset "$selected" || die 'Неизвестный пресет ACL.'
+  plan=$(mktemp "${RUNTIME_DIR}/acl-plan.XXXXXX")
+  assert_sensitive_file_security "$SETTINGS_FILE" settings.json
+  selected=$(manager_local acl.update "$SETTINGS_FILE" "$plan") || die 'Некорректный запрос ACL.'
   load_settings
   load_users
   [[ -f "$MANIFEST_FILE" && ! -L "$MANIFEST_FILE" && -f "${CONFIG_DIR}/egress.nft" && ! -L "${CONFIG_DIR}/egress.nft" ]] ||
@@ -4638,15 +4122,8 @@ print(p["preset"])
   if [[ "$selected" == "$ACL_PRESET" ]]; then printf '{"ok":true}\n'; return 0; fi
   ACL_PRESET=$selected
   read_panel_basepath
-  plan=$(mktemp "${RUNTIME_DIR}/acl-plan.XXXXXX")
   candidate=$(mktemp "${RUNTIME_DIR}/acl-caddy.XXXXXX")
   firewall=$(mktemp "${RUNTIME_DIR}/acl-egress.XXXXXX")
-  "$(find_python)" - "$SETTINGS_FILE" "$plan" "$selected" <<'PY'
-import json,sys
-with open(sys.argv[1],encoding="utf-8") as f: doc=json.load(f)
-doc["egress"]["acl_preset"]=sys.argv[3]
-with open(sys.argv[2],"w",encoding="utf-8") as f: json.dump(doc,f,ensure_ascii=False,indent=2,sort_keys=True);f.write("\n")
-PY
   render_caddyfile "$plan" "$USERS_FILE" "$PANEL_BASEPATH" >"$candidate"
   caddy_cli "$CADDY_BIN" adapt --config "$candidate" --adapter caddyfile >/dev/null
   render_egress_firewall "$firewall"
@@ -4681,44 +4158,6 @@ panel_connection_change_command() {
   printf '{"ok":true}\n'
 }
 
-parse_panel_user_change_request() {
-  local parsed
-  # shellcheck disable=SC2016
-  parsed=$("$(find_python)" -c '
-import json, re, sys
-def unique_object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result: raise ValueError("duplicate key")
-        result[key] = value
-    return result
-try:
-    request = json.load(sys.stdin, object_pairs_hook=unique_object)
-    if type(request) is not dict or set(request) != {"operation", "payload"}: raise ValueError("invalid request")
-    operation, payload = request["operation"], request["payload"]
-    if type(payload) is not dict: raise ValueError("invalid payload")
-    if operation in {"users.create", "users.rotate"}:
-        if set(payload) != {"username", "password"}: raise ValueError("invalid payload")
-        username, password, new_username = payload["username"], payload["password"], "-"
-    elif operation == "users.delete" or operation == "users.reset-traffic":
-        if set(payload) != {"username"}: raise ValueError("invalid payload")
-        username, password, new_username = payload["username"], "-", "-"
-    elif operation == "users.rename":
-        if not {"username", "new_username"}.issubset(payload) or set(payload) - {"username", "new_username", "password"}: raise ValueError("invalid payload")
-        username, new_username, password = payload["username"], payload["new_username"], payload.get("password", "")
-    else: raise ValueError("invalid operation")
-    if not isinstance(username, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", username): raise ValueError("invalid username")
-    if operation == "users.rename" and (not isinstance(new_username, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", new_username)): raise ValueError("invalid new username")
-    if operation in {"users.create", "users.rotate"} or (operation == "users.rename" and password):
-        if not isinstance(password, str) or not re.fullmatch(r"[A-Za-z0-9._~!$()*+,=@%/-]{12,128}", password): raise ValueError("invalid password")
-    if not password: password = "-"
-    print(operation); print(username); print(password); print(new_username)
-except Exception:
-    raise SystemExit("invalid panel user request")
-') || die 'Запрос управления пользователями имеет неверный формат.'
-  mapfile -t PANEL_USER_REQUEST_FIELDS <<<"$parsed"
-  (( ${#PANEL_USER_REQUEST_FIELDS[@]} == 4 )) || die 'Запрос управления пользователями неполон.'
-}
 run_panel_user_health_checks() {
   info 'Проверяю Caddy, маршрут панели, HTTP/2 и доступность прокси.'
   wait_for_service
@@ -4732,49 +4171,21 @@ live_user_change() {
   local pid
   pid=$(systemctl show --property=MainPID --value "$SERVICE_NAME") || return 1
   [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
-  "$(find_python)" - "$USERS_FILE" "$pid" "$1" "${2:-}" "${3:-}" <<'PY'
-import json, socket, struct, sys
-path, pid, operation, username, new_username = sys.argv[1:]
-with open(path, encoding="utf-8") as source:
-    users = [line.rstrip("\r\n").split("\t") for line in source if line.strip()]
-with socket.socket(socket.AF_UNIX) as conn:
-    conn.settimeout(16)
-    conn.connect("/run/naiveproxy-live/users.sock")
-    peer = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
-    if peer[0] != int(pid):
-        raise SystemExit("unexpected Caddy peer")
-    request = dict(Operation=operation, Username=username, NewUsername=new_username, Users=users)
-    conn.sendall(json.dumps(request).encode() + b"\n")
-    if json.loads(conn.makefile("rb").readline(128)) is not True:
-        raise SystemExit("Caddy rejected live user change")
-PY
+  manager_local live "$USERS_FILE" "$pid" "$1" "${2:-}" "${3:-}"
 }
 
 apply_panel_user_state() {
-  validate_settings
-  validate_user_arrays || die 'Невалидный набор пользователей.'
   verify_panel_user_drift >/dev/null 2>&1 ||
     die 'Обнаружено внешнее изменение файлов пользователей; операция панели остановлена.'
   if [[ ! -x "$CADDY_BIN" || -L "$CADDY_BIN" ]] || ! caddy_has_forwardproxy "$CADDY_BIN"; then
     die 'Установленный Caddy не прошёл проверку.'
   fi
-  PANEL_BASEPATH=$("$(find_python)" - "$CADDY_CONFIG" <<'PY'
-import re
-import sys
-with open(sys.argv[1], encoding="utf-8") as fh:
-    text = fh.read()
-match = re.search(r'handle_path "/([A-Za-z0-9_-]{32,64})/\*" \{', text)
-if not match:
-    raise SystemExit("panel base path could not be read from managed Caddyfile")
-print(match.group(1))
-PY
-)
+  PANEL_BASEPATH=$(manager_local basepath "$CADDY_CONFIG")
   local -a artifacts=()
-  prepare_plan_artifacts
-  artifacts=("$PREPARED_PLAN_FILE" "$PREPARED_USERS_FILE" "$PREPARED_CADDY_FILE")
-  [[ -s "${artifacts[0]}" && -f "${artifacts[1]}" && ! -L "${artifacts[1]}" && ( -s "${artifacts[1]}" || ${#USERNAMES[@]} == 0 ) && -s "${artifacts[2]}" ]] ||
-    die 'Не удалось подготовить конфигурацию пользователей.'
-
+  local candidate
+  candidate=$(mktemp "${RUNTIME_DIR}/Caddyfile.XXXXXX")
+  render_caddyfile "$SETTINGS_FILE" "$4" "$PANEL_BASEPATH" >"$candidate"
+  artifacts=("$SETTINGS_FILE" "$4" "$candidate")
   if (( TRANSACTION_ARMED != 1 )); then begin_panel_user_transaction; fi
   install_candidate_config "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
   maybe_fail 'config_committed'
@@ -4792,91 +4203,36 @@ PY
 }
 
 validate_panel_user_change_request() {
-  parse_panel_user_change_request
-  printf '%s\t%s\n' "${PANEL_USER_REQUEST_FIELDS[0]}" "${PANEL_USER_REQUEST_FIELDS[1]}"
+  manager_local validate-user
 }
 
 panel_user_reset_traffic() {
   live_user_change users.reset-traffic "$1" || die 'Не удалось сбросить трафик.'
-
 }
+
 panel_user_change_command() {
   noninteractive_guard
-  [[ -f "$SETTINGS_FILE" && ! -L "$SETTINGS_FILE" && -f "$USERS_FILE" && ! -L "$USERS_FILE" ]] ||
-    die 'Управляемая конфигурация пользователей не найдена.'
-  parse_panel_user_change_request
-  local operation=${PANEL_USER_REQUEST_FIELDS[0]}
-  local username=${PANEL_USER_REQUEST_FIELDS[1]}
-  local password=${PANEL_USER_REQUEST_FIELDS[2]}
-  local new_username=${PANEL_USER_REQUEST_FIELDS[3]}
-  [[ "$password" == "-" ]] && password=""
   load_settings
-  load_users
-  local index=-1 current
-  for current in "${!USERNAMES[@]}"; do
-    [[ "${USERNAMES[$current]}" == "$username" ]] && index=$current
-  done
-
-  case "$operation" in
-    users.create)
-      (( index < 0 )) || die 'Пользователь с таким логином уже существует.'
-      (( ${#USERNAMES[@]} < 500 )) || die 'Достигнут лимит в 500 пользователей.'
-      USERNAMES+=("$username")
-      PASSWORDS+=("$password")
-      ;;
-    users.delete)
-      (( index >= 0 )) || die 'Пользователь не найден.'
-      unset 'USERNAMES[index]' 'PASSWORDS[index]'
-      USERNAMES=("${USERNAMES[@]}")
-      PASSWORDS=("${PASSWORDS[@]}")
-      ;;
-    users.rotate)
-      (( index >= 0 )) || die 'Пользователь не найден.'
-      PASSWORDS[index]=$password
-      ;;
-    users.rename)
-      (( index >= 0 )) || die 'Пользователь не найден.'
-      for current in "${!USERNAMES[@]}"; do
-        [[ "${USERNAMES[$current]}" == "$new_username" && "$current" != "$index" ]] && die 'Пользователь с новым логином уже существует.'
-      done
+  assert_sensitive_file_security "$USERS_FILE" users.tsv
+  local staged parsed operation username new_username
+  local -a fields=()
+  staged=$(mktemp "${RUNTIME_DIR}/users.XXXXXX")
+  parsed=$(manager_local stage-user "$USERS_FILE" "$staged") || die 'Не удалось подготовить изменение пользователя.'
+  mapfile -t fields <<<"$parsed"
+  operation=${fields[0]}
+  username=${fields[1]}
+  new_username=${fields[2]:-}
+  if [[ "$operation" == users.reset-traffic ]]; then
+    panel_user_reset_traffic "$username"
+  else
+    if [[ "$operation" == users.rename ]]; then
       begin_panel_user_transaction
-      USERNAMES[index]=$new_username
-      [[ -z "$password" ]] || PASSWORDS[index]=$password
-      [[ -d "$CONFIG_DIR" && ! -L "$CONFIG_DIR" ]] || die "Unsafe configuration directory"
-      if [[ ! -e "$USER_POLICY_FILE" ]]; then install -m 0640 -o root -g "$SERVICE_GROUP" /dev/null "$USER_POLICY_FILE"; printf '%s\n' '{"users":{}}' >"$USER_POLICY_FILE"; fi
-      "$(find_python)" - "$USER_POLICY_FILE" "$username" "$new_username" <<'PY'
-import json, os, stat, sys, tempfile
-path, old, new = sys.argv[1:4]
-st=os.stat(path,follow_symlinks=False)
-if not stat.S_ISREG(st.st_mode) or st.st_mode & 0o022: raise SystemExit("unsafe user policy file")
-with open(path,encoding="utf-8") as source: doc=json.load(source)
-users=doc.setdefault("users",{})
-if old in users:
-    if new in users: raise SystemExit("new username policy already exists")
-    users[new]=users.pop(old)
-fd,tmp=tempfile.mkstemp(prefix=".users-policy-rename-",dir=os.path.dirname(path))
-try:
-    os.fchmod(fd,stat.S_IMODE(st.st_mode))
-    if os.geteuid()==0: os.fchown(fd,st.st_uid,st.st_gid)
-    with os.fdopen(fd,"w",encoding="utf-8") as target:
-        json.dump(doc,target,ensure_ascii=False,separators=(",",":"));target.write("\n");target.flush();os.fsync(target.fileno())
-    os.replace(tmp,path)
-finally:
-    if os.path.exists(tmp): os.unlink(tmp)
-PY
-      ;;
-    users.reset-traffic)
-      (( index >= 0 )) || die 'Пользователь не найден.'
-      panel_user_reset_traffic "$username"
-      printf '{"ok":true,"username":"%s"}\n' "$username"
-      return 0
-      ;;
-    *)
-      die 'Операция управления пользователями не поддерживается.'
-      ;;
-  esac
-
-  apply_panel_user_state "$operation" "$username" "$new_username" >/dev/null
+      assert_sensitive_file_security "$USER_POLICY_FILE" users-policy.json
+      manager_local rename-policy "$USER_POLICY_FILE" "$username" "$new_username"
+    fi
+    apply_panel_user_state "$operation" "$username" "$new_username" "$staged" >/dev/null
+  fi
+  rm -f -- "$staged"
   printf '{"ok":true,"username":"%s"}\n' "$username"
 }
 
@@ -4886,81 +4242,7 @@ PY
 cli_bridge() {
   local operation=$1
   shift
-  printf '%s\n' "$@" | "$(find_python)" -c '
-import json,socket,sys,time
-path,operation=sys.argv[1:3]
-args=sys.stdin.read().splitlines()
-def call(op,payload=None):
-    request={"operation":op}
-    if payload is not None: request["payload"]=payload
-    with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as conn:
-        conn.settimeout(8)
-        conn.connect(path)
-        conn.sendall((json.dumps(request)+"\n").encode())
-        limit=64*1024*1024 if op=="users.list" else 65536
-        raw=conn.makefile("rb").readline(limit+1)
-    if not raw or len(raw)>limit: raise ValueError("invalid bridge response")
-    response=json.loads(raw)
-    if not response.get("ok"): raise ValueError(response.get("error","bridge operation failed"))
-    return response.get("data",{})
-def policy(offset):
-    return {"expires_at":args[offset],"traffic_limit_bytes":int(args[offset+1]),"disabled":args[offset+2]=="true"}
-try:
-    if operation=="health":
-        if call("health").get("status")!="available": raise ValueError("bridge unavailable")
-    elif operation=="diagnostics.local":
-        item=call(operation,{"key":args[0]})
-        labels={"ok":" OK ","error":"FAIL","warning":"WARN","skipped":"SKIP"}
-        print("[{}] {} — {}".format(labels[item["status"]],args[1],item["detail"]))
-        if item["status"]=="error": sys.exit(1)
-    elif operation in {"users.list","users.show"}:
-        data=call("users.list")
-        if operation=="users.show":
-            if args[0] not in data.get("users",[]): raise ValueError("user not found")
-            print(json.dumps({"username":args[0],**data.get("details",{}).get(args[0],{})},ensure_ascii=False))
-            sys.exit(0)
-        if args and args[0]=="--json":
-            print(json.dumps(data,ensure_ascii=False))
-            sys.exit(0)
-        for username in data.get("users",[]):
-            p=data.get("details",{}).get(username,{})
-            limit=p.get("traffic_limit_bytes",0)
-            print("{} | {} | срок: {} | трафик: {:.2f} / {} ГБ".format(username,"отключён" if p.get("disabled") else "включён",p.get("expires_at") or "без срока",p.get("used_bytes",0)/1073741824,format(limit/1073741824,".2f") if limit else "∞"))
-    elif operation=="users.policy":
-        p=call("users.list").get("details",{}).get(args[0])
-        if p is None: raise ValueError("user not found")
-        print(p.get("expires_at") or "-")
-        print(p.get("traffic_limit_bytes",0))
-        print("true" if p.get("disabled") else "false")
-    else:
-        p={"username":args[0]}
-        if operation=="users.create": p.update(password=args[1],**policy(2))
-        elif operation=="users.rename":
-            p["new_username"]=args[1]
-            if args[2]: p["password"]=args[2]
-        elif operation=="users.rotate": p["password"]=args[1]
-        elif operation=="users.update":
-            if args[1]!="__keep__": p["expires_at"]=args[1]
-            if args[2]!="__keep__": p["traffic_limit_bytes"]=int(args[2])
-            if args[3]!="__keep__": p["disabled"]=args[3]=="true"
-        elif operation not in {"users.delete","users.reset-traffic"}: raise ValueError("invalid CLI operation")
-        data=call(operation,p)
-        if operation=="users.update":
-            if data.get("status")!="updated": raise ValueError("policy was not updated")
-        else:
-            identifier=data["operation_id"]
-            deadline=time.monotonic()+900
-            while time.monotonic()<deadline:
-                status=call("operation.status",{"id":identifier})
-                if status.get("status")=="succeeded": break
-                if status.get("status")=="failed": raise ValueError(status.get("error") or "operation failed")
-                time.sleep(1)
-            else: raise ValueError("operation still running; check the bridge journal")
-        print("Операция выполнена.")
-except (OSError,ValueError,KeyError,TypeError) as e:
-    print("Ошибка manager bridge: "+str(e),file=sys.stderr)
-    sys.exit(1)
-' "$BRIDGE_SOCKET_PATH" "$operation"
+  printf '%s\0' "$@" | manager_local cli "$BRIDGE_SOCKET_PATH" "$operation"
 }
 
 cli_user_password() {
@@ -4976,21 +4258,9 @@ cli_user_policy_fields() {
   expiry=$(prompt_value 'Срок действия (RFC3339, например 2027-01-01T00:00:00Z; - без срока)' "$1")
   limit=$(prompt_value 'Лимит трафика в ГБ (0 — без ограничения)' "$2")
   state=$(menu 'Статус пользователя' 'Включён' 'Отключён')
-  normalized=$("$(find_python)" - "$expiry" "$limit" <<'PY'
-import datetime,decimal,re,sys
-decimal.getcontext().prec=60
-expiry,limit=sys.argv[1:]
-if expiry=="-": expiry=""
-elif not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)",expiry): raise SystemExit("invalid expiry")
-else: datetime.datetime.fromisoformat(expiry.replace("Z","+00:00"))
-if not re.fullmatch(r"\d{1,12}(?:[.,]\d{1,40})?",limit): raise SystemExit("invalid limit")
-value=int(decimal.Decimal(limit.replace(",","."))*1073741824)
-if value>2**63-1: raise SystemExit("limit is too large")
-print(expiry or "-");print(value)
-PY
-) || die 'Некорректный срок или лимит.'
-  mapfile -t CLI_POLICY_FIELDS <<<"$normalized"
-  [[ "${CLI_POLICY_FIELDS[0]}" != "-" ]] || CLI_POLICY_FIELDS[0]=""
+  normalized=$(cli_policy_value expiry "$expiry") || die 'Некорректный срок.'
+  limit=$(cli_policy_value limit "$limit") || die 'Некорректный лимит.'
+  CLI_POLICY_FIELDS=("$normalized" "$limit")
   if [[ "$state" == 2 ]]; then CLI_POLICY_FIELDS+=("true"); else CLI_POLICY_FIELDS+=("false"); fi
 }
 
@@ -5011,7 +4281,7 @@ cli_edit_user_flow() {
         if previous=$(cli_bridge users.policy "$username"); then
           local -a fields=()
           mapfile -t fields <<<"$previous"
-          limit=$("$(find_python)" -c 'from decimal import Decimal,getcontext;import sys;getcontext().prec=60;print(format(Decimal(sys.argv[1])/1073741824,"f"))' "${fields[1]}")
+          limit=$(cli_policy_value gb "${fields[1]}")
           printf 'Текущий статус: %s\n' "${fields[2]}"
           cli_user_policy_fields "${fields[0]}" "$limit"
           cli_bridge users.update "$username" "${CLI_POLICY_FIELDS[@]}" || true
@@ -5085,108 +4355,35 @@ show_installation_status() {
   fi
 }
 
-health_item() {
-  local label=$1
-  shift
-  # Do not place the check itself inside an if/|| expression: Bash disables
-  # errexit throughout called functions in that context, masking early errors.
-  ( trap - ERR; set -e; "$@" ) >/dev/null 2>&1 &
-  local check_pid=$!
-  if wait "$check_pid"; then
-    printf '[ OK ] %s\n' "$label"
-  else
-    printf '[FAIL] %s\n' "$label"
-    HEALTH_FAILED=$((HEALTH_FAILED+1))
-  fi
-}
-health_tls() {
-  local domain=$1
-  timeout 12 openssl s_client -connect "127.0.0.1:${LISTEN_PORT}" -servername "$domain" -verify_hostname "$domain" -verify_return_error </dev/null >/dev/null 2>&1
-}
-health_panel_route() {
-  local code
-  code=$(curl -sS -o /dev/null -w '%{http_code}' --resolve "${DOMAIN}:${LISTEN_PORT}:127.0.0.1" --connect-timeout 3 --max-time 8 "https://${DOMAIN}:${LISTEN_PORT}/${PANEL_BASEPATH}/$1") || return 1
-  [[ "$code" == "$2" ]]
-}
 health_proxy_connect() {
-  local index config
-  index=$("$(find_python)" - "$USER_POLICY_FILE" "$USERS_FILE" <<'PY'
-import datetime,json,sys
-try: users=json.load(open(sys.argv[1])).get("users",{})
-except FileNotFoundError: users={}
-for i,line in enumerate(open(sys.argv[2])):
-    name=line.rstrip("\n").split("\t")[0]
-    p=users.get(name,{})
-    expiry=p.get("expires_at")
-    if not p.get("disabled") and (not expiry or datetime.datetime.fromisoformat(expiry.replace("Z","+00:00"))>datetime.datetime.now(datetime.timezone.utc)) and not p.get("traffic_limit_bytes"):
-        print(i);break
-PY
-) || return 1
-  [[ "$index" =~ ^[0-9]+$ ]] || return 125
-  config=$(mktemp "${RUNTIME_DIR}/health-proxy.XXXXXX") || return 1
-  {
-    printf 'proxy = "https://%s:%s"\n' "$DOMAIN" "$LISTEN_PORT"
-    printf 'proxy-user = "%s:%s"\n' "${USERNAMES[index]}" "${PASSWORDS[index]}"
-    printf 'resolve = "%s:%s:127.0.0.1"\n' "$DOMAIN" "$LISTEN_PORT"
-    printf 'url = "https://example.com/"\noutput = "/dev/null"\nnoproxy = ""\nsilent\nshow-error\nfail\nconnect-timeout = 5\nmax-time = 20\n'
-  } >"$config" || { rm -f -- "$config"; return 1; }
-  local connect_rc=0
-  curl --config "$config" || connect_rc=$?
-  rm -f -- "$config"
-  return "$connect_rc"
+  manager_local connect "$SETTINGS_FILE" "$USERS_FILE" "$USER_POLICY_FILE"
 }
+
 diagnose_installation() {
   load_settings
-  load_users
   read_panel_basepath
-  HEALTH_FAILED=0
-  printf '\nДиагностика NaiveProxy\n'
-  local service
-  for service in "$SERVICE_NAME" "$PANEL_SERVICE_NAME" "$BRIDGE_SERVICE_NAME"; do
-    health_item "$service: активен" systemctl is-active --quiet "$service"
-    health_item "$service: автозапуск" systemctl is-enabled --quiet "$service"
-  done
-  health_item 'Наличие manifest.json' test -f "$MANIFEST_FILE"
-  health_item 'Целостность управляемых файлов' verify_manifest_drift
-  health_item 'Модуль forwardproxy' caddy_has_forwardproxy "$CADDY_BIN"
-  health_item 'Защита исходящих соединений Caddy' /usr/sbin/nft list table inet naiveproxy_egress
-  health_item 'Конфигурация Caddy (синтаксис)' validate_panel_user_candidate
-  health_item 'Конфигурация Caddy (проверка модулей и TLS)' runuser -u "$SERVICE_USER" -- env -u NAIVEPROXY_LIVE_SOCKET "HOME=$CADDY_DATA_DIR" "XDG_DATA_HOME=$CADDY_DATA_DIR" "XDG_CONFIG_HOME=$CADDY_DATA_DIR" "$CADDY_BIN" validate --config "$CADDY_CONFIG" --adapter caddyfile
-  health_item 'DNS A/AAAA обоих доменов' validate_dns
-  health_item 'TLS: домен прокси' health_tls "$DOMAIN"
-  if [[ -n "$PROBE_SECRET" ]]; then health_item 'TLS: домен probe' health_tls "$PROBE_SECRET"; fi
-  health_item 'HTTP/2 ALPN' verify_h2_alpn
-  health_item 'TCP/UDP listeners' verify_listeners
-  health_item 'Панель: локальный HTTP API' curl -fsS --max-time 5 "http://127.0.0.1:${PANEL_PORT}/api/health"
-  health_item 'Manager bridge: Unix socket API' cli_bridge health
-  local check
-  for check in "control:Сокет управления" "storage:Диск" "traffic:Учёт трафика" "policies:Политики" "subscriptions:Подписки" "backups:Резервные копии"; do
-    if ! cli_bridge diagnostics.local "${check%%:*}" "${check#*:}"; then
-      HEALTH_FAILED=$((HEALTH_FAILED+1))
-    fi
-  done
-  health_item 'Панель: публичный HTTPS-маршрут' health_panel_route api/health 200
-  health_item 'Панель: защита API от неавторизованных запросов' health_panel_route api/status 401
-  if can_run_default_proxy_health_check && (( ${#USERNAMES[@]} > 0 )); then
-    local connect_rc=0
-    health_proxy_connect >/dev/null 2>&1 || connect_rc=$?
-    case "$connect_rc" in
-      0) printf '[ OK ] Авторизованный HTTPS CONNECT\n' ;;
-      125) printf '[SKIP] Нет активного пользователя без лимита для smoke-теста\n' ;;
-      *) printf '[FAIL] Авторизованный HTTPS CONNECT\n'; HEALTH_FAILED=$((HEALTH_FAILED+1)) ;;
-    esac
-  else printf '[SKIP] CONNECT: нет пользователей или ограничивающая ACL\n'; fi
-  if ufw_is_active && [[ "$MANAGE_UFW" == true ]]; then
-    health_item 'UFW TCP/443' ufw_rule_exists '443/tcp'
-    if [[ "$HTTP3_ENABLED" == true ]]; then health_item 'UFW UDP/443' ufw_rule_exists '443/udp'; fi
-  fi
-  printf '\nОшибок: %s\n' "$HEALTH_FAILED"
-  if (( HEALTH_FAILED != 0 )); then
-    warn 'Подробности: journalctl -u naiveproxy-caddy.service -u naiveproxy-panel.service -u naiveproxy-manager-bridge.service --since today'
-    if [[ "${1:-}" == '--menu' ]]; then return 0; fi
-    return 1
-  fi
-  success 'Healthcheck завершён.'
+  local rc=0
+  manager_local diagnose "$SELF_INSTALL_PATH" "$SETTINGS_FILE" "$USERS_FILE" "$USER_POLICY_FILE" \
+    "$MANIFEST_FILE" "$CADDY_BIN" "$CADDY_DATA_DIR" "$BRIDGE_SOCKET_PATH" "$PANEL_BASEPATH" "$MANAGE_UFW" || rc=$?
+  if [[ "${1:-}" == --menu ]]; then return 0; fi
+  return "$rc"
+}
+
+# Fixed probes shared with initial installation. The parent holds the lock.
+system_check() {
+  require_root
+  assert_runtime_paths
+  case "$1" in
+    manifest) verify_manifest_drift ;;
+    module) caddy_has_forwardproxy "$CADDY_BIN" ;;
+    dns) load_settings; validate_dns ;;
+    alpn) load_settings; verify_h2_alpn ;;
+    listeners) load_settings; verify_listeners ;;
+    ufw) ufw_is_active ;;
+    tcp) ufw_rule_exists '443/tcp' ;;
+    udp) ufw_rule_exists '443/udp' ;;
+    *) return 1 ;;
+  esac
 }
 
 cleanup_managed_garbage() {
@@ -5795,23 +4992,7 @@ EOF
 }
 
 cli_policy_value() {
-  "$(find_python)" - "$1" "$2" <<'PY'
-import datetime,decimal,re,sys
-kind,value=sys.argv[1:]
-if kind=="expiry":
-    if value=="none": print("");sys.exit(0)
-    if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)",value): raise SystemExit("Некорректный срок RFC3339")
-    try: datetime.datetime.fromisoformat(value.replace("Z","+00:00"))
-    except ValueError: raise SystemExit("Некорректная дата")
-    print(value)
-elif kind=="limit":
-    if not re.fullmatch(r"\d{1,12}(?:[.,]\d{1,40})?",value): raise SystemExit("Некорректный лимит")
-    decimal.getcontext().prec=60
-    n=int(decimal.Decimal(value.replace(",","."))*1073741824)
-    if n>2**63-1: raise SystemExit("Слишком большой лимит")
-    print(n)
-else: raise SystemExit("Неизвестный параметр")
-PY
+  manager_local policy "$1" "$2"
 }
 
 cli_read_password() {
@@ -5974,35 +5155,15 @@ cli_dispatch() {
 
 # Source selection is persistent local state, not part of the installed release.
 valid_update_source_ref() {
-  local ref=$1 branch
-  [[ "$ref" == refs/heads/* ]] || return 1
-  branch=${ref#refs/heads/}
-  [[ "$branch" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$ ]] &&
-    git check-ref-format "$ref" >/dev/null 2>&1
+  manager_local valid-ref "$1"
 }
 
 read_update_source() {
-  local file="${PANEL_STATE_DIR}/update-source" ref
-  if [[ ! -e "$file" && ! -L "$file" ]]; then
-    printf '%s\n' "$PANEL_SOURCE_REF"
-    return 0
-  fi
-  [[ -f "$file" && ! -L "$file" && "$(stat -c '%u:%a:%s' -- "$file")" =~ ^0:644:[0-9]{1,3}$ ]] ||
-    die 'Небезопасный файл источника обновлений.'
-  ref=$(cat -- "$file")
-  valid_update_source_ref "$ref" || die 'Некорректный сохранённый источник обновлений.'
-  printf '%s\n' "$ref"
+  manager_local source "$PANEL_STATE_DIR" "$PANEL_SOURCE_REF"
 }
 
 resolve_update_head() {
-  local ref=$1 result sha actual
-  valid_update_source_ref "$ref" || die 'Недопустимое имя ветки.'
-  result=$(git ls-remote --exit-code --refs https://github.com/get-rked/NaiveProxy.git "$ref") ||
-    die 'Ветка не найдена или GitHub недоступен.'
-  IFS=$'\t' read -r sha actual <<<"$result"
-  [[ "$sha" =~ ^[a-f0-9]{40}$ && "$actual" == "$ref" && "$result" != *$'\n'* ]] ||
-    die 'Не удалось однозначно определить коммит ветки.'
-  printf '%s\n' "$sha"
+  manager_local latest "$1"
 }
 
 select_update_source() {
@@ -6023,10 +5184,7 @@ select_update_source() {
 }
 
 update_relation_allowed() {
-  local relation=$1 installed_ref=$2 selected_ref=$3 allow_switch=$4
-  [[ "$relation" == ahead ]] && return 0
-  [[ "$allow_switch" == 1 && "$installed_ref" != "$selected_ref" &&
-     ( "$relation" == behind || "$relation" == diverged ) ]]
+  manager_local relation "$@"
 }
 
 cli_update_command() {
@@ -6048,35 +5206,7 @@ cli_update_command() {
       die 'Использование: naiveproxy-manager update --check | --yes [--allow-branch-switch] | --source [BRANCH]'
   fi
   cli_installed_guard
-  local installed installed_ref latest relation source_ref
-  source_ref=$(read_update_source) || die 'Не удалось прочитать источник.'
-  [[ -f "${PANEL_STATE_DIR}/release.json" && ! -L "${PANEL_STATE_DIR}/release.json" ]] ||
-    die 'Версия установки неизвестна. Один раз обновитесь обычным установщиком.'
-  installed=$("$(find_python)" -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' "${PANEL_STATE_DIR}/release.json")
-  installed_ref=$("$(find_python)" -c 'import json,sys; print(json.load(open(sys.argv[1]))["branch"])' "${PANEL_STATE_DIR}/release.json")
-  [[ "$installed" =~ ^[a-f0-9]{40}$ ]] || die 'Версия установки неизвестна.'
-  latest=$(resolve_update_head "$source_ref") || die 'Не удалось проверить источник.'
-  printf 'Источник: %s\nУстановленная ветка: %s\nУстановлено: %s\nДоступно: %s\n' "${source_ref#refs/heads/}" "${installed_ref#refs/heads/}" "$installed" "$latest"
-  if [[ "$installed" == "$latest" ]]; then info 'Установлена актуальная версия.'; return 0; fi
-  relation=$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 \
-    "https://api.github.com/repos/get-rked/NaiveProxy/compare/${installed}...${latest}" |
-    "$(find_python)" -c 'import json,sys; print(json.load(sys.stdin)["status"])')
-  if ! update_relation_allowed "$relation" "$installed_ref" "$source_ref" "$allow_switch"; then
-    if update_relation_allowed "$relation" "$installed_ref" "$source_ref" 1; then
-      if [[ "$1" == --check ]]; then
-        info 'Ветка расходится с установленной. Для явного перехода: naiveproxy-manager update --yes --allow-branch-switch'
-        return 0
-      fi
-      die 'Для перехода на расходящуюся ветку требуется --allow-branch-switch.'
-    fi
-    die 'Ветка не является продолжением установленной версии; понижение версии в пределах одной ветки запрещено.'
-  fi
-  if [[ "$1" == --check ]]; then info 'Доступно обновление. Для установки: naiveproxy-manager update --yes'; return 0; fi
-  # The root caller owns the service, which survives the bridge/panel restart.
-  # Do not acquire the installer lock here: the child owns that lock.
-  systemd-run --unit=naiveproxy-stable-update --collect --wait --pipe \
-    --property=Type=exec --property=RuntimeMaxSec=3600 --property=TimeoutStopSec=120 \
-    "$SELF_INSTALL_PATH" --internal-update-stable "$latest" "$source_ref" "$allow_switch"
+  manager_local update "$PANEL_STATE_DIR" "$PANEL_SOURCE_REF" "$SELF_INSTALL_PATH" "$1" "$allow_switch"
 }
 
 write_update_status() {
@@ -6112,15 +5242,8 @@ run_stable_update() {
   require_root
   assert_runtime_paths
   [[ $# == 3 && "$1" =~ ^[a-f0-9]{40}$ && "$3" =~ ^[01]$ ]] || die 'Недопустимые параметры обновления.'
-  local requested=$1 source_ref=$2 allow_switch=$3 latest installed installed_ref compare temp script_file rc=0 selected
-  selected=$(read_update_source) || die 'Не удалось прочитать источник.'
-  if [[ "$selected" != "$source_ref" ]] || ! valid_update_source_ref "$source_ref"; then
-    die 'Источник обновлений изменился.'
-  fi
-  [[ -f "$SETTINGS_FILE" && -f "$USERS_FILE" && -f "${PANEL_STATE_DIR}/release.json" ]] || die 'Неизвестная версия установки.'
-  installed=$("$(find_python)" -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' "${PANEL_STATE_DIR}/release.json")
-  installed_ref=$("$(find_python)" -c 'import json,sys; print(json.load(open(sys.argv[1]))["branch"])' "${PANEL_STATE_DIR}/release.json")
-  [[ "$installed" =~ ^[a-f0-9]{40}$ && "$installed" != "$requested" ]] || die 'Обновление не требуется.'
+  local requested=$1 source_ref=$2 allow_switch=$3 temp script_file rc=0
+  cli_installed_guard
   # This directory is private and is not part of the installer staging area.
   temp=$(mktemp -d "${STATE_DIR}/stable-update.XXXXXX")
   chmod 0700 "$temp"
@@ -6132,21 +5255,9 @@ run_stable_update() {
   (
     trap - ERR EXIT INT TERM
     set -Eeuo pipefail
-    latest=$(resolve_update_head "$source_ref")
-    [[ "$latest" == "$requested" ]]
-    download_file "https://api.github.com/repos/get-rked/NaiveProxy/compare/${installed}...${requested}" "$temp/compare.json"
-    compare=$("$(find_python)" -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"])' "$temp/compare.json")
-    update_relation_allowed "$compare" "$installed_ref" "$source_ref" "$allow_switch"
+    manager_local update "$PANEL_STATE_DIR" "$PANEL_SOURCE_REF" "$SELF_INSTALL_PATH" verify "$allow_switch" "$requested" "$source_ref"
     write_update_status "$requested" running download
-    download_file "https://raw.githubusercontent.com/get-rked/NaiveProxy/${requested}/naiveproxy-manager.sh" "$script_file"
-    chmod 0700 "$script_file"
-    bash -n "$script_file"
-    # An older installer would remove the source-selection command and
-    # silently return to its hardcoded branch. Do not lose the management path.
-    if [[ -e "${PANEL_STATE_DIR}/update-source" || "$source_ref" != "$installed_ref" ]]; then
-      grep -Fxq "readonly UPDATE_SOURCE_SCHEMA=$UPDATE_SOURCE_SCHEMA" "$script_file" ||
-        die 'Выбранная версия ещё не поддерживает переключение источника. Сначала перенесите поддержку в целевую ветку.'
-    fi
+    manager_local download "$requested" "$source_ref" "$script_file" "$PANEL_STATE_DIR" "$UPDATE_SOURCE_SCHEMA"
     NAIVEPROXY_MANAGER_SELECTED_SOURCE="$source_ref" NAIVEPROXY_MANAGER_UPDATE_COMMIT="$requested" NAIVEPROXY_MANAGER_PINNED_RELEASE="$requested" bash "$script_file" --apply-manifest "$SETTINGS_FILE" "$USERS_FILE" --yes
   ) &
   local child=$!
@@ -6184,6 +5295,10 @@ main() {
     users|panel|update|status|diagnose|cleanup|uninstall)
       shift
       cli_dispatch "$command" "$@"
+      ;;
+    --internal-system-check)
+      [[ $# == 2 ]] || return 1
+      system_check "$2"
       ;;
     --internal-update-stable)
       shift

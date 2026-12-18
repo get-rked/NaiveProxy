@@ -2,6 +2,17 @@
 
 The panel is a separate Go process and must remain bound to loopback. It reads only a sanitized status snapshot in its state directory; it cannot read proxy settings, user credentials, or the Caddyfile. Caddy is the only public entry point and forwards requests through the secret base path over HTTPS.
 
+## Management architecture
+
+The installer builds the panel and manager bridge from the same revision. Deploy the binaries and the script together. During installation the script uses the candidate bridge for rendering, including on an upgrade from an older CLI.
+
+- The Bash entry point provides the setup wizard, OS provisioning, interactive prompts, transaction lock, file publication, systemd and firewall integration, and rollback. Python 3 is still required for installation and recovery helpers.
+- The local CLI sends account changes to the same Unix socket handlers as the panel. The bridge owns policies, subscriptions, backups and the audit log. Its local Go commands in `internal/manager` stage account and settings changes, verify managed files, render Caddy configuration, run diagnostics and coordinate updates. The local dispatcher is never exposed over RPC.
+- `internal/accounts` validates the managed account file. `internal/clientconfig` produces client files and subscription profiles. Change sing-box outbound options including the User-Agent in `Profile.Outbound`. The legacy render command leaves the report and checksums to the older installer.
+- `internal/release` validates branch names and queries GitHub. Applying a release requires the local CLI. The updater verifies the selected branch and exact revision again before executing the installer.
+
+Every minute the panel reads the last 300 audit events and imports completed actions from the last 24 hours. Clearing notifications dismisses those event IDs. A later action against the same target receives its own ID. Persistent health conditions are reported again when their severity changes or they recur after recovery.
+
 ## Build and run locally
 
 ```sh
