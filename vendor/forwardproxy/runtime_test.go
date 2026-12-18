@@ -3,6 +3,7 @@ package forwardproxy
 import (
     "encoding/json"
     "fmt"
+    "net"
     "net/http"
     "net/http/httptest"
     "os"
@@ -123,4 +124,57 @@ func BenchmarkParallelAccounting(b *testing.B) {
             if err:=s.commitDirection("shared",n,n,"download");err!=nil { b.Error(err) }
         }
     })
+}
+
+func TestLiveControlSocketPermissionsAndShutdown(t *testing.T) {
+    s,err:=newAccountingStore("")
+    if err!=nil { t.Fatal(err) }
+    path:=filepath.Join(t.TempDir(),"live.sock")
+    if err=s.listenControl(path);err!=nil { t.Fatal(err) }
+    s.startFlushLoop()
+    info,err:=os.Stat(path)
+    if err!=nil || info.Mode().Perm()!=0600 { t.Fatal("unsafe endpoint",err) }
+    conn,err:=net.DialTimeout("unix",path,time.Second)
+    if err!=nil { t.Fatal(err) }
+    defer conn.Close()
+    conn.SetDeadline(time.Now().Add(2*time.Second))
+    // A non-root runner may be disconnected before it can even send.
+    err=json.NewEncoder(conn).Encode(liveChange{Operation:"sync",Users:[][]string{{"alice","private"}}})
+    var ok bool
+    if err==nil { err=json.NewDecoder(conn).Decode(&ok) }
+    if os.Geteuid()==0 && (err!=nil || !ok) { t.Fatal("root sync failed",err) }
+    if os.Geteuid()!=0 && ok { t.Fatal("unprivileged sync accepted") }
+    if err=s.close();err!=nil { t.Fatal(err) }
+    if _,err=os.Stat(path);!os.IsNotExist(err) { t.Fatal("socket not removed") }
+}
+
+func TestCounterFailureKeepsOriginalAndRetries(t *testing.T) {
+    dir:=t.TempDir()
+    s,err:=newAccountingStore(filepath.Join(dir,"missing","usage.json"))
+    if err!=nil { t.Fatal(err) }
+    if err=s.addBytes("a",1024);err!=nil { t.Fatal(err) }
+    if err=s.applyChange(liveChange{Operation:"users.reset-traffic",Username:"a",Users:[][]string{{"a","one"}}});err==nil {
+        t.Fatal("accepted failed durable reset")
+    }
+    if s.usage("a").UsedBytes!=1024 { t.Fatal("counter lost") }
+    if err=s.flush();err==nil { t.Fatal("expected write error") }
+    if err=os.Mkdir(filepath.Dir(s.path),0700);err!=nil { t.Fatal(err) }
+    if err=s.flush();err!=nil { t.Fatal(err) }
+    restored,err:=newAccountingStore(s.path)
+    if err!=nil || restored.usage("a").UsedBytes!=1024 { t.Fatal("retry failed",err) }
+}
+
+func TestBatchSessionWritesAndFinalFlush(t *testing.T) {
+    path:=filepath.Join(t.TempDir(),"usage.json")
+    s,err:=newAccountingStore(path)
+    if err!=nil { t.Fatal(err) }
+    for i:=0;i<500;i++ {
+        if err=s.session("a",1,"127.0.0.1","client");err!=nil { t.Fatal(err) }
+        if err=s.session("a",-1,"127.0.0.1","client");err!=nil { t.Fatal(err) }
+    }
+    if _,err=os.Stat(path);!os.IsNotExist(err) { t.Fatal("session wrote synchronously") }
+    s.startFlushLoop()
+    if err=s.close();err!=nil { t.Fatal(err) }
+    restored,err:=newAccountingStore(path)
+    if err!=nil || restored.usage("a").LastSeen.IsZero() { t.Fatal("lost last connection on shutdown",err) }
 }

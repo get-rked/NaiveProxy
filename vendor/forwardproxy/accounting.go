@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+ "log"
 	"net"
 	"net/http"
  "strings"
@@ -293,7 +294,9 @@ func (s *accountingStore) startFlushLoop() {
             for {
                 select {
                 case <-ticker.C:
-                    s.flushErr = s.flush()
+                    err:=s.flush()
+                    if err!=nil && s.flushErr==nil { log.Printf("traffic snapshot failed; retrying: %v",err) }
+                    s.flushErr=err
                 case <-s.flushStop:
                     s.workers.Wait()
                     s.flushErr = s.flush()
@@ -356,7 +359,8 @@ func parseClientDetails(userAgent string) (app, version, osName string) {
 
 func (s *accountingStore) session(username string, delta int64, remoteIP, userAgent string) error {
 	if username == "" { return nil }
-	s.mu.Lock()
+ if len(userAgent)>512 { userAgent=strings.ToValidUTF8(userAgent[:512],"?") }
+ s.mu.Lock()
 	defer s.mu.Unlock()
 
 	value := s.users[username]
@@ -421,7 +425,11 @@ func (s *accountingStore) session(username string, delta int64, remoteIP, userAg
 			if deviceIndex >= 0 {
 				value.ActiveDeviceDetails[deviceIndex].Active = false
 				value.ActiveDeviceDetails[deviceIndex].LastSeen = now
-			}
+                // Move the closed device to the end of the eviction order.
+                d:=value.ActiveDeviceDetails[deviceIndex]
+                copy(value.ActiveDeviceDetails[deviceIndex:],value.ActiveDeviceDetails[deviceIndex+1:])
+                value.ActiveDeviceDetails[len(value.ActiveDeviceDetails)-1]=d
+            }
 		} else {
 			s.activeClients[username][deviceKey] = remaining
 		}

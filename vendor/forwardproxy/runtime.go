@@ -18,6 +18,7 @@ type runtimeState struct {
     geoJobs chan geoJob
     workers sync.WaitGroup
 
+    reloadMu sync.Mutex
     policyMu sync.RWMutex
     policyPath string
     policyInfo os.FileInfo
@@ -26,6 +27,7 @@ type runtimeState struct {
 
     listener net.Listener
     authMu sync.RWMutex
+    blocked map[string]bool
     credentials [][]byte
     sessions map[*quotaTracker]struct{}
 }
@@ -156,6 +158,8 @@ func readPolicies(path string)(doc accountPolicyDocument, err error) {
 
 func (s *accountingStore) reloadPolicies() {
     if s.policyPath=="" { return }
+    s.reloadMu.Lock()
+    defer s.reloadMu.Unlock()
     s.policyMu.RLock()
     prev:=s.policyInfo
     s.policyMu.RUnlock()
