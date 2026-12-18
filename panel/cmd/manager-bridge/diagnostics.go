@@ -13,6 +13,6 @@ func validateCaddyConfig(installRoot string)error{
  // The bridge may run without HOME; keep Caddy on the same managed paths
  // as its service, never in the caller's current working directory.
  home:=filepath.Join(installRoot,"data","caddy")
- cmd.Env=append(cmd.Environ(),"HOME="+home,"XDG_DATA_HOME="+home,"XDG_CONFIG_HOME="+home)
+ cmd.Env=append(cmd.Environ(),"NAIVEPROXY_LIVE_SOCKET=","HOME="+home,"XDG_DATA_HOME="+home,"XDG_CONFIG_HOME="+home)
  return cmd.Run()
 }

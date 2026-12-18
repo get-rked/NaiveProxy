@@ -30,6 +30,7 @@ var allowedManagerOperations = map[string]bool{
 	"subscription.get": true,
 	"routing.get": true,
 	"routing.update": true,
+ "routing.preview": true,
 	"connections.list": true,
 	"acl.get": true,
 	"acl.update": true,
@@ -51,6 +52,7 @@ var allowedManagerOperations = map[string]bool{
 	"users.update": true,
 	"operation.status": true,
 	"diagnostics.caddy.validate": true,
+ "diagnostics.local": true,
 	"backups.list": true,
 	"backups.create": true,
 	"backups.delete": true,
@@ -90,6 +92,7 @@ func (c *managerClient) call(ctx context.Context, operation string, payload any,
 	limit:=managerMessageLimit
  payloadLimit:=managerMessageLimit/2
  if operation=="decoy.get"||operation=="decoy.update" {limit=managerDecoyMessageLimit;payloadLimit=decoyRequestLimit-1024}
+ if operation=="routing.preview"||operation=="routing.update"||operation=="routing.get"{limit=512<<10;payloadLimit=96<<10}
  if operation=="users.list" {limit=64*1024*1024}
  if operation=="audit.list" {limit=4*1024*1024}
  if operation=="audit.export" {limit=40*1024*1024}

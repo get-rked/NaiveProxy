@@ -184,12 +184,13 @@ func (g *geoCache) rule(tag string) ([]string,bool) {
 // Reject unknown ASNs before committing global routing settings. A typo must
 // not make every user's remote profile unavailable.
 func validateGeoASNSettings(payload []byte,g *geoCache) error {
- var p struct {Direct []string;Proxy []string;Reject []string;Rules []struct{Kind string;Value string}}
+ var p struct {Direct []string;Proxy []string;Reject []string;Rules []struct{Kind string;Value string;Disabled bool}}
  if err:=json.Unmarshal(payload,&p);err!=nil{return errors.New("invalid routing settings")}
  lists:=[][]string{p.Direct,p.Proxy,p.Reject}
  if p.Rules!=nil {
   var values []string
   for _,row:=range p.Rules{
+   if row.Disabled {continue}
    if row.Kind=="asn"{values=append(values,row.Value)}
    if row.Kind=="geo"{code:=strings.ToLower(strings.TrimSpace(row.Value));if _,ok:=g.rule("geo-"+code);!ok&&!routingcatalog.HasGeoIPSet(code){return fmt.Errorf("GeoIP %s отсутствует в базе Country",code)}}
   }

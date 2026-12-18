@@ -4895,6 +4895,11 @@ def policy(offset):
 try:
     if operation=="health":
         if call("health").get("status")!="available": raise ValueError("bridge unavailable")
+    elif operation=="diagnostics.local":
+        item=call(operation,{"key":args[0]})
+        labels={"ok":" OK ","error":"FAIL","warning":"WARN","skipped":"SKIP"}
+        print("[{}] {} — {}".format(labels[item["status"]],args[1],item["detail"]))
+        if item["status"]=="error": sys.exit(1)
     elif operation in {"users.list","users.show"}:
         data=call("users.list")
         if operation=="users.show":
@@ -5122,7 +5127,7 @@ diagnose_installation() {
   load_users
   read_panel_basepath
   HEALTH_FAILED=0
-  printf '\nHealthcheck NaiveProxy\nПрокси: %s\nProbe: %s\n' "$DOMAIN" "$PROBE_SECRET"
+  printf '\nДиагностика NaiveProxy\n'
   local service
   for service in "$SERVICE_NAME" "$PANEL_SERVICE_NAME" "$BRIDGE_SERVICE_NAME"; do
     health_item "$service: активен" systemctl is-active --quiet "$service"
@@ -5133,7 +5138,7 @@ diagnose_installation() {
   health_item 'Модуль forwardproxy' caddy_has_forwardproxy "$CADDY_BIN"
   health_item 'Защита исходящих соединений Caddy' /usr/sbin/nft list table inet naiveproxy_egress
   health_item 'Конфигурация Caddy (синтаксис)' validate_panel_user_candidate
-  health_item 'Конфигурация Caddy (проверка модулей и TLS)' runuser -u "$SERVICE_USER" -- env "HOME=$CADDY_DATA_DIR" "XDG_DATA_HOME=$CADDY_DATA_DIR" "XDG_CONFIG_HOME=$CADDY_DATA_DIR" "$CADDY_BIN" validate --config "$CADDY_CONFIG" --adapter caddyfile
+  health_item 'Конфигурация Caddy (проверка модулей и TLS)' runuser -u "$SERVICE_USER" -- env -u NAIVEPROXY_LIVE_SOCKET "HOME=$CADDY_DATA_DIR" "XDG_DATA_HOME=$CADDY_DATA_DIR" "XDG_CONFIG_HOME=$CADDY_DATA_DIR" "$CADDY_BIN" validate --config "$CADDY_CONFIG" --adapter caddyfile
   health_item 'DNS A/AAAA обоих доменов' validate_dns
   health_item 'TLS: домен прокси' health_tls "$DOMAIN"
   if [[ -n "$PROBE_SECRET" ]]; then health_item 'TLS: домен probe' health_tls "$PROBE_SECRET"; fi
@@ -5141,6 +5146,12 @@ diagnose_installation() {
   health_item 'TCP/UDP listeners' verify_listeners
   health_item 'Панель: локальный HTTP API' curl -fsS --max-time 5 "http://127.0.0.1:${PANEL_PORT}/api/health"
   health_item 'Manager bridge: Unix socket API' cli_bridge health
+  local check
+  for check in "control:Сокет управления" "storage:Диск" "traffic:Учёт трафика" "policies:Политики" "subscriptions:Подписки" "backups:Резервные копии"; do
+    if ! cli_bridge diagnostics.local "${check%%:*}" "${check#*:}"; then
+      HEALTH_FAILED=$((HEALTH_FAILED+1))
+    fi
+  done
   health_item 'Панель: публичный HTTPS-маршрут' health_panel_route api/health 200
   health_item 'Панель: защита API от неавторизованных запросов' health_panel_route api/status 401
   if can_run_default_proxy_health_check && (( ${#USERNAMES[@]} > 0 )); then

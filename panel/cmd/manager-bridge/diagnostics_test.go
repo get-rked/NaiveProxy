@@ -10,6 +10,7 @@ func TestCaddyDiagnosticsUsesManagedEnvironment(t *testing.T){
  root:=t.TempDir()
  bin:=filepath.Join(root,"bin")
  if err:=os.Mkdir(bin,0700);err!=nil{t.Fatal(err)}
+ t.Setenv("NAIVEPROXY_LIVE_SOCKET","/run/naiveproxy-live/users.sock")
  t.Setenv("HOME","")
  t.Setenv("XDG_CONFIG_HOME","")
  t.Setenv("XDG_DATA_HOME","")
@@ -18,6 +19,7 @@ func TestCaddyDiagnosticsUsesManagedEnvironment(t *testing.T){
 [ "$HOME" = "$EXPECTED_CADDY_HOME" ] &&
 [ "$XDG_CONFIG_HOME" = "$HOME" ] &&
 [ "$XDG_DATA_HOME" = "$HOME" ] &&
+[ -z "$NAIVEPROXY_LIVE_SOCKET" ] &&
 [ "$1" = validate ]
 `
  if err:=os.WriteFile(filepath.Join(bin,"caddy"),[]byte(script),0700);err!=nil{t.Fatal(err)}

@@ -139,7 +139,9 @@ func (b bridge) handle(req request) response {
 	case "routing.get":
 		if len(req.Payload)!=0 && string(req.Payload)!="null" {return response{Error:"unexpected payload"}}
 		p,err:=b.readClientRouting();if err!=nil{return response{Error:"routing settings unavailable"}};return response{OK:true,Data:p}
-	case "routing.update":
+	case "routing.preview":
+        return previewRouting(req)
+    case "routing.update":
 		return b.updateClientRouting(req)
 	case "decoy.get":
         if len(req.Payload)!=0&&string(req.Payload)!="null"{return response{Error:"operation does not accept a payload"}};cfg,err:=b.readDecoyConfig();if err!=nil{return response{Error:"decoy configuration is unavailable"}};return response{OK:true,Data:cfg}
@@ -152,7 +154,14 @@ func (b bridge) handle(req request) response {
 		if err != nil {
 			return response{Error: "connection metadata is unavailable"}
 		}
-		return response{OK: true, Data: map[string][]connectionSnapshot{"connections": snapshot.Connections}}
+		for i:=range snapshot.Connections {
+            c:=&snapshot.Connections[i]
+            probe:=make(chan []string,1)
+            go func(domain string){probe<-resolveDomainIPs(domain)}(c.ProbeDomain)
+            c.ResolvedIPs=resolveDomainIPs(c.Domain)
+            c.ProbeResolvedIPs=<-probe
+        }
+        return response{OK: true, Data: map[string][]connectionSnapshot{"connections": snapshot.Connections}}
 	case "acl.get":
 		if len(req.Payload) != 0 && string(req.Payload) != "null" {
 			return response{Error: "operation does not accept a payload"}
@@ -172,7 +181,8 @@ func (b bridge) handle(req request) response {
 		return b.updateUserPolicy(req)
 	case "connection.update":
 		return b.startConnectionChange(req)
-	case "diagnostics.caddy.validate":
+	case "diagnostics.local": return b.localDiagnostic(req)
+    case "diagnostics.caddy.validate":
         if len(req.Payload)!=0 && string(req.Payload)!="null" {return response{Error:"operation does not accept a payload"}}; if err:=validateCaddyConfig(b.installRoot);err!=nil{return response{Error:"Caddy configuration validation failed"}};return response{OK:true,Data:map[string]string{"status":"valid"}}
 	case "backups.list":
         if len(req.Payload)!=0 && string(req.Payload)!="null" { return response{Error:"operation does not accept a payload"} }; return b.listBackups()
@@ -823,11 +833,6 @@ func (b bridge) readSnapshot() (statusSnapshot, error) {
 		if !protocols["http2"] {
 			return statusSnapshot{}, errors.New("HTTP/2 must be enabled for a connection")
 		}
-	}
-	for i := range snapshot.Connections {
-		connection := &snapshot.Connections[i]
-		connection.ResolvedIPs = resolveDomainIPs(connection.Domain)
-		connection.ProbeResolvedIPs = resolveDomainIPs(connection.ProbeDomain)
 	}
 	return snapshot, nil
 }

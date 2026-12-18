@@ -20,6 +20,8 @@ type clientRouteRule struct {
  Action string `json:"action"`
  Kind string `json:"kind"`
  Value string `json:"value"`
+ Disabled bool `json:"disabled,omitempty"`
+ Comment string `json:"comment,omitempty"`
 }
 
 type clientRouting struct {
@@ -111,6 +113,8 @@ func (p *clientRouting) validate() error {
   if p.BlockTorrent{p.Sniff=true}
   for i:=range p.Rules {
    r:=&p.Rules[i]
+   r.Comment=strings.TrimSpace(r.Comment)
+   if len([]rune(r.Comment))>120 || strings.ContainsAny(r.Comment,"\r\n\x00"){return errors.New("invalid comment")}
    switch r.Action {case "direct","proxy","block":default:return errors.New("invalid routing action")}
    switch r.Kind {
    case "domain","ip","asn":
@@ -128,7 +132,7 @@ func (p *clientRouting) validate() error {
     if !routingcatalog.HasGeoSite(r.Value){return errors.New("unknown geosite rule set")}
    case "lan","ads","apple","torrent":
     if r.Value!=""{return errors.New("unexpected preset value")}
-    if r.Kind=="torrent"{if r.Action=="block"{return errors.New("use BitTorrent switch")};p.Sniff=true}
+    if r.Kind=="torrent"{if r.Action=="block"{return errors.New("use BitTorrent switch")};if !r.Disabled {p.Sniff=true}}
    default:return errors.New("invalid routing rule type")
    }
    key:=r.Kind+":"+r.Value
@@ -195,7 +199,8 @@ func (b bridge) readClientRouting() (clientRouting,error) {
  if err!=nil || !info.Mode().IsRegular() || info.Mode().Perm()!=0600 {return clientRouting{},errors.New("unsafe routing file")}
  stat,ok:=info.Sys().(*syscall.Stat_t)
  if !ok || (os.Geteuid()==0 && stat.Uid!=0) {return clientRouting{},errors.New("unsafe routing owner")}
- return decodeClientRouting(io.LimitReader(f,16384))
+ if info.Size()>96<<10 {return clientRouting{},errors.New("routing file too large")}
+ return decodeClientRouting(f)
 }
 
 func (b bridge) updateClientRouting(req request) response {
@@ -203,13 +208,15 @@ func (b bridge) updateClientRouting(req request) response {
  if err!=nil {return response{Error:"invalid client routing settings"}}
  path:=b.clientRoutingPath()
  if path=="" {return response{Error:"routing storage unavailable"}}
+ encoded,err:=json.Marshal(p)
+ if err!=nil || len(encoded)+1>96<<10 {return response{Error:"routing settings too large"}}
  dir:=filepath.Dir(path)
  info,err:=os.Lstat(dir)
  if err!=nil || !info.IsDir() || info.Mode().Perm()&0022!=0 {return response{Error:"unsafe routing storage"}}
  f,err:=os.CreateTemp(dir,".client-routing-*")
  if err!=nil {return response{Error:"routing settings could not be saved"}}
  defer os.Remove(f.Name());defer f.Close()
- if err=f.Chmod(0600);err==nil {err=json.NewEncoder(f).Encode(p)}
+ if err=f.Chmod(0600);err==nil {_,err=f.Write(append(encoded,10))}
  if err==nil {err=f.Sync()}
  if err==nil {err=f.Close()}
  if err==nil {err=os.Rename(f.Name(),path)}
@@ -250,7 +257,10 @@ func applyClientRouting(config map[string]any,p clientRouting) {
  if !p.Enabled {return}
  dns:=config["dns"].(map[string]any)
  var rules,dnsRules,addressDNSRules,sets []any
- rows:=p.orderedRules()
+ var rows []clientRouteRule
+ for _,row:=range p.orderedRules() {
+  if !row.Disabled {rows=append(rows,row)}
+ }
  hasTorrent:=p.BlockTorrent
  for _,r:=range rows {
   if r.Kind=="torrent"{hasTorrent=true}
@@ -337,7 +347,23 @@ func applyClientRouting(config map[string]any,p clientRouting) {
  // configured table regardless of any previously cached client mode.
  if p.BlockTorrent{emit(clientRouteRule{Action:"block",Kind:"torrent"})}
  rules=append(rules,map[string]any{"action":"resolve"})
- for _,r:=range rows {emit(r)}
+ // Group only consecutive, identical predicates and actions. Changing the
+ // order or joining different fields would change first-match semantics.
+ for i:=0;i<len(rows); {
+  r:=rows[i]
+  i++
+  if r.Kind!="domain" && r.Kind!="ip" {emit(r);continue}
+  values:=[]string{r.Value}
+  for i<len(rows) && rows[i].Kind==r.Kind && rows[i].Action==r.Action {
+   values=append(values,rows[i].Value)
+   i++
+  }
+  key:="domain_suffix"
+  if r.Kind=="ip" {key="ip_cidr"}
+  m:=map[string]any{key:values}
+  addDNS(clone(m),r.Action,"",r.Kind=="ip")
+  addRoute(m,r.Action)
+ }
  if len(addressDNSRules)>0 {
   dnsRules=append(dnsRules,map[string]any{"query_type":[]string{"A","AAAA"},"action":"evaluate","server":"remote-dns"})
   dnsRules=append(dnsRules,addressDNSRules...)
@@ -351,4 +377,19 @@ func applyClientRouting(config map[string]any,p clientRouting) {
  route["rules"]=rules
  dns["rules"]=dnsRules
  config["experimental"]=map[string]any{"cache_file":map[string]any{"enabled":true}}
+}
+
+// Compile the draft with synthetic credentials. Never open a user's exports
+// or subscription tokens for a preview, and never write the draft to disk.
+func previewRouting(req request) response {
+ p,err:=decodeClientRouting(bytes.NewReader(req.Payload))
+ if err!=nil {return response{Error:"invalid routing draft"}}
+ profile,err:=singBoxSubscriptionWithRouting("naive+https://preview:example@proxy.invalid:443",p)
+ if err!=nil {return response{Error:"cannot compile routing draft"}}
+ var result struct{
+  Route json.RawMessage `json:"route"`
+  DNS json.RawMessage `json:"dns"`
+ }
+ if json.Unmarshal([]byte(profile),&result)!=nil {return response{Error:"invalid preview"}}
+ return response{OK:true,Data:result}
 }
