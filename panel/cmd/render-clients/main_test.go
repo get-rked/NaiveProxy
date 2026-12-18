@@ -21,7 +21,7 @@ func artifact(t *testing.T, dir, name, data string) string {
 }
 func TestRenderBundleAndExistingOutput(t *testing.T) {
 	if _, err := exec.LookPath("qrencode"); err != nil {
-		t.Skip("qrencode is required for the full export")
+		t.Fatal("qrencode is required for the full export")
 	}
 	tmp := t.TempDir()
 	plan := artifact(t, tmp, "plan.json", `{"manager_version":"1.0","server":{"domain":"proxy.example.com","listen_port":443,"http3":true},"tls":{"mode":"acme"},"decoy":{"mode":"static"},"privacy":{"probe_mode":"secret_domain"},"egress":{"acl_mode":"hardened"}}`)
