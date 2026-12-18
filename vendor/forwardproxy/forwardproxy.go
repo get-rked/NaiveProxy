@@ -112,7 +112,8 @@ type Handler struct {
 
 	// TODO: temporary/deprecated - we should try to reuse existing authentication modules instead!
 	AuthCredentials [][]byte `json:"auth_credentials,omitempty"` // slice with base64-encoded credentials
-	PolicyFile string `json:"policy_file,omitempty"`
+	LiveUsers bool `json:"live_users,omitempty"`
+ PolicyFile string `json:"policy_file,omitempty"`
 	UsageFile string `json:"usage_file,omitempty"`
 	accounting *accountingStore
 }
@@ -133,9 +134,17 @@ func (h *Handler) Cleanup() error {
 
 func (h *Handler) Provision(ctx caddy.Context) error {
 	h.logger = ctx.Logger(h)
-	store, err := newAccountingStore(h.UsageFile)
+	socket:=os.Getenv("NAIVEPROXY_LIVE_SOCKET")
+    store, err := openStore(h.UsageFile, !h.LiveUsers || socket!="")
 	if err != nil { return fmt.Errorf("load user traffic accounting: %w", err) }
 	h.accounting = store
+    store.policyPath=h.PolicyFile
+    store.reloadPolicies()
+    if h.LiveUsers {
+        if h.AuthCredentials==nil { h.AuthCredentials=make([][]byte,0) }
+        store.credentials=h.AuthCredentials
+        store.sessions=make(map[*quotaTracker]struct{})
+    }
 
 	if h.DialTimeout <= 0 {
 		h.DialTimeout = caddy.Duration(30 * time.Second)
@@ -270,7 +279,10 @@ func (h *Handler) Provision(ctx caddy.Context) error {
 		}
 	}
 
-	store.startFlushLoop()
+	if h.LiveUsers && socket!="" {
+        if err:=store.listenControl(socket);err!=nil { return err }
+    }
+    store.startFlushLoop()
 	return nil
 }
 
@@ -288,14 +300,20 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 		username, authErr = h.checkCredentials(r)
 	}
 	if authErr == nil && username != "" {
-		policy, policyErr := loadAccountPolicy(h.PolicyFile, username)
+		policy, policyErr := h.accounting.policy(h.PolicyFile, username)
 		if policyErr != nil { authErr = policyErr } else if h.accounting != nil {
 			usage := h.accounting.usage(username)
 			if policy.TrafficLimitBytes > 0 && usage.UsedBytes >= policy.TrafficLimitBytes { authErr = errTrafficLimitReached }
 			if authErr == nil {
 				h.accounting.setPolicyLimit(username, policy.TrafficLimitBytes)
 				tracker = &quotaTracker{store:h.accounting, username:username, policyPath:h.PolicyFile, limit:policy.TrafficLimitBytes, policyChecked:time.Now(), cachedPolicy:policy}
-				remoteIP:=clientIPFromRequest(r)
+				if h.LiveUsers {
+                    if !h.accounting.register(tracker,r.Header.Get("Proxy-Authorization")) {
+                        return caddyhttp.Error(http.StatusProxyAuthRequired,errors.New("credentials revoked"))
+                    }
+                    defer h.accounting.unregister(tracker)
+                }
+                remoteIP:=clientIPFromRequest(r)
    userAgent:=r.UserAgent()
    if err := h.accounting.session(username,1,remoteIP,userAgent);err!=nil{authErr=err}else{defer h.accounting.session(username,-1,remoteIP,userAgent)}
 			}
@@ -501,7 +519,13 @@ func (h Handler) checkCredentials(r *http.Request) (string, error) {
 	pa := strings.Split(r.Header.Get("Proxy-Authorization"), " ")
 	if len(pa) != 2 { return "", errors.New("Proxy-Authorization is required! Expected format: <type> <credentials>") }
 	if strings.ToLower(pa[0]) != "basic" { return "", errors.New("auth type is not supported") }
-	for _, creds := range h.AuthCredentials {
+	credentials:=h.AuthCredentials
+    if h.LiveUsers {
+        h.accounting.authMu.RLock()
+        credentials=h.accounting.credentials
+        h.accounting.authMu.RUnlock()
+    }
+    for _, creds := range credentials {
 		if subtle.ConstantTimeCompare(creds, []byte(pa[1])) == 1 {
 			buf := make([]byte, base64.StdEncoding.DecodedLen(len(creds)))
 			_, _ = base64.StdEncoding.Decode(buf, creds)
@@ -710,7 +734,12 @@ func dualStreamAccounted(target net.Conn, clientReader io.ReadCloser, clientWrit
 			_ = originalReader.Close()
 			if closer, ok := originalWriter.(io.Closer); ok { _ = closer.Close() }
 		}
-		target = accountingConn{Conn:target, tracker:tracker, direction:"download"}
+		if tracker.revoked!=nil {
+            done:=make(chan struct{})
+            defer close(done)
+            go func(){ select { case <-tracker.revoked: tracker.abort(); case <-done: } }()
+        }
+        target = accountingConn{Conn:target, tracker:tracker, direction:"download"}
 		if conn, ok := clientReader.(net.Conn); ok { clientReader = accountingReadCloser{ReadCloser:conn, tracker:tracker, direction:"upload"} } else { clientReader = accountingReadCloser{ReadCloser:clientReader, tracker:tracker, direction:"upload"} }
 		if conn, ok := clientWriter.(net.Conn); ok { clientWriter = accountingConn{Conn:conn, tracker:tracker} }
 	}

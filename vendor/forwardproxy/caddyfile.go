@@ -60,7 +60,10 @@ func (h *Handler) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 			}
 			h.AuthCredentials = append(h.AuthCredentials, EncodeAuthCredentials(args[0], args[1]))
 
-		case "policy_file":
+		case "live_users":
+            if len(d.RemainingArgs())!=0 { return d.ArgErr() }
+            h.LiveUsers=true
+        case "policy_file":
 			args := d.RemainingArgs()
 			if len(args) != 1 || h.PolicyFile != "" || !filepath.IsAbs(args[0]) || filepath.Clean(args[0]) != args[0] { return d.ArgErr() }
 			h.PolicyFile = args[0]
