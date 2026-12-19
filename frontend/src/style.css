@@ -360,3 +360,8 @@ html,body,#root{min-height:100%;margin:0}
 .atlas-login-logo{width:min(280px,100%);color:#f4f7fc}
 @media(max-width:991px){.panel-sider .brand{padding-right:36px}}
 @media(max-width:760px){.atlas-login-logo{width:min(210px,100%)}}
+
+.login-card .login-field{display:flex;align-items:center;gap:8px;min-height:42px;padding:0 12px;color:inherit;background:var(--atlas-card);border:1px solid var(--atlas-line);border-radius:8px}
+.login-card .login-field:focus-within{border-color:#6375db;box-shadow:0 0 0 2px #6375db26}
+.login-card .login-field input{min-width:0;flex:1;padding:8px 0;border:0;outline:none;color:inherit;background:transparent;font:inherit;font-size:16px}
+.login-card .login-field button{display:grid;place-items:center;cursor:pointer;background:transparent;border:0;padding:6px;color:inherit;font-size:16px}

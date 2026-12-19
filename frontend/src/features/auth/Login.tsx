@@ -1,6 +1,6 @@
 import React,{useState} from "react";
-import {Alert,Button,Card,Form,Input,Typography} from "antd";
-import {LockOutlined,UserOutlined,KeyOutlined} from "@ant-design/icons";
+import {Alert,Button,Card,Form,Typography} from "antd";
+import {LockOutlined,UserOutlined,KeyOutlined,EyeOutlined,EyeInvisibleOutlined} from "@ant-design/icons";
 import {loginRequest} from "./loginRequest";
 
 import "../../style.css";
@@ -8,6 +8,7 @@ import {ThemeControl} from "../../app/PanelTheme";
 import BrandLogo from "../../app/BrandLogo";
 
 function Login() {
+ const [visible,setVisible]=useState(false);
  const [busy,setBusy]=useState(false);
  const [error,setError]=useState("");
  async function submit(event:React.FormEvent<HTMLFormElement>) {
@@ -32,13 +33,20 @@ function Login() {
  return <div className="login-shell"><div className="login-theme"><ThemeControl/></div><div className="atlas-login-frame"><aside className="atlas-login-brand"><div className="atlas-login-logo"><BrandLogo/></div><div className="atlas-login-secure"><LockOutlined/> Защищённая авторизация</div></aside><Card className="login-card"><div className="atlas-login-heading"><Typography.Title level={3}>Вход в панель</Typography.Title><Typography.Paragraph type="secondary">Введите данные администратора.</Typography.Paragraph></div><form method="post" onSubmit={submit} noValidate>
   <Form component={false} layout="vertical">
    <Form.Item label="Логин" htmlFor="username" required>
-    <Input id="username" name="username" prefix={<UserOutlined/>} autoComplete="username"/>
+    <div className="login-field"><UserOutlined/>
+     <input id="username" name="username" type="text" autoComplete="username" autoCapitalize="none" spellCheck={false}/>
+    </div>
    </Form.Item>
    <Form.Item label="Пароль" htmlFor="password" required>
-    <Input.Password id="password" name="password" prefix={<LockOutlined/>} autoComplete="current-password"/>
+    <div className="login-field"><LockOutlined/>
+     <input id="password" name="password" type={visible?"text":"password"} autoComplete="current-password"/>
+     <button type="button" aria-label={visible?"Скрыть пароль":"Показать пароль"} aria-pressed={visible} onClick={()=>setVisible(v=>!v)}>{visible?<EyeInvisibleOutlined/>:<EyeOutlined/>}</button>
+    </div>
    </Form.Item>
    <Form.Item label="Код TOTP (если включён)" htmlFor="code">
-    <Input id="code" name="code" prefix={<KeyOutlined/>} inputMode="numeric" autoComplete="one-time-code" maxLength={6}/>
+    <div className="login-field"><KeyOutlined/>
+     <input id="code" name="code" type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6}/>
+    </div>
    </Form.Item>
    {error && <Alert role="alert" type="error" showIcon message={error}/>}
    <Button type="primary" htmlType="submit" block loading={busy} icon={<LockOutlined/>}>{busy?"Выполняется вход…":"Войти"}</Button>
