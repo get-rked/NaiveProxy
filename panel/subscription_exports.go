@@ -2,6 +2,7 @@ package main
 
 import (
  "encoding/base64"
+ "naiveproxy-panel/internal/clientconfig"
  "encoding/json"
  "errors"
  "html/template"
@@ -53,10 +54,10 @@ func (s *server) serveSubscriptionExport(w http.ResponseWriter,r *http.Request,f
  w.Header().Set("Vary","User-Agent, Accept")
  switch format{
  case "naive":
-  naive.Scheme="https"
+  profile,err:=clientconfig.Parse(naive.String());if err!=nil{http.Error(w,"subscription unavailable",503);return}
   w.Header().Set("Content-Type","application/json; charset=utf-8")
   w.Header().Set("Content-Disposition",`attachment; filename="naive.json"`)
-  _=json.NewEncoder(w).Encode(map[string]string{"listen":"socks://127.0.0.1:1080","proxy":naive.String()})
+  _=json.NewEncoder(w).Encode(profile.Native(false))
  case "shadowrocket":
   w.Header().Set("Content-Type","text/plain; charset=utf-8")
   _,_=w.Write([]byte(base64.StdEncoding.EncodeToString([]byte(shadow+"\n"))))

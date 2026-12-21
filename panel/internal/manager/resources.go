@@ -1,0 +1,99 @@
+package manager
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"syscall"
+)
+
+type resource struct {
+	Kind string `json:"kind"`
+	Mode string `json:"mode"`
+	UID  uint32 `json:"uid"`
+	GID  uint32 `json:"gid"`
+	SHA  string `json:"sha256,omitempty"`
+}
+
+func inspect(path string) (resource, error) {
+	var item resource
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return item, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return item, err
+	}
+	stat := st.Sys().(*syscall.Stat_t)
+	item.Mode = fmt.Sprintf("0o%o", st.Mode().Perm())
+	item.UID, item.GID = stat.Uid, stat.Gid
+	switch {
+	case st.IsDir():
+		item.Kind = "directory"
+	case st.Mode().IsRegular():
+		item.Kind = "file"
+		sum := sha256.New()
+		if _, err = io.Copy(sum, f); err != nil {
+			return item, err
+		}
+		item.SHA = fmt.Sprintf("%x", sum.Sum(nil))
+	default:
+		return item, invalid
+	}
+	return item, nil
+}
+
+// Only update the resources involved in a user transaction. Unrelated paths
+// must retain their original manifest entries for future drift detection.
+func resources(op string, a []string) error {
+	stage := op == "stage-resources"
+	if len(a) < 2 || stage && len(a) < 3 {
+		return invalid
+	}
+	raw, err := os.ReadFile(a[0])
+	if err != nil {
+		return err
+	}
+	var doc, items map[string]json.RawMessage
+	if json.Unmarshal(raw, &doc) != nil || json.Unmarshal(doc["resources"], &items) != nil || items == nil {
+		return invalid
+	}
+	paths := a[1:]
+	if stage {
+		paths = a[2:]
+	}
+	for _, path := range paths {
+		item, err := inspect(path)
+		if err != nil {
+			return err
+		}
+		if stage {
+			items[path], err = json.Marshal(item)
+			if err != nil {
+				return err
+			}
+			continue
+		}
+		var expected resource
+		var required map[string]json.RawMessage
+		if json.Unmarshal(items[path], &expected) != nil || json.Unmarshal(items[path], &required) != nil || string(required["uid"]) != fmt.Sprint(item.UID) || string(required["gid"]) != fmt.Sprint(item.GID) || item != expected {
+			return invalid
+		}
+	}
+	if !stage {
+		return nil
+	}
+	doc["resources"], err = json.Marshal(items)
+	if err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(a[1], append(data, '\n'), 0600)
+}

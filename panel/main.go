@@ -1,6 +1,8 @@
 package main
 
 import (
+	"naiveproxy-panel/internal/accounts"
+
 	"context"
 	"embed"
 	"encoding/json"
@@ -18,8 +20,8 @@ import (
 //go:embed web/dist
 var webAssets embed.FS
 
-var panelUsernamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
-var panelPasswordPattern = regexp.MustCompile(`^[A-Za-z0-9._~!$()*+,=@%/-]{12,128}$`)
+var panelUsernamePattern = accounts.Username
+var panelPasswordPattern = accounts.Password
 var panelOperationIDPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 var subscriptionTokenPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
 
@@ -49,7 +51,23 @@ func main() {
  showAdmin:=flag.Bool("show-admin",false,"show administrator credentials as root and exit")
  recoveryPrivate:=flag.String("admin-recovery-private-key","","root-only private RSA recovery key")
  resetTOTP:=flag.Bool("reset-totp",false,"disable TOTP as root and exit")
+ printPath:=flag.Bool("print-basepath",false,"read the panel path and exit")
+ rotatePath:=flag.Bool("rotate-basepath",false,"rotate the staged panel path and exit")
+ formatCredentials:=flag.String("format-credentials","","display generated or recovered credentials from stdin")
  flag.Parse()
+ if *printPath || *rotatePath {
+  value,err:=consoleBasePath(*authFile,*rotatePath)
+  if err!=nil{fmt.Fprintln(os.Stderr,err);os.Exit(1)}
+  fmt.Println(value)
+  return
+ }
+ if *formatCredentials!="" {
+  if *formatCredentials!="generated"&&*formatCredentials!="recovered"{os.Exit(2)}
+  value,err:=consoleCredentials(os.Stdin,*formatCredentials=="generated")
+  if err!=nil{fmt.Fprintln(os.Stderr,err);os.Exit(1)}
+  fmt.Println(value)
+  return
+ }
  if *resetTOTP { if err:=resetTOTPFile(*authFile);err!=nil{fmt.Fprintln(os.Stderr,err);os.Exit(1)};return }
  if *showAdmin { credentials,err:=showAdminCredentials(*authFile,*recoveryPrivate);if err!=nil{fmt.Fprintln(os.Stderr,err);os.Exit(1)};_ = json.NewEncoder(os.Stdout).Encode(credentials);return }
 	if *initAdmin {

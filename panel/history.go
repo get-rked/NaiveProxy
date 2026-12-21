@@ -90,6 +90,7 @@ func(s *server) runEventMaintenance(ctx context.Context){
   if count%5==0{c,cancel:=context.WithTimeout(ctx,5*time.Second);if e:=s.syncAuditPolicy(c);e!=nil{log.Printf("audit policy sync: %v",e)};cancel()}
   if e:=s.history.maintainEvents(ctx,time.Now().UTC().Unix());e!=nil{log.Printf("event maintenance: %v",e)}
   if err==nil{s.refreshUserNotices(users)}
+  s.refreshActionNotices(ctx)
   count++;if count%5==1{s.refreshHealthNotices(ctx)}
   if count%60==1{c,cancel:=context.WithTimeout(ctx,35*time.Second);if err:=s.history.compactEvents(c);err!=nil{log.Printf("history maintenance: %v",err)};cancel()}
   select{case <-ctx.Done():return;case <-ticker.C:}
@@ -128,7 +129,7 @@ func(h *historyStore)recordNotice(key,title,detail,level string)error{
  // A change in severity is a new alert. Login failures are individual events,
  // not periodically replayed conditions, so a new failure is never suppressed.
  if _,err=tx.Exec("DELETE FROM notice_dismissals WHERE key=? AND (level<>? OR key LIKE 'login:%')",key,level);err!=nil{return err}
- if _,err=tx.Exec("INSERT INTO notices(key,title,detail,level,at) SELECT ?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM notice_dismissals WHERE key=?) ON CONFLICT(key) DO UPDATE SET title=excluded.title,detail=excluded.detail,level=excluded.level,active=1,seen=CASE WHEN active=0 THEN 0 ELSE seen END,at=CASE WHEN active=0 THEN excluded.at ELSE at END",key,title,detail,level,time.Now().Unix(),key);err!=nil{return err}
+ if _,err=tx.Exec("INSERT INTO notices(key,title,detail,level,at) SELECT ?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM notice_dismissals WHERE key=?) ON CONFLICT(key) DO UPDATE SET title=excluded.title,detail=excluded.detail,level=excluded.level,active=1,seen=CASE WHEN active=0 OR level<>excluded.level OR key LIKE 'login:%' THEN 0 ELSE seen END,at=CASE WHEN active=0 OR level<>excluded.level OR key LIKE 'login:%' THEN excluded.at ELSE at END",key,title,detail,level,time.Now().Unix(),key);err!=nil{return err}
  return tx.Commit()
 }
 func(h *historyStore)resolve(key string){
@@ -171,17 +172,13 @@ func(s *server)refreshHealthNotices(ctx context.Context){
  if s.manager.call(c,"updates.status",nil,&job)==nil&&updateSHA.MatchString(job.Commit){
   if job.Status=="failed"||job.Status=="interrupted"{s.history.notice("update-failed:"+job.Commit,"Ошибка обновления","Коммит "+job.Commit[:8]+": "+job.Status,"error")}else if job.Status=="succeeded"{s.history.resolve("update-failed:"+job.Commit)}
  }
- var audit struct{Events []auditEntry `json:"events"`}
- if s.manager.call(c,"audit.list",nil,&audit)==nil{
-  for _,e:=range audit.Events{if e.Status=="failed"&&e.At>=time.Now().Add(-24*time.Hour).Unix(){s.history.notice("operation:"+e.Target,"Ошибка операции",e.Action+" · "+boundedText(e.Target,100),"error")}}
- }
  // Login alerts expire from the active list after one day.
  _,_=s.history.db.Exec("UPDATE notices SET active=0 WHERE (key LIKE 'login:%' OR key LIKE 'operation:%') AND at<?",time.Now().Add(-24*time.Hour).Unix())
  _,_=s.history.db.Exec("DELETE FROM notices WHERE key IN (SELECT key FROM notices ORDER BY active DESC,at DESC LIMIT -1 OFFSET 2000)")
 }
 func(s *server)notificationsAPI(w http.ResponseWriter,r *http.Request){
  if s.history==nil{http.Error(w,"notifications unavailable",503);return}
- rows,err:=s.history.db.QueryContext(r.Context(),"SELECT key,title,detail,level,at,seen,active FROM notices ORDER BY active DESC,at DESC LIMIT 200");if err!=nil{http.Error(w,"notifications unavailable",503);return};defer rows.Close()
+ rows,err:=s.history.db.QueryContext(r.Context(),"SELECT key,title,detail,level,at,seen,active FROM notices ORDER BY active DESC,at DESC,rowid DESC LIMIT 200");if err!=nil{http.Error(w,"notifications unavailable",503);return};defer rows.Close()
  items:=[]map[string]any{};for rows.Next(){var k,t,d,l string;var at int64;var seen,active int;if rows.Scan(&k,&t,&d,&l,&at,&seen,&active)==nil{items=append(items,map[string]any{"key":k,"title":t,"detail":d,"level":l,"at":at,"read":seen!=0,"active":active!=0})}}
  writeJSON(w,200,map[string]any{"items":items})
 }

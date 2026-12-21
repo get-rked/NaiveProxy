@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import time
 
-from test_naiveproxy_manager import SCRIPT, base_plan
+from test_naiveproxy_manager import SCRIPT, base_plan, build_manager
 
 SERVICE = "naiveproxy-caddy.service"
 UNIT = Path("/etc/systemd/system") / SERVICE
@@ -49,6 +49,7 @@ def main():
             run("chgrp", "naiveproxy", str(key))
             key.chmod(0o640)
             cert.chmod(0o644)
+            build_manager(root / "bin/naiveproxy-manager-bridge")
             binary = root / "bin/caddy"
             shutil.copy2(caddy, binary)
             settings, users, config = (root / "config" / n for n in ("settings.json", "users.tsv", "Caddyfile"))
@@ -70,6 +71,15 @@ def main():
                        CURL_CA_BUNDLE=str(cert))
             with config.open("w") as f:
                 run("bash", str(SCRIPT), "--internal-render-config", str(settings), str(users), BASE, env=env, stdout=f)
+            # The panel URL rotation validates a root-only candidate as
+            # the service account. Only stdin grants access to the config.
+            config.chmod(0o600)
+            home = str(root / "data/caddy")
+            with config.open("rb") as staged:
+                run("runuser", "-u", "naiveproxy", "--", "env", "-u", "NAIVEPROXY_LIVE_SOCKET",
+                    f"HOME={home}", f"XDG_DATA_HOME={home}", f"XDG_CONFIG_HOME={home}",
+                    str(binary), "adapt", "--config", "-", "--adapter", "caddyfile", "--validate",
+                    stdin=staged, stdout=subprocess.DEVNULL)
             run("chgrp", "naiveproxy", str(config))
             config.chmod(0o640)
             firewall = root / "config/egress.nft"
