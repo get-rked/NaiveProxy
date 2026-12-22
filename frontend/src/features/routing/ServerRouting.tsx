@@ -23,6 +23,8 @@ import {
   parseProfile,
   referenced,
   targets,
+  isWarp,
+  zeroTrust,
   type Draft,
   type Exit,
   type Group,
@@ -41,15 +43,17 @@ type Stat = {
   Sent: number;
   Received: number;
   Warp: string;
+  Gateway: string;
 };
 const options = (a: string[]) => a.map((value) => ({ value, label: value }));
-const types = ["naive", "https", "socks5", "wireguard", "warp"];
+const types = ["naive", "https", "socks5", "wireguard", "warp", zeroTrust];
 const names = [
   "NaiveProxy · HTTP/2",
   "HTTPS CONNECT",
   "SOCKS5",
   "WireGuard",
-  "Cloudflare WARP",
+  "WARP · WireGuard",
+  "WARP · Zero Trust",
 ];
 const modes = [
   { value: "manual", label: "Вручную · первый узел" },
@@ -209,13 +213,22 @@ function Editor() {
         <Alert
           type="info"
           showIcon
-          message="WARP через WireGuard"
-          description="Импортируйте действующий профиль. Туннель запускается по требованию внутри Caddy. Для отключения используйте переключатель, для удаления — удалите профиль и сохраните настройки. Адреса и DNS сервера сохраняются."
+          message="Выбор режима WARP"
+          description="WireGuard использует импортированный профиль. Zero Trust подключается к Cloudflare One Client на этом сервере. Добавьте отдельный выход для каждого режима, затем выберите его в правилах или у пользователя."
         />
       )}
-      <Button onClick={() => begin(undefined, warp ? "warp" : "naive")}>
-        {warp ? "Добавить профиль WARP" : "Добавить подключение"}
-      </Button>
+      {warp ? (
+        <Space wrap>
+          <Button onClick={() => begin(undefined, "warp")}>
+            Добавить WARP · WireGuard
+          </Button>
+          <Button onClick={() => begin(undefined, zeroTrust)}>
+            Добавить WARP · Zero Trust
+          </Button>
+        </Space>
+      ) : (
+        <Button onClick={() => begin()}>Добавить подключение</Button>
+      )}
       <Table
         rowKey="Name"
         scroll={{ x: 850 }}
@@ -224,11 +237,15 @@ function Editor() {
           ...(warp
             ? []
             : [emptyExit("direct")].map((e) => ({ ...e, Name: "direct" }))),
-          ...c.Exits.filter((e) => (e.Type === "warp") === warp),
+          ...c.Exits.filter((e) => isWarp(e.Type) === warp),
         ]}
         columns={[
           { title: "Имя", dataIndex: "Name" },
-          { title: "Тип", dataIndex: "Type" },
+          {
+            title: "Тип",
+            dataIndex: "Type",
+            render: (value: string) => names[types.indexOf(value)] || value,
+          },
           {
             title: "Состояние",
             render: (_, e) => {
@@ -265,7 +282,11 @@ function Editor() {
                   <small>
                     {s.Country}
                     {s.ASN ? " · AS" + s.ASN : ""}
-                    {warp ? " · WARP " + s.Warp : ""}
+                    {e.Type === zeroTrust
+                      ? " · Gateway " + (s.Gateway || "не подтверждён")
+                      : warp
+                        ? " · WARP " + s.Warp
+                        : ""}
                   </small>
                 </Space>
               ) : (
@@ -607,9 +628,14 @@ function Editor() {
             <Form.Item label="Тип">
               <Select
                 disabled={!!original}
-                options={types.map((value, i) => ({ value, label: names[i] }))}
+                options={types
+                  .map((value, i) => ({ value, label: names[i] }))
+                  .filter((o) => isWarp(o.value) === isWarp(editing.Type))}
                 value={editing.Type}
-                onChange={(v) => edit({ ...emptyExit(v), Name: editing.Name })}
+                onChange={(v) => {
+                  paste("");
+                  edit({ ...emptyExit(v), Name: editing.Name });
+                }}
               />
             </Form.Item>
             {(isWG || editing.Type === "naive") && (
@@ -649,54 +675,67 @@ function Editor() {
                 message="SOCKS5 не шифрует пароли. Используйте только доверенную сеть."
               />
             )}
-            <Form.Item label="Адрес узла и порт">
-              <Input
-                value={editing.Endpoint}
-                placeholder="host.example:443"
-                onChange={(e) =>
-                  edit({ ...editing, Endpoint: e.target.value.trim() })
-                }
+            {editing.Type === zeroTrust ? (
+              <Alert
+                showIcon
+                type="info"
+                message="Cloudflare One Client · 127.0.0.1:40000"
+                description="Зарегистрируйте VPS в своей организации Zero Trust и включите Local proxy на порту 40000 с MASQUE через UDP. Токен в панели не нужен. После сохранения нажмите «Проверить» и убедитесь, что Gateway включён. Cloudflare ограничивает запросы в этом режиме 10 секундами."
               />
-            </Form.Item>
-            {isWG ? (
+            ) : (
               <>
-                <Form.Item label="Адреса интерфейса с префиксом">
+                <Form.Item label="Адрес узла и порт">
                   <Input
-                    value={editing.Addresses}
+                    value={editing.Endpoint}
+                    placeholder="host.example:443"
                     onChange={(e) =>
-                      edit({ ...editing, Addresses: e.target.value })
+                      edit({ ...editing, Endpoint: e.target.value.trim() })
                     }
                   />
                 </Form.Item>
-                <Form.Item label="Публичный ключ узла">
-                  <Input
-                    value={editing.PublicKey}
+                {isWG ? (
+                  <>
+                    <Form.Item label="Адреса интерфейса с префиксом">
+                      <Input
+                        value={editing.Addresses}
+                        onChange={(e) =>
+                          edit({ ...editing, Addresses: e.target.value })
+                        }
+                      />
+                    </Form.Item>
+                    <Form.Item label="Публичный ключ узла">
+                      <Input
+                        value={editing.PublicKey}
+                        onChange={(e) =>
+                          edit({ ...editing, PublicKey: e.target.value })
+                        }
+                      />
+                    </Form.Item>
+                  </>
+                ) : (
+                  <Form.Item label="Логин">
+                    <Input
+                      value={editing.Username}
+                      onChange={(e) =>
+                        edit({ ...editing, Username: e.target.value })
+                      }
+                    />
+                  </Form.Item>
+                )}
+                <Form.Item label={isWG ? "Приватный ключ" : "Пароль"}>
+                  <Input.Password
+                    autoComplete="new-password"
+                    placeholder={
+                      original ? "Пусто — сохранить для прежнего узла" : ""
+                    }
+                    value={editing.Secret}
                     onChange={(e) =>
-                      edit({ ...editing, PublicKey: e.target.value })
+                      edit({ ...editing, Secret: e.target.value })
                     }
                   />
                 </Form.Item>
               </>
-            ) : (
-              <Form.Item label="Логин">
-                <Input
-                  value={editing.Username}
-                  onChange={(e) =>
-                    edit({ ...editing, Username: e.target.value })
-                  }
-                />
-              </Form.Item>
             )}
-            <Form.Item label={isWG ? "Приватный ключ" : "Пароль"}>
-              <Input.Password
-                autoComplete="new-password"
-                placeholder={
-                  original ? "Пусто — сохранить для прежнего узла" : ""
-                }
-                value={editing.Secret}
-                onChange={(e) => edit({ ...editing, Secret: e.target.value })}
-              />
-            </Form.Item>
           </Form>
         )}
       </Modal>

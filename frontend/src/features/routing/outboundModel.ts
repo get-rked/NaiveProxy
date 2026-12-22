@@ -18,10 +18,12 @@ export type Config = {
 };
 export type Draft = { Revision: string; Config: Config };
 export type Snapshot = { draft: Draft; users: string[] };
+export const zeroTrust = "warp-zero-trust";
+export const isWarp = (type: string) => type === "warp" || type === zeroTrust;
 export const emptyExit = (Type: string): Exit => ({
   Name: "",
   Type,
-  Endpoint: "",
+  Endpoint: Type === zeroTrust ? "127.0.0.1:40000" : "",
   Username: "",
   Secret: "",
   PublicKey: "",

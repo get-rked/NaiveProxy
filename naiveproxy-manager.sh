@@ -22,7 +22,7 @@ readonly APP_VERSION='1.0.0'
 readonly FORWARDPROXY_UPSTREAM_COMMIT='d62c80d3dd2c706b6b87579844d2397bddd18317'
 readonly FORWARDPROXY_DIR='vendor/forwardproxy'
 # Immutable repository snapshot containing the adapted, build-tested vendored module.
-readonly FORWARDPROXY_SOURCE_REF='42703e689748a3ff9fc4e6505f5a75ea080231eb'
+readonly FORWARDPROXY_SOURCE_REF='74a41f5643be5cfd668013d3eb94bdb65d87a462'
 readonly NAIVE_CLIENT_RELEASE='v150.0.7871.63-1'
 
 # Default secure build: current patched Caddy with the pinned naïve plugin commit.
@@ -1793,6 +1793,8 @@ print(" }")
 print(" chain guard {")
 print("  ct direction reply return")
 print(f"  ip daddr 127.0.0.1 tcp dport {panel_port} return")
+# Cloudflare One Local proxy. Only the Caddy UID enters this chain.
+print("  ip daddr 127.0.0.1 tcp dport 40000 return")
 # DNS may use a private resolver (including systemd-resolved on loopback).
 # Restrict the exception to the configured resolvers and DNS port.
 resolvers = set()

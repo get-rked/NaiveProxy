@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  emptyExit,
+  isWarp,
+  zeroTrust,
   parseProfile,
   assign,
   targets,
@@ -42,4 +45,19 @@ test("group and user references survive immutable edits", () => {
   assert.ok(referenced(b, "nl"));
   assert.deepEqual(assign(b, "__proto__", ""), a);
   assert.deepEqual(a.Users, {});
+});
+
+test("Zero Trust uses only the local client and never imports WireGuard secrets", () => {
+  const z = emptyExit(zeroTrust);
+  assert.equal(z.Endpoint, "127.0.0.1:40000");
+  assert.equal(z.Type, "warp-zero-trust");
+  assert.equal(z.Secret, "");
+  assert.equal(emptyExit("warp").Endpoint, "");
+  assert.ok(
+    isWarp("warp") &&
+      isWarp(z.Type) &&
+      !isWarp("wireguard") &&
+      !isWarp("socks5"),
+  );
+  assert.throws(() => parseProfile("PrivateKey=x", zeroTrust));
 });

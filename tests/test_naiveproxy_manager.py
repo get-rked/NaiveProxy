@@ -530,6 +530,9 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("chain guard", firewall)
         self.assertIn("ct direction reply return", firewall)
         self.assertIn("fib daddr type local counter reject", firewall)
+        hop = "ip daddr 127.0.0.1 tcp dport 40000 return"
+        self.assertLess(firewall.index(hop), firewall.index("fib daddr type local"))
+        self.assertNotIn("ip daddr 127.0.0.1 return", firewall)
         self.assertNotIn("flush ruleset", firewall)
 
     def test_allowlist_ends_with_deny_all(self) -> None:
