@@ -77,6 +77,10 @@ func dispatch(args []string) error {
 		}
 		fmt.Printf("%s\n%s\n%s\n", c.Operation, c.Username, c.NewUsername)
 		return nil
+	case "move-outbound":
+		if len(a) == 3 {
+			return moveUserKey(a[0], "Users", a[1], a[2])
+		}
 	case "rename-policy":
 		if len(a) == 3 {
 			return renamePolicy(a[0], a[1], a[2])

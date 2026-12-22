@@ -22,7 +22,7 @@ readonly APP_VERSION='1.0.0'
 readonly FORWARDPROXY_UPSTREAM_COMMIT='d62c80d3dd2c706b6b87579844d2397bddd18317'
 readonly FORWARDPROXY_DIR='vendor/forwardproxy'
 # Immutable repository snapshot containing the adapted, build-tested vendored module.
-readonly FORWARDPROXY_SOURCE_REF='2ad9078c765eafee2c363c57884fc043cfbcf29b'
+readonly FORWARDPROXY_SOURCE_REF='42703e689748a3ff9fc4e6505f5a75ea080231eb'
 readonly NAIVE_CLIENT_RELEASE='v150.0.7871.63-1'
 
 # Default secure build: current patched Caddy with the pinned naïve plugin commit.
@@ -2014,6 +2014,7 @@ begin_panel_user_transaction() {
   snapshot_target 'panel-settings' "$SETTINGS_FILE"
   snapshot_target 'panel-users' "$USERS_FILE"
   snapshot_target 'panel-user-policy' "$USER_POLICY_FILE"
+  snapshot_target 'panel-outbounds' "${CONFIG_DIR}/outbounds.json"
   snapshot_target 'panel-caddyfile' "$CADDY_CONFIG"
   snapshot_target 'panel-status' "$PANEL_STATUS_FILE"
   snapshot_target 'panel-clients' "$OUTPUT_DIR"
@@ -2034,7 +2035,7 @@ begin_panel_user_transaction() {
 restore_panel_user_target() {
   local label=$1 target=$2
   case "$label:$target" in
-    "panel-settings:$SETTINGS_FILE"|"panel-users:$USERS_FILE"|"panel-user-policy:$USER_POLICY_FILE"|"panel-user-usage:$USER_USAGE_FILE"|"panel-caddyfile:$CADDY_CONFIG"|"panel-status:$PANEL_STATUS_FILE"|"panel-clients:$OUTPUT_DIR"|"panel-manifest:$MANIFEST_FILE"|"decoy-sites:${CONFIG_DIR}/decoys"|"acl-egress:${CONFIG_DIR}/egress.nft") ;;
+    "panel-settings:$SETTINGS_FILE"|"panel-users:$USERS_FILE"|"panel-user-policy:$USER_POLICY_FILE"|"panel-outbounds:${CONFIG_DIR}/outbounds.json"|"panel-user-usage:$USER_USAGE_FILE"|"panel-caddyfile:$CADDY_CONFIG"|"panel-status:$PANEL_STATUS_FILE"|"panel-clients:$OUTPUT_DIR"|"panel-manifest:$MANIFEST_FILE"|"decoy-sites:${CONFIG_DIR}/decoys"|"acl-egress:${CONFIG_DIR}/egress.nft") ;;
     *) return 1 ;;
   esac
   rm -rf -- "$target"
@@ -2053,6 +2054,9 @@ rollback_panel_user_transaction() {
   restore_panel_user_target 'panel-settings' "$SETTINGS_FILE" || failed=1
   restore_panel_user_target 'panel-users' "$USERS_FILE" || failed=1
   restore_panel_user_target 'panel-user-policy' "$USER_POLICY_FILE" || failed=1
+  if grep -Fxq panel-outbounds "${CURRENT_BACKUP}/present.list"; then
+    restore_panel_user_target 'panel-outbounds' "${CONFIG_DIR}/outbounds.json" || failed=1
+  fi
   restore_panel_user_target 'panel-caddyfile' "$CADDY_CONFIG" || failed=1
   restore_panel_user_target 'panel-status' "$PANEL_STATUS_FILE" || failed=1
   restore_panel_user_target 'panel-clients' "$OUTPUT_DIR" || failed=1
@@ -4182,6 +4186,9 @@ apply_panel_user_state() {
   maybe_fail 'client_bundle_written'
   install_panel_user_manifest
   run_panel_user_health_checks preflight
+  if [[ "$1" == users.rename || "$1" == users.delete ]]; then
+    manager_local move-outbound "${CONFIG_DIR}/outbounds.json" "$2" "$3"
+  fi
   live_user_change "$1" "$2" "$3" || die 'Не удалось применить изменения пользователей.'
   rm -f -- "$TRANSACTION_FILE"
   printf '%s\n' 'committed' >"${CURRENT_BACKUP}/status"

@@ -167,3 +167,20 @@ func TestUserResourceManifest(t *testing.T) {
 		t.Fatal("accepted symlink")
 	}
 }
+
+func TestMoveOutboundOnRenameAndDelete(t *testing.T) {
+	path := fixture(t, "outbounds.json", `{"Default":"direct","Users":{"alice":"warp","tom":"block"}}`)
+	if moveUserKey(path, "Users", "alice", "tom") == nil {
+		t.Fatal("collision")
+	}
+	if err := moveUserKey(path, "Users", "alice", "bob"); err != nil {
+		t.Fatal(err)
+	}
+	if err := moveUserKey(path, "Users", "tom", ""); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	if strings.TrimSpace(string(data)) != `{"Default":"direct","Users":{"bob":"warp"}}` {
+		t.Fatal(string(data))
+	}
+}

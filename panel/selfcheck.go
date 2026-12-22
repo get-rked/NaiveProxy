@@ -112,6 +112,16 @@ func (s *server) selfCheck(w http.ResponseWriter,r *http.Request){
             return v.Status,v.Detail
         })
     }
+    add("outbounds","Исходящие подключения",func()(string,string){
+        var rows map[string]struct{Online bool;Checked int64}
+        if svc.call(ctx,"outbounds.status",nil,&rows)!=nil{return "error","Нет связи с модулем маршрутизации Caddy."}
+        if len(rows)==0{return "ok","Используется прямой выход."}
+        tested,failed:=0,0
+        for _,r:=range rows{if r.Checked>0{tested++;if !r.Online{failed++}}}
+        if failed>0{return "warning",fmt.Sprintf("Последняя проверка не прошла у %d подключений. Проверьте узлы в разделе маршрутизации.",failed)}
+        if tested==0{return "skipped","Канал управления работает. Проверки выхода ещё не запускались."}
+        return "ok",fmt.Sprintf("Успешных проверок выхода: %d.",tested)
+    })
     add("routing","Маршрутизация sing-box",func()(string,string){
         var raw json.RawMessage
         if svc.call(ctx,"routing.get",nil,&raw)!=nil {return "error","Не удалось прочитать правила и настройки DNS."}

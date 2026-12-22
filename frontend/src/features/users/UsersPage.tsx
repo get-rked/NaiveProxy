@@ -1,3 +1,4 @@
+import {UserExit} from "../routing/ServerRouting";
 import React,{useEffect,useRef,useState} from "react";
 import {singBoxProfileLinks,commonSubscriptionLink} from "./subscriptionLinks";
 import QRCode from "qrcode";
@@ -169,6 +170,7 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks,onLoadSubs
    <Form form={editForm} layout="vertical" onFinish={editUserSubmit} disabled={saving} className="atlas-form"><div className="atlas-form-section"><h3><UserOutlined/> Учётные данные</h3><p>Оставьте пароль пустым, чтобы не менять его.</p>
     <Form.Item name="username" label="Логин" rules={[{required:true,pattern:/^[A-Za-z0-9._-]{1,64}$/}]}><Input/></Form.Item>
     <Form.Item name="password" label="Новый пароль (пусто — без изменений)" rules={[{min:12,max:128}]}><Input.Password autoComplete="new-password"/></Form.Item>
+    {editUser&&<UserExit user={editUser.username}/>}
     </div><div className="atlas-form-section"><h3><ClockCircleOutlined/> Ограничения доступа</h3><p>Управление сроком и объёмом трафика.</p><Form.Item name="expires" label="Действует до (пусто — без срока)"><DatePicker showTime allowClear style={{width:"100%"}}/></Form.Item>
     <Form.Item name="limit" label="Лимит трафика, ГБ" extra="0 — без ограничения"><InputNumber min={0} step={0.1} precision={2} style={{width:"100%"}}/></Form.Item>
    </div></Form>

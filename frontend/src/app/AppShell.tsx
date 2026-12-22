@@ -12,7 +12,7 @@ import BackupsPage from "../features/backups/BackupsPage";
 import DiagnosticsPage from "../features/diagnostics/DiagnosticsPage";
 import DecoySitesPage from "../features/connections/DecoySitesPage";
 import ACLPage from "../features/connections/ACLPage";
-import RoutingPage from "../features/routing/RoutingPage";
+import RoutingPage from "../features/routing/ServerRouting";
 import SecurityPage from "../features/security/SecurityPage";
 import AuditPage from "../features/audit/AuditPage";
 import UpdatesPage from "../features/updates/UpdatesPage";
