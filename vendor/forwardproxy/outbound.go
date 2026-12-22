@@ -52,6 +52,7 @@ var services = map[string][]string{
 }
 
 type exitStatus struct {
+	Gateway                 string
 	IP, IPv6, Country, Warp string
 	Latency                 int64
 	Checked                 int64

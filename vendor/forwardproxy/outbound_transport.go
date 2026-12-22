@@ -45,7 +45,15 @@ func (e exitSpec) ips() []netip.Addr {
 	}
 	return out
 }
+
+// The only local next hop permitted for managed exits. Never use a
+// panel-supplied hostname or port to dial services on the host.
+const zeroTrustProxy = "127.0.0.1:40000"
+
 func (e exitSpec) valid(h *Handler) bool {
+	if e.Type == "warp-zero-trust" {
+		return e.Endpoint == zeroTrustProxy && e.Secret == "" && e.PublicKey == "" && e.Username == "" && e.Addresses == ""
+	}
 	host, p, err := net.SplitHostPort(e.Endpoint)
 	port, pe := strconv.ParseUint(p, 10, 16)
 	if err != nil || pe != nil || port == 0 || host == "" || len(host) > 253 || h.protectedHost(host) {
@@ -70,6 +78,9 @@ func (e exitSpec) valid(h *Handler) bool {
 // Resolve only the next hop here. The destination has already been checked and
 // pinned to a numeric address, even for SOCKS and HTTP CONNECT.
 func (e *routeExit) connect(ctx context.Context, h *Handler, target string) (net.Conn, error) {
+	if e.Type == "warp-zero-trust" {
+		return e.connectZeroTrust(ctx, h, target, &net.Dialer{})
+	}
 	if e.Type == "direct" {
 		return h.dialContext(ctx, "tcp", target)
 	}
@@ -288,4 +299,19 @@ func (w *wireTunnel) dial(ctx context.Context, e exitSpec, addr, target string) 
 		return nil, err
 	}
 	return &wireConn{Conn: c, owner: w}, nil
+}
+
+// connectZeroTrust receives the numeric destination selected after the normal
+// ACL checks. Cloudflare One owns enrollment and the MASQUE tunnel.
+func (e *routeExit) connectZeroTrust(ctx context.Context, h *Handler, target string, transport proxy.Dialer) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(target)
+	ip := net.ParseIP(host)
+	if err != nil || ip == nil || h.hardenedIPDenied(ip) || !h.portIsAllowed(port) || e.Type != "warp-zero-trust" || !e.valid(h) {
+		return nil, noRoute
+	}
+	d, err := proxy.SOCKS5("tcp", zeroTrustProxy, nil, transport)
+	if err != nil {
+		return nil, noRoute
+	}
+	return d.(proxy.ContextDialer).DialContext(ctx, "tcp", target)
 }

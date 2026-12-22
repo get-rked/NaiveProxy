@@ -120,6 +120,9 @@ func (t *routeTable) trace(ctx context.Context, e *routeExit, addr string, s *ex
 	if err != nil {
 		return
 	}
+	parseExitTrace(data, e.Type, s)
+}
+func parseExitTrace(data []byte, kind string, s *exitStatus) {
 	for _, line := range strings.Split(string(data), "\n") {
 		k, v, _ := strings.Cut(line, "=")
 		switch k {
@@ -129,9 +132,17 @@ func (t *routeTable) trace(ctx context.Context, e *routeExit, addr string, s *ex
 			}
 		case "loc":
 			s.Country = v
+		case "gateway":
+			s.Gateway = v
 		case "warp":
 			s.Warp = v
 		}
 	}
-	s.Online = s.IP != "" && (e.Type != "warp" || s.Warp == "on" || s.Warp == "plus")
+	s.Online = s.IP != ""
+	switch kind {
+	case "warp":
+		s.Online = s.Online && (s.Warp == "on" || s.Warp == "plus")
+	case "warp-zero-trust":
+		s.Online = s.Online && s.Gateway == "on"
+	}
 }
