@@ -1,0 +1,273 @@
+package forwardproxy
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/ecdh"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"golang.org/x/net/http2"
+	"golang.zx2c4.com/wireguard/conn/bindtest"
+)
+
+const sampleRoutes = `{"Default":"direct","Exits":[{"Name":"exit","Type":"https","Endpoint":"example.net:443","Disabled":true}],"Groups":[{"Name":"pool","Mode":"balance","Members":["exit","direct"]}],"Rules":[{"Match":"domain:example.org","Target":"exit"},{"Match":"service:apple","Target":"block"},{"Match":"cidr:9.9.9.0/24","Target":"block"}],"Users":{"alice":"exit"}}`
+
+func TestOutboundRouting(t *testing.T) {
+	m := routeManager{handler: &Handler{}}
+	tab, err := m.compile([]byte(sampleRoutes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range [][4]string{{"alice", "example.com", "8.8.8.8", "exit"}, {"alice", "cdn.apple.com", "8.8.8.8", "block"}, {"bob", "a.Example.org.", "8.8.8.8", "exit"}, {"bob", "notexample.org", "8.8.8.8", "direct"}, {"bob", "x", "9.9.9.9", "block"}} {
+		if n := tab.choose(x[0], x[1], net.ParseIP(x[2])); n != x[3] {
+			t.Fatal(x, n)
+		}
+	}
+	if tab.candidates("pool")[0] != "exit" || tab.candidates("pool")[0] != "direct" {
+		t.Fatal("balance")
+	}
+	g := tab.groups["pool"]
+	g.Mode = "urltest"
+	tab.exits["direct"].status.Store(&exitStatus{Online: true, Latency: 5})
+	if tab.candidates("pool")[0] != "direct" {
+		t.Fatal("url test")
+	}
+	g.Mode = "manual"
+	if len(tab.candidates("pool")) != 1 {
+		t.Fatal("manual fallback")
+	}
+	g.Mode = "failover"
+	if tab.candidates("pool")[0] != "exit" {
+		t.Fatal("priority")
+	}
+	for _, bad := range []string{`{}`, `{"Default":"missing"}`, `{"Default":"direct","Exits":[{"Name":"evil","Type":"https","Endpoint":"127.0.0.1:443"}]}`, `{"Default":"direct","Groups":[{"Name":"loop","Mode":"manual","Members":["loop"]}]}`, `{"Default":"direct","Rules":[{"Match":"geo:us","Target":"direct"}]}`, `{"Default":"direct","Unknown":1}`, `{"Default":"direct","Exits":[{"Type":"warp","Name":"x","Endpoint":"example.net:443"}]}`} {
+		if _, err := m.compile([]byte(bad)); err == nil {
+			t.Fatal(bad)
+		}
+	}
+}
+
+func TestOutboundACLAndFailClosed(t *testing.T) {
+	var calls atomic.Int32
+	h := &Handler{HardenedACL: true, AllowedPorts: []int{443}, accounting: &accountingStore{}, aclRules: []aclRule{&aclAllRule{allow: true}}}
+	h.dialContext = func(_ context.Context, _, a string) (net.Conn, error) {
+		calls.Add(1)
+		if a != "8.8.8.8:443" {
+			t.Errorf("unverified destination %s", a)
+		}
+		x, y := net.Pipe()
+		y.Close()
+		return x, nil
+	}
+	m := &routeManager{handler: h}
+	h.accounting.routes = m
+	tab, err := m.compile([]byte(sampleRoutes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.current.Store(tab)
+	for _, x := range [][2]string{{"bob", "127.0.0.1:443"}, {"bob", "169.254.169.254:443"}, {"bob", "8.8.8.8:25"}, {"alice", "8.8.8.8:443"}, {"bob", "9.9.9.9:443"}} {
+		if c, _ := h.dialContextCheckACL(context.WithValue(context.Background(), routeUser{}, x[0]), "tcp", x[1]); c != nil {
+			t.Fatal(x)
+		}
+	}
+	if calls.Load() != 0 {
+		t.Fatal("unexpected fallback")
+	}
+	c, err := h.dialContextCheckACL(context.Background(), "tcp", "8.8.8.8:443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	if calls.Load() != 1 {
+		t.Fatal("direct")
+	}
+}
+func TestOutboundConcurrentReload(t *testing.T) {
+	m := routeManager{path: filepath.Join(t.TempDir(), "routes"), handler: &Handler{}}
+	put := func(s string) {
+		if err := os.WriteFile(m.path, []byte(s), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(sampleRoutes)
+	if err := m.reload(); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 32; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 1000; j++ {
+				tab := m.current.Load()
+				if tab.choose("alice", "site", net.IPv4(8, 8, 8, 8)) != "exit" {
+					t.Error("wrong route")
+					return
+				}
+				tab.candidates("pool")
+				tab.exits["exit"].sent.Add(1)
+			}
+		}()
+	}
+	for i := 0; i < 50; i++ {
+		if err := m.reload(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wg.Wait()
+	old := m.current.Load()
+	put("{")
+	if m.reload() == nil || old != m.current.Load() {
+		t.Fatal("bad revision activated")
+	}
+	old.close()
+}
+func TestOutboundNaiveH2Cascade(t *testing.T) {
+	a, b := net.Pipe()
+	defer b.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	timer := time.AfterFunc(6*time.Second, func() { a.Close(); b.Close() })
+	defer timer.Stop()
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != "8.8.8.8:443" || r.Method != "CONNECT" || r.Header.Get("Proxy-Authorization") != "Basic dTpw" || r.Header.Get("Padding") == "" {
+			w.WriteHeader(400)
+			return
+		}
+		w.Header().Set("Padding", "ok")
+		w.WriteHeader(200)
+		w.(http.Flusher).Flush()
+		x, y := net.Pipe()
+		defer x.Close()
+		defer y.Close()
+		go io.Copy(y, y)
+		dualStream(x, r.Body, w, true)
+	})
+	go (&http2.Server{}).ServeConn(b, &http2.ServeConnOpts{Handler: handler})
+	e := routeExit{exitSpec: exitSpec{Type: "naive", Username: "u", Secret: "p"}}
+	c, err := e.openConnect(ctx, a, "8.8.8.8:443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	for i := 1; i < 13; i++ {
+		payload := bytes.Repeat([]byte{byte(i)}, i*121)
+		if _, err = c.Write(payload); err != nil {
+			t.Fatal(err)
+		}
+		buf := make([]byte, len(payload))
+		if _, err = io.ReadFull(c, buf); err != nil || !bytes.Equal(buf, payload) {
+			t.Fatal(i, err)
+		}
+	}
+}
+
+func TestOutboundWireGuardPair(t *testing.T) {
+	binds := bindtest.NewChannelBinds()
+	var spec [2]exitSpec
+	var tunnels [2]wireTunnel
+	for i := 0; i < 2; i++ {
+		key, err := ecdh.X25519().GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		spec[i].Secret = base64.StdEncoding.EncodeToString(key.Bytes())
+		spec[1-i].PublicKey = base64.StdEncoding.EncodeToString(key.PublicKey().Bytes())
+		spec[i].Addresses = fmt.Sprintf("10.0.0.%d/32", i+1)
+		tunnels[i].bind = binds[i]
+		defer tunnels[i].retire()
+	}
+	stack, err := tunnels[1].acquire(spec[1], "127.0.0.1:2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tunnels[1].release()
+	ln, err := stack.ListenTCPAddrPort(netip.MustParseAddrPort("10.0.0.2:443"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		c, err := ln.Accept()
+		if err == nil {
+			defer c.Close()
+			io.Copy(c, c)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	c, err := tunnels[0].dial(ctx, spec[0], "127.0.0.1:1", "10.0.0.2:443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(4 * time.Second))
+	tunnels[0].retire()
+	if _, err = c.Write([]byte("warp")); err != nil {
+		t.Fatal(err)
+	}
+	var got [4]byte
+	if _, err = io.ReadFull(c, got[:]); err != nil || string(got[:]) != "warp" {
+		t.Fatal(err)
+	}
+}
+func BenchmarkOutboundMatch(b *testing.B) {
+	var cfg routeConfig
+	json.Unmarshal([]byte(sampleRoutes), &cfg)
+	m := routeManager{handler: &Handler{}}
+	tab, _ := m.compile([]byte(sampleRoutes))
+	ip := net.IPv4(8, 8, 8, 8)
+	b.ReportAllocs()
+	b.RunParallel(func(p *testing.PB) {
+		for p.Next() {
+			tab.choose("bob", "example.com", ip)
+		}
+	})
+}
+
+func TestOutboundHTTPSConnect(t *testing.T) {
+	for _, code := range []int{200, 407} {
+		a, b := net.Pipe()
+		go func() {
+			defer b.Close()
+			req, err := http.ReadRequest(bufio.NewReader(b))
+			if err != nil || req.Host != "1.1.1.1:443" || req.Header.Get("Proxy-Authorization") != "Basic dTpw" {
+				return
+			}
+			fmt.Fprintf(b, "HTTP/1.1 %d Result\r\n\r\nhello", code)
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		e := routeExit{exitSpec: exitSpec{Type: "https", Username: "u", Secret: "p"}}
+		c, err := e.openConnect(ctx, a, "1.1.1.1:443")
+		cancel()
+		if code != 200 {
+			if err == nil {
+				t.Fatal("proxy rejection ignored")
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(c)
+		c.Close()
+		if err != nil || string(body) != "hello" {
+			t.Fatal("lost buffered bytes", err)
+		}
+	}
+}

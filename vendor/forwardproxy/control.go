@@ -14,6 +14,7 @@ import (
 // The manager owns the durable Caddyfile. Only the running service opens
 // this local endpoint; "caddy validate" must never touch a live socket.
 type liveChange struct {
+    Config json.RawMessage
     Operation string
     Username string
     NewUsername string
@@ -37,7 +38,10 @@ func (s *accountingStore) serveControl() {
         var req liveChange
         dec:=json.NewDecoder(io.LimitReader(conn,1<<20))
         dec.DisallowUnknownFields()
-        ok:=rootPeer(conn) && dec.Decode(&req)==nil && s.applyChange(req)==nil
+        var ok any=false
+        if rootPeer(conn) && dec.Decode(&req)==nil {
+            if s.routes!=nil && strings.HasPrefix(req.Operation,"outbounds.") { ok=s.routes.command(req) } else { ok=s.applyChange(req)==nil }
+        }
         _=json.NewEncoder(conn).Encode(ok)
         conn.Close()
     }
@@ -118,6 +122,9 @@ func (s *accountingStore) applyChange(c liveChange) error {
             if time.Now().After(deadline) { return errors.New("sessions still draining") }
             time.Sleep(10*time.Millisecond)
         }
+    }
+    if s.routes!=nil && (moving || c.Operation=="sync") {
+        if err:=s.routes.reload();err!=nil{return err}
     }
     if moving || c.Operation=="users.reset-traffic" {
         if err:=s.updateCounters(c);err!=nil { return err }

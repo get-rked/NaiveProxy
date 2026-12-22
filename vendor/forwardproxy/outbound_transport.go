@@ -1,0 +1,291 @@
+package forwardproxy
+
+import (
+	"bufio"
+	"context"
+	"crypto/tls"
+	"encoding/base64"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/net/http2"
+	"golang.org/x/net/proxy"
+	"golang.zx2c4.com/wireguard/conn"
+	"golang.zx2c4.com/wireguard/device"
+	"golang.zx2c4.com/wireguard/tun/netstack"
+)
+
+func keyHex(s string) string {
+	b, err := base64.StdEncoding.DecodeString(s)
+	if err != nil || len(b) != 32 || string(b) == string(make([]byte, 32)) {
+		return ""
+	}
+	return hex.EncodeToString(b)
+}
+func (e exitSpec) ips() []netip.Addr {
+	var out []netip.Addr
+	for _, s := range strings.Split(e.Addresses, ",") {
+		a, err := netip.ParsePrefix(strings.TrimSpace(s))
+		if err != nil || !a.Addr().IsGlobalUnicast() || len(out) >= 2 {
+			return nil
+		}
+		if len(out) > 0 && a.Addr().Is4() == out[0].Is4() {
+			return nil
+		}
+		out = append(out, a.Addr())
+	}
+	return out
+}
+func (e exitSpec) valid(h *Handler) bool {
+	host, p, err := net.SplitHostPort(e.Endpoint)
+	port, pe := strconv.ParseUint(p, 10, 16)
+	if err != nil || pe != nil || port == 0 || host == "" || len(host) > 253 || h.protectedHost(host) {
+		return false
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if h.hardenedIPDenied(ip) {
+			return false
+		}
+	} else if !domainPattern.MatchString(strings.ToLower(host)) {
+		return false
+	}
+	switch e.Type {
+	case "warp", "wireguard":
+		return keyHex(e.Secret) != "" && keyHex(e.PublicKey) != "" && len(e.ips()) != 0
+	case "naive", "https", "socks5":
+		return len(e.Username) <= 255 && len(e.Secret) <= 255 && !strings.Contains(e.Username, ":") && (e.Username == "") == (e.Secret == "") && (e.Type != "naive" || e.Username != "")
+	}
+	return false
+}
+
+// Resolve only the next hop here. The destination has already been checked and
+// pinned to a numeric address, even for SOCKS and HTTP CONNECT.
+func (e *routeExit) connect(ctx context.Context, h *Handler, target string) (net.Conn, error) {
+	if e.Type == "direct" {
+		return h.dialContext(ctx, "tcp", target)
+	}
+	if e.Type == "warp" || e.Type == "wireguard" {
+		// Reuse the pinned peer. WireGuard renews its session independently.
+		e.tunnel.mu.Lock()
+		ready := e.tunnel.dev != nil
+		e.tunnel.mu.Unlock()
+		if ready {
+			return e.tunnel.dial(ctx, e.exitSpec, "", target)
+		}
+	}
+	host, port, _ := net.SplitHostPort(e.Endpoint)
+	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return nil, noRoute
+	}
+	for _, a := range ips {
+		if h.hardenedIPDenied(a.IP) || a.Zone != "" {
+			continue
+		}
+		addr := net.JoinHostPort(a.IP.String(), port)
+		switch e.Type {
+		case "warp", "wireguard":
+			return e.tunnel.dial(ctx, e.exitSpec, addr, target)
+		case "socks5":
+			var auth *proxy.Auth
+			if e.Username != "" {
+				auth = &proxy.Auth{User: e.Username, Password: e.Secret}
+			}
+			d, err := proxy.SOCKS5("tcp", addr, auth, &net.Dialer{})
+			if err != nil {
+				return nil, err
+			}
+			c, err := d.(proxy.ContextDialer).DialContext(ctx, "tcp", target)
+			if err == nil {
+				return c, nil
+			}
+		case "naive", "https":
+			c, err := e.connectTLS(ctx, addr, host, target)
+			if err == nil {
+				return c, nil
+			}
+		}
+	}
+	return nil, noRoute
+}
+
+type streamExit struct {
+	net.Conn
+	reader  io.Reader
+	writer  io.Writer
+	cleanup func()
+}
+
+func (c *streamExit) Read(b []byte) (int, error)  { return c.reader.Read(b) }
+func (c *streamExit) Write(b []byte) (int, error) { return c.writer.Write(b) }
+func (c *streamExit) CloseWrite() error {
+	if w, ok := c.writer.(closeWriter); ok {
+		return w.CloseWrite()
+	}
+	if w, ok := c.writer.(*io.PipeWriter); ok {
+		return w.Close()
+	}
+	return nil
+}
+func (c *streamExit) Close() error {
+	if c.cleanup != nil {
+		c.cleanup()
+	}
+	return c.Conn.Close()
+}
+
+func (e *routeExit) connectTLS(ctx context.Context, addr, host, target string) (net.Conn, error) {
+	protocols := []string{"http/1.1"}
+	if e.Type == "naive" {
+		protocols = []string{"h2"}
+	}
+	d := tls.Dialer{Config: &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, NextProtos: protocols}}
+	c, err := d.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	if e.Type == "naive" && c.(*tls.Conn).ConnectionState().NegotiatedProtocol != "h2" {
+		c.Close()
+		return nil, noRoute
+	}
+	return e.openConnect(ctx, c, target)
+}
+func (e *routeExit) openConnect(ctx context.Context, c net.Conn, target string) (net.Conn, error) {
+	ok := false
+	defer func() {
+		if !ok {
+			c.Close()
+		}
+	}()
+	if deadline, exists := ctx.Deadline(); exists {
+		c.SetDeadline(deadline)
+	}
+	req := &http.Request{Method: "CONNECT", Host: target, URL: &url.URL{Host: target}, Header: make(http.Header)}
+	if e.Username != "" {
+		req.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(e.Username+":"+e.Secret)))
+	}
+	if e.Type == "https" {
+		if req.Write(c) != nil {
+			return nil, noRoute
+		}
+		reader := bufio.NewReader(c)
+		resp, err := http.ReadResponse(reader, req)
+		if err != nil || resp.StatusCode != 200 {
+			return nil, noRoute
+		}
+		c.SetDeadline(time.Time{})
+		ok = true
+		return &streamExit{Conn: c, reader: reader, writer: c}, nil
+	}
+	cc, err := (&http2.Transport{}).NewClientConn(c)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Padding", strings.Repeat("~", 48))
+	pr, pw := io.Pipe()
+	req.Body = pr
+	resp, err := cc.RoundTrip(req)
+	if err != nil || resp.StatusCode != 200 || resp.Header.Get("Padding") == "" {
+		pw.Close()
+		cc.Close()
+		return nil, noRoute
+	}
+	c.SetDeadline(time.Time{})
+	// Both directions use the same eight-frame codec as our inbound listener.
+	in, decoded := io.Pipe()
+	plain, out := io.Pipe()
+	go func() {
+		_, err := flushingIoCopy(pw, plain, make([]byte, 65536), AddPadding)
+		pw.CloseWithError(err)
+		plain.CloseWithError(err)
+	}()
+	go func() {
+		_, err := flushingIoCopy(decoded, resp.Body, make([]byte, 65536), RemovePadding)
+		decoded.CloseWithError(err)
+		resp.Body.Close()
+	}()
+	ok = true
+	return &streamExit{Conn: c, reader: in, writer: out, cleanup: func() { out.Close(); in.Close(); pw.Close(); resp.Body.Close(); cc.Close() }}, nil
+}
+
+// A userspace tunnel never modifies host routes, DNS, interfaces or SSH.
+// On reload, allow established streams to drain before closing their device.
+type wireTunnel struct {
+	bind    conn.Bind
+	mu      sync.Mutex
+	dev     *device.Device
+	stack   *netstack.Net
+	refs    int
+	retired bool
+}
+
+func (w *wireTunnel) retire() { w.mu.Lock(); defer w.mu.Unlock(); w.retired = true; w.tryClose() }
+func (w *wireTunnel) tryClose() {
+	if w.retired && w.refs == 0 && w.dev != nil {
+		w.dev.Close()
+		w.dev = nil
+	}
+}
+func (w *wireTunnel) release() { w.mu.Lock(); defer w.mu.Unlock(); w.refs--; w.tryClose() }
+
+type wireConn struct {
+	net.Conn
+	owner *wireTunnel
+	once  sync.Once
+}
+
+func (c *wireConn) CloseWrite() error {
+	if w, ok := c.Conn.(closeWriter); ok {
+		return w.CloseWrite()
+	}
+	return nil
+}
+func (c *wireConn) Close() error { err := c.Conn.Close(); c.once.Do(c.owner.release); return err }
+func (w *wireTunnel) acquire(e exitSpec, addr string) (*netstack.Net, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.retired {
+		return nil, noRoute
+	}
+	if w.dev == nil {
+		tun, stack, err := netstack.CreateNetTUN(e.ips(), nil, 1280)
+		if err != nil {
+			return nil, noRoute
+		}
+		bind := w.bind
+		if bind == nil {
+			bind = conn.NewDefaultBind()
+		}
+		dev := device.NewDevice(tun, bind, device.NewLogger(device.LogLevelSilent, ""))
+		cfg := fmt.Sprintf("private_key=%s\npublic_key=%s\nendpoint=%s\nallowed_ip=0.0.0.0/0\nallowed_ip=::/0\npersistent_keepalive_interval=25\n", keyHex(e.Secret), keyHex(e.PublicKey), addr)
+		if dev.IpcSet(cfg) != nil || dev.Up() != nil {
+			dev.Close()
+			return nil, noRoute
+		}
+		w.dev = dev
+		w.stack = stack
+	}
+	w.refs++
+	return w.stack, nil
+}
+func (w *wireTunnel) dial(ctx context.Context, e exitSpec, addr, target string) (net.Conn, error) {
+	stack, err := w.acquire(e, addr)
+	if err != nil {
+		return nil, err
+	}
+	c, err := stack.DialContext(ctx, "tcp", target)
+	if err != nil {
+		w.release()
+		return nil, err
+	}
+	return &wireConn{Conn: c, owner: w}, nil
+}
