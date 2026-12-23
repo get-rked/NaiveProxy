@@ -22,6 +22,7 @@ import (
 
 	"golang.org/x/net/http2"
 	"golang.zx2c4.com/wireguard/conn/bindtest"
+	"golang.zx2c4.com/wireguard/device"
 )
 
 const sampleRoutes = `{"Default":"direct","Exits":[{"Name":"exit","Type":"https","Endpoint":"example.net:443","Disabled":true}],"Groups":[{"Name":"pool","Mode":"balance","Members":["exit","direct"]}],"Rules":[{"Match":"domain:example.org","Target":"exit"},{"Match":"service:apple","Target":"block"},{"Match":"cidr:9.9.9.0/24","Target":"block"}],"Users":{"alice":"exit"}}`
@@ -362,4 +363,121 @@ func TestOutboundTunnelOptions(t *testing.T) {
 	if !s.Online {
 		t.Fatal("CRLF trace")
 	}
+}
+
+func TestOutboundWarpReloadLiveMTU(t *testing.T) {
+	binds := bindtest.NewChannelBinds()
+	var spec [2]exitSpec
+	for i := range spec {
+		key, err := ecdh.X25519().GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		spec[i].Secret = base64.StdEncoding.EncodeToString(key.Bytes())
+		spec[1-i].PublicKey = base64.StdEncoding.EncodeToString(key.PublicKey().Bytes())
+		spec[i].Addresses = fmt.Sprintf("10.0.0.%d/32", i+1)
+	}
+	client := &spec[0]
+	// Only the client initiates handshakes, as with a remote WARP endpoint.
+	spec[1].PersistentKeepalive = new(int)
+	client.Name = "warp1"
+	client.Type = "warp"
+	client.Endpoint = "example.org:2408"
+	server := wireTunnel{bind: binds[1]}
+	stack, err := server.acquire(spec[1], "127.0.0.1:2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.retire()
+	defer server.release()
+	target := "10.0.0.2:443"
+	ln, err := stack.ListenTCPAddrPort(netip.MustParseAddrPort(target))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) { defer c.Close(); io.Copy(c, c) }(c)
+		}
+	}()
+	m := routeManager{path: filepath.Join(t.TempDir(), "routes"), handler: &Handler{}}
+	cfg := routeConfig{Default: "direct", Exits: []exitSpec{*client, {Name: "other", Type: "https", Endpoint: "example.net:443"}}}
+	apply := func(mtu int) error {
+		cfg.Exits[0].MTU = mtu
+		data, err := json.Marshal(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(m.path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return m.reload()
+	}
+	if err := apply(0); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { m.current.Load().close() }()
+	old := m.current.Load().exits["warp1"]
+	other := m.current.Load().exits["other"]
+	connect := func(e *routeExit) net.Conn {
+		t.Helper()
+		e.tunnel.bind = binds[0]
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		c, err := e.tunnel.dial(ctx, e.exitSpec, "127.0.0.1:1", target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		c.SetDeadline(time.Now().Add(4 * time.Second))
+		if _, err := c.Write([]byte("warp")); err != nil {
+			t.Fatal(err)
+		}
+		var buf [4]byte
+		if _, err := io.ReadFull(c, buf[:]); err != nil || string(buf[:]) != "warp" {
+			t.Fatal("echo", err)
+		}
+		return c
+	}
+	first := connect(old)
+	closed := old.tunnel.dev.Wait()
+	if apply(1279) == nil {
+		t.Fatal("invalid MTU accepted")
+	}
+	if apply(1280) != nil || m.current.Load().exits["warp1"] != old {
+		t.Fatal("default MTU reset live tunnel")
+	}
+	select {
+	case <-closed:
+		t.Fatal("old peer closed prematurely")
+	default:
+	}
+	if err := apply(1400); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-closed:
+	default:
+		t.Fatal("old peer still active")
+	}
+	next := m.current.Load().exits["warp1"]
+	if next == old || next.MTU != 1400 || m.current.Load().exits["other"] != other {
+		t.Fatal("incorrect replacement scope")
+	}
+	if _, err := old.tunnel.acquire(old.exitSpec, "127.0.0.1:1"); err == nil {
+		t.Fatal("retired peer reopened")
+	}
+	// The same remote peer rate-limits successive handshake initiations.
+	time.Sleep(2 * device.HandshakeInitationRate)
+	second := connect(next)
+	first.Close()
+	if next.tunnel.lastHandshake() == 0 {
+		t.Fatal("replacement handshake missing")
+	}
+	second.Close()
 }

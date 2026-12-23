@@ -58,6 +58,10 @@ func (e exitSpec) keepalive() int {
 	return *e.PersistentKeepalive
 }
 func (e exitSpec) sameSettings(other exitSpec) bool {
+	if e.Type == "warp" && other.Type == "warp" {
+		e.MTU = e.mtu()
+		other.MTU = other.mtu()
+	}
 	if e.keepalive() != other.keepalive() {
 		return false
 	}
@@ -317,7 +321,7 @@ func (e *routeExit) openConnect(ctx context.Context, c net.Conn, target string) 
 }
 
 // A userspace tunnel never modifies host routes, DNS, interfaces or SSH.
-// On reload, allow established streams to drain before closing their device.
+// Unchanged exits keep their device. Replaced WARP peers must not overlap.
 type wireTunnel struct {
 	bind    conn.Bind
 	mu      sync.Mutex
@@ -325,6 +329,28 @@ type wireTunnel struct {
 	stack   *netstack.Net
 	refs    int
 	retired bool
+	stopped bool
+	streams map[*wireConn]struct{}
+}
+
+// A WARP endpoint can roam back to the old socket on any packet, including
+// keepalives. Stop UDP synchronously, then release only this exit's streams.
+// A pending dial retains the stack until it returns, but cannot publish a
+// connection after the peer is stopped.
+func (w *wireTunnel) stopForReplacement() {
+	w.mu.Lock()
+	w.retired = true
+	w.stopped = true
+	if w.dev != nil {
+		_ = w.dev.Down()
+	}
+	streams := w.streams
+	w.streams = nil
+	w.tryClose()
+	w.mu.Unlock()
+	for c := range streams {
+		c.Close()
+	}
 }
 
 func (w *wireTunnel) retire() { w.mu.Lock(); defer w.mu.Unlock(); w.retired = true; w.tryClose() }
@@ -332,6 +358,7 @@ func (w *wireTunnel) tryClose() {
 	if w.retired && w.refs == 0 && w.dev != nil {
 		w.dev.Close()
 		w.dev = nil
+		w.stack = nil
 	}
 }
 func (w *wireTunnel) release() { w.mu.Lock(); defer w.mu.Unlock(); w.refs--; w.tryClose() }
@@ -348,7 +375,19 @@ func (c *wireConn) CloseWrite() error {
 	}
 	return nil
 }
-func (c *wireConn) Close() error { err := c.Conn.Close(); c.once.Do(c.owner.release); return err }
+func (c *wireConn) Close() error {
+	var err error
+	c.once.Do(func() {
+		err = c.Conn.Close()
+		w := c.owner
+		w.mu.Lock()
+		delete(w.streams, c)
+		w.refs--
+		w.tryClose()
+		w.mu.Unlock()
+	})
+	return err
+}
 func (w *wireTunnel) acquire(e exitSpec, addr string) (*netstack.Net, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -390,7 +429,21 @@ func (w *wireTunnel) dial(ctx context.Context, e exitSpec, addr, target string) 
 		w.release()
 		return nil, err
 	}
-	return &wireConn{Conn: c, owner: w}, nil
+	stream := &wireConn{Conn: c, owner: w}
+	if e.Type == "warp" {
+		w.mu.Lock()
+		if w.stopped {
+			w.mu.Unlock()
+			stream.Close()
+			return nil, noRoute
+		}
+		if w.streams == nil {
+			w.streams = make(map[*wireConn]struct{})
+		}
+		w.streams[stream] = struct{}{}
+		w.mu.Unlock()
+	}
+	return stream, nil
 }
 
 // connectZeroTrust receives the numeric destination selected after the normal

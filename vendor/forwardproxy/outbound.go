@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -88,6 +89,7 @@ type routeTable struct {
 	cancel  context.CancelFunc
 }
 type routeManager struct {
+	reloadMu      sync.Mutex
 	initialDirect routeExit
 	candidate     bool
 	path          string
@@ -185,6 +187,8 @@ func (m *routeManager) compile(raw []byte) (*routeTable, error) {
 }
 
 func (m *routeManager) reload() error {
+	m.reloadMu.Lock()
+	defer m.reloadMu.Unlock()
 	b, err := os.ReadFile(m.path)
 	if os.IsNotExist(err) && m.current.Load() == nil {
 		return nil
@@ -206,10 +210,12 @@ func (m *routeManager) reload() error {
 			}
 		}
 	}
-	m.current.Store(t)
+	// Stop the previous WARP peer before a replacement can send a
+	// handshake with the same identity from a different UDP socket.
 	if old != nil {
 		old.drain(t)
 	}
+	m.current.Store(t)
 	go t.monitor(ctx)
 	return nil
 }
@@ -220,7 +226,11 @@ func (t *routeTable) drain(next *routeTable) {
 	}
 	for name, e := range t.exits {
 		if next == nil || next.exits[name] != e {
-			e.tunnel.retire()
+			if next != nil && e.Type == "warp" {
+				e.tunnel.stopForReplacement()
+			} else {
+				e.tunnel.retire()
+			}
 		}
 	}
 }
