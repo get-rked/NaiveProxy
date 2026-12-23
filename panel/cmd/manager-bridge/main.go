@@ -1057,6 +1057,7 @@ type activeDeviceDetails struct {
 }
 func (d *activeDeviceDetails) UnmarshalJSON(data []byte) error {
  var v struct {
+  Active bool `json:"active"`
   RemoteIP *string `json:"remote_ip"`; OldRemoteIP *string `json:"RemoteIP"`
   UserAgent *string `json:"user_agent"`; OldUserAgent *string `json:"UserAgent"`
   ClientApp *string `json:"client_app"`; OldClientApp *string `json:"ClientApp"`
@@ -1075,6 +1076,7 @@ func (d *activeDeviceDetails) UnmarshalJSON(data []byte) error {
  choose:=func(a,b *string)string{if a!=nil{return *a};if b!=nil{return *b};return ""}
  chooseTime:=func(a,b *time.Time)time.Time{if a!=nil{return *a};if b!=nil{return *b};return time.Time{}}
  chooseUint:=func(a,b *uint)uint{if a!=nil{return *a};if b!=nil{return *b};return 0}
+ d.Active=v.Active
  d.RemoteIP=choose(v.RemoteIP,v.OldRemoteIP);d.UserAgent=choose(v.UserAgent,v.OldUserAgent)
  d.ClientApp=choose(v.ClientApp,v.OldClientApp);d.ClientVersion=choose(v.ClientVersion,v.OldClientVersion)
  d.OS=choose(v.OS,v.OldOS);d.CountryCode=choose(v.CountryCode,v.OldCountryCode)
@@ -1085,6 +1087,7 @@ func (d *activeDeviceDetails) UnmarshalJSON(data []byte) error {
 }
 
 type accountUsage struct {
+ LastActivity time.Time `json:"last_activity"`
  UsedBytes int64 `json:"used_bytes"`
  UploadedBytes int64 `json:"uploaded_bytes"`
  DownloadedBytes int64 `json:"downloaded_bytes"`
@@ -1110,6 +1113,7 @@ func (u *accountUsage) UnmarshalJSON(data []byte) error {
   Sessions *int64 `json:"active_sessions"`; OldSessions *int64 `json:"ActiveSessions"`
   Devices *int64 `json:"active_devices"`; OldDevices *int64 `json:"ActiveDevices"`
   DeviceDetails []activeDeviceDetails `json:"active_device_details"`; OldDeviceDetails []activeDeviceDetails `json:"ActiveDeviceDetails"`
+  Activity time.Time `json:"last_activity"`
   Seen *time.Time `json:"last_seen"`; OldSeen *time.Time `json:"LastSeen"`
   RemoteIP *string `json:"last_remote_ip"`; OldRemoteIP *string `json:"LastRemoteIP"`
   UserAgent *string `json:"last_user_agent"`; OldUserAgent *string `json:"LastUserAgent"`
@@ -1125,7 +1129,7 @@ func (u *accountUsage) UnmarshalJSON(data []byte) error {
  chooseString:=func(a,b *string)string{if a!=nil{return *a};if b!=nil{return *b};return ""}
  chooseTime:=func(a,b *time.Time)time.Time{if a!=nil{return *a};if b!=nil{return *b};return time.Time{}}
  u.UsedBytes=chooseInt(v.Used,v.OldUsed);u.UploadedBytes=chooseInt(v.Uploaded,v.OldUploaded);u.DownloadedBytes=chooseInt(v.Downloaded,v.OldDownloaded)
- u.ActiveSessions=chooseInt(v.Sessions,v.OldSessions);u.ActiveDevices=chooseInt(v.Devices,v.OldDevices);u.ActiveDeviceDetails=v.DeviceDetails;if u.ActiveDeviceDetails==nil{u.ActiveDeviceDetails=v.OldDeviceDetails};u.LastSeen=chooseTime(v.Seen,v.OldSeen)
+ u.ActiveSessions=chooseInt(v.Sessions,v.OldSessions);u.ActiveDevices=chooseInt(v.Devices,v.OldDevices);u.ActiveDeviceDetails=v.DeviceDetails;if u.ActiveDeviceDetails==nil{u.ActiveDeviceDetails=v.OldDeviceDetails};u.LastSeen=chooseTime(v.Seen,v.OldSeen);u.LastActivity=v.Activity
  u.LastRemoteIP=chooseString(v.RemoteIP,v.OldRemoteIP);u.LastUserAgent=chooseString(v.UserAgent,v.OldUserAgent)
  u.LastCountryCode=chooseString(v.CountryCode,v.OldCountryCode);u.LastCountry=chooseString(v.Country,v.OldCountry)
  u.LastRegion=chooseString(v.Region,v.OldRegion);u.LastCity=chooseString(v.City,v.OldCity)
@@ -1180,9 +1184,22 @@ func (b bridge) userDetails(usernames []string) (map[string]userDetails, error) 
 	if b.policyFile != "" { if _, err := os.Lstat(b.policyFile); err != nil { return nil, err } }
 	if err := readJSONFile(b.policyFile, 1<<20, &policies); err != nil { return nil, err }
 	if err := readJSONFile(b.usageFile, 0, &usage); err != nil { return nil, err }
+	now := time.Now()
 	result := make(map[string]userDetails, len(usernames))
 	for _, username := range usernames {
 		p, u := policies.Users[username], usage.Users[username]
+		// Legacy snapshots only recorded the start of the most recent session.
+		activity := u.LastActivity
+		if activity.IsZero() {
+			activity = u.LastSeen
+		}
+		age := now.Sub(activity)
+		if p.Disabled || u.ActiveSessions <= 0 || age < 0 || age >= 2*time.Minute {
+			u.ActiveSessions, u.ActiveDevices = 0, 0
+			for i := range u.ActiveDeviceDetails {
+				u.ActiveDeviceDetails[i].Active = false
+			}
+		}
 		d := userDetails{ExpiresAt:p.ExpiresAt, TrafficLimitBytes:p.TrafficLimitBytes, UsedBytes:u.UsedBytes, UploadedBytes:u.UploadedBytes, DownloadedBytes:u.DownloadedBytes, Disabled:p.Disabled, ActiveSessions:u.ActiveSessions, ActiveDevices:u.ActiveDevices, ActiveDeviceDetails:u.ActiveDeviceDetails, LastSeen:u.LastSeen, Online:u.ActiveSessions>0, LastRemoteIP:u.LastRemoteIP, LastUserAgent:u.LastUserAgent, LastCountryCode:u.LastCountryCode, LastCountry:u.LastCountry, LastRegion:u.LastRegion, LastCity:u.LastCity, LastASN:u.LastASN, LastASOrganization:u.LastASOrganization}
 		result[username] = d
 	}

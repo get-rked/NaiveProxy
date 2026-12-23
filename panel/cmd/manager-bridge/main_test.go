@@ -50,7 +50,7 @@ func TestBridgeUpdatesUserPolicyAndReportsLiveUsage(t *testing.T) {
 	policyPath := filepath.Join(tmp, "users-policy.json")
 	usagePath := filepath.Join(tmp, "usage.json")
 	if err := os.WriteFile(policyPath, []byte(`{"users":{}}`), 0600); err != nil { t.Fatal(err) }
-	if err := os.WriteFile(usagePath, []byte(`{"users":{"alice":{"used_bytes":4096,"uploaded_bytes":123,"downloaded_bytes":456,"active_sessions":2,"last_remote_ip":"203.0.113.8","last_user_agent":"NaiveProxy/1.0","last_seen":"2026-12-10T01:00:00Z"}}}`), 0600); err != nil { t.Fatal(err) }
+	if err := os.WriteFile(usagePath, []byte(`{"users":{"alice":{"used_bytes":4096,"uploaded_bytes":123,"downloaded_bytes":456,"active_sessions":2,"last_remote_ip":"203.0.113.8","last_user_agent":"NaiveProxy/1.0","last_seen":"`+time.Now().UTC().Format(time.RFC3339)+`"}}}`), 0600); err != nil { t.Fatal(err) }
 	b := bridge{statusFile:statusPath, policyFile:policyPath, usageFile:usagePath, operations:newOperationRegistry()}
 	updated := b.handle(request{Operation:"users.update", Payload:json.RawMessage(`{"username":"alice","expires_at":"2030-01-01T00:00:00Z","traffic_limit_bytes":8192,"disabled":false}`)})
 	if !updated.OK { t.Fatalf("user policy update failed: %+v", updated) }
@@ -601,4 +601,47 @@ func TestBridgeReadsUsageBeyondFourMiB(t *testing.T) {
     if err!=nil || details["alice"].UsedBytes!=123 || len(details["alice"].ActiveDeviceDetails)!=4097 {
         t.Fatalf("incomplete large snapshot: %v",err)
     }
+}
+
+func TestUserPresenceFromTrafficSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	b := bridge{policyFile: filepath.Join(dir, "policy"), usageFile: filepath.Join(dir, "usage")}
+	if err := os.WriteFile(b.policyFile, []byte(`{"users":{"disabled":{"disabled":true}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	old := now.Add(-time.Hour)
+	users := map[string]accountUsage{}
+	for _, name := range []string{"idle", "active", "disabled", "closed", "legacy"} {
+		u := accountUsage{UsedBytes: 123, LastSeen: old, LastActivity: now, ActiveSessions: 1, ActiveDevices: 1, ActiveDeviceDetails: []activeDeviceDetails{{Active: true}}}
+		switch name {
+		case "idle":
+			u.LastActivity = old
+		case "closed":
+			u.ActiveSessions = 0
+		case "legacy":
+			u.LastActivity = time.Time{}
+		}
+		users[name] = u
+	}
+	data, err := json.Marshal(accountUsageDocument{Users: users})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(b.usageFile, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := b.userDetails([]string{"idle", "active", "disabled", "closed", "legacy"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name := range users {
+		d := got[name]
+		want := name == "active"
+		if d.Online != want || (d.ActiveSessions > 0) != want || (d.ActiveDevices > 0) != want ||
+			len(d.ActiveDeviceDetails) != 1 || d.ActiveDeviceDetails[0].Active != want ||
+			!d.LastSeen.Equal(old) || d.UsedBytes != 123 {
+			t.Errorf("%s: unexpected presence or history: %+v", name, d)
+		}
+	}
 }
