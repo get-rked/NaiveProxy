@@ -253,7 +253,7 @@ func (b bridge) subscriptionContent(req request) response {
 	if payload.Format == "sing-box" || payload.Format == "sing-box-1.14" {
 		policy, err := b.readClientRouting()
 		if err != nil { return response{Error: "routing settings unavailable"} }
-		content, err := compileSubscription(bundle.NaiveLink, policy, snapshot.Server.UOT,snapshot.Server.TFO)
+		content, err := compileSubscription(bundle.NaiveLink, policy, snapshot.Server.UOT,snapshot.Server.TFO,snapshot.Server.Client)
 		if err != nil {
 			return response{Error: "subscription is temporarily unavailable"}
 		}
@@ -267,14 +267,14 @@ func singBoxSubscription(rawLink string) (string, error) {
 }
 
 func singBoxSubscriptionWithRouting(rawLink string, routing clientRouting) (string, error) {
-	return compileSubscription(rawLink,routing,false,nil)
+	return compileSubscription(rawLink,routing,false,nil,nil)
 }
 
-func compileSubscription(rawLink string,routing clientRouting,uot bool,tfo *bool)(string,error){
+func compileSubscription(rawLink string,routing clientRouting,uot bool,tfo *bool,client *clientconfig.Options)(string,error){
  if err:=routing.validateDNS();err!=nil{return "",err}
 	profile, err := clientconfig.Parse(rawLink)
 	if err != nil { return "", err }
-	profile.UOT,profile.TFO=uot,tfo
+	profile.UOT,profile.TFO,profile.Options=uot,tfo,client
  return profile.SingBox(routing.DirectDNS, routing.ProxyDNS, routing.proxyDNSTLSName(), func(config map[string]any) {
 		applyClientRouting(config, routing,uot)
 	})

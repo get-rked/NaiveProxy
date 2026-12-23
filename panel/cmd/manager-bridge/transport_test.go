@@ -11,7 +11,7 @@ func TestSubscriptionTransport(t *testing.T) {
 		policy.Enabled = enabled
 		for _, uot := range []bool{false, true} {
 			tfo := !uot
-			raw, err := compileSubscription("naive+https://alice:pw@proxy.example.com:443", policy, uot, &tfo)
+			raw, err := compileSubscription("naive+https://alice:pw@proxy.example.com:443", policy, uot, &tfo, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

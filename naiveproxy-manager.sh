@@ -124,6 +124,7 @@ SOURCE_KEY_PATH=''
 HTTP3_ENABLED='true'
 UOT_ENABLED=false
 TFO_ENABLED=true
+CLIENT_OPTIONS=''
 AUTO_HTTPS_REDIRECTS='true'
 DECOY_MODE='static'
 DECOY_UPSTREAM=''
@@ -680,7 +681,7 @@ write_plan_json() {
 
   printf '%s\0' \
     "$DOMAIN" "$LISTEN_PORT" "$TLS_MODE" "$ACME_EMAIL" \
-    "$HTTP3_ENABLED" "$UOT_ENABLED" "$TFO_ENABLED" "$AUTO_HTTPS_REDIRECTS" \
+    "$HTTP3_ENABLED" "$UOT_ENABLED" "$TFO_ENABLED" "$CLIENT_OPTIONS" "$AUTO_HTTPS_REDIRECTS" \
     "$DECOY_MODE" "$DECOY_UPSTREAM" "$DECOY_REDIRECT" "$DECOY_TITLE" \
     "$PROBE_MODE" "$PROBE_SECRET" "$PAC_ENABLED" "$PAC_PATH" \
     "$HIDE_IP" "$HIDE_VIA" "$TARGET_PORTS_MODE" "$TARGET_PORTS" \
@@ -698,7 +699,7 @@ if raw and raw[-1] == b"":
 values = [item.decode("utf-8") for item in raw]
 keys = [
     "domain", "listen_port", "tls_mode", "acme_email",
-    "http3_enabled", "uot_enabled", "tfo_enabled", "auto_https_redirects",
+    "http3_enabled", "uot_enabled", "tfo_enabled", "client_options", "auto_https_redirects",
     "decoy_mode", "decoy_upstream", "decoy_redirect", "decoy_title",
     "probe_mode", "probe_secret", "pac_enabled", "pac_path",
     "hide_ip", "hide_via", "target_ports_mode", "target_ports",
@@ -720,6 +721,7 @@ document = {
         "http3": as_bool("http3_enabled"),
         "uot": as_bool("uot_enabled"),
         "tfo": as_bool("tfo_enabled"),
+        "client": json.loads(v["client_options"] or "null"),
         "auto_https_redirects": as_bool("auto_https_redirects"),
         "protected_addresses": [str(ipaddress.ip_address(item)) for item in v["protected_server_ips"].split()],
     },
@@ -771,6 +773,8 @@ document = {
         "recommended_client_release": "'"$NAIVE_CLIENT_RELEASE"'",
     },
 }
+if document["server"]["client"] and not document["server"]["http3"]:
+    document["server"]["client"]["quic"] = False
 json.dump(document, sys.stdout, ensure_ascii=False, indent=2, sort_keys=True)
 sys.stdout.write("\n")
 ' >"$target"
@@ -838,12 +842,13 @@ fields = [
     d["egress"].get("acl_preset", "maximum"),
     boolean("server.uot", d["server"].get("uot", False)),
     boolean("server.tfo", d["server"].get("tfo", True)),
+    json.dumps(d["server"]["client"]) if d["server"].get("client") is not None else "",
 ]
 for field in fields:
     sys.stdout.buffer.write(str(field).encode("utf-8") + b"\0")
 ' "$source"
   )
-  (( ${#values[@]} == 34 )) || { error 'settings.json имеет неполный контракт.'; return 1; }
+  (( ${#values[@]} == 35 )) || { error 'settings.json имеет неполный контракт.'; return 1; }
   DOMAIN=${values[0]}
   LISTEN_PORT=${values[1]}
   TLS_MODE=${values[2]}
@@ -878,6 +883,7 @@ for field in fields:
   ACL_PRESET=${values[31]}
   UOT_ENABLED=${values[32]}
   TFO_ENABLED=${values[33]}
+  CLIENT_OPTIONS=${values[34]}
   # Migrate legacy manifests: builds now always use the repository-local module.
   if [[ "$SERVER_BUILD_MODE" == 'upstream_prebuilt' ]]; then
     SERVER_BUILD_MODE='source_patched'
@@ -3794,7 +3800,7 @@ parse_panel_connection_change_request() {
   local parsed
   parsed=$(manager_local connection.update) || die 'Некорректное подключение.'
   mapfile -t PANEL_CONNECTION_REQUEST_FIELDS <<<"$parsed"
-  (( ${#PANEL_CONNECTION_REQUEST_FIELDS[@]} == 2 || ${#PANEL_CONNECTION_REQUEST_FIELDS[@]} == 4 )) || die 'Запрос изменения подключения неполон.'
+  (( ${#PANEL_CONNECTION_REQUEST_FIELDS[@]} == 2 || ${#PANEL_CONNECTION_REQUEST_FIELDS[@]} == 4 || ${#PANEL_CONNECTION_REQUEST_FIELDS[@]} == 5 )) || die 'Запрос изменения подключения неполон.'
 }
 
 validate_connection_dns() {
@@ -3827,7 +3833,7 @@ apply_panel_connection_state() {
   local candidate plan
   candidate=$(mktemp "${RUNTIME_DIR}/Caddyfile.XXXXXX")
   plan=$(mktemp "${RUNTIME_DIR}/plan.XXXXXX")
-  manager_local connection-plan "$SETTINGS_FILE" "$plan" "$DOMAIN" "$PROBE_SECRET" "$HTTP3_ENABLED" "$PROTECTED_SERVER_IPS" "$UOT_ENABLED" "$TFO_ENABLED"
+  manager_local connection-plan "$SETTINGS_FILE" "$plan" "$DOMAIN" "$PROBE_SECRET" "$HTTP3_ENABLED" "$PROTECTED_SERVER_IPS" "$UOT_ENABLED" "$TFO_ENABLED" "${PANEL_CONNECTION_REQUEST_FIELDS[4]:-}"
   render_caddyfile "$plan" "$USERS_FILE" "$PANEL_BASEPATH" >"$candidate"
   artifacts=("$plan" "$USERS_FILE" "$candidate")
   begin_transaction

@@ -385,7 +385,7 @@ func (b bridge) previewRouting(req request) response {
  p,err:=decodeClientRouting(bytes.NewReader(req.Payload))
  if err!=nil {return response{Error:"invalid routing draft"}}
  snapshot,_:=b.readSnapshot()
- profile,err:=compileSubscription("naive+https://preview:example@proxy.invalid:443",p,snapshot.Server.UOT,snapshot.Server.TFO)
+ profile,err:=compileSubscription("naive+https://preview:example@proxy.invalid:443",p,snapshot.Server.UOT,snapshot.Server.TFO,snapshot.Server.Client)
  if err!=nil {return response{Error:"cannot compile routing draft"}}
  var result struct{
   Route json.RawMessage `json:"route"`

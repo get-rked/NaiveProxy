@@ -1,6 +1,7 @@
 package main
 
 import (
+ "naiveproxy-panel/internal/clientconfig"
  "naiveproxy-panel/internal/manager"
  "naiveproxy-panel/internal/accounts"
 	"bufio"
@@ -70,6 +71,7 @@ type statusSnapshot struct {
 		HTTP3 bool `json:"http3"`
 		UOT bool `json:"uot"`
 		TFO *bool `json:"tfo"`
+		Client *clientconfig.Options `json:"client,omitempty"`
 	} `json:"server"`
 }
 
@@ -218,6 +220,7 @@ type connectionChangePayload struct {
 	HTTP3 *bool `json:"http3"`
 	UOT *bool `json:"uot"`
 	TFO *bool `json:"tfo"`
+	ClientOptions string `json:"client_options,omitempty"`
 }
 
 func (b bridge) startConnectionChange(req request) response {
@@ -237,8 +240,11 @@ func (b bridge) startConnectionChange(req request) response {
 		if err := decoder.Decode(&payload); err != nil || decoder.Decode(new(any)) != io.EOF ||
 			payload.HTTP3 == nil || (payload.UOT == nil) != (payload.TFO == nil) || !validConnectionDomain(payload.Domain) {
 			return response{Error: "invalid connection change request"}
-		}
-	default: return response{Error:"invalid configuration change"}
+  }
+  if payload.ClientOptions!=""{
+   if _,err:=clientconfig.ParseOptions(payload.ClientOptions,*payload.HTTP3);err!=nil||payload.UOT==nil{return response{Error:"invalid client options"}}
+  }
+ default: return response{Error:"invalid configuration change"}
 	}
 	if err := validateManagerCommand(b.managerCommand); err != nil {
 		return response{Error: "connection management is unavailable"}

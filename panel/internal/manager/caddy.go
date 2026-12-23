@@ -4,6 +4,7 @@ package manager
 
 import (
 	"naiveproxy-panel/internal/accounts"
+	"naiveproxy-panel/internal/clientconfig"
 
 	"encoding/json"
 	"errors"
@@ -20,6 +21,7 @@ import (
 
 type Plan struct {
 	Server struct {
+		Client    *clientconfig.Options `json:"client"`
 		Domain    string
 		HTTP3     bool
 		UOT       bool

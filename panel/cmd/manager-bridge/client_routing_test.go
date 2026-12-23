@@ -1,6 +1,7 @@
 package main
 
 import (
+ "naiveproxy-panel/internal/clientconfig"
  "encoding/json"
  "os"
  "path/filepath"
@@ -33,12 +34,12 @@ func TestClientRoutingSettingsAndProfiles(t *testing.T) {
    if err:=os.WriteFile(filepath.Join(dir,"disabled-routing-1.14.json"),[]byte(off),0600);err!=nil {t.Fatal(err)}
    name:="routing-1.14.json"
    if err:=os.WriteFile(filepath.Join(dir,name),[]byte(config),0600);err!=nil {t.Fatal(err)}
-   base,err:=singBoxSubscriptionWithRouting("naive+https://alice:dummy-password@proxy.example.com:443",defaults);if err!=nil {t.Fatal(err)}
+   base,err:=compileSubscription("naive+https://alice:dummy-password@proxy.example.com:443",defaults,true,nil,&clientconfig.Options{UserAgent:"Test/1",KeepAlive:30,MTU:1400});if err!=nil {t.Fatal(err)}
    if err:=os.WriteFile(filepath.Join(dir,"base-"+name),[]byte(base),0600);err!=nil {t.Fatal(err)}
    ordered:=defaults;ordered.RoutingVersion=2;ordered.Rules=defaults.orderedRules();ordered.Rules=append(ordered.Rules,clientRouteRule{Action:"proxy",Kind:"domain",Value:"example.org"},clientRouteRule{Action:"block",Kind:"ip",Value:"192.0.2.0/24"},clientRouteRule{Action:"direct",Kind:"geo",Value:"de"},clientRouteRule{Action:"proxy",Kind:"geosite",Value:"youtube"})
    ordered.DirectDNS="8.8.8.8";ordered.ProxyDNS="9.9.9.9"
    if err:=ordered.validate();err!=nil{t.Fatal(err)}
-   table,err:=singBoxSubscriptionWithRouting("naive+https://alice:dummy-password@proxy.example.com:443",ordered);if err!=nil{t.Fatal(err)}
+   table,err:=compileSubscription("naive+https://alice:dummy-password@proxy.example.com:443",ordered,false,nil,&clientconfig.Options{UserAgent:"Test/2",QUIC:true,BBR:true,MTU:1280});if err!=nil{t.Fatal(err)}
    if err:=os.WriteFile(filepath.Join(dir,"table-"+name),[]byte(table),0600);err!=nil{t.Fatal(err)}
   }
  }
