@@ -137,6 +137,7 @@ func (b bridge) handle(req request) response {
 	case "subscription.get":
         subscriptionMutex.Lock();defer subscriptionMutex.Unlock()
 		return b.subscriptionContent(req)
+    case "warp.setup","warp.progress": return b.warpSetup(req)
     case "outbounds.get","outbounds.update","outbounds.status","outbounds.check": return b.outbounds(req)
 	case "routing.get":
 		if len(req.Payload)!=0 && string(req.Payload)!="null" {return response{Error:"unexpected payload"}}

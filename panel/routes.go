@@ -34,6 +34,8 @@ func (s *server) routes() http.Handler {
  mux.Handle("GET /api/outbounds/status",s.auth.require(http.HandlerFunc(s.outbounds)))
  mux.Handle("POST /api/outbounds",s.auth.require(s.auth.csrf(http.HandlerFunc(s.outbounds))))
  mux.Handle("POST /api/outbounds/check",s.auth.require(s.auth.csrf(http.HandlerFunc(s.outbounds))))
+ mux.Handle("POST /api/outbounds/warp",s.auth.require(s.auth.csrf(http.HandlerFunc(s.outbounds))))
+ mux.Handle("GET /api/outbounds/warp",s.auth.require(http.HandlerFunc(s.outbounds)))
  mux.Handle("GET /api/routing", s.auth.require(http.HandlerFunc(s.clientRouting)))
  mux.Handle("POST /api/routing", s.auth.require(s.auth.csrf(http.HandlerFunc(s.clientRouting))))
  mux.Handle("POST /api/routing/preview", s.auth.require(s.auth.csrf(http.HandlerFunc(s.clientRouting))))

@@ -1,3 +1,4 @@
+import WarpSetup from "./WarpSetup";
 import React, { useEffect, useState } from "react";
 import {
   Alert,
@@ -141,6 +142,7 @@ function Editor() {
     [busy, wait] = useState(false);
   const [stats, report] = useState<Record<string, Stat>>({}),
     [live, online] = useState(false);
+  const [warpBlocked, blockWarp] = useState(false);
   const [editing, edit] = useState<Exit>(),
     [original, source] = useState(""),
     [profile, paste] = useState("");
@@ -509,13 +511,19 @@ function Editor() {
       </Modal>
       <Modal
         open={!!editing}
+        okButtonProps={{ disabled: warpBlocked }}
         title="Исходящее подключение"
         onCancel={() => {
           edit(undefined);
           paste("");
         }}
         onOk={() => {
-          if (!editing || !validateName(editing.Name) || !editing.Endpoint)
+          if (
+            warpBlocked ||
+            !editing ||
+            !validateName(editing.Name) ||
+            !editing.Endpoint
+          )
             return;
           update({
             Exits: [...c.Exits.filter((e) => e.Name !== original), editing],
@@ -584,12 +592,7 @@ function Editor() {
               />
             )}
             {editing.Type === zeroTrust ? (
-              <Alert
-                showIcon
-                type="info"
-                message="Cloudflare One Client · 127.0.0.1:40000"
-                description="Зарегистрируйте VPS в своей организации Zero Trust и включите Local proxy на порту 40000 с MASQUE через UDP. Токен в панели не нужен. После сохранения нажмите «Проверить» и убедитесь, что Gateway включён. Cloudflare ограничивает запросы в этом режиме 10 секундами."
-              />
+              <WarpSetup block={blockWarp} />
             ) : (
               <>
                 <Form.Item label="Адрес узла и порт">

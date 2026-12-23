@@ -30,6 +30,7 @@ var allowedManagerOperations = map[string]bool{
 	"subscription.get": true,
 	"routing.get": true,
     "outbounds.get":true,"outbounds.update":true,"outbounds.status":true,"outbounds.check":true,
+    "warp.setup":true,"warp.progress":true,
 	"routing.update": true,
  "routing.preview": true,
 	"connections.list": true,

@@ -27,8 +27,18 @@ func (s *server) outbounds(w http.ResponseWriter, r *http.Request) {
 	} else if r.URL.Path == "/api/outbounds/status" {
 		op = "outbounds.status"
 	}
+	if r.URL.Path == "/api/outbounds/warp" {
+		op = "warp.progress"
+		if r.Method == http.MethodPost {
+			op = "warp.setup"
+		}
+	}
 	var result json.RawMessage
 	if (panelServices{manager: s.manager}).call(r.Context(), op, payload, &result) != nil {
+		if op == "warp.setup" || op == "warp.progress" {
+			http.Error(w, "Проверьте имя команды, Service Token и доступность менеджера.", 400)
+			return
+		}
 		http.Error(w, "Проверьте параметры, доступность Caddy и актуальность настроек. Правила geo требуют загруженной базы стран.", 400)
 		return
 	}
