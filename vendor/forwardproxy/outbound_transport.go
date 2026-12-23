@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -50,7 +51,64 @@ func (e exitSpec) ips() []netip.Addr {
 // panel-supplied hostname or port to dial services on the host.
 const zeroTrustProxy = "127.0.0.1:40000"
 
+func (e exitSpec) keepalive() int {
+	if e.PersistentKeepalive == nil {
+		return 25
+	}
+	return *e.PersistentKeepalive
+}
+func (e exitSpec) sameSettings(other exitSpec) bool {
+	if e.keepalive() != other.keepalive() {
+		return false
+	}
+	e.PersistentKeepalive = nil
+	other.PersistentKeepalive = nil
+	return e == other
+}
+func (e exitSpec) mtu() int {
+	if e.MTU == 0 {
+		return 1280
+	}
+	return e.MTU
+}
+func (e exitSpec) prefixes() []netip.Prefix {
+	raw := e.AllowedIPs
+	if raw == "" {
+		raw = "0.0.0.0/0, ::/0"
+	}
+	if len(raw) > 2048 {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	if len(parts) > 64 {
+		return nil
+	}
+	out := make([]netip.Prefix, 0, len(parts))
+	for _, part := range parts {
+		p, err := netip.ParsePrefix(strings.TrimSpace(part))
+		if err != nil || p.Addr().Is4In6() || p != p.Masked() {
+			return nil
+		}
+		out = append(out, p)
+	}
+	return out
+}
+func (e exitSpec) permits(ip netip.Addr) bool {
+	for _, a := range e.ips() {
+		if a.Is4() == ip.Is4() {
+			for _, p := range e.prefixes() {
+				if p.Contains(ip) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
 func (e exitSpec) valid(h *Handler) bool {
+	if e.Type != "warp" && e.Type != "wireguard" && (e.MTU != 0 || e.PersistentKeepalive != nil || e.AllowedIPs != "") {
+		return false
+	}
 	if e.Type == "warp-zero-trust" {
 		return e.Endpoint == zeroTrustProxy && e.Secret == "" && e.PublicKey == "" && e.Username == "" && e.Addresses == ""
 	}
@@ -68,7 +126,17 @@ func (e exitSpec) valid(h *Handler) bool {
 	}
 	switch e.Type {
 	case "warp", "wireguard":
-		return keyHex(e.Secret) != "" && keyHex(e.PublicKey) != "" && len(e.ips()) != 0
+		if keyHex(e.Secret) == "" || keyHex(e.PublicKey) == "" || e.mtu() < 1280 || e.mtu() > 9000 || e.keepalive() < 0 || e.keepalive() > 65535 {
+			return false
+		}
+		for _, a := range e.ips() {
+			for _, p := range e.prefixes() {
+				if p.Addr().Is4() == a.Is4() {
+					return true
+				}
+			}
+		}
+		return false
 	case "naive", "https", "socks5":
 		return len(e.Username) <= 255 && len(e.Secret) <= 255 && !strings.Contains(e.Username, ":") && (e.Username == "") == (e.Secret == "") && (e.Type != "naive" || e.Username != "")
 	}
@@ -77,6 +145,10 @@ func (e exitSpec) valid(h *Handler) bool {
 
 // Resolve only the next hop here. The destination has already been checked and
 // pinned to a numeric address, even for SOCKS and HTTP CONNECT.
+var errTunnelStart = errors.New("wireguard initialization failed")
+var errPeerDNS = errors.New("peer DNS unavailable")
+var errPeerACL = errors.New("peer blocked by ACL")
+
 func (e *routeExit) connect(ctx context.Context, h *Handler, target string) (net.Conn, error) {
 	if e.Type == "warp-zero-trust" {
 		return e.connectZeroTrust(ctx, h, target, &net.Dialer{})
@@ -85,6 +157,10 @@ func (e *routeExit) connect(ctx context.Context, h *Handler, target string) (net
 		return h.dialContext(ctx, "tcp", target)
 	}
 	if e.Type == "warp" || e.Type == "wireguard" {
+		dest, err := netip.ParseAddrPort(target)
+		if err != nil || !e.permits(dest.Addr()) {
+			return nil, noRoute
+		}
 		// Reuse the pinned peer. WireGuard renews its session independently.
 		e.tunnel.mu.Lock()
 		ready := e.tunnel.dev != nil
@@ -95,8 +171,20 @@ func (e *routeExit) connect(ctx context.Context, h *Handler, target string) (net
 	}
 	host, port, _ := net.SplitHostPort(e.Endpoint)
 	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-	if err != nil {
-		return nil, noRoute
+	if err != nil || len(ips) == 0 {
+		return nil, errPeerDNS
+	}
+	if e.Type == "wireguard" || e.Type == "warp" {
+		allowed := false
+		for _, a := range ips {
+			if !h.hardenedIPDenied(a.IP) && a.Zone == "" {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			return nil, errPeerACL
+		}
 	}
 	for _, a := range ips {
 		if h.hardenedIPDenied(a.IP) || a.Zone != "" {
@@ -268,19 +356,23 @@ func (w *wireTunnel) acquire(e exitSpec, addr string) (*netstack.Net, error) {
 		return nil, noRoute
 	}
 	if w.dev == nil {
-		tun, stack, err := netstack.CreateNetTUN(e.ips(), nil, 1280)
+		tun, stack, err := netstack.CreateNetTUN(e.ips(), nil, e.mtu())
 		if err != nil {
-			return nil, noRoute
+			return nil, errTunnelStart
 		}
 		bind := w.bind
 		if bind == nil {
 			bind = conn.NewDefaultBind()
 		}
 		dev := device.NewDevice(tun, bind, device.NewLogger(device.LogLevelSilent, ""))
-		cfg := fmt.Sprintf("private_key=%s\npublic_key=%s\nendpoint=%s\nallowed_ip=0.0.0.0/0\nallowed_ip=::/0\npersistent_keepalive_interval=25\n", keyHex(e.Secret), keyHex(e.PublicKey), addr)
+		cfg := fmt.Sprintf("private_key=%s\npublic_key=%s\nendpoint=%s\n", keyHex(e.Secret), keyHex(e.PublicKey), addr)
+		for _, p := range e.prefixes() {
+			cfg += "allowed_ip=" + p.String() + "\n"
+		}
+		cfg += fmt.Sprintf("persistent_keepalive_interval=%d\n", e.keepalive())
 		if dev.IpcSet(cfg) != nil || dev.Up() != nil {
 			dev.Close()
-			return nil, noRoute
+			return nil, errTunnelStart
 		}
 		w.dev = dev
 		w.stack = stack

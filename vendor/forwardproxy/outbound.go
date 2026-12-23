@@ -22,6 +22,9 @@ import (
 
 type routeUser struct{}
 type exitSpec struct {
+	AllowedIPs                                                   string `json:"AllowedIPs,omitempty"`
+	MTU                                                          int    `json:"MTU,omitempty"`
+	PersistentKeepalive                                          *int   `json:"PersistentKeepalive,omitempty"`
 	Name, Type, Endpoint, Username, Secret, PublicKey, Addresses string
 	Disabled                                                     bool
 }
@@ -55,6 +58,8 @@ var services = map[string][]string{
 }
 
 type exitStatus struct {
+	Error                   string
+	LastHandshake           int64
 	Testing                 bool
 	Gateway                 string
 	IP, IPv6, Country, Warp string
@@ -196,7 +201,7 @@ func (m *routeManager) reload() error {
 	old := m.current.Load()
 	if old != nil {
 		for name, e := range t.exits {
-			if prev := old.exits[name]; prev != nil && prev.exitSpec == e.exitSpec {
+			if prev := old.exits[name]; prev != nil && prev.exitSpec.sameSettings(e.exitSpec) {
 				t.exits[name] = prev
 			}
 		}

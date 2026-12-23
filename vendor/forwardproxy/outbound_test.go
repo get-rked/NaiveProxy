@@ -189,6 +189,10 @@ func TestOutboundWireGuardPair(t *testing.T) {
 		spec[i].Secret = base64.StdEncoding.EncodeToString(key.Bytes())
 		spec[1-i].PublicKey = base64.StdEncoding.EncodeToString(key.PublicKey().Bytes())
 		spec[i].Addresses = fmt.Sprintf("10.0.0.%d/32", i+1)
+		zero := 0
+		spec[i].PersistentKeepalive = &zero
+		spec[i].MTU = 1400
+		spec[i].AllowedIPs = "10.0.0.0/24"
 		tunnels[i].bind = binds[i]
 		defer tunnels[i].retire()
 	}
@@ -216,6 +220,9 @@ func TestOutboundWireGuardPair(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
+	if tunnels[0].lastHandshake() == 0 {
+		t.Fatal("handshake not recorded")
+	}
 	c.SetDeadline(time.Now().Add(4 * time.Second))
 	tunnels[0].retire()
 	if _, err = c.Write([]byte("warp")); err != nil {
@@ -315,5 +322,44 @@ func TestOutboundDiagnosticBeforeFirstSave(t *testing.T) {
 	case <-started:
 	case <-time.After(2 * time.Second):
 		t.Fatal("probe not started")
+	}
+}
+
+func TestOutboundTunnelOptions(t *testing.T) {
+	key := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
+	e := exitSpec{Type: "warp", Endpoint: "example.org:2408", Secret: key, PublicKey: key, Addresses: "172.16.0.2/32"}
+	if !e.valid(&Handler{}) || e.mtu() != 1280 || e.keepalive() != 25 || !e.permits(netip.MustParseAddr("1.1.1.1")) {
+		t.Fatal("legacy defaults")
+	}
+	e.AllowedIPs = "10.0.0.0/8, ::/0"
+	if !e.permits(netip.MustParseAddr("10.2.3.4")) || e.permits(netip.MustParseAddr("1.1.1.1")) || e.permits(netip.MustParseAddr("2606:4700::1")) {
+		t.Fatal("incorrect tunnel scope")
+	}
+	for _, bad := range []string{"1.1.1.1/24", "::/0", "0.0.0.0/0\nlisten_port=1", "bad"} {
+		e.AllowedIPs = bad
+		if e.valid(&Handler{}) {
+			t.Fatal(bad)
+		}
+	}
+	e.AllowedIPs = "0.0.0.0/0"
+	a, b := 0, 0
+	e.PersistentKeepalive = &a
+	other := e
+	other.PersistentKeepalive = &b
+	if !e.valid(&Handler{}) || !e.sameSettings(other) || e.keepalive() != 0 {
+		t.Fatal("zero keepalive")
+	}
+	b = 65536
+	if other.valid(&Handler{}) || e.sameSettings(other) {
+		t.Fatal("invalid keepalive")
+	}
+	e.MTU = 1279
+	if e.valid(&Handler{}) {
+		t.Fatal("invalid MTU")
+	}
+	var s exitStatus
+	parseExitTrace([]byte("ip=1.1.1.1\r\nwarp=plus\r\n"), "warp", &s)
+	if !s.Online {
+		t.Fatal("CRLF trace")
 	}
 }
