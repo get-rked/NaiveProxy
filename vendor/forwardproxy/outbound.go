@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/oschwald/maxminddb-golang"
 )
@@ -29,6 +30,8 @@ type routeGroup struct {
 	Members    []string
 }
 type routeRule struct {
+	Disabled      bool   `json:"Disabled,omitempty"`
+	Comment       string `json:"Comment,omitempty"`
 	Match, Target string
 	prefix        netip.Prefix
 }
@@ -131,7 +134,7 @@ func (m *routeManager) compile(raw []byte) (*routeTable, error) {
 	}
 	for i, r := range cfg.Rules {
 		k, v, _ := strings.Cut(r.Match, ":")
-		if !known(r.Target) || v == "" || len(v) > 253 {
+		if utf8.RuneCountInString(r.Comment) > 120 || !known(r.Target) || v == "" || len(v) > 253 {
 			return nil, invalidRoute
 		}
 		switch k {
@@ -153,7 +156,7 @@ func (m *routeManager) compile(raw []byte) (*routeTable, error) {
 			if len(v) != 2 || v[0] < 'a' || v[0] > 'z' || v[1] < 'a' || v[1] > 'z' {
 				return nil, invalidRoute
 			}
-			if t.country == nil {
+			if !r.Disabled && t.country == nil {
 				filename := "outbound-country.mmdb"
 				if m.candidate {
 					filename = "outbound-country.next"
@@ -221,6 +224,9 @@ func (t *routeTable) choose(user, host string, ip net.IP) string {
 	forced := t.cfg.Users[user]
 	var country string
 	for _, r := range t.cfg.Rules {
+		if r.Disabled {
+			continue
+		}
 		k, v, _ := strings.Cut(r.Match, ":")
 		match := false
 		switch k {

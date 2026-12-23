@@ -271,3 +271,19 @@ func TestOutboundHTTPSConnect(t *testing.T) {
 		}
 	}
 }
+
+func TestOutboundDisabledRules(t *testing.T) {
+	m := routeManager{handler: &Handler{}}
+	tab, err := m.compile([]byte(`{"Default":"direct","Rules":[{"Match":"geo:ru","Target":"block","Disabled":true},{"Match":"domain:example.org","Target":"block","Comment":"пауза","Disabled":true},{"Match":"domain:a.example.org","Target":"block"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tab.country != nil || tab.cfg.Rules[1].Comment != "пауза" {
+		t.Fatal("disabled rule metadata")
+	}
+	for host, want := range map[string]string{"example.org": "direct", "a.example.org": "block"} {
+		if got := tab.choose("", host, net.IPv4(8, 8, 8, 8)); got != want {
+			t.Fatal(host, got)
+		}
+	}
+}
