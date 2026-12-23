@@ -347,6 +347,25 @@ function Editor() {
         columns={[
           { title: "Имя", dataIndex: "Name", width: "13%", ellipsis: true },
           {
+            title: "Вкл.",
+            width: "7%",
+            align: "center",
+            render: (_, e) => e.Name === "direct" ? "—" : (
+              <Switch
+                size="small"
+                aria-label={`Включить ${e.Name}`}
+                checked={!e.Disabled}
+                onChange={(v) =>
+                  update({
+                    Exits: c.Exits.map((x) =>
+                      x === e ? { ...x, Disabled: !v } : x,
+                    ),
+                  })
+                }
+              />
+            ),
+          },
+          {
             title: "Тип",
             dataIndex: "Type",
             width: "17%",
@@ -417,7 +436,7 @@ function Editor() {
           {
             title: "Действия",
             width: "29%",
-            onCell: () => ({ style: { verticalAlign: "top" } }),
+            onCell: () => ({ style: { verticalAlign: "middle" } }),
             render: (_, e) => (
               <Space align="center" size={4} wrap>
                 <Button
@@ -438,17 +457,6 @@ function Editor() {
                 </Button>
                 {e.Name !== "direct" && (
                   <>
-                    <Switch
-                      size="small"
-                      checked={!e.Disabled}
-                      onChange={(v) =>
-                        update({
-                          Exits: c.Exits.map((x) =>
-                            x === e ? { ...x, Disabled: !v } : x,
-                          ),
-                        })
-                      }
-                    />
                     <Button size="small" onClick={() => begin(e)}>Изменить</Button>
                     <Popconfirm
                       title="Удалить подключение?"
@@ -904,6 +912,8 @@ function Editor() {
                       <Form.Item label="MTU · байт" extra="1280–9000">
                         <InputNumber
                           aria-label="MTU"
+                          controls={false}
+                          keyboard={false}
                           min={1280}
                           max={9000}
                           precision={0}
@@ -917,6 +927,8 @@ function Editor() {
                       >
                         <InputNumber
                           aria-label="PersistentKeepalive"
+                          controls={false}
+                          keyboard={false}
                           min={0}
                           max={65535}
                           precision={0}
