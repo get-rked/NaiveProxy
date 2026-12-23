@@ -12,8 +12,18 @@ import (
 
 func (h *Handler) openRoutes() error {
 	m := &routeManager{handler: h, path: filepath.Join(filepath.Dir(h.PolicyFile), "outbounds.json")}
+	m.initialDirect.exitSpec = exitSpec{Name: "direct", Type: "direct"}
 	h.accounting.routes = m
 	return m.reload()
+}
+
+// Keep diagnostics available before the first save without switching normal
+// connections to routed mode or disabling HTTP connection reuse.
+func (m *routeManager) diagnosticTable() *routeTable {
+	if t := m.current.Load(); t != nil {
+		return t
+	}
+	return &routeTable{handler: m.handler, exits: map[string]*routeExit{"direct": &m.initialDirect}}
 }
 func (m *routeManager) command(req liveChange) any {
 	switch req.Operation {
@@ -25,12 +35,14 @@ func (m *routeManager) command(req liveChange) any {
 		return m.reload() == nil
 	case "outbounds.status":
 		out := map[string]exitStatus{}
-		if t := m.current.Load(); t != nil {
+		if t := m.diagnosticTable(); t != nil {
 			for name, e := range t.exits {
 				var s exitStatus
+				testing := e.testing.Load()
 				if p := e.status.Load(); p != nil {
 					s = *p
 				}
+				s.Testing = testing
 				s.Sent = e.sent.Load()
 				s.Received = e.received.Load()
 				out[name] = s
@@ -38,9 +50,9 @@ func (m *routeManager) command(req liveChange) any {
 		}
 		return out
 	case "outbounds.check":
-		if t := m.current.Load(); t != nil {
+		if t := m.diagnosticTable(); t != nil {
 			if e := t.exits[req.Username]; e != nil && !e.Disabled {
-				go t.probe(context.Background(), e)
+				t.startProbe(context.Background(), e)
 				return true
 			}
 		}
@@ -64,7 +76,7 @@ func (t *routeTable) monitor(ctx context.Context) {
 	for {
 		for n := range set {
 			if e := t.exits[n]; !e.Disabled {
-				go t.probe(ctx, e)
+				t.startProbe(ctx, e)
 			}
 		}
 		select {
@@ -74,10 +86,13 @@ func (t *routeTable) monitor(ctx context.Context) {
 		}
 	}
 }
-func (t *routeTable) probe(parent context.Context, e *routeExit) {
+func (t *routeTable) startProbe(parent context.Context, e *routeExit) {
 	if !e.testing.CompareAndSwap(false, true) {
 		return
 	}
+	go t.runProbe(parent, e)
+}
+func (t *routeTable) runProbe(parent context.Context, e *routeExit) {
 	defer e.testing.Store(false)
 	ctx, cancel := context.WithTimeout(parent, 12*time.Second)
 	defer cancel()

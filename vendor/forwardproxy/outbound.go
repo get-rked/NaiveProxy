@@ -55,6 +55,7 @@ var services = map[string][]string{
 }
 
 type exitStatus struct {
+	Testing                 bool
 	Gateway                 string
 	IP, IPv6, Country, Warp string
 	Latency                 int64
@@ -82,10 +83,11 @@ type routeTable struct {
 	cancel  context.CancelFunc
 }
 type routeManager struct {
-	candidate bool
-	path      string
-	handler   *Handler
-	current   atomic.Pointer[routeTable]
+	initialDirect routeExit
+	candidate     bool
+	path          string
+	handler       *Handler
+	current       atomic.Pointer[routeTable]
 }
 
 func (m *routeManager) compile(raw []byte) (*routeTable, error) {

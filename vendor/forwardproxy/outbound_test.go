@@ -287,3 +287,33 @@ func TestOutboundDisabledRules(t *testing.T) {
 		}
 	}
 }
+
+func TestOutboundDiagnosticBeforeFirstSave(t *testing.T) {
+	h := &Handler{PolicyFile: filepath.Join(t.TempDir(), "policy"), accounting: &accountingStore{}}
+	started, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	h.dialContext = func(context.Context, string, string) (net.Conn, error) {
+		close(started)
+		<-release
+		return nil, io.EOF
+	}
+	if err := h.openRoutes(); err != nil {
+		t.Fatal(err)
+	}
+	m := h.accounting.routes
+	status := func() map[string]exitStatus {
+		return m.command(liveChange{Operation: "outbounds.status"}).(map[string]exitStatus)
+	}
+	if _, ok := status()["direct"]; !ok || m.current.Load() != nil {
+		t.Fatal("missing initial direct or enabled routing")
+	}
+	req := liveChange{Operation: "outbounds.check", Username: "direct"}
+	if m.command(req) != true || !status()["direct"].Testing || m.command(req) != true {
+		t.Fatal("check was not acknowledged synchronously")
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("probe not started")
+	}
+}
