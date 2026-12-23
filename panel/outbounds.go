@@ -33,6 +33,15 @@ func (s *server) outbounds(w http.ResponseWriter, r *http.Request) {
 			op = "warp.setup"
 		}
 	}
+	if r.URL.Path == "/api/outbounds/wireguard" {
+		op = "outbounds.wireguard"
+	}
+	if r.URL.Path == "/api/outbounds/wgcf" {
+		op = "wgcf.start"
+		if r.URL.Query().Get("poll") == "1" {
+			op = "wgcf.poll"
+		}
+	}
 	var result json.RawMessage
 	if op == "outbounds.get" {
 		// A new tab can share the login cookie without sharing sessionStorage.
@@ -41,6 +50,10 @@ func (s *server) outbounds(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := (panelServices{manager: s.manager}).call(r.Context(), op, payload, &result); err != nil {
+		if op == "wgcf.start" || op == "wgcf.poll" || op == "outbounds.wireguard" {
+			http.Error(w, "Не удалось получить профиль. Проверьте состояние менеджера и актуальность настроек.", 400)
+			return
+		}
 		switch err.Error() {
 		case "outbounds.stale":
 			http.Error(w, "Настройки уже изменились. Загрузите текущую версию и повторите изменения.", 409)

@@ -1,3 +1,4 @@
+import WireGuardSetup, { type WireGuardResult } from "./WireGuardSetup";
 import WarpSetup from "./WarpSetup";
 import React, { useEffect, useState } from "react";
 import {
@@ -160,6 +161,13 @@ function Editor() {
     remember(next.Config.Exits);
     changeChecks({});
   }
+  const [generating, setGenerating] = useState(false),
+    [clientPublic, setPublic] = useState(""),
+    [loadingKeys, fetchingKeys] = useState(false),
+    [keyError, keyFail] = useState("");
+  const [manual, setManual] = useState(false);
+  const loadedKey = React.useRef("");
+  const draftPublic = React.useRef(new WeakMap<Exit, string>());
   const [warpBlocked, blockWarp] = useState(false);
   const [editing, edit] = useState<Exit>(),
     [original, source] = useState(""),
@@ -268,6 +276,30 @@ function Editor() {
     });
   };
   const begin = (e?: Exit, type = "naive") => {
+    loadedKey.current = "";
+    setPublic(e ? draftPublic.current.get(e) || "" : "");
+    keyFail("");
+    setManual(false);
+    if (e && ["warp", "wireguard"].includes(e.Type) && !e.Secret) {
+      fetchingKeys(true);
+      post<WireGuardResult>("api/outbounds/wireguard", {
+        Name: e.Name,
+        Revision: draft.Revision,
+      })
+        .then((result) => {
+          if (!result.Exit || result.Exit.Type !== e.Type)
+            throw Error("Профиль изменён");
+          loadedKey.current = result.Exit.Secret;
+          setPublic(result.ClientPublicKey);
+          edit({ ...e, Secret: result.Exit.Secret });
+        })
+        .catch(() =>
+          keyFail(
+            "Не удалось загрузить ключ. Закройте окно и обновите список.",
+          ),
+        )
+        .finally(() => fetchingKeys(false));
+    }
     source(e?.Name || "");
     paste("");
     edit(e || emptyExit(type));
@@ -280,7 +312,7 @@ function Editor() {
           type="info"
           showIcon
           message="Выбор режима WARP"
-          description="WireGuard использует импортированный профиль. Zero Trust подключается к Cloudflare One Client на этом сервере. Добавьте отдельный выход для каждого режима, затем выберите его в правилах или у пользователя."
+          description="WireGuard позволяет зарегистрировать устройство по кнопке или импортировать профиль. Zero Trust подключается к Cloudflare One Client на этом сервере. Добавьте отдельный выход для каждого режима, затем выберите его в правилах или у пользователя."
         />
       )}
       {warp ? (
@@ -432,7 +464,12 @@ function Editor() {
             wait(true);
             try {
               notify(undefined);
+              const probes = c.Exits.filter(
+                (e) =>
+                  e.Type === "warp" && !e.Disabled && exitNeedsApply(e, saved),
+              );
               accept(await post<Draft>(url, draft));
+              for (const e of probes) void check(e.Name);
               notify({ type: "success", text: "Настройки применены" });
               void refresh();
             } catch (e) {
@@ -604,50 +641,117 @@ function Editor() {
       </Modal>
       <Modal
         open={!!editing}
-        okButtonProps={{ disabled: warpBlocked }}
+        okButtonProps={{
+          disabled:
+            warpBlocked ||
+            generating ||
+            loadingKeys ||
+            !!keyError ||
+            (isWG && !editing?.Secret),
+        }}
+        cancelButtonProps={{ disabled: generating || loadingKeys }}
+        closable={!generating && !loadingKeys}
+        maskClosable={!generating && !loadingKeys}
+        keyboard={!generating && !loadingKeys}
         title="Исходящее подключение"
         onCancel={() => {
+          loadedKey.current = "";
+          setPublic("");
           edit(undefined);
           paste("");
         }}
         onOk={() => {
           if (
             warpBlocked ||
+            generating ||
+            loadingKeys ||
+            !!keyError ||
             !editing ||
             !validateName(editing.Name) ||
             !editing.Endpoint
           )
             return;
+          if (clientPublic) draftPublic.current.set(editing, clientPublic);
+          const prior = saved.find((e) => e.Name === original);
+          const unchanged =
+            prior &&
+            loadedKey.current &&
+            editing.Secret === loadedKey.current &&
+            editing.Endpoint === prior.Endpoint &&
+            editing.PublicKey === prior.PublicKey;
           update({
-            Exits: [...c.Exits.filter((e) => e.Name !== original), editing],
+            Exits: [
+              ...c.Exits.filter((e) => e.Name !== original),
+              unchanged ? { ...editing, Secret: "" } : editing,
+            ],
           });
+          loadedKey.current = "";
+          setPublic("");
           edit(undefined);
           paste("");
         }}
       >
         {editing && (
-          <Form layout="vertical">
+          <Form layout="vertical" disabled={generating || loadingKeys}>
             <Form.Item label="Имя">
               <Input
-                disabled={!!original}
+                disabled={!!original || generating || loadingKeys}
                 value={editing.Name}
                 onChange={(e) => edit({ ...editing, Name: e.target.value })}
               />
             </Form.Item>
             <Form.Item label={isWarp(editing.Type) ? "Режим WARP" : "Тип"}>
               <Select
-                disabled={!!original}
+                disabled={!!original || generating || loadingKeys}
                 options={types
                   .map((value, i) => ({ value, label: names[i] }))
                   .filter((o) => isWarp(o.value) === isWarp(editing.Type))}
                 value={editing.Type}
                 onChange={(v) => {
                   paste("");
+                  setPublic("");
+                  setManual(false);
                   edit({ ...emptyExit(v), Name: editing.Name });
                 }}
               />
             </Form.Item>
-            {(isWG || editing.Type === "naive") && (
+            {loadingKeys && (
+              <Alert type="info" message="Загрузка параметров…" />
+            )}
+            {keyError && <Alert type="error" message={keyError} />}
+            {editing.Type === "warp" && !loadingKeys && !keyError && (
+              <>
+                <Form.Item label="Настройка">
+                  <Select
+                    value={manual ? "manual" : "auto"}
+                    disabled={generating}
+                    options={[
+                      { value: "auto", label: "Автоматическая регистрация" },
+                      { value: "manual", label: "Ручной импорт" },
+                    ]}
+                    onChange={(v) => setManual(v === "manual")}
+                  />
+                </Form.Item>
+                {!manual && (
+                  <WireGuardSetup
+                    busy={generating}
+                    setBusy={setGenerating}
+                    existing={!!editing.Secret}
+                    onProfile={(result) => {
+                      setPublic(result.ClientPublicKey);
+                      paste("");
+                      edit({
+                        ...result.Exit!,
+                        Name: editing.Name,
+                        Disabled: editing.Disabled,
+                      });
+                    }}
+                  />
+                )}
+              </>
+            )}
+            {((isWG && (editing.Type !== "warp" || manual)) ||
+              editing.Type === "naive") && (
               <Form.Item
                 label={
                   isWG
@@ -664,6 +768,7 @@ function Editor() {
                 <Button
                   onClick={() => {
                     try {
+                      setPublic("");
                       edit({
                         ...parseProfile(profile, editing.Type),
                         Name: editing.Name,
@@ -726,17 +831,45 @@ function Editor() {
                     />
                   </Form.Item>
                 )}
+                {isWG && (
+                  <Form.Item label="Параметры туннеля">
+                    <Typography.Text code>
+                      AllowedIPs = 0.0.0.0/0, ::/0
+                    </Typography.Text>
+                    <br />
+                    <Typography.Text code>MTU = 1280</Typography.Text>{" "}
+                    <Typography.Text code>
+                      PersistentKeepalive = 25
+                    </Typography.Text>
+                  </Form.Item>
+                )}
+                {isWG && clientPublic && (
+                  <Form.Item label="Публичный ключ клиента">
+                    <Input readOnly value={clientPublic} />
+                  </Form.Item>
+                )}
                 <Form.Item label={isWG ? "Приватный ключ" : "Пароль"}>
-                  <Input.Password
-                    autoComplete="new-password"
-                    placeholder={
-                      original ? "Пусто — сохранить для прежнего узла" : ""
-                    }
-                    value={editing.Secret}
-                    onChange={(e) =>
-                      edit({ ...editing, Secret: e.target.value })
-                    }
-                  />
+                  {isWG ? (
+                    <Input
+                      autoComplete="off"
+                      value={editing.Secret}
+                      onChange={(e) => {
+                        setPublic("");
+                        edit({ ...editing, Secret: e.target.value.trim() });
+                      }}
+                    />
+                  ) : (
+                    <Input.Password
+                      autoComplete="new-password"
+                      placeholder={
+                        original ? "Пусто — сохранить для прежнего узла" : ""
+                      }
+                      value={editing.Secret}
+                      onChange={(e) =>
+                        edit({ ...editing, Secret: e.target.value })
+                      }
+                    />
+                  )}
                 </Form.Item>
               </>
             )}

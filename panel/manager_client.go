@@ -31,6 +31,7 @@ var allowedManagerOperations = map[string]bool{
 	"routing.get": true,
     "outbounds.get":true,"outbounds.update":true,"outbounds.status":true,"outbounds.check":true,
     "warp.setup":true,"warp.progress":true,
+    "wgcf.start":true,"wgcf.poll":true,"outbounds.wireguard":true,
 	"routing.update": true,
  "routing.preview": true,
 	"connections.list": true,
