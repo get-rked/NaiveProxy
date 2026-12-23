@@ -108,7 +108,9 @@ func (e exitSpec) permits(ip netip.Addr) bool {
 	return false
 }
 func (e exitSpec) valid(h *Handler) bool {
-	if e.Type == "retired" { return e.Disabled && e == (exitSpec{Name: e.Name, Type: "retired", Disabled: true}) }
+	if e.Type == "retired" {
+		return e.Disabled && e == (exitSpec{Name: e.Name, Type: "retired", Disabled: true})
+	}
 	if !e.isWarp() && e.Type != "wireguard" && (e.MTU != 0 || e.PersistentKeepalive != nil || e.AllowedIPs != "") {
 		return false
 	}
@@ -150,8 +152,12 @@ var errPeerDNS = errors.New("peer DNS unavailable")
 var errPeerACL = errors.New("peer blocked by ACL")
 
 func (e *routeExit) connect(ctx context.Context, h *Handler, target string) (net.Conn, error) {
+	return e.connectNetwork(ctx, h, "tcp", target)
+}
+
+func (e *routeExit) connectNetwork(ctx context.Context, h *Handler, network, target string) (net.Conn, error) {
 	if e.Type == "direct" {
-		return h.dialContext(ctx, "tcp", target)
+		return h.dialContext(ctx, network, target)
 	}
 	if e.isWarp() || e.Type == "wireguard" {
 		dest, err := netip.ParseAddrPort(target)
@@ -163,8 +169,11 @@ func (e *routeExit) connect(ctx context.Context, h *Handler, target string) (net
 		ready := e.tunnel.dev != nil
 		e.tunnel.mu.Unlock()
 		if ready {
-			return e.tunnel.dial(ctx, e.exitSpec, "", target)
+			return e.tunnel.dialNetwork(ctx, e.exitSpec, "", network, target)
 		}
+	}
+	if network == "udp" && !e.isWarp() && e.Type != "wireguard" {
+		return nil, noRoute
 	}
 	host, port, _ := net.SplitHostPort(e.Endpoint)
 	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
@@ -190,7 +199,7 @@ func (e *routeExit) connect(ctx context.Context, h *Handler, target string) (net
 		addr := net.JoinHostPort(a.IP.String(), port)
 		switch e.Type {
 		case "warp", "warp-plus", "wireguard":
-			return e.tunnel.dial(ctx, e.exitSpec, addr, target)
+			return e.tunnel.dialNetwork(ctx, e.exitSpec, addr, network, target)
 		case "socks5":
 			var auth *proxy.Auth
 			if e.Username != "" {
@@ -413,11 +422,15 @@ func (w *wireTunnel) acquire(e exitSpec, addr string) (*netstack.Net, error) {
 	return w.stack, nil
 }
 func (w *wireTunnel) dial(ctx context.Context, e exitSpec, addr, target string) (net.Conn, error) {
+	return w.dialNetwork(ctx, e, addr, "tcp", target)
+}
+
+func (w *wireTunnel) dialNetwork(ctx context.Context, e exitSpec, addr, network, target string) (net.Conn, error) {
 	stack, err := w.acquire(e, addr)
 	if err != nil {
 		return nil, err
 	}
-	c, err := stack.DialContext(ctx, "tcp", target)
+	c, err := stack.DialContext(ctx, network, target)
 	if err != nil {
 		w.release()
 		return nil, err

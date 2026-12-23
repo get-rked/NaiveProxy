@@ -310,13 +310,17 @@ func (t *routeTable) candidates(n string) []string {
 	return a
 }
 func (t *routeTable) dial(ctx context.Context, n, address string) (net.Conn, error) {
+	return t.dialNetwork(ctx, "tcp", n, address)
+}
+
+func (t *routeTable) dialNetwork(ctx context.Context, network, n, address string) (net.Conn, error) {
 	for _, name := range t.candidates(n) {
 		e := t.exits[name]
 		if e == nil || e.Disabled || ctx.Err() != nil {
 			continue
 		}
 		attempt, cancel := context.WithTimeout(ctx, 10*time.Second)
-		c, err := e.connect(attempt, t.handler, address)
+		c, err := e.connectNetwork(attempt, t.handler, network, address)
 		cancel()
 		if err == nil {
 			return &countedExit{Conn: c, e: e}, nil

@@ -94,6 +94,7 @@ type Handler struct {
 	// Access control list.
 	ACL []ACLRule `json:"acl,omitempty"`
 	// Managed installation security policy, independent of custom ACL order.
+	UOT bool `json:"uot_v2,omitempty"`
 	HardenedACL bool `json:"hardened_acl,omitempty"`
 	ACLPreset string `json:"acl_preset,omitempty"`
 	ProtectedHosts []string `json:"protected_hosts,omitempty"`
@@ -411,7 +412,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 				fmt.Errorf("ResponseWriter flush error: %v", err))
 		}
 
-		targetConn, err := h.dialContextCheckACL(ctx, "tcp", hostPort)
+		targetConn, err := h.connectTarget(ctx, hostPort)
 		if err != nil {
 			return err
 		}
@@ -580,7 +581,7 @@ func (h Handler) servePacFile(w http.ResponseWriter, r *http.Request) error {
 func (h Handler) dialContextCheckACL(ctx context.Context, network, hostPort string) (net.Conn, error) {
 	var conn net.Conn
 
-	if network != "tcp" && network != "tcp4" && network != "tcp6" {
+	if network != "tcp" && network != "tcp4" && network != "tcp6" && !(network == "udp" && h.UOT && h.HardenedACL && h.upstream == nil) {
 		// return nil, &proxyError{S: "Network " + network + " is not supported", Code: http.StatusBadRequest}
 		return nil, caddyhttp.Error(http.StatusBadRequest,
 			fmt.Errorf("network %s is not supported", network))
@@ -627,7 +628,7 @@ match:
 	}
 
 	// in case IP was provided, net.LookupIP will simply return it
-	IPs, err := net.LookupIP(host)
+	IPs, err := net.DefaultResolver.LookupIP(ctx, "ip", host)
 	if err != nil {
 		// return nil, &proxyError{S: fmt.Sprintf("Lookup of %s failed: %v", host, err),
 		// Code: http.StatusBadGateway}
@@ -654,7 +655,7 @@ match:
             if target=="block"{return nil,caddyhttp.Error(http.StatusForbidden,noRoute)}
             if selected!=""&&target!=selected{continue}
             selected=target
-            conn,err=table.dial(ctx,target,address)
+            conn,err=table.dialNetwork(ctx,network,target,address)
             if err==nil{return conn,nil}
             continue
         }
