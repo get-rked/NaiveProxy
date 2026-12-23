@@ -22,7 +22,7 @@ readonly APP_VERSION='1.0.0'
 readonly FORWARDPROXY_UPSTREAM_COMMIT='d62c80d3dd2c706b6b87579844d2397bddd18317'
 readonly FORWARDPROXY_DIR='vendor/forwardproxy'
 # Immutable repository snapshot containing the adapted, build-tested vendored module.
-readonly FORWARDPROXY_SOURCE_REF='fba42dc717e55f64a848ce6035dde0a249ef5823'
+readonly FORWARDPROXY_SOURCE_REF='fca6c4f45437ecbe29b02bb9d2b97a0bc2d9be68'
 readonly NAIVE_CLIENT_RELEASE='v150.0.7871.63-1'
 
 # Default secure build: current patched Caddy with the pinned naïve plugin commit.
@@ -76,7 +76,12 @@ BRIDGE_SOCKET_PATH="${BRIDGE_SOCKET_DIR}/panel.sock"
 PANEL_SERVICE_FILE="${NAIVEPROXY_MANAGER_PANEL_SERVICE_FILE:-/etc/systemd/system/${PANEL_SERVICE_NAME}}"
 PANEL_AUTH_FILE="${PANEL_AUTH_DIR}/panel-auth.json"
 LOCK_FILE="${NAIVEPROXY_MANAGER_LOCK_FILE:-/run/lock/naiveproxy-manager.lock}"
-RUNTIME_DIR="${NAIVEPROXY_MANAGER_RUNTIME_DIR:-/run/naiveproxy-manager}"
+# Keep installer staging outside the bridge RuntimeDirectory. systemd
+# removes that directory on a full stop during rollback.
+case "${1:-}" in
+  --apply-manifest|--apply-quick|'') RUNTIME_DIR="${NAIVEPROXY_MANAGER_RUNTIME_DIR:-/run/naiveproxy-install}" ;;
+  *) RUNTIME_DIR="${NAIVEPROXY_MANAGER_RUNTIME_DIR:-/run/naiveproxy-manager}" ;;
+esac
 BUILD_ROOT="${NAIVEPROXY_MANAGER_BUILD_ROOT:-${INSTALL_ROOT}/.build}"
 
 SETTINGS_FILE="${CONFIG_DIR}/settings.json"
@@ -2791,24 +2796,6 @@ verify_h2_alpn() {
   rm -f -- "$output"
 }
 
-verify_proxy_connect() {
-  local username=${USERNAMES[0]}
-  local password=${PASSWORDS[0]}
-  local curl_config
-  curl_config=$(mktemp "${RUNTIME_DIR}/curl-proxy.XXXXXX")
-  chmod 0600 "$curl_config"
-  {
-    printf 'proxy = "https://%s:443"\n' "$DOMAIN"
-    printf 'proxy-user = "%s:%s"\n' "$username" "$password"
-    printf 'resolve = "%s:443:127.0.0.1"\n' "$DOMAIN"
-    printf 'url = "https://example.com/"\n'
-    printf 'output = "/dev/null"\n'
-    printf 'silent\nshow-error\nfail\nconnect-timeout = 8\nmax-time = 30\n'
-  } >"$curl_config"
-  curl --config "$curl_config"
-  rm -f -- "$curl_config"
-}
-
 can_run_default_proxy_health_check() {
   if [[ -z "$UPSTREAM_URL" && "$TARGET_PORTS_MODE" != 'unrestricted' ]]; then
     [[ " ${TARGET_PORTS} " == *' 443 '* ]] || return 1
@@ -2825,9 +2812,9 @@ verify_proxy_connect_if_supported() {
     local connect_rc=0
     health_proxy_connect || connect_rc=$?
     case "$connect_rc" in
-      0) success 'Проверочное HTTPS-подключение через прокси успешно.' ;;
+      0) success 'Проверочное HTTPS-подключение через прокси (Direct) успешно.' ;;
       125) info 'CONNECT smoke пропущен: нет активного пользователя без лимита.' ;;
-      *) die 'Проверочное HTTPS-подключение через прокси не прошло.' ;;
+      *) die 'Проверочное HTTPS-подключение через прокси (Direct) не прошло.' ;;
     esac
   else
     warn 'Полный CONNECT smoke пропущен: выбранные ACL/порты не гарантируют доступ к стандартной контрольной цели. TLS, конфигурация, H2 и listeners всё равно проверены.'

@@ -665,6 +665,17 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
         self.assertEqual(lines, ["40", "40"])
 
+    def test_update_staging_is_separate_from_bridge_runtime(self) -> None:
+        env = dict(os.environ, NAIVEPROXY_MANAGER_SOURCE_ONLY="1")
+        env.pop("NAIVEPROXY_MANAGER_RUNTIME_DIR", None)
+        def runtime(command):
+            return subprocess.check_output(
+                [str(BASH), "-c", 'source "$1" "$2"; printf "%s" "$RUNTIME_DIR"', "_", to_msys(SCRIPT), command],
+                env=env, text=True, timeout=10)
+        self.assertEqual(runtime("--internal-panel-user-change"), "/run/naiveproxy-manager")
+        self.assertEqual(runtime("--apply-manifest"), "/run/naiveproxy-install")
+        self.assertEqual(runtime("--apply-quick"), "/run/naiveproxy-install")
+
     def test_default_runtime_paths_pass_safety_guard(self) -> None:
         code = (
             "export NAIVEPROXY_MANAGER_SOURCE_ONLY=1 NAIVEPROXY_MANAGER_TEST_MODE=1; "
