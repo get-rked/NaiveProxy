@@ -196,9 +196,11 @@ func (s panelServices) ListConnections(ctx context.Context) ([]panelConnection, 
 	return result.Connections, nil
 }
 
-func (s panelServices) UpdateConnection(ctx context.Context, domain string, http3 bool) (acceptedOperation, error) {
+func (s panelServices) UpdateConnection(ctx context.Context, domain string, http3 bool, uot, tfo *bool) (acceptedOperation, error) {
 	var result acceptedOperation
-	if err := s.call(ctx, "connection.update", map[string]any{"domain": domain, "http3": http3}, &result); err != nil { return acceptedOperation{}, err }
+	payload := map[string]any{"domain": domain, "http3": http3}
+	if uot != nil && tfo != nil { payload["uot"], payload["tfo"] = *uot, *tfo }
+	if err := s.call(ctx, "connection.update", payload, &result); err != nil { return acceptedOperation{}, err }
 	if !panelOperationIDPattern.MatchString(result.OperationID) || result.Status != "accepted" {
 		return acceptedOperation{}, errors.New("manager returned an invalid connection operation")
 	}

@@ -8,7 +8,7 @@ import (
 )
 
 func TestInstallerAndSubscriptionUseSameProfile(t *testing.T) {
-	p := Profile{"proxy.example.com", 443, "alice", "Dummy@/+=Secret"}
+	p := Profile{Server: "proxy.example.com", Port: 443, Username: "alice", Password: "Dummy@/+=Secret"}
 	uri, _ := p.links()
 	q, err := Parse(uri)
 	if err != nil || p != q {
@@ -34,5 +34,26 @@ func TestInstallerAndSubscriptionUseSameProfile(t *testing.T) {
 	got, _ := json.Marshal(out)
 	if string(got) != string(expected) {
 		t.Fatal("subscription differs from export")
+	}
+}
+
+func TestTransportOptions(t *testing.T) {
+	for _, uot := range []bool{false, true} {
+		for _, tfo := range []bool{false, true} {
+			p := Profile{Server: "proxy.example.com", Port: 443, Username: "alice", Password: "pw", UOT: uot, TFO: &tfo}
+			_, link := p.links()
+			if strings.Contains(link, "&uot=2") != uot || strings.Contains(link, "&tfo=1") != tfo {
+				t.Fatal(link)
+			}
+			for _, quic := range []bool{false, true} {
+				out := p.Outbound("proxy", quic)
+				if _, ok := out["tcp_fast_open"]; ok != (tfo && !quic) || ok && out["tcp_fast_open"] != true {
+					t.Fatal(out)
+				}
+				if v, ok := out["udp_over_tcp"]; ok != uot || ok && !reflect.DeepEqual(v, map[string]any{"enabled": true, "version": 2}) {
+					t.Fatal(out)
+				}
+			}
+		}
 	}
 }

@@ -27,7 +27,7 @@ func basePath(path string) error {
 
 // Preserve unrelated settings (including extensions from a newer release).
 func connectionPlan(a []string) error {
-	if len(a) != 6 || !domain(a[2]) || !domain(a[3]) || a[2] == a[3] {
+	if (len(a) != 6 && len(a) != 8) || !domain(a[2]) || !domain(a[3]) || a[2] == a[3] {
 		return invalid
 	}
 	h3, err := strconv.ParseBool(a[4])
@@ -54,6 +54,14 @@ func connectionPlan(a []string) error {
 	}
 	server["domain"], _ = json.Marshal(a[2])
 	server["http3"], _ = json.Marshal(h3)
+	if len(a) == 8 {
+		for i, key := range []string{"uot", "tfo"} {
+			if a[i+6] != "true" && a[i+6] != "false" {
+				return invalid
+			}
+			server[key] = json.RawMessage(a[i+6])
+		}
+	}
 	server["protected_addresses"], _ = json.Marshal(addrs)
 	privacy["probe_secret"], _ = json.Marshal(a[3])
 	doc["server"], err = json.Marshal(server)
@@ -89,7 +97,7 @@ func panelStatus(plan, users, path string) error {
 		protocols = append(protocols, "http3")
 	}
 	data := fields{
-		"server":           fields{"domain": p.Server.Domain, "http3": p.Server.HTTP3, "listen_port": p.Server.Port},
+		"server":           fields{"domain": p.Server.Domain, "http3": p.Server.HTTP3, "uot": p.Server.UOT, "tfo": p.Server.TFO == nil || *p.Server.TFO, "listen_port": p.Server.Port},
 		"connections":      []fields{{"id": "primary", "name": "Основное подключение", "domain": p.Server.Domain, "probe_domain": p.Privacy.Probe, "port": p.Server.Port, "protocols": protocols}},
 		"users_configured": len(names) > 0, "user_count": len(names), "usernames": names,
 	}

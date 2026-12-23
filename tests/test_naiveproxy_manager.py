@@ -1663,6 +1663,25 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         )
         self.assertEqual(result.stdout.strip(), "OK")
 
+    def test_transport_toggles_control_server_and_exports(self) -> None:
+        self.assertNotIn("uot_v2", self.render_config())
+        self.write_plan(base_plan(server__uot=True, server__tfo=False))
+        self.assertIn("uot_v2", self.render_config())
+        output = self.temp / "transport"
+        output.mkdir()
+        self.run_manager(
+            "--internal-render-clients",
+            to_msys(self.plan_path),
+            to_msys(self.users_path),
+            to_msys(output),
+        )
+        shadow = (output / "shadowrocket-001-alice.uri").read_text()
+        self.assertIn("?padding=1&uot=2#alice", shadow)
+        self.assertNotIn("tfo=", shadow)
+        outbound = json.loads((output / "sing-box-001-alice-h2.json").read_text())["outbounds"][0]
+        self.assertEqual(outbound["udp_over_tcp"], {"enabled": True, "version": 2})
+        self.assertNotIn("tcp_fast_open", outbound)
+
     def test_client_bundle_exports_shadowrocket_and_naive_qr_links(self) -> None:
         self.write_users([("alice", "Abcdefghijk1_234")])
         output = self.temp / "bundle"
@@ -1680,7 +1699,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         encoded, query = remainder.split("?", 1)
         decoded = base64.b64decode(encoded).decode("utf-8")
         self.assertEqual(decoded, "alice:Abcdefghijk1_234@proxy.example.com:443")
-        self.assertTrue(query.startswith("padding=1&uot=2&tfo=1#alice"))
+        self.assertTrue(query.startswith("padding=1&tfo=1#alice"))
         naive = (output / "naive-001-alice.uri").read_text(encoding="utf-8").strip()
         self.assertTrue(naive.startswith("naive+https://alice:Abcdefghijk1_234@proxy.example.com:443#alice"))
         self.assertEqual((output / "naive-001-alice.png").read_bytes()[:8], b"\x89PNG\r\n\x1a\n")

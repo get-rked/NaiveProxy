@@ -20,6 +20,8 @@ type Profile struct {
 	Server             string
 	Port               int
 	Username, Password string
+	UOT                bool
+	TFO                *bool
 }
 
 func (p Profile) Outbound(tag string, quic bool) map[string]any {
@@ -28,6 +30,12 @@ func (p Profile) Outbound(tag string, quic bool) map[string]any {
 		"username": p.Username, "password": p.Password, "insecure_concurrency": 0,
 		"extra_headers": map[string]string{"User-Agent": "sing-box"},
 		"quic":          quic, "tls": map[string]any{"enabled": true, "server_name": p.Server},
+	}
+	if p.UOT {
+		out["udp_over_tcp"] = map[string]any{"enabled": true, "version": 2}
+	}
+	if !quic && (p.TFO == nil || *p.TFO) {
+		out["tcp_fast_open"] = true
 	}
 	if quic {
 		out["quic_congestion_control"] = "bbr"
@@ -41,8 +49,15 @@ func (p Profile) links() (string, string) {
 	addr := fmt.Sprintf("%s:%d", p.Server, p.Port)
 	label := escape(p.Username)
 	encoded := base64.StdEncoding.EncodeToString([]byte(p.Username + ":" + p.Password + "@" + addr))
+	params := "?padding=1"
+	if p.UOT {
+		params += "&uot=2"
+	}
+	if p.TFO == nil || *p.TFO {
+		params += "&tfo=1"
+	}
 	return "naive+https://" + label + ":" + escape(p.Password) + "@" + addr + "#" + label,
-		"http2://" + encoded + "?padding=1&uot=2&tfo=1#" + label
+		"http2://" + encoded + params + "#" + label
 }
 
 func write(path string, data []byte) error {
@@ -72,6 +87,8 @@ func render(planPath, usersPath, dir string, report bool) error {
 			Domain string
 			Port   int `json:"listen_port"`
 			HTTP3  bool
+			UOT    bool
+			TFO    *bool
 		}
 		Upstream struct {
 			Release string `json:"recommended_client_release"`
@@ -106,7 +123,7 @@ func render(planPath, usersPath, dir string, report bool) error {
 	for _, record := range users {
 		u, pw := record[0], record[1]
 		index++
-		p := Profile{server.Domain, server.Port, u, pw}
+		p := Profile{Server: server.Domain, Port: server.Port, Username: u, Password: pw, UOT: server.UOT, TFO: server.TFO}
 		naive, shadow := p.links()
 		base := fmt.Sprintf("%03d-%s", index, u)
 		for kind, link := range map[string]string{"naive": naive, "shadowrocket": shadow} {

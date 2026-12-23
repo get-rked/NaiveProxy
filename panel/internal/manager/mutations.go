@@ -94,10 +94,15 @@ func settings(op string, a []string) error {
 	switch op {
 	case "connection.update":
 		h3, ok := p["http3"].(bool)
-		if !domain(name) || len(p) != 2 || !ok {
+		uot, u := p["uot"].(bool)
+		tfo, t := p["tfo"].(bool)
+		if !domain(name) || (len(p) != 2 && !(len(p) == 4 && u && t)) || !ok {
 			return invalid
 		}
 		fmt.Printf("%s\n%t\n", name, h3)
+		if u && t {
+			fmt.Printf("%t\n%t\n", uot, tfo)
+		}
 	case "decoy.update":
 		html, _ := p["html"].(string)
 		if !domain(name) || len(p) != 2 || html == "" || len(html) > 2<<20 || strings.ContainsRune(html, 0) {

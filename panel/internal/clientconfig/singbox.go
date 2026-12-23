@@ -45,10 +45,13 @@ func (profile Profile) SingBox(directDNS, proxyDNS, tlsName string, apply func(m
 			"auto_detect_interface": true,
 			"rules": []any{
 				map[string]any{"port": 53, "action": "hijack-dns"},
-				map[string]any{"network": "udp", "action": "reject"},
 			},
 			"final": outboundTag,
 		},
+	}
+	if !profile.UOT {
+		route := result["route"].(map[string]any)
+		route["rules"] = append(route["rules"].([]any), map[string]any{"network": "udp", "action": "reject"})
 	}
 	apply(result)
 	// Subscription refresh is an ordinary HTTPS request made by the client

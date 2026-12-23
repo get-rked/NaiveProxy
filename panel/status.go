@@ -13,6 +13,7 @@ func (s *server) status(w http.ResponseWriter, r *http.Request) {
 	var cfg settings
 	if err == nil {
 		if json.Unmarshal(data, &cfg) != nil { http.Error(w, "configuration file is invalid", http.StatusInternalServerError); return }
+		result.UOT, result.TFO = cfg.Server.UOT, cfg.Server.TFO
 		result.Domain, result.HTTP3, result.ListenPort, result.Status = cfg.Server.Domain, cfg.Server.HTTP3, cfg.Server.ListenPort, "configured"
 	} else if !errors.Is(err, os.ErrNotExist) { http.Error(w, "cannot read configuration", http.StatusInternalServerError); return }
 	result.UsersConfigured = cfg.UsersConfigured

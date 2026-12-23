@@ -68,6 +68,8 @@ type statusSnapshot struct {
 		Domain string `json:"domain"`
 		ListenPort int `json:"listen_port"`
 		HTTP3 bool `json:"http3"`
+		UOT bool `json:"uot"`
+		TFO *bool `json:"tfo"`
 	} `json:"server"`
 }
 
@@ -143,7 +145,7 @@ func (b bridge) handle(req request) response {
 		if len(req.Payload)!=0 && string(req.Payload)!="null" {return response{Error:"unexpected payload"}}
 		p,err:=b.readClientRouting();if err!=nil{return response{Error:"routing settings unavailable"}};return response{OK:true,Data:p}
 	case "routing.preview":
-        return previewRouting(req)
+        return b.previewRouting(req)
     case "routing.update":
 		return b.updateClientRouting(req)
 	case "decoy.get":
@@ -214,6 +216,8 @@ type userChangePayload struct {
 type connectionChangePayload struct {
 	Domain string `json:"domain"`
 	HTTP3 *bool `json:"http3"`
+	UOT *bool `json:"uot"`
+	TFO *bool `json:"tfo"`
 }
 
 func (b bridge) startConnectionChange(req request) response {
@@ -231,7 +235,7 @@ func (b bridge) startConnectionChange(req request) response {
 	case "connection.update":
 		var payload connectionChangePayload
 		if err := decoder.Decode(&payload); err != nil || decoder.Decode(new(any)) != io.EOF ||
-			payload.HTTP3 == nil || !validConnectionDomain(payload.Domain) {
+			payload.HTTP3 == nil || (payload.UOT == nil) != (payload.TFO == nil) || !validConnectionDomain(payload.Domain) {
 			return response{Error: "invalid connection change request"}
 		}
 	default: return response{Error:"invalid configuration change"}
