@@ -27,12 +27,12 @@ export type Config = {
 };
 export type Draft = { Revision: string; Config: Config };
 export type Snapshot = { draft: Draft; users: string[] };
-export const zeroTrust = "warp-zero-trust";
-export const isWarp = (type: string) => type === "warp" || type === zeroTrust;
+export const warpPlus = "warp-plus";
+export const isWarp = (type: string) => type === "warp" || type === warpPlus || type === "retired";
 export const emptyExit = (Type: string): Exit => ({
   Name: "",
   Type,
-  Endpoint: Type === zeroTrust ? "127.0.0.1:40000" : "",
+  Endpoint: "",
   Username: "",
   Secret: "",
   PublicKey: "",
@@ -57,7 +57,7 @@ export function parseProfile(raw: string, type: string): Exit {
       Secret: decodeURIComponent(url.password),
     };
   }
-  if (!["warp", "wireguard"].includes(type))
+  if (!["warp", warpPlus, "wireguard"].includes(type))
     throw Error("Неизвестный тип профиля");
   const values = new Map<string, string>();
   for (const line of raw.split(/\r?\n/)) {
@@ -147,7 +147,7 @@ export function probeFailure(
     read: "Ошибка чтения ответа Cloudflare.",
     invalid_trace: "В ответе Trace нет выходного IP.",
     warp_off: "Cloudflare ответил, но не подтвердил WARP.",
-    gateway_off: "Cloudflare ответил, но Gateway не подтверждён.",
+    warp_plus_off: "Cloudflare не подтвердил WARP+. Проверьте подписку и привязку устройства.",
   };
   const reason =
     code && Object.hasOwn(messages, code)

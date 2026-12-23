@@ -112,24 +112,19 @@ ReadWritePaths={root}/data/caddy
                 # Verify a real local listener cannot be reached by the Caddy UID,
                 # while the allowed panel port and other users are unaffected.
                 import socket
-                # Reserve both explicit exceptions before choosing the negative
-                # test port. 40000 is inside Linux's ephemeral port range.
-                with socket.socket() as blocked, socket.socket() as allowed, socket.socket() as warp:
-                    warp.bind(("127.0.0.1", 40000))
-                    warp.listen()
+                with socket.socket() as blocked, socket.socket() as allowed:
                     allowed.bind(("127.0.0.1", 8787))
                     allowed.listen()
                     blocked.bind(("127.0.0.1", 0))
                     blocked.listen()
                     blocked_port = blocked.getsockname()[1]
-                    print(f"Testing egress from Caddy UID: denied={blocked_port}, permitted=8787,40000", flush=True)
+                    print(f"Testing egress from Caddy UID: denied={blocked_port}, permitted=8787", flush=True)
                     connect = "import socket,sys; socket.create_connection(('127.0.0.1',int(sys.argv[1])),2).close()"
                     run("python3", "-c", connect, str(blocked_port))
                     denied = subprocess.run(["runuser", "-u", "naiveproxy", "--", "python3", "-c", connect, str(blocked_port)], capture_output=True)
                     if denied.returncode == 0:
                         run("nft", "list", "table", "inet", "naiveproxy_egress")
                         raise AssertionError(f"Caddy UID reached forbidden listener on 127.0.0.1:{blocked_port}")
-                    run("runuser", "-u", "naiveproxy", "--", "python3", "-c", connect, "40000")
                     run("runuser", "-u", "naiveproxy", "--", "python3", "-c", connect, "8787")
                 run("bash", "-c", 'export NAIVEPROXY_MANAGER_SOURCE_ONLY=1; source "$1"; write_manifest "$MANIFEST_FILE"; chmod 0600 "$MANIFEST_FILE"', "_", str(SCRIPT), env=env)
                 # Reproduce stale unrelated client artifact: Decoy updates must not

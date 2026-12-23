@@ -25,6 +25,7 @@ func TestWGCFProfileAndEdit(t *testing.T) {
 	}
 	dir := t.TempDir()
 	exit.Name = "warp1"
+	exit.Type = "warp-plus"
 	b := bridge{policyFile: filepath.Join(dir, "policy")}
 	other := outboundExit{Name: "vpn", Type: "https", Secret: "not-wireguard"}
 	data, _ := json.Marshal(outboundConfig{Default: "direct", Exits: []outboundExit{*exit, other}})
@@ -55,6 +56,9 @@ func TestWGCFProfileAndEdit(t *testing.T) {
 func TestWGCFGuards(t *testing.T) {
 	b := bridge{}
 	for _, r := range []request{
+		{Operation: "wgcf.start", Payload: json.RawMessage(`{"AcceptTerms":true,"Plus":true}`)},
+		{Operation: "wgcf.start", Payload: json.RawMessage(`{"AcceptTerms":true,"License":"abcd-1234"}`)},
+		{Operation: "wgcf.start", Payload: json.RawMessage(`{"AcceptTerms":true,"Plus":true,"License":"abcd;1234"}`)},
 		{Operation: "wgcf.start", Payload: json.RawMessage(`{"AcceptTerms":false}`)},
 		{Operation: "wgcf.start", Payload: json.RawMessage(`{"AcceptTerms":true,"command":"extra"}`)},
 		{Operation: "wgcf.poll", Payload: json.RawMessage(`{"ID":"wrong"}`)},
@@ -78,6 +82,7 @@ func TestWGCFIsolatedScript(t *testing.T) {
 echo sensitive-account-output
 case "$*" in
  "register --accept-tos") echo secret >wgcf-account.toml ;;
+ update) [[ "$WGCF_LICENSE_KEY" == "mock-license" ]] || exit 1 ;;
  generate) test -f wgcf-account.toml && echo mock-profile >wgcf-profile.conf ;;
  *) exit 1 ;;
 esac
@@ -85,13 +90,19 @@ CLI
 }
 sha256sum(){ cat >/dev/null; return "$VERIFY"; }
 `
-	for _, verify := range []string{"0", "1"} {
+	for _, tc := range []struct{ verify, license, output string }{
+		{"0", "", "register\ngenerate\nmock-profile\n"},
+		{"0", "mock-license", "register\nlicense\ngenerate\nmock-profile\n"},
+		{"0", "rejected-key", "register\nlicense\n"},
+		{"1", "", ""},
+	} {
+		verify := tc.verify
 		dir := t.TempDir()
-		cmd := exec.Command("bash", "-s")
+		cmd := exec.Command("bash", "-c", stub + wgcfScript)
 		cmd.Env = []string{"PATH=/usr/bin:/bin", "TMPDIR=" + dir, "VERIFY=" + verify}
-		cmd.Stdin = strings.NewReader(stub + wgcfScript)
+		cmd.Stdin = strings.NewReader(tc.license + "\n")
 		out, err := cmd.CombinedOutput()
-		if verify == "0" && (err != nil || string(out) != "register\ngenerate\nmock-profile\n") {
+		if string(out) != tc.output || (err != nil) != (verify == "1" || tc.license == "rejected-key") {
 			t.Fatal("unexpected output or credential leak", err)
 		}
 		if verify == "1" && (err == nil || len(out) != 0) {

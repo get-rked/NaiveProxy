@@ -64,6 +64,11 @@ func readOutbound(path string) (outboundDraft, []byte, error) {
 	if err = decodeOutbound(b, &d.Config); err != nil {
 		return d, nil, err
 	}
+	for i, e := range d.Config.Exits {
+		if e.Type == "warp-zero-trust" {
+			d.Config.Exits[i] = outboundExit{Name: e.Name, Type: "retired", Disabled: true}
+		}
+	}
 	digest := sha256.Sum256(b)
 	d.Revision = hex.EncodeToString(digest[:])
 	return d, b, nil

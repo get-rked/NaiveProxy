@@ -10,7 +10,7 @@ func TestOutboundHTTPGuard(t *testing.T) {
 	s, creds := testServer(t)
 	handler := s.routes()
 	cookie, _ := loginRequestWithCSRF(t, s, creds)
-	for _, path := range []string{"/api/outbounds", "/api/outbounds/check", "/api/outbounds/wgcf", "/api/outbounds/wireguard", "/api/outbounds/warp"} {
+	for _, path := range []string{"/api/outbounds", "/api/outbounds/check", "/api/outbounds/wgcf", "/api/outbounds/wireguard"} {
 		for _, auth := range []bool{false, true} {
 			req := httptest.NewRequest("POST", path, strings.NewReader("{}"))
 			want := 401
@@ -25,7 +25,7 @@ func TestOutboundHTTPGuard(t *testing.T) {
 			}
 		}
 	}
-	for _, path := range []string{"/api/outbounds", "/api/outbounds/status", "/api/outbounds/warp"} {
+	for _, path := range []string{"/api/outbounds", "/api/outbounds/status"} {
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		if w.Code != 401 {

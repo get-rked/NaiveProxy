@@ -22,7 +22,7 @@ readonly APP_VERSION='1.0.0'
 readonly FORWARDPROXY_UPSTREAM_COMMIT='d62c80d3dd2c706b6b87579844d2397bddd18317'
 readonly FORWARDPROXY_DIR='vendor/forwardproxy'
 # Immutable repository snapshot containing the adapted, build-tested vendored module.
-readonly FORWARDPROXY_SOURCE_REF='8de9c2a0881d69c989b48ab3880ea1f03448b583'
+readonly FORWARDPROXY_SOURCE_REF='2ffe5b0a7c49d7eb868ee1338693f8a0eb6c3b3e'
 readonly NAIVE_CLIENT_RELEASE='v150.0.7871.63-1'
 
 # Default secure build: current patched Caddy with the pinned naïve plugin commit.
@@ -1798,8 +1798,6 @@ print(" }")
 print(" chain guard {")
 print("  ct direction reply return")
 print(f"  ip daddr 127.0.0.1 tcp dport {panel_port} return")
-# Cloudflare One Local proxy. Only the Caddy UID enters this chain.
-print("  ip daddr 127.0.0.1 tcp dport 40000 return")
 # DNS may use a private resolver (including systemd-resolved on loopback).
 # Restrict the exception to the configured resolvers and DNS port.
 resolvers = set()
@@ -1934,7 +1932,6 @@ Type=simple
 User=root
 Group=${PANEL_GROUP}
 SupplementaryGroups=${SERVICE_GROUP}
-ExecStartPre=+/usr/bin/mkdir -p -m 0700 /var/lib/cloudflare-warp
 ExecStart=${BRIDGE_BIN} -socket ${BRIDGE_SOCKET_PATH} -status-file ${PANEL_STATUS_FILE} -clients-dir ${OUTPUT_DIR} -subscription-file ${PANEL_STATE_DIR}/subscriptions.json -group ${PANEL_GROUP} -panel-user ${PANEL_USER} -audit-dir ${AUDIT_DIR} -audit-legacy-dir ${CONFIG_DIR} -manager-command ${SELF_INSTALL_PATH} -backup-root ${BACKUP_ROOT} -install-root ${INSTALL_ROOT} -lock-file ${LOCK_FILE} -operation-file /run/lock/naiveproxy-manager-bridge-operations.json -policy-file ${USER_POLICY_FILE} -usage-file ${USER_USAGE_FILE}
 Restart=on-failure
 RestartSec=2s
@@ -1949,7 +1946,7 @@ PrivateTmp=true
 PrivateDevices=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=${INSTALL_ROOT} ${CONFIG_DIR} ${STATE_DIR} ${BACKUP_ROOT} ${OUTPUT_DIR} ${PANEL_STATE_DIR} /run/lock /etc/systemd/system -/var/lib/cloudflare-warp
+ReadWritePaths=${INSTALL_ROOT} ${CONFIG_DIR} ${STATE_DIR} ${BACKUP_ROOT} ${OUTPUT_DIR} ${PANEL_STATE_DIR} /run/lock /etc/systemd/system
 InaccessiblePaths=/etc/shadow /etc/gshadow /etc/ssh
 NoNewPrivileges=true
 ProtectKernelTunables=true

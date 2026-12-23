@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   emptyExit,
   isWarp,
-  zeroTrust,
+  warpPlus,
   parseProfile,
   assign,
   targets,
@@ -22,6 +22,7 @@ test("WireGuard import preserves base64 and partial routes, rejects multiple pee
   const raw =
     "[Interface]\nPrivateKey = x=\nAddress = 172.16.0.2/32\nAddress = 2606:4700::2/128\n[Peer]\nPublicKey = y=\nEndpoint = example.org:2408\nAllowedIPs = 0.0.0.0/0, ::/0";
   const e = parseProfile(raw, "warp");
+  assert.deepEqual(parseProfile(raw, warpPlus), { ...e, Type: warpPlus });
   assert.equal(e.Secret, "x=");
   assert.equal(e.PublicKey, "y=");
   assert.equal(e.Addresses, "172.16.0.2/32,2606:4700::2/128");
@@ -54,10 +55,10 @@ test("group and user references survive immutable edits", () => {
   assert.deepEqual(a.Users, {});
 });
 
-test("Zero Trust uses only the local client and never imports WireGuard secrets", () => {
-  const z = emptyExit(zeroTrust);
-  assert.equal(z.Endpoint, "127.0.0.1:40000");
-  assert.equal(z.Type, "warp-zero-trust");
+test("WARP+ uses a WireGuard profile without a stored license", () => {
+  const z = emptyExit(warpPlus);
+  assert.equal(z.Endpoint, "");
+  assert.equal(z.Type, "warp-plus");
   assert.equal(z.Secret, "");
   assert.equal(emptyExit("warp").Endpoint, "");
   assert.ok(
@@ -66,7 +67,7 @@ test("Zero Trust uses only the local client and never imports WireGuard secrets"
       !isWarp("wireguard") &&
       !isWarp("socks5"),
   );
-  assert.throws(() => parseProfile("PrivateKey=x", zeroTrust));
+  assert.throws(() => parseProfile("PrivateKey=x", warpPlus));
 });
 
 import {

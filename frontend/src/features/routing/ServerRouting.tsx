@@ -1,5 +1,4 @@
 import WireGuardSetup, { type WireGuardResult } from "./WireGuardSetup";
-import WarpSetup from "./WarpSetup";
 import React, { useEffect, useState } from "react";
 import {
   Alert,
@@ -30,7 +29,7 @@ import {
   referenced,
   targets,
   isWarp,
-  zeroTrust,
+  warpPlus,
   type Draft,
   type Exit,
   type Group,
@@ -53,17 +52,16 @@ type Stat = {
   Sent: number;
   Received: number;
   Warp: string;
-  Gateway: string;
 };
 const options = (a: string[]) => a.map((value) => ({ value, label: value }));
-const types = ["naive", "https", "socks5", "wireguard", "warp", zeroTrust];
+const types = ["naive", "https", "socks5", "wireguard", "warp", warpPlus];
 const names = [
   "NaiveProxy · HTTP/2",
   "HTTPS CONNECT",
   "SOCKS5",
   "WireGuard",
   "WARP · WireGuard",
-  "WARP · Zero Trust",
+  "WARP+ · WireGuard",
 ];
 const modes = [
   { value: "manual", label: "Вручную · первый узел" },
@@ -173,7 +171,6 @@ function Editor() {
   const [manual, setManual] = useState(false);
   const loadedKey = React.useRef("");
   const draftPublic = React.useRef(new WeakMap<Exit, string>());
-  const [warpBlocked, blockWarp] = useState(false);
   const [editing, edit] = useState<Exit>(),
     [original, source] = useState(""),
     [profile, paste] = useState("");
@@ -286,11 +283,13 @@ function Editor() {
     });
   };
   const begin = (e?: Exit, type = "naive") => {
+    const retired = e?.Type === "retired";
+    if (e && retired) e = { ...emptyExit(warpPlus), Name: e.Name, Disabled: true };
     loadedKey.current = "";
     setPublic(e ? draftPublic.current.get(e) || "" : "");
     keyFail("");
     setManual(false);
-    if (e && ["warp", "wireguard"].includes(e.Type) && !e.Secret) {
+    if (e && !retired && ["warp", warpPlus, "wireguard"].includes(e.Type) && !e.Secret) {
       fetchingKeys(true);
       post<WireGuardResult>("api/outbounds/wireguard", {
         Name: e.Name,
@@ -314,7 +313,7 @@ function Editor() {
     paste("");
     edit(e || emptyExit(type));
   };
-  const isWG = editing && ["warp", "wireguard"].includes(editing.Type);
+  const isWG = editing && ["warp", warpPlus, "wireguard"].includes(editing.Type);
   const exits = (warp: boolean) => (
     <Space direction="vertical" style={{ width: "100%" }}>
       {warp && (
@@ -322,7 +321,7 @@ function Editor() {
           type="info"
           showIcon
           message="Выбор режима WARP"
-          description="WireGuard позволяет зарегистрировать устройство по кнопке или импортировать профиль. Zero Trust подключается к Cloudflare One Client на этом сервере. Добавьте отдельный выход для каждого режима, затем выберите его в правилах или у пользователя."
+          description="Оба режима используют WireGuard. Для WARP+ введите ключ действующей подписки при регистрации или импортируйте готовый профиль. Если указано «Нужна настройка», замените старый профиль через «Изменить», затем включите его."
         />
       )}
       {warp ? (
@@ -350,7 +349,7 @@ function Editor() {
             title: "Вкл.",
             width: "7%",
             align: "center",
-            render: (_, e) => e.Name === "direct" ? "—" : (
+            render: (_, e) => e.Name === "direct" || e.Type === "retired" ? "—" : (
               <Switch
                 size="small"
                 aria-label={`Включить ${e.Name}`}
@@ -370,7 +369,7 @@ function Editor() {
             dataIndex: "Type",
             width: "17%",
             ellipsis: true,
-            render: (value: string) => names[types.indexOf(value)] || value,
+            render: (value: string) => value === "retired" ? "Нужна настройка" : names[types.indexOf(value)] || value,
           },
           {
             title: "Состояние",
@@ -409,9 +408,7 @@ function Editor() {
                   <small>
                     {s.Country}
                     {s.ASN ? " · AS" + s.ASN : ""}
-                    {e.Type === zeroTrust
-                      ? " · Gateway " + (s.Gateway || "не подтверждён")
-                      : warp
+                    {warp
                         ? " · WARP " + s.Warp
                         : ""}
                   </small>
@@ -530,7 +527,7 @@ function Editor() {
               notify(undefined);
               const probes = c.Exits.filter(
                 (e) =>
-                  e.Type === "warp" && !e.Disabled && exitNeedsApply(e, saved),
+                  isWarp(e.Type) && !e.Disabled && exitNeedsApply(e, saved),
               );
               accept(await post<Draft>(url, draft));
               for (const e of probes) void check(e.Name);
@@ -707,7 +704,6 @@ function Editor() {
         open={!!editing}
         okButtonProps={{
           disabled:
-            warpBlocked ||
             generating ||
             loadingKeys ||
             !!keyError ||
@@ -726,7 +722,6 @@ function Editor() {
         }}
         onOk={() => {
           if (
-            warpBlocked ||
             generating ||
             loadingKeys ||
             !!keyError ||
@@ -784,7 +779,7 @@ function Editor() {
               <Alert type="info" message="Загрузка параметров…" />
             )}
             {keyError && <Alert type="error" message={keyError} />}
-            {editing.Type === "warp" && !loadingKeys && !keyError && (
+            {isWarp(editing.Type) && !loadingKeys && !keyError && (
               <>
                 <Form.Item label="Настройка">
                   <Select
@@ -799,6 +794,8 @@ function Editor() {
                 </Form.Item>
                 {!manual && (
                   <WireGuardSetup
+                    key={editing.Type}
+                    plus={editing.Type === warpPlus}
                     busy={generating}
                     setBusy={setGenerating}
                     existing={!!editing.Secret}
@@ -815,7 +812,7 @@ function Editor() {
                 )}
               </>
             )}
-            {((isWG && (editing.Type !== "warp" || manual)) ||
+            {((isWG && (!isWarp(editing.Type) || manual)) ||
               editing.Type === "naive") && (
               <Form.Item
                 label={
@@ -852,9 +849,6 @@ function Editor() {
                 message="SOCKS5 не шифрует пароли. Используйте только доверенную сеть."
               />
             )}
-            {editing.Type === zeroTrust ? (
-              <WarpSetup block={blockWarp} />
-            ) : (
               <>
                 <Form.Item label="Адрес узла и порт">
                   <Input
@@ -977,7 +971,6 @@ function Editor() {
                   )}
                 </Form.Item>
               </>
-            )}
           </Form>
         )}
       </Modal>

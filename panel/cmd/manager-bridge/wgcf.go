@@ -12,16 +12,18 @@ import (
 	"net/netip"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
-// No input from the form enters this script. Only the profile crosses the
-// private pipe. wgcf logs contain account data and must not reach journald.
+// Pass the license via stdin only, never via command line or unit properties.
+// wgcf logs contain account data and must not reach journald.
 const wgcfScript = `set -euo pipefail
 umask 077
+IFS= read -r license
 HOME=$(mktemp -d)
 export HOME
 cd "$HOME"
@@ -36,6 +38,11 @@ echo "$digest  wgcf" | sha256sum --check --status
 chmod 700 wgcf
 echo register
 ./wgcf register --accept-tos </dev/null >/dev/null 2>&1
+if [[ -n "$license" ]]; then
+ echo license
+ WGCF_LICENSE_KEY="$license" ./wgcf update </dev/null >/dev/null 2>&1
+ unset license
+fi
 echo generate
 ./wgcf generate </dev/null >/dev/null 2>&1
 cat wgcf-profile.conf
@@ -103,11 +110,13 @@ func parseWGCF(profile string) *outboundExit {
 	return e
 }
 
-func runWGCF(step func(int)) *outboundExit {
+var licenseFormat = regexp.MustCompile(`^[a-zA-Z0-9-]{8,128}$`)
+
+func runWGCF(license string, step func(int)) *outboundExit {
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "systemd-run", "--unit=naiveproxy-wgcf", "--collect", "--wait", "--pipe", "--quiet", "--property=DynamicUser=yes", "--property=PrivateTmp=yes", "--property=ProtectHome=yes", "--property=RuntimeMaxSec=180", "--property=LimitCORE=0", "/bin/bash", "-s")
-	cmd.Stdin = strings.NewReader(wgcfScript)
+	cmd := exec.CommandContext(ctx, "systemd-run", "--unit=naiveproxy-wgcf", "--collect", "--wait", "--pipe", "--quiet", "--property=DynamicUser=yes", "--property=PrivateTmp=yes", "--property=ProtectHome=yes", "--property=RuntimeMaxSec=180", "--property=LimitCORE=0", "/bin/bash", "-c", wgcfScript)
+	cmd.Stdin = strings.NewReader(license + "\n")
 	pipe, err := cmd.StdoutPipe()
 	if err != nil || cmd.Start() != nil {
 		return nil
@@ -118,8 +127,10 @@ func runWGCF(step func(int)) *outboundExit {
 		switch scan.Text() {
 		case "register":
 			step(1)
-		case "generate":
+		case "license":
 			step(2)
+		case "generate":
+			step(3)
 		default:
 			profile.WriteString(scan.Text() + "\n")
 		}
@@ -127,7 +138,11 @@ func runWGCF(step func(int)) *outboundExit {
 	if cmd.Wait() != nil || scan.Err() != nil {
 		return nil
 	}
-	return parseWGCF(profile.String())
+	e := parseWGCF(profile.String())
+	if e != nil && license != "" {
+		e.Type = "warp-plus"
+	}
+	return e
 }
 
 func (b bridge) wireguardRequest(req request) response {
@@ -144,7 +159,7 @@ func (b bridge) wireguardRequest(req request) response {
 			return fail
 		}
 		for _, e := range d.Config.Exits {
-			if e.Name == p.Name && (e.Type == "warp" || e.Type == "wireguard") {
+			if e.Name == p.Name && (e.Type == "warp" || e.Type == "warp-plus" || e.Type == "wireguard") {
 				return response{OK: true, Data: wgResult{Exit: &e, ClientPublicKey: clientKey(e.Secret)}}
 			}
 		}
@@ -159,8 +174,12 @@ func (b bridge) wireguardRequest(req request) response {
 		}
 		return response{OK: true, Data: wgJob.state}
 	}
-	var p struct{ AcceptTerms bool }
-	if req.Operation != "wgcf.start" || decodeOutbound(req.Payload, &p) != nil || !p.AcceptTerms {
+	var p struct {
+		AcceptTerms bool
+		Plus bool
+		License string
+	}
+	if req.Operation != "wgcf.start" || decodeOutbound(req.Payload, &p) != nil || !p.AcceptTerms || p.Plus != (p.License != "") || (p.Plus && !licenseFormat.MatchString(p.License)) {
 		return fail
 	}
 	if wgJob.running {
@@ -174,14 +193,14 @@ func (b bridge) wireguardRequest(req request) response {
 	wgJob.state = wgResult{ID: id}
 	wgJob.running = true
 	go func() {
-		e := runWGCF(func(i int) { wgJob.Lock(); wgJob.state.Step = i; wgJob.Unlock() })
+		e := runWGCF(p.License, func(i int) { wgJob.Lock(); wgJob.state.Step = i; wgJob.Unlock() })
 		wgJob.Lock()
 		defer wgJob.Unlock()
 		wgJob.running = false
 		if e == nil {
-			wgJob.state.Error = []string{"Не удалось загрузить или проверить wgcf. Проверьте доступ к GitHub.", "Регистрация Cloudflare не завершена. Повторите позже или импортируйте профиль.", "Не удалось сформировать профиль. Используйте ручной импорт."}[wgJob.state.Step]
+			wgJob.state.Error = []string{"Не удалось загрузить или проверить wgcf. Проверьте доступ к GitHub.", "Регистрация Cloudflare не завершена. Повторите позже или импортируйте профиль.", "Не удалось привязать WARP+. Проверьте лицензию и лимит устройств.", "Не удалось сформировать профиль. Используйте ручной импорт."}[wgJob.state.Step]
 		} else {
-			wgJob.state.Step = 3
+			wgJob.state.Step = 4
 			wgJob.state.Exit = e
 			wgJob.state.ClientPublicKey = clientKey(e.Secret)
 		}
