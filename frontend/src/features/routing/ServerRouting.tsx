@@ -30,6 +30,7 @@ import {
   type Group,
   type Snapshot,
 } from "./outboundModel";
+import ServerRules from "./ServerRules";
 import RoutingPage from "./RoutingPage";
 const url = "api/outbounds";
 type Stat = {
@@ -143,9 +144,7 @@ function Editor() {
   const [editing, edit] = useState<Exit>(),
     [original, source] = useState(""),
     [profile, paste] = useState("");
-  const [group, change] = useState<Group>(),
-    [match, rule] = useState(""),
-    [target, pick] = useState("block");
+  const [group, change] = useState<Group>();
   async function load() {
     try {
       const r = await $<Snapshot>(url);
@@ -218,14 +217,9 @@ function Editor() {
         />
       )}
       {warp ? (
-        <Space wrap>
-          <Button onClick={() => begin(undefined, "warp")}>
-            Добавить WARP · WireGuard
-          </Button>
-          <Button onClick={() => begin(undefined, zeroTrust)}>
-            Добавить WARP · Zero Trust
-          </Button>
-        </Space>
+        <Button type="primary" onClick={() => begin(undefined, "warp")}>
+          Добавить WARP
+        </Button>
       ) : (
         <Button onClick={() => begin()}>Добавить подключение</Button>
       )}
@@ -354,93 +348,7 @@ function Editor() {
       </Typography.Text>
     </Space>
   );
-  const routes = (
-    <Space direction="vertical" style={{ width: "100%" }}>
-      <Form.Item label="Если ни одно правило не подошло">
-        <Select
-          style={{ minWidth: 200 }}
-          value={c.Default}
-          options={options(all)}
-          onChange={(Default) => update({ Default })}
-        />
-      </Form.Item>
-      <Typography.Paragraph>
-        Первое совпадение сверху вниз. Поддерживаются domain:example.org,
-        cidr:8.8.8.0/24, geo:ru и service:apple, google, youtube, telegram. Для
-        geo обновите базу стран в клиентской маршрутизации.
-      </Typography.Paragraph>
-      <Space wrap>
-        <Input
-          placeholder="domain:example.org"
-          value={match}
-          onChange={(e) => rule(e.target.value)}
-        />
-        <Select
-          style={{ width: 170 }}
-          options={options(all)}
-          value={target}
-          onChange={pick}
-        />
-        <Button
-          disabled={!match.trim() || !all.includes(target)}
-          onClick={() => {
-            update({
-              Rules: [
-                ...c.Rules,
-                { Match: match.toLowerCase().trim(), Target: target },
-              ],
-            });
-            rule("");
-          }}
-        >
-          Добавить правило
-        </Button>
-      </Space>
-      {c.Rules.map((r, i) => (
-        <Space key={i} wrap>
-          <Input
-            value={r.Match}
-            onChange={(e) =>
-              update({
-                Rules: c.Rules.map((a, j) =>
-                  j === i ? { ...a, Match: e.target.value.toLowerCase() } : a,
-                ),
-              })
-            }
-          />
-          <Select
-            style={{ width: 170 }}
-            options={options(all)}
-            value={r.Target}
-            onChange={(Target) =>
-              update({
-                Rules: c.Rules.map((a, j) => (j === i ? { ...a, Target } : a)),
-              })
-            }
-          />
-          {[-1, 1].map((d) => (
-            <Button
-              key={d}
-              disabled={!c.Rules[i + d]}
-              onClick={() => {
-                const Rules = c.Rules.slice();
-                [Rules[i], Rules[i + d]] = [Rules[i + d], Rules[i]];
-                update({ Rules });
-              }}
-            >
-              {d === -1 ? "↑" : "↓"}
-            </Button>
-          ))}
-          <Button
-            danger
-            onClick={() => update({ Rules: c.Rules.filter((_, j) => i !== j) })}
-          >
-            Удалить
-          </Button>
-        </Space>
-      ))}
-    </Space>
-  );
+  const routes = <ServerRules config={c} update={update} busy={busy} />;
   return (
     <Card
       title="Исходящий трафик"
@@ -625,7 +533,7 @@ function Editor() {
                 onChange={(e) => edit({ ...editing, Name: e.target.value })}
               />
             </Form.Item>
-            <Form.Item label="Тип">
+            <Form.Item label={isWarp(editing.Type) ? "Режим WARP" : "Тип"}>
               <Select
                 disabled={!!original}
                 options={types

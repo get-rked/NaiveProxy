@@ -61,3 +61,19 @@ test("Zero Trust uses only the local client and never imports WireGuard secrets"
   );
   assert.throws(() => parseProfile("PrivateKey=x", zeroTrust));
 });
+
+import {
+  splitMatch,
+  serverMatch,
+} from "../src/features/routing/serverMatch.ts";
+test("server editor preserves IPv6 and normalizes domains", () => {
+  assert.deepEqual(splitMatch("cidr:2001:db8::/32"), {
+    kind: "cidr",
+    value: "2001:db8::/32",
+  });
+  assert.equal(serverMatch("cidr", "2001:db8::/32"), "cidr:2001:db8::/32");
+  assert.equal(serverMatch("domain", " ExAmple.ORG "), "domain:example.org");
+  for (const bad of ["10.0.0.0/33", "::/129", "1000.0.0.1/24", "::bad::/64"])
+    assert.throws(() => serverMatch("cidr", bad));
+  assert.throws(() => serverMatch("domain", "https://example.org"));
+});

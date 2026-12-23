@@ -13,7 +13,12 @@ export type Config = {
   Default: string;
   Exits: Exit[];
   Groups: Group[];
-  Rules: { Match: string; Target: string }[];
+  Rules: {
+    Match: string;
+    Target: string;
+    Disabled?: boolean;
+    Comment?: string;
+  }[];
   Users: Record<string, string>;
 };
 export type Draft = { Revision: string; Config: Config };

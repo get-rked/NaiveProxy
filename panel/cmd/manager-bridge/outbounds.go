@@ -23,8 +23,12 @@ type outboundExit struct {
 type outboundConfig struct {
 	Default string
 	Exits   []outboundExit
-	Rules   []struct{ Match, Target string }
-	Groups  []struct {
+	Rules   []struct {
+		Match, Target string
+		Disabled      bool   `json:"Disabled,omitempty"`
+		Comment       string `json:"Comment,omitempty"`
+	}
+	Groups []struct {
 		Name, Mode string
 		Members    []string
 	}
@@ -224,7 +228,7 @@ func (b bridge) serveOutbounds(req request, rpc func(string, string, json.RawMes
 	candidate := filepath.Join(dir, "outbound-country.next")
 	useGeo := false
 	for _, r := range d.Config.Rules {
-		if strings.HasPrefix(r.Match, "geo:") {
+		if !r.Disabled && strings.HasPrefix(r.Match, "geo:") {
 			useGeo = true
 			defer os.Remove(candidate)
 			if b.copyCountry(dir, gid) != nil {
