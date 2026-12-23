@@ -47,9 +47,7 @@ func (e exitSpec) ips() []netip.Addr {
 	return out
 }
 
-// The only local next hop permitted for managed exits. Never use a
-// panel-supplied hostname or port to dial services on the host.
-const zeroTrustProxy = "127.0.0.1:40000"
+func (e exitSpec) isWarp() bool { return e.Type == "warp" || e.Type == "warp-plus" }
 
 func (e exitSpec) keepalive() int {
 	if e.PersistentKeepalive == nil {
@@ -58,7 +56,7 @@ func (e exitSpec) keepalive() int {
 	return *e.PersistentKeepalive
 }
 func (e exitSpec) sameSettings(other exitSpec) bool {
-	if e.Type == "warp" && other.Type == "warp" {
+	if e.isWarp() && other.isWarp() {
 		e.MTU = e.mtu()
 		other.MTU = other.mtu()
 	}
@@ -110,11 +108,9 @@ func (e exitSpec) permits(ip netip.Addr) bool {
 	return false
 }
 func (e exitSpec) valid(h *Handler) bool {
-	if e.Type != "warp" && e.Type != "wireguard" && (e.MTU != 0 || e.PersistentKeepalive != nil || e.AllowedIPs != "") {
+	if e.Type == "retired" { return e.Disabled && e == (exitSpec{Name: e.Name, Type: "retired", Disabled: true}) }
+	if !e.isWarp() && e.Type != "wireguard" && (e.MTU != 0 || e.PersistentKeepalive != nil || e.AllowedIPs != "") {
 		return false
-	}
-	if e.Type == "warp-zero-trust" {
-		return e.Endpoint == zeroTrustProxy && e.Secret == "" && e.PublicKey == "" && e.Username == "" && e.Addresses == ""
 	}
 	host, p, err := net.SplitHostPort(e.Endpoint)
 	port, pe := strconv.ParseUint(p, 10, 16)
@@ -129,7 +125,7 @@ func (e exitSpec) valid(h *Handler) bool {
 		return false
 	}
 	switch e.Type {
-	case "warp", "wireguard":
+	case "warp", "warp-plus", "wireguard":
 		if keyHex(e.Secret) == "" || keyHex(e.PublicKey) == "" || e.mtu() < 1280 || e.mtu() > 9000 || e.keepalive() < 0 || e.keepalive() > 65535 {
 			return false
 		}
@@ -154,13 +150,10 @@ var errPeerDNS = errors.New("peer DNS unavailable")
 var errPeerACL = errors.New("peer blocked by ACL")
 
 func (e *routeExit) connect(ctx context.Context, h *Handler, target string) (net.Conn, error) {
-	if e.Type == "warp-zero-trust" {
-		return e.connectZeroTrust(ctx, h, target, &net.Dialer{})
-	}
 	if e.Type == "direct" {
 		return h.dialContext(ctx, "tcp", target)
 	}
-	if e.Type == "warp" || e.Type == "wireguard" {
+	if e.isWarp() || e.Type == "wireguard" {
 		dest, err := netip.ParseAddrPort(target)
 		if err != nil || !e.permits(dest.Addr()) {
 			return nil, noRoute
@@ -178,7 +171,7 @@ func (e *routeExit) connect(ctx context.Context, h *Handler, target string) (net
 	if err != nil || len(ips) == 0 {
 		return nil, errPeerDNS
 	}
-	if e.Type == "wireguard" || e.Type == "warp" {
+	if e.Type == "wireguard" || e.isWarp() {
 		allowed := false
 		for _, a := range ips {
 			if !h.hardenedIPDenied(a.IP) && a.Zone == "" {
@@ -196,7 +189,7 @@ func (e *routeExit) connect(ctx context.Context, h *Handler, target string) (net
 		}
 		addr := net.JoinHostPort(a.IP.String(), port)
 		switch e.Type {
-		case "warp", "wireguard":
+		case "warp", "warp-plus", "wireguard":
 			return e.tunnel.dial(ctx, e.exitSpec, addr, target)
 		case "socks5":
 			var auth *proxy.Auth
@@ -430,7 +423,7 @@ func (w *wireTunnel) dial(ctx context.Context, e exitSpec, addr, target string) 
 		return nil, err
 	}
 	stream := &wireConn{Conn: c, owner: w}
-	if e.Type == "warp" {
+	if e.isWarp() {
 		w.mu.Lock()
 		if w.stopped {
 			w.mu.Unlock()
@@ -444,19 +437,4 @@ func (w *wireTunnel) dial(ctx context.Context, e exitSpec, addr, target string) 
 		w.mu.Unlock()
 	}
 	return stream, nil
-}
-
-// connectZeroTrust receives the numeric destination selected after the normal
-// ACL checks. Cloudflare One owns enrollment and the MASQUE tunnel.
-func (e *routeExit) connectZeroTrust(ctx context.Context, h *Handler, target string, transport proxy.Dialer) (net.Conn, error) {
-	host, port, err := net.SplitHostPort(target)
-	ip := net.ParseIP(host)
-	if err != nil || ip == nil || h.hardenedIPDenied(ip) || !h.portIsAllowed(port) || e.Type != "warp-zero-trust" || !e.valid(h) {
-		return nil, noRoute
-	}
-	d, err := proxy.SOCKS5("tcp", zeroTrustProxy, nil, transport)
-	if err != nil {
-		return nil, noRoute
-	}
-	return d.(proxy.ContextDialer).DialContext(ctx, "tcp", target)
 }

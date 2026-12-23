@@ -366,6 +366,12 @@ func TestOutboundTunnelOptions(t *testing.T) {
 }
 
 func TestOutboundWarpReloadLiveMTU(t *testing.T) {
+	for _, kind := range []string{"warp", "warp-plus"} {
+		t.Run(kind, func(t *testing.T) { testWarpReloadLiveMTU(t, kind) })
+	}
+}
+
+func testWarpReloadLiveMTU(t *testing.T, kind string) {
 	binds := bindtest.NewChannelBinds()
 	var spec [2]exitSpec
 	for i := range spec {
@@ -381,7 +387,7 @@ func TestOutboundWarpReloadLiveMTU(t *testing.T) {
 	// Only the client initiates handshakes, as with a remote WARP endpoint.
 	spec[1].PersistentKeepalive = new(int)
 	client.Name = "warp1"
-	client.Type = "warp"
+	client.Type = kind
 	client.Endpoint = "example.org:2408"
 	server := wireTunnel{bind: binds[1]}
 	stack, err := server.acquire(spec[1], "127.0.0.1:2")
@@ -480,4 +486,34 @@ func TestOutboundWarpReloadLiveMTU(t *testing.T) {
 		t.Fatal("replacement handshake missing")
 	}
 	second.Close()
+}
+
+func TestOutboundWarpPlusRequiresPremiumTrace(t *testing.T) {
+	for _, tc := range []struct {
+		trace string
+		want  bool
+	}{
+		{"ip=1.1.1.1\nwarp=plus\n", true},
+		{"ip=1.1.1.1\nwarp=on\n", false},
+		{"ip=1.1.1.1\nwarp=off\n", false},
+		{"warp=plus\n", false},
+	} {
+		var status exitStatus
+		parseExitTrace([]byte(tc.trace), "warp-plus", &status)
+		if status.Online != tc.want {
+			t.Errorf("unexpected status for %q", tc.trace)
+		}
+	}
+}
+
+func TestOutboundRetiredProfileCannotDial(t *testing.T) {
+	m := routeManager{handler: &Handler{}}
+	table, err := m.compile([]byte(`{"Default":"old","Exits":[{"Name":"old","Type":"warp-zero-trust"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer table.close()
+	if e := table.exits["old"]; e == nil || !e.Disabled || e.Endpoint != "" || e.Type != "retired" {
+		t.Fatal("obsolete route must stay disabled")
+	}
 }

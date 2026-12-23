@@ -62,7 +62,6 @@ type exitStatus struct {
 	Error                   string
 	LastHandshake           int64
 	Testing                 bool
-	Gateway                 string
 	IP, IPv6, Country, Warp string
 	Latency                 int64
 	Checked                 int64
@@ -109,6 +108,8 @@ func (m *routeManager) compile(raw []byte) (*routeTable, error) {
 		return routeName.MatchString(s) && s != "block" && t.exits[s] == nil && t.groups[s] == nil
 	}
 	for _, e := range cfg.Exits {
+		// Preserve route references without ever dialing a removed local proxy.
+		if e.Type == "warp-zero-trust" { e = exitSpec{Name: e.Name, Type: "retired", Disabled: true} }
 		if !validName(e.Name) || !e.valid(m.handler) {
 			return nil, invalidRoute
 		}
@@ -226,7 +227,7 @@ func (t *routeTable) drain(next *routeTable) {
 	}
 	for name, e := range t.exits {
 		if next == nil || next.exits[name] != e {
-			if next != nil && e.Type == "warp" {
+			if next != nil && e.isWarp() {
 				e.tunnel.stopForReplacement()
 			} else {
 				e.tunnel.retire()

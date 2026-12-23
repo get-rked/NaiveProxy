@@ -128,7 +128,7 @@ func (t *routeTable) runProbe(parent context.Context, e *routeExit) {
 	ctx, cancel := context.WithTimeout(parent, 12*time.Second)
 	defer cancel()
 	start := time.Now()
-	wg := e.Type == "warp" || e.Type == "wireguard"
+	wg := e.isWarp() || e.Type == "wireguard"
 	var s exitStatus
 	if wg {
 		// Give each address family its own attempt within the same overall deadline.
@@ -158,10 +158,10 @@ func (t *routeTable) traceFamily(ctx context.Context, e *routeExit, v6 bool) exi
 	if v6 {
 		fixed, network = "2606:4700:4700::1111", "ip6"
 	}
-	wg := e.Type == "warp" || e.Type == "wireguard"
+	wg := e.isWarp() || e.Type == "wireguard"
 	var s exitStatus
 	s.Error = "allowed_ips"
-	if wg || e.Type == "warp-zero-trust" {
+	if wg {
 		lookup, stop := context.WithTimeout(ctx, 2*time.Second)
 		ips, _ := net.DefaultResolver.LookupNetIP(lookup, network, "www.cloudflare.com")
 		stop()
@@ -228,9 +228,7 @@ func (t *routeTable) trace(ctx context.Context, e *routeExit, host, ip string) e
 		s.Error = "invalid_trace"
 	} else if !s.Online {
 		s.Error = "warp_off"
-		if e.Type == "warp-zero-trust" {
-			s.Error = "gateway_off"
-		}
+		if e.Type == "warp-plus" { s.Error = "warp_plus_off" }
 	}
 	return s
 }
@@ -244,8 +242,6 @@ func parseExitTrace(data []byte, kind string, s *exitStatus) {
 			}
 		case "loc":
 			s.Country = v
-		case "gateway":
-			s.Gateway = v
 		case "warp":
 			s.Warp = v
 		}
@@ -254,7 +250,7 @@ func parseExitTrace(data []byte, kind string, s *exitStatus) {
 	switch kind {
 	case "warp":
 		s.Online = s.Online && (s.Warp == "on" || s.Warp == "plus")
-	case "warp-zero-trust":
-		s.Online = s.Online && s.Gateway == "on"
+	case "warp-plus":
+		s.Online = s.Online && s.Warp == "plus"
 	}
 }
