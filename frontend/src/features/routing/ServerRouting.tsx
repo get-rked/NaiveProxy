@@ -17,9 +17,10 @@ import {
   Typography,
   message,
 } from "antd";
-import { $, post } from "../../shared/api";
+import { $, post, ApiError } from "../../shared/api";
 import {
   assign,
+  exitNeedsApply,
   emptyExit,
   parseProfile,
   referenced,
@@ -35,6 +36,7 @@ import ServerRules from "./ServerRules";
 import RoutingPage from "./RoutingPage";
 const url = "api/outbounds";
 type Stat = {
+  Testing?: boolean;
   Online: boolean;
   IP: string;
   IPv6: string;
@@ -142,6 +144,22 @@ function Editor() {
     [busy, wait] = useState(false);
   const [stats, report] = useState<Record<string, Stat>>({}),
     [live, online] = useState(false);
+  const [saved, remember] = useState<Exit[]>([]);
+  const [notice, notify] = useState<{
+    type: "success" | "error";
+    text: string;
+    stale?: boolean;
+  }>();
+  const [checks, changeChecks] = useState<Record<string, string>>({});
+  const generation = React.useRef(0);
+  const sequence = React.useRef(0);
+  const mounted = React.useRef(true);
+  function accept(next: Draft) {
+    set(next);
+    generation.current++;
+    remember(next.Config.Exits);
+    changeChecks({});
+  }
   const [warpBlocked, blockWarp] = useState(false);
   const [editing, edit] = useState<Exit>(),
     [original, source] = useState(""),
@@ -150,7 +168,8 @@ function Editor() {
   async function load() {
     try {
       const r = await $<Snapshot>(url);
-      set(r.draft);
+      accept(r.draft);
+      notify(undefined);
       setUsers(r.users || []);
       fail("");
     } catch (e) {
@@ -158,20 +177,64 @@ function Editor() {
     }
   }
   async function refresh() {
+    const id = ++sequence.current;
     try {
-      report(await $<Record<string, Stat>>(url + "/status"));
-      online(true);
+      const rows = await $<Record<string, Stat>>(url + "/status", {
+        signal: AbortSignal.timeout(5000),
+      });
+      if (id === sequence.current) {
+        report(rows);
+        online(true);
+      }
+      return rows;
     } catch {
-      online(false);
+      if (id === sequence.current) online(false);
+    }
+  }
+  async function check(name: string) {
+    const version = generation.current;
+    const show = (text: string) =>
+      version === generation.current &&
+      changeChecks((old) => ({ ...old, [name]: text }));
+    show("Проверяем…");
+    const previous = stats[name]?.Checked;
+    try {
+      if ((await post<boolean>(url + "/check", { Name: name })) !== true)
+        throw Error("Проверка отклонена");
+      const until = Date.now() + 17000;
+      do {
+        await new Promise((resolve) => window.setTimeout(resolve, 750));
+        if (!mounted.current || version !== generation.current) return;
+        const row = (await refresh())?.[name];
+        if (
+          row?.Checked &&
+          !row.Testing &&
+          (row.Testing === false || row.Checked !== previous)
+        ) {
+          show(
+            row.Online
+              ? "Проверка пройдена"
+              : "Cloudflare Trace не подтвердил подключение",
+          );
+          return;
+        }
+      } while (Date.now() < until);
+      show("Нет свежего результата. Повторите проверку.");
+    } catch (err) {
+      show(String(err));
     }
   }
   useEffect(() => {
+    mounted.current = true;
     void load();
     void refresh();
     const t = setInterval(() => {
       if (!document.hidden) void refresh();
     }, 6000);
-    return () => clearInterval(t);
+    return () => {
+      mounted.current = false;
+      clearInterval(t);
+    };
   }, []);
   if (!draft)
     return (
@@ -181,8 +244,10 @@ function Editor() {
     );
   const c = draft.Config,
     all = targets(c);
-  const update = (patch: Partial<typeof c>) =>
+  const update = (patch: Partial<typeof c>) => {
+    notify(undefined);
     set({ ...draft, Config: { ...c, ...patch } });
+  };
   function validateName(n: string) {
     if (!/^[a-zA-Z0-9_-]{1,48}$/.test(n) || (!original && all.includes(n))) {
       message.error(
@@ -305,19 +370,24 @@ function Editor() {
             title: "Действия",
             render: (_, e) => (
               <Space wrap>
-                <Button
-                  disabled={!stats[e.Name] || e.Disabled}
-                  onClick={async () => {
-                    try {
-                      await post(url + "/check", { Name: e.Name });
-                      message.info("Проверка запущена");
-                    } catch (err) {
-                      message.error(String(err));
+                <Space direction="vertical" size={2}>
+                  <Button
+                    loading={
+                      checks[e.Name] === "Проверяем…" || stats[e.Name]?.Testing
                     }
-                  }}
-                >
-                  Проверить
-                </Button>
+                    disabled={busy || e.Disabled || exitNeedsApply(e, saved)}
+                    onClick={() => void check(e.Name)}
+                  >
+                    Проверить
+                  </Button>
+                  {e.Disabled ? null : exitNeedsApply(e, saved) ? (
+                    <small>Сначала нажмите «Применить»</small>
+                  ) : (
+                    Object.hasOwn(checks, e.Name) && (
+                      <small role="status">{checks[e.Name]}</small>
+                    )
+                  )}
+                </Space>
                 {e.Name !== "direct" && (
                   <>
                     <Switch
@@ -358,15 +428,19 @@ function Editor() {
         <Button
           type="primary"
           loading={busy}
-          disabled={!live}
           onClick={async () => {
             wait(true);
             try {
-              set(await post<Draft>(url, draft));
-              message.success("Настройки применены");
+              notify(undefined);
+              accept(await post<Draft>(url, draft));
+              notify({ type: "success", text: "Настройки применены" });
               void refresh();
             } catch (e) {
-              message.error(String(e));
+              notify({
+                type: "error",
+                text: String(e),
+                stale: e instanceof ApiError && e.status === 409,
+              });
             } finally {
               wait(false);
             }
@@ -376,10 +450,29 @@ function Editor() {
         </Button>
       }
     >
+      {notice && (
+        <Alert
+          showIcon
+          type={notice.type}
+          message={notice.text}
+          action={
+            notice.stale ? (
+              <Popconfirm
+                title="Отменить несохранённые изменения?"
+                onConfirm={load}
+              >
+                <Button>Загрузить с сервера</Button>
+              </Popconfirm>
+            ) : undefined
+          }
+        />
+      )}
+      {error && <Alert type="error" message={error} />}
       {!live && (
         <Alert
           type="warning"
-          message="Нет связи с модулем маршрутизации Caddy"
+          message="Статистика Caddy недоступна"
+          action={<Button onClick={() => void refresh()}>Повторить</Button>}
         />
       )}
       <Alert

@@ -120,3 +120,15 @@ export function referenced(c: Config, n: string) {
     c.Groups.some((g) => g.Members.includes(n))
   );
 }
+
+// A probe always uses the persisted credentials, never a draft.
+export function exitNeedsApply(exit: Exit, saved: Exit[]) {
+  if (exit.Name === "direct") return false;
+  const previous = saved.find((row) => row.Name === exit.Name);
+  return (
+    !previous ||
+    (Object.keys(exit) as (keyof Exit)[]).some(
+      (field) => exit[field] !== previous[field],
+    )
+  );
+}

@@ -184,7 +184,7 @@ func (b bridge) serveOutbounds(req request, rpc func(string, string, json.RawMes
 	if req.Operation == "outbounds.update" {
 		unlock, err := acquireManagerLock(b.lockFile)
 		if err != nil {
-			return fail
+			return response{Error: "outbounds.busy"}
 		}
 		defer unlock()
 	}
@@ -203,7 +203,13 @@ func (b bridge) serveOutbounds(req request, rpc func(string, string, json.RawMes
 		return fail
 	}
 	var d outboundDraft
-	if decodeOutbound(req.Payload, &d) != nil || d.merge(prev) != nil {
+	if decodeOutbound(req.Payload, &d) != nil {
+		return fail
+	}
+	if d.Revision != prev.Revision {
+		return response{Error: "outbounds.stale"}
+	}
+	if d.merge(prev) != nil {
 		return fail
 	}
 	snap, err := b.readSnapshot()
@@ -216,7 +222,7 @@ func (b bridge) serveOutbounds(req request, rpc func(string, string, json.RawMes
 	}
 	for u := range d.Config.Users {
 		if !users[u] {
-			return fail
+			return response{Error: "outbounds.stale"}
 		}
 	}
 	st, err := os.Stat(b.policyFile)
@@ -232,15 +238,21 @@ func (b bridge) serveOutbounds(req request, rpc func(string, string, json.RawMes
 			useGeo = true
 			defer os.Remove(candidate)
 			if b.copyCountry(dir, gid) != nil {
-				return fail
+				return response{Error: "outbounds.geo"}
 			}
 			break
 		}
 	}
 	raw, err := json.Marshal(d.Config)
 	var ok bool
-	if err != nil || len(raw) > 96<<10 || !rpc("validate", "", raw, &ok) || !ok {
+	if err != nil || len(raw) > 96<<10 {
 		return fail
+	}
+	if !rpc("validate", "", raw, &ok) {
+		return response{Error: "outbounds.offline"}
+	}
+	if !ok {
+		return response{Error: "outbounds.invalid"}
 	}
 	committed := false
 	changed := false

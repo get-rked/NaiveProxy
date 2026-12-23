@@ -77,3 +77,18 @@ test("server editor preserves IPv6 and normalizes domains", () => {
     assert.throws(() => serverMatch("cidr", bad));
   assert.throws(() => serverMatch("domain", "https://example.org"));
 });
+
+import { exitNeedsApply } from "../src/features/routing/outboundModel.ts";
+test("probe direct immediately and require saving new or edited exits", () => {
+  const exit = {
+    Name: "relay",
+    Endpoint: "host:443",
+    Secret: "",
+    Disabled: false,
+  };
+  assert.equal(exitNeedsApply({ Name: "direct" }, []), false);
+  assert.equal(exitNeedsApply(exit, []), true);
+  assert.equal(exitNeedsApply({ ...exit }, [exit]), false);
+  assert.equal(exitNeedsApply({ ...exit, Secret: "new" }, [exit]), true);
+  assert.equal(exitNeedsApply(exit, [{ ...exit, Disabled: true }]), true);
+});

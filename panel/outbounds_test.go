@@ -33,3 +33,21 @@ func TestOutboundHTTPGuard(t *testing.T) {
 		}
 	}
 }
+
+func TestOutboundSessionToken(t *testing.T) {
+	s, creds := testServer(t)
+	cookie, token := loginRequestWithCSRF(t, s, creds)
+	for _, auth := range []bool{false, true} {
+		r := httptest.NewRequest("GET", "/api/outbounds", nil)
+		want := ""
+		if auth {
+			r.AddCookie(cookie)
+			want = token
+		}
+		w := httptest.NewRecorder()
+		s.routes().ServeHTTP(w, r)
+		if w.Header().Get("X-CSRF-Token") != want || auth && (want == "" || w.Header().Get("Cache-Control") != "no-store") {
+			t.Fatal("unexpected session response")
+		}
+	}
+}

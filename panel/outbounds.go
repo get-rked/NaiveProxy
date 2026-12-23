@@ -34,7 +34,34 @@ func (s *server) outbounds(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var result json.RawMessage
-	if (panelServices{manager: s.manager}).call(r.Context(), op, payload, &result) != nil {
+	if op == "outbounds.get" {
+		// A new tab can share the login cookie without sharing sessionStorage.
+		if _, session, ok := s.auth.session(r); ok {
+			w.Header().Set("X-CSRF-Token", session.CSRF)
+		}
+	}
+	if err := (panelServices{manager: s.manager}).call(r.Context(), op, payload, &result); err != nil {
+		switch err.Error() {
+		case "outbounds.stale":
+			http.Error(w, "Настройки уже изменились. Загрузите текущую версию и повторите изменения.", 409)
+			return
+		case "outbounds.busy":
+			http.Error(w, "Менеджер занят. Повторите сохранение позже.", 503)
+			return
+		case "outbounds.offline":
+			http.Error(w, "Caddy не ответил на проверку настроек.", 503)
+			return
+		case "outbounds.geo":
+			http.Error(w, "Для правил geo нужна база стран. Обновите GeoIP.", 400)
+			return
+		case "outbounds.invalid":
+			http.Error(w, "Caddy отклонил конфигурацию. Проверьте адреса, данные доступа, группы и правила.", 400)
+			return
+		}
+		if op == "outbounds.check" {
+			http.Error(w, "Проверка не запущена. Проверьте доступность Caddy и сохранённого выхода.", 503)
+			return
+		}
 		if op == "warp.setup" || op == "warp.progress" {
 			http.Error(w, "Проверьте имя команды, Service Token и доступность менеджера.", 400)
 			return
