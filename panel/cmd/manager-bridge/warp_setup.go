@@ -84,34 +84,37 @@ func warpReady(c net.Conn) bool {
 func provisionWarp(v warpCredentials, step func(int)) string {
 	info, err := os.Lstat(warpDir)
 	if err != nil || !info.IsDir() || info.Mode().Perm()&0022 != 0 || info.Sys().(*syscall.Stat_t).Uid != 0 {
-		return "Установите Cloudflare One Client и проверьте права /var/lib/cloudflare-warp. Если клиент установлен недавно, перезапустите службу менеджера."
+		return "Проверьте права /var/lib/cloudflare-warp и обновите службу менеджера."
 	}
 	if _, err := os.Lstat(warpDir + "/mdm.xml"); !os.IsNotExist(err) {
 		return "mdm.xml уже существует или недоступен. Проверьте конфигурацию и выберите готовый клиент."
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-	defer cancel()
-	if exec.CommandContext(ctx, "systemctl", "cat", "warp-svc.service").Run() != nil {
-		return "Служба warp-svc не найдена. Установите Cloudflare One Client."
 	}
 	l, err := net.Listen("tcp4", warpAddr)
 	if err != nil {
 		return "Порт 40000 занят. Проверьте работающий клиент."
 	}
 	l.Close()
-	step(1)
+	if problem := ensureWarpClient(warpServiceExists, installWarpClient, step); problem != "" {
+		return problem
+	}
+	if current, e := os.Lstat(warpDir); e != nil || !os.SameFile(info, current) || current.Mode().Perm()&0022 != 0 || current.Sys().(*syscall.Stat_t).Uid != 0 {
+		return "Каталог WARP изменился. Проверьте права и перезапустите менеджер."
+	}
+	step(2)
 	if writeWarpConfig(warpDir, v.config()) != nil {
 		return "Не удалось создать mdm.xml. Проверьте права и перезапустите службу менеджера после установки клиента."
 	}
-	step(2)
+	step(3)
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
 	if exec.CommandContext(ctx, "systemctl", "restart", "warp-svc.service").Run() != nil {
 		return "mdm.xml создан. Проверьте журнал warp-svc и перезапустите службу."
 	}
-	step(3)
+	step(4)
 	until := time.Now().Add(90 * time.Second)
 	for time.Now().Before(until) {
 		if c, e := net.DialTimeout("tcp4", warpAddr, time.Second); e == nil && warpReady(c) {
-			step(4)
+			step(5)
 			return ""
 		}
 		time.Sleep(time.Second)

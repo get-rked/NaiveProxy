@@ -6,6 +6,7 @@ const url = "api/outbounds/warp";
 type Progress = { ID: number; Step: number; Running: boolean; Error: string };
 const stages = [
   "Проверка службы и порта",
+  "Установка Cloudflare One Client при отсутствии",
   "Создание mdm.xml",
   "Перезапуск warp-svc",
   "Проверка SOCKS5 · до 90 секунд",
@@ -23,7 +24,7 @@ export default function WarpSetup({
   const [job, setJob] = useState<Progress>(),
     [error, fail] = useState(""),
     [busy, setBusy] = useState(false);
-  const done = job?.Step === 4 && !job.Running && !job.Error;
+  const done = job?.Step === stages.length && !job.Running && !job.Error;
   useEffect(() => {
     block(auto && !done);
     return () => block(false);
@@ -109,7 +110,7 @@ export default function WarpSetup({
               <Alert
                 showIcon
                 type="warning"
-                message="Для установленного клиента без mdm.xml"
+                message="Если клиента нет, сервер установит cloudflare-mesh из репозитория Cloudflare (до 10 минут)."
                 description="Разрешите регистрацию по Service Token (Service Auth) и выберите MASQUE в профиле. Секрет сохранится в /var/lib/cloudflare-warp/mdm.xml только для root. Служба перезапустится сразу для всего VPS. Отмена окна не удалит файл."
               />
               <Form.Item label="Имя команды Zero Trust">
@@ -140,7 +141,7 @@ export default function WarpSetup({
                 disabled={!team || !id.endsWith(".access") || !secret}
                 onClick={start}
               >
-                Создать конфиг и перезапустить WARP
+                Установить и настроить WARP
               </Button>
             </>
           )}
