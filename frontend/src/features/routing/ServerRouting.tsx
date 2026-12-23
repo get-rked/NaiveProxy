@@ -335,7 +335,8 @@ function Editor() {
       <Table
         rowKey="Name"
         tableLayout="fixed"
-        scroll={{ x: 1120 }}
+        size="small"
+        style={{ width: "100%" }}
         pagination={false}
         dataSource={[
           ...(warp
@@ -344,14 +345,17 @@ function Editor() {
           ...c.Exits.filter((e) => isWarp(e.Type) === warp),
         ]}
         columns={[
-          { title: "Имя", dataIndex: "Name" },
+          { title: "Имя", dataIndex: "Name", width: "13%", ellipsis: true },
           {
             title: "Тип",
             dataIndex: "Type",
+            width: "17%",
+            ellipsis: true,
             render: (value: string) => names[types.indexOf(value)] || value,
           },
           {
             title: "Состояние",
+            width: "13%",
             render: (_, e) => {
               const s = stats[e.Name];
               return (
@@ -380,7 +384,7 @@ function Editor() {
             render: (_, e) => {
               const s = stats[e.Name];
               return s?.IP || s?.IPv6 ? (
-                <Space direction="vertical" size={0}>
+                <Space direction="vertical" size={0} style={{ maxWidth: "100%", overflowWrap: "anywhere" }}>
                   <span>{s.IP}</span>
                   <span>{s.IPv6}</span>
                   <small>
@@ -400,6 +404,7 @@ function Editor() {
           },
           {
             title: "↑ / ↓ МиБ",
+            width: "12%",
             render: (_, e) => {
               const s = stats[e.Name];
               return s
@@ -411,12 +416,13 @@ function Editor() {
           },
           {
             title: "Действия",
-            width: 410,
+            width: "29%",
             onCell: () => ({ style: { verticalAlign: "top" } }),
             render: (_, e) => (
-              <Space align="center">
+              <Space align="center" size={4} wrap>
                 <Button
-                  style={{ width: 138 }}
+                  size="small"
+                  style={{ width: 100 }}
                   title={
                     exitNeedsApply(e, saved)
                       ? "Сначала нажмите «Применить»"
@@ -433,6 +439,7 @@ function Editor() {
                 {e.Name !== "direct" && (
                   <>
                     <Switch
+                      size="small"
                       checked={!e.Disabled}
                       onChange={(v) =>
                         update({
@@ -442,12 +449,12 @@ function Editor() {
                         })
                       }
                     />
-                    <Button onClick={() => begin(e)}>Изменить</Button>
+                    <Button size="small" onClick={() => begin(e)}>Изменить</Button>
                     <Popconfirm
                       title="Удалить подключение?"
                       onConfirm={() => remove(e.Name)}
                     >
-                      <Button danger>Удалить</Button>
+                      <Button size="small" danger>Удалить</Button>
                     </Popconfirm>
                   </>
                 )}
