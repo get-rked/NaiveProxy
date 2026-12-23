@@ -292,7 +292,9 @@ func (h *Handler) Provision(ctx caddy.Context) error {
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler) error {
-	// start by splitting the request host and port
+	healthToken:=r.Header.Get(healthHeader)
+ r.Header.Del(healthHeader)
+ // start by splitting the request host and port
 	reqHost, _, err := net.SplitHostPort(r.Host)
 	if err != nil {
 		reqHost = r.Host // OK; probably just didn't have a port
@@ -373,6 +375,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 			}
 		}
 
+		hostPort := r.URL.Host
+		if hostPort == "" {
+			hostPort = r.Host
+		}
+        if healthToken!="" {
+            if h.accounting==nil || !h.accounting.health.consume(r,hostPort,username,healthToken) {
+                return caddyhttp.Error(http.StatusForbidden,errors.New("invalid local health check"))
+            }
+            ctx=context.WithValue(ctx,directHealthKey{},true)
+        }
+
 		// HTTP CONNECT Fast Open: Directly responds with a 200 OK
 		// before attempting to connect to origin to reduce response latency.
 		// We merely close the connection if Open fails.
@@ -398,10 +411,6 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 				fmt.Errorf("ResponseWriter flush error: %v", err))
 		}
 
-		hostPort := r.URL.Host
-		if hostPort == "" {
-			hostPort = r.Host
-		}
 		targetConn, err := h.dialContextCheckACL(ctx, "tcp", hostPort)
 		if err != nil {
 			return err
@@ -631,7 +640,7 @@ match:
     // Pin the selected exit across retries, including dual-stack DNS.
     // A failed remote exit must not turn a second address into a direct dial.
     var table *routeTable
-    if h.accounting!=nil && h.accounting.routes!=nil {table=h.accounting.routes.current.Load()}
+    if h.accounting!=nil && h.accounting.routes!=nil && ctx.Value(directHealthKey{})!=true {table=h.accounting.routes.current.Load()}
     selected:=""
     for _, ip := range IPs {
 		if !h.hostIsAllowed(host, ip) {

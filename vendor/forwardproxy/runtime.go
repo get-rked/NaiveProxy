@@ -13,6 +13,7 @@ import (
 type geoJob struct { user, ip, agent string }
 
 type runtimeState struct {
+    health healthGrant
     routes *routeManager
     changed bool // protected by accountingStore.mu
     writer sync.Mutex

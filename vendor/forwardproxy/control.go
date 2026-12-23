@@ -40,7 +40,7 @@ func (s *accountingStore) serveControl() {
         dec.DisallowUnknownFields()
         var ok any=false
         if rootPeer(conn) && dec.Decode(&req)==nil {
-            if s.routes!=nil && strings.HasPrefix(req.Operation,"outbounds.") { ok=s.routes.command(req) } else { ok=s.applyChange(req)==nil }
+            if req.Operation=="health.direct" { ok=s.health.issue(req.Username) } else if s.routes!=nil && strings.HasPrefix(req.Operation,"outbounds.") { ok=s.routes.command(req) } else { ok=s.applyChange(req)==nil }
         }
         _=json.NewEncoder(conn).Encode(ok)
         conn.Close()
