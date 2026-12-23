@@ -7,6 +7,7 @@ import {
   Card,
   Form,
   Input,
+  InputNumber,
   Modal,
   Popconfirm,
   Select,
@@ -21,6 +22,8 @@ import {
 import { $, post, ApiError } from "../../shared/api";
 import {
   assign,
+  probeFailure,
+  tunnelError,
   exitNeedsApply,
   emptyExit,
   parseProfile,
@@ -37,6 +40,8 @@ import ServerRules from "./ServerRules";
 import RoutingPage from "./RoutingPage";
 const url = "api/outbounds";
 type Stat = {
+  Error?: string;
+  LastHandshake?: number;
   Testing?: boolean;
   Online: boolean;
   IP: string;
@@ -222,7 +227,12 @@ function Editor() {
           show(
             row.Online
               ? "Проверка пройдена"
-              : "Cloudflare Trace не подтвердил подключение",
+              : probeFailure(
+                  row.Error,
+                  draft?.Config.Exits.find((e) => e.Name === name)?.Endpoint ??
+                    "",
+                  row.LastHandshake,
+                ),
           );
           return;
         }
@@ -324,7 +334,8 @@ function Editor() {
       )}
       <Table
         rowKey="Name"
-        scroll={{ x: 850 }}
+        tableLayout="fixed"
+        scroll={{ x: 1120 }}
         pagination={false}
         dataSource={[
           ...(warp
@@ -400,26 +411,25 @@ function Editor() {
           },
           {
             title: "Действия",
+            width: 410,
+            onCell: () => ({ style: { verticalAlign: "top" } }),
             render: (_, e) => (
-              <Space wrap>
-                <Space direction="vertical" size={2}>
-                  <Button
-                    loading={
-                      checks[e.Name] === "Проверяем…" || stats[e.Name]?.Testing
-                    }
-                    disabled={busy || e.Disabled || exitNeedsApply(e, saved)}
-                    onClick={() => void check(e.Name)}
-                  >
-                    Проверить
-                  </Button>
-                  {e.Disabled ? null : exitNeedsApply(e, saved) ? (
-                    <small>Сначала нажмите «Применить»</small>
-                  ) : (
-                    Object.hasOwn(checks, e.Name) && (
-                      <small role="status">{checks[e.Name]}</small>
-                    )
-                  )}
-                </Space>
+              <Space align="center">
+                <Button
+                  style={{ width: 138 }}
+                  title={
+                    exitNeedsApply(e, saved)
+                      ? "Сначала нажмите «Применить»"
+                      : undefined
+                  }
+                  loading={
+                    checks[e.Name] === "Проверяем…" || stats[e.Name]?.Testing
+                  }
+                  disabled={busy || e.Disabled || exitNeedsApply(e, saved)}
+                  onClick={() => void check(e.Name)}
+                >
+                  Проверить
+                </Button>
                 {e.Name !== "direct" && (
                   <>
                     <Switch
@@ -446,6 +456,45 @@ function Editor() {
           },
         ]}
       />
+      {c.Exits.some(
+        (e) =>
+          isWarp(e.Type) === warp && !e.Disabled && exitNeedsApply(e, saved),
+      ) && (
+        <Alert
+          type="info"
+          message="Чтобы проверить изменённые подключения, нажмите «Применить»."
+        />
+      )}
+      {Object.entries(checks).map(([name, result]) => {
+        const profile = c.Exits.find((e) => e.Name === name);
+        if (
+          name === "direct"
+            ? warp
+            : !profile ||
+              isWarp(profile.Type) !== warp ||
+              profile.Disabled ||
+              exitNeedsApply(profile, saved)
+        )
+          return null;
+        return (
+          <Alert
+            key={name}
+            showIcon
+            type={
+              result === "Проверяем…"
+                ? "info"
+                : result === "Проверка пройдена"
+                  ? "success"
+                  : "error"
+            }
+            message={
+              <span role="status">
+                <b>{name}</b> · {result}
+              </span>
+            }
+          />
+        );
+      })}
       <Typography.Text type="secondary">
         Проверка выполняется для сохранённого профиля через Cloudflare Trace.
         Счётчики сбрасываются при изменении профиля или перезапуске.
@@ -647,7 +696,7 @@ function Editor() {
             generating ||
             loadingKeys ||
             !!keyError ||
-            (isWG && !editing?.Secret),
+            (isWG && (!editing?.Secret || !!tunnelError(editing))),
         }}
         cancelButtonProps={{ disabled: generating || loadingKeys }}
         closable={!generating && !loadingKeys}
@@ -667,6 +716,7 @@ function Editor() {
             loadingKeys ||
             !!keyError ||
             !editing ||
+            (isWG && !!tunnelError(editing)) ||
             !validateName(editing.Name) ||
             !editing.Endpoint
           )
@@ -754,9 +804,7 @@ function Editor() {
               editing.Type === "naive") && (
               <Form.Item
                 label={
-                  isWG
-                    ? "Профиль WireGuard · один Peer, полный туннель"
-                    : "Ссылка naive+https"
+                  isWG ? "Профиль WireGuard · один Peer" : "Ссылка naive+https"
                 }
               >
                 <Input.TextArea
@@ -832,16 +880,54 @@ function Editor() {
                   </Form.Item>
                 )}
                 {isWG && (
-                  <Form.Item label="Параметры туннеля">
-                    <Typography.Text code>
-                      AllowedIPs = 0.0.0.0/0, ::/0
-                    </Typography.Text>
-                    <br />
-                    <Typography.Text code>MTU = 1280</Typography.Text>{" "}
-                    <Typography.Text code>
-                      PersistentKeepalive = 25
-                    </Typography.Text>
-                  </Form.Item>
+                  <>
+                    <Form.Item
+                      label="AllowedIPs"
+                      extra="Сети через запятую. Адреса вне этих сетей недоступны через этот туннель."
+                    >
+                      <Input
+                        aria-label="AllowedIPs"
+                        value={editing.AllowedIPs ?? "0.0.0.0/0, ::/0"}
+                        onChange={(event) =>
+                          edit({ ...editing, AllowedIPs: event.target.value })
+                        }
+                      />
+                    </Form.Item>
+                    <Space align="start" wrap>
+                      <Form.Item label="MTU · байт" extra="1280–9000">
+                        <InputNumber
+                          aria-label="MTU"
+                          min={1280}
+                          max={9000}
+                          precision={0}
+                          value={editing.MTU === undefined ? 1280 : editing.MTU}
+                          onChange={(n) => edit({ ...editing, MTU: n })}
+                        />
+                      </Form.Item>
+                      <Form.Item
+                        label="PersistentKeepalive · сек"
+                        extra="0 отключает отправку"
+                      >
+                        <InputNumber
+                          aria-label="PersistentKeepalive"
+                          min={0}
+                          max={65535}
+                          precision={0}
+                          value={
+                            editing.PersistentKeepalive === undefined
+                              ? 25
+                              : editing.PersistentKeepalive
+                          }
+                          onChange={(n) =>
+                            edit({ ...editing, PersistentKeepalive: n })
+                          }
+                        />
+                      </Form.Item>
+                    </Space>
+                    {tunnelError(editing) && (
+                      <Alert type="error" message={tunnelError(editing)} />
+                    )}
+                  </>
                 )}
                 {isWG && clientPublic && (
                   <Form.Item label="Публичный ключ клиента">

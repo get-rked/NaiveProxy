@@ -101,3 +101,20 @@ func TestOutboundApplyAndRollback(t *testing.T) {
 		t.Fatal("rollback failed", err)
 	}
 }
+
+func TestOutboundTunnelEdit(t *testing.T) {
+	var draft outboundDraft
+	if decodeOutbound([]byte(`{"Revision":"rev","Config":{"Default":"direct","Exits":[{"Name":"wg","Type":"warp","MTU":1420,"AllowedIPs":"10.0.0.0/8","PersistentKeepalive":0}],"Rules":[],"Groups":[],"Users":{}}}`), &draft) != nil {
+		t.Fatal("decode")
+	}
+	prev := outboundDraft{Revision: "rev", Config: outboundConfig{Exits: []outboundExit{{Name: "wg", Type: "warp", Secret: "test"}}}}
+	if draft.merge(prev) != nil || draft.Config.Exits[0].Secret != "test" {
+		t.Fatal("credential lost")
+	}
+	raw, _ := json.Marshal(draft.redact())
+	for _, field := range []string{`"MTU":1420`, `"PersistentKeepalive":0`, `"AllowedIPs":"10.0.0.0/8"`} {
+		if !strings.Contains(string(raw), field) {
+			t.Fatal(field)
+		}
+	}
+}

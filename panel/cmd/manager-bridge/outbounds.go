@@ -17,6 +17,9 @@ import (
 )
 
 type outboundExit struct {
+	AllowedIPs                                                   string `json:"AllowedIPs,omitempty"`
+	MTU                                                          int    `json:"MTU,omitempty"`
+	PersistentKeepalive                                          *int   `json:"PersistentKeepalive,omitempty"`
 	Name, Type, Endpoint, Username, Secret, PublicKey, Addresses string
 	Disabled                                                     bool
 }
