@@ -1,0 +1,256 @@
+package forwardproxy
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+func (h *Handler) openRoutes() error {
+	m := &routeManager{handler: h, path: filepath.Join(filepath.Dir(h.PolicyFile), "outbounds.json")}
+	m.initialDirect.exitSpec = exitSpec{Name: "direct", Type: "direct"}
+	h.accounting.routes = m
+	return m.reload()
+}
+
+// Keep diagnostics available before the first save without switching normal
+// connections to routed mode or disabling HTTP connection reuse.
+func (m *routeManager) diagnosticTable() *routeTable {
+	if t := m.current.Load(); t != nil {
+		return t
+	}
+	return &routeTable{handler: m.handler, exits: map[string]*routeExit{"direct": &m.initialDirect}}
+}
+func (m *routeManager) command(req liveChange) any {
+	switch req.Operation {
+	case "outbounds.validate":
+		validation := routeManager{handler: m.handler, path: m.path, candidate: true}
+		_, err := validation.compile(req.Config)
+		return err == nil
+	case "outbounds.reload":
+		return m.reload() == nil
+	case "outbounds.status":
+		out := map[string]exitStatus{}
+		if t := m.diagnosticTable(); t != nil {
+			for name, e := range t.exits {
+				var s exitStatus
+				testing := e.testing.Load()
+				if p := e.status.Load(); p != nil {
+					s = *p
+				}
+				s.Testing = testing
+				s.Sent = e.sent.Load()
+				s.Received = e.received.Load()
+				out[name] = s
+			}
+		}
+		return out
+	case "outbounds.check":
+		if t := m.diagnosticTable(); t != nil {
+			if e := t.exits[req.Username]; e != nil && !e.Disabled {
+				t.startProbe(context.Background(), e)
+				return true
+			}
+		}
+	}
+	return false
+}
+func (t *routeTable) monitor(ctx context.Context) {
+	set := map[string]bool{}
+	for _, g := range t.groups {
+		if g.Mode == "urltest" {
+			for _, n := range g.Members {
+				set[n] = true
+			}
+		}
+	}
+	if len(set) == 0 {
+		return
+	}
+	tick := time.NewTicker(2 * time.Minute)
+	defer tick.Stop()
+	for {
+		for n := range set {
+			if e := t.exits[n]; !e.Disabled {
+				t.startProbe(ctx, e)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+func (t *routeTable) startProbe(parent context.Context, e *routeExit) {
+	if !e.testing.CompareAndSwap(false, true) {
+		return
+	}
+	go t.runProbe(parent, e)
+}
+
+type handshakeSummary struct{ seconds int64 }
+
+// The IPC export also includes key material. Inspect only the timestamp,
+// never retain the buffer or send it to the UI or logger.
+func (s *handshakeSummary) Write(data []byte) (int, error) {
+	n := len(data)
+	for len(data) > 0 {
+		line, rest, _ := bytes.Cut(data, []byte("\n"))
+		if value, ok := bytes.CutPrefix(line, []byte("last_handshake_time_sec=")); ok {
+			s.seconds, _ = strconv.ParseInt(string(value), 10, 64)
+		}
+		data = rest
+	}
+	return n, nil
+}
+func (w *wireTunnel) lastHandshake() int64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var s handshakeSummary
+	if w.dev != nil {
+		_ = w.dev.IpcGetOperation(&s)
+	}
+	return s.seconds
+}
+
+func (t *routeTable) runProbe(parent context.Context, e *routeExit) {
+	defer e.testing.Store(false)
+	ctx, cancel := context.WithTimeout(parent, 12*time.Second)
+	defer cancel()
+	start := time.Now()
+	wg := e.isWarp() || e.Type == "wireguard"
+	var s exitStatus
+	if wg {
+		// Give each address family its own attempt within the same overall deadline.
+		ch := make(chan exitStatus, 1)
+		go func() { ch <- t.traceFamily(ctx, e, true) }()
+		s = t.traceFamily(ctx, e, false)
+		v6 := <-ch
+		if !s.Online && (v6.Online || s.Error == "allowed_ips" || s.IP == "" && v6.IP != "") {
+			ip := s.IP
+			s = v6
+			s.IP = ip
+		}
+		s.IPv6 = v6.IP
+		s.LastHandshake = e.tunnel.lastHandshake()
+		if !s.Online && s.LastHandshake == 0 && (s.Error == "timeout" || s.Error == "connect") {
+			s.Error = "handshake"
+		}
+	} else {
+		s = t.traceFamily(ctx, e, false)
+	}
+	s.Checked = start.Unix()
+	e.status.Store(&s)
+}
+
+func (t *routeTable) traceFamily(ctx context.Context, e *routeExit, v6 bool) exitStatus {
+	fixed, network := "1.1.1.1", "ip4"
+	if v6 {
+		fixed, network = "2606:4700:4700::1111", "ip6"
+	}
+	wg := e.isWarp() || e.Type == "wireguard"
+	var s exitStatus
+	s.Error = "allowed_ips"
+	if wg {
+		lookup, stop := context.WithTimeout(ctx, 2*time.Second)
+		ips, _ := net.DefaultResolver.LookupNetIP(lookup, network, "www.cloudflare.com")
+		stop()
+		for _, ip := range ips {
+			if t.handler.hardenedIPDenied(net.IP(ip.AsSlice())) || wg && !e.permits(ip) {
+				continue
+			}
+			attempt, end := context.WithTimeout(ctx, 6*time.Second)
+			s = t.trace(attempt, e, "www.cloudflare.com", ip.String())
+			end()
+			if s.Online {
+				return s
+			}
+			break
+		}
+	}
+	if wg && !e.permits(netip.MustParseAddr(fixed)) {
+		return s
+	}
+	fallback := t.trace(ctx, e, "one.one.one.one", fixed)
+	if !fallback.Online && s.IP != "" {
+		return s
+	}
+	return fallback
+}
+
+func (t *routeTable) trace(ctx context.Context, e *routeExit, host, ip string) exitStatus {
+	start := time.Now()
+	var s exitStatus
+	tr := &http.Transport{DisableKeepAlives: true, DialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
+		return e.connect(ctx, t.handler, net.JoinHostPort(ip, "443"))
+	}}
+	req, _ := http.NewRequestWithContext(ctx, "GET", "https://"+host+"/cdn-cgi/trace", nil)
+	resp, err := tr.RoundTrip(req)
+	s.Latency = time.Since(start).Milliseconds()
+	if err != nil {
+		s.Error = "connect"
+		var cert *tls.CertificateVerificationError
+		if errors.Is(err, context.DeadlineExceeded) {
+			s.Error = "timeout"
+		} else if errors.As(err, &cert) {
+			s.Error = "tls"
+		} else if errors.Is(err, errTunnelStart) {
+			s.Error = "tunnel_start"
+		} else if errors.Is(err, errPeerDNS) {
+			s.Error = "peer_dns"
+		} else if errors.Is(err, errPeerACL) {
+			s.Error = "peer_acl"
+		}
+		return s
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		s.Error = "http_" + strconv.Itoa(resp.StatusCode)
+		return s
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	if err != nil {
+		s.Error = "read"
+		return s
+	}
+	parseExitTrace(data, e.Type, &s)
+	if s.IP == "" {
+		s.Error = "invalid_trace"
+	} else if !s.Online {
+		s.Error = "warp_off"
+		if e.Type == "warp-plus" { s.Error = "warp_plus_off" }
+	}
+	return s
+}
+func parseExitTrace(data []byte, kind string, s *exitStatus) {
+	for _, line := range strings.Split(string(data), "\n") {
+		k, v, _ := strings.Cut(strings.TrimSpace(line), "=")
+		switch k {
+		case "ip":
+			if net.ParseIP(v) != nil {
+				s.IP = v
+			}
+		case "loc":
+			s.Country = v
+		case "warp":
+			s.Warp = v
+		}
+	}
+	s.Online = s.IP != ""
+	switch kind {
+	case "warp":
+		s.Online = s.Online && (s.Warp == "on" || s.Warp == "plus")
+	case "warp-plus":
+		s.Online = s.Online && s.Warp == "plus"
+	}
+}

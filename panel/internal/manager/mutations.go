@@ -221,7 +221,16 @@ func renamePolicy(path, old, next string) error {
 	if !login.MatchString(old) || !login.MatchString(next) || old == next {
 		return invalid
 	}
+	return moveUserKey(path, "users", old, next)
+}
+func moveUserKey(path, field, old, next string) error {
+	if !login.MatchString(old) || (next != "" && (!login.MatchString(next) || next == old)) {
+		return invalid
+	}
 	st, err := os.Lstat(path)
+	if field == "Users" && os.IsNotExist(err) {
+		return nil
+	}
 	if err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0022 != 0 {
 		return invalid
 	}
@@ -230,7 +239,7 @@ func renamePolicy(path, old, next string) error {
 		return err
 	}
 	var doc, users map[string]json.RawMessage
-	if json.Unmarshal(raw, &doc) != nil || json.Unmarshal(doc["users"], &users) != nil {
+	if json.Unmarshal(raw, &doc) != nil || json.Unmarshal(doc[field], &users) != nil {
 		return invalid
 	}
 	if _, ok := users[next]; ok {
@@ -239,9 +248,11 @@ func renamePolicy(path, old, next string) error {
 	if _, ok := users[old]; !ok {
 		return nil
 	}
-	users[next] = users[old]
+	if next != "" {
+		users[next] = users[old]
+	}
 	delete(users, old)
-	doc["users"], err = json.Marshal(users)
+	doc[field], err = json.Marshal(users)
 	if err != nil {
 		return err
 	}

@@ -128,7 +128,11 @@ func (Handler) CaddyModule() caddy.ModuleInfo {
 
 // Provision ensures that h is set up properly before use.
 func (h *Handler) Cleanup() error {
-	if h.accounting != nil { return h.accounting.close() }
+	if h.accounting != nil {
+        err:=h.accounting.close()
+        if m:=h.accounting.routes;m!=nil { if t:=m.current.Load();t!=nil{t.close()} }
+        return err
+    }
 	return nil
 }
 
@@ -280,6 +284,7 @@ func (h *Handler) Provision(ctx caddy.Context) error {
 	}
 
 	if h.LiveUsers && socket!="" {
+        if h.HardenedACL { if err:=h.openRoutes();err!=nil { return err } }
         if err:=store.listenControl(socket);err!=nil { return err }
     }
     store.startFlushLoop()
@@ -287,7 +292,9 @@ func (h *Handler) Provision(ctx caddy.Context) error {
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler) error {
-	// start by splitting the request host and port
+	healthToken:=r.Header.Get(healthHeader)
+ r.Header.Del(healthHeader)
+ // start by splitting the request host and port
 	reqHost, _, err := net.SplitHostPort(r.Host)
 	if err != nil {
 		reqHost = r.Host // OK; probably just didn't have a port
@@ -348,7 +355,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 			fmt.Errorf("unsupported HTTP major version: %d", r.ProtoMajor))
 	}
 
-	ctx := context.Background()
+	ctx := context.WithValue(r.Context(),routeUser{},username)
 	if !h.HideIP {
 		ctxHeader := make(http.Header)
 		for k, v := range r.Header {
@@ -367,6 +374,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 					fmt.Errorf("CONNECT request has :scheme and/or :path pseudo-header fields"))
 			}
 		}
+
+		hostPort := r.URL.Host
+		if hostPort == "" {
+			hostPort = r.Host
+		}
+        if healthToken!="" {
+            if h.accounting==nil || !h.accounting.health.consume(r,hostPort,username,healthToken) {
+                return caddyhttp.Error(http.StatusForbidden,errors.New("invalid local health check"))
+            }
+            ctx=context.WithValue(ctx,directHealthKey{},true)
+        }
 
 		// HTTP CONNECT Fast Open: Directly responds with a 200 OK
 		// before attempting to connect to origin to reduce response latency.
@@ -393,10 +411,6 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 				fmt.Errorf("ResponseWriter flush error: %v", err))
 		}
 
-		hostPort := r.URL.Host
-		if hostPort == "" {
-			hostPort = r.Host
-		}
 		targetConn, err := h.dialContextCheckACL(ctx, "tcp", hostPort)
 		if err != nil {
 			return err
@@ -466,7 +480,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 			}
 			r.Body, _ = r.GetBody()
 		}
-		response, err = h.httpTransport.RoundTrip(r)
+		transport:=h.httpTransport
+        if h.accounting!=nil && h.accounting.routes!=nil && h.accounting.routes.current.Load()!=nil {
+            // A pooled HTTP connection must never cross users or route revisions.
+            transport=transport.Clone()
+            transport.DisableKeepAlives=true
+        }
+        response, err = transport.RoundTrip(r.WithContext(ctx))
 	} else {
 		// Upstream requests don't interact well with Transport: connections could always be
 		// reused, but Transport thinks they go to different Hosts, so it spawns tons of
@@ -617,12 +637,28 @@ match:
 
 	// This is net.Dial's default behavior: if the host resolves to multiple IP addresses,
 	// Dial will try each IP address in order until one succeeds
-	for _, ip := range IPs {
+    // Pin the selected exit across retries, including dual-stack DNS.
+    // A failed remote exit must not turn a second address into a direct dial.
+    var table *routeTable
+    if h.accounting!=nil && h.accounting.routes!=nil && ctx.Value(directHealthKey{})!=true {table=h.accounting.routes.current.Load()}
+    selected:=""
+    for _, ip := range IPs {
 		if !h.hostIsAllowed(host, ip) {
 			continue
 		}
 
-		conn, err = h.dialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		address:=net.JoinHostPort(ip.String(),port)
+        if table!=nil {
+            user,_:=ctx.Value(routeUser{}).(string)
+            target:=table.choose(user,host,ip)
+            if target=="block"{return nil,caddyhttp.Error(http.StatusForbidden,noRoute)}
+            if selected!=""&&target!=selected{continue}
+            selected=target
+            conn,err=table.dial(ctx,target,address)
+            if err==nil{return conn,nil}
+            continue
+        }
+        conn, err = h.dialContext(ctx, network, address)
 		if err == nil {
 			return conn, nil
 		}

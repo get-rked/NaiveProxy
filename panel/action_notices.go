@@ -31,6 +31,7 @@ var actionLabels = map[string]string{
 	"users.create":                   "Создание пользователя", "users.delete": "Удаление пользователя",
 	"users.rename": "Переименование пользователя", "users.rotate": "Смена пароля",
 	"users.update": "Изменение лимитов и доступа", "users.reset-traffic": "Сброс трафика",
+    "outbounds.update":"Изменение серверной маршрутизации",
 	"users.subscription.rotate": "Обновление подписки", "routing.update": "Изменение маршрутизации",
 	"decoy.update": "Публикация сайта", "connection.update": "Изменение подключения",
 	"acl.update": "Изменение ACL", "backups.create": "Создание резервной копии",

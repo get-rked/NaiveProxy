@@ -117,10 +117,14 @@ ReadWritePaths={root}/data/caddy
                     allowed.listen()
                     blocked.bind(("127.0.0.1", 0))
                     blocked.listen()
+                    blocked_port = blocked.getsockname()[1]
+                    print(f"Testing egress from Caddy UID: denied={blocked_port}, permitted=8787", flush=True)
                     connect = "import socket,sys; socket.create_connection(('127.0.0.1',int(sys.argv[1])),2).close()"
-                    run("python3", "-c", connect, str(blocked.getsockname()[1]))
-                    denied = subprocess.run(["runuser", "-u", "naiveproxy", "--", "python3", "-c", connect, str(blocked.getsockname()[1])], capture_output=True)
-                    assert denied.returncode != 0, "Caddy UID escaped local egress policy"
+                    run("python3", "-c", connect, str(blocked_port))
+                    denied = subprocess.run(["runuser", "-u", "naiveproxy", "--", "python3", "-c", connect, str(blocked_port)], capture_output=True)
+                    if denied.returncode == 0:
+                        run("nft", "list", "table", "inet", "naiveproxy_egress")
+                        raise AssertionError(f"Caddy UID reached forbidden listener on 127.0.0.1:{blocked_port}")
                     run("runuser", "-u", "naiveproxy", "--", "python3", "-c", connect, "8787")
                 run("bash", "-c", 'export NAIVEPROXY_MANAGER_SOURCE_ONLY=1; source "$1"; write_manifest "$MANIFEST_FILE"; chmod 0600 "$MANIFEST_FILE"', "_", str(SCRIPT), env=env)
                 # Reproduce stale unrelated client artifact: Decoy updates must not

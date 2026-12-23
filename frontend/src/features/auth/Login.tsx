@@ -52,5 +52,5 @@ function Login() {
    <Button type="primary" htmlType="submit" block loading={busy} icon={<LockOutlined/>}>{busy?"Выполняется вход…":"Войти"}</Button>
   </Form>
  </form>
- <Typography.Text type="secondary" className="login-hint">Сессия защищена HttpOnly-cookie и автоматически завершается через 12 часов.</Typography.Text></Card></div></div>}
+ </Card></div></div>}
 export default Login;

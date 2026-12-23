@@ -71,6 +71,7 @@ func (d *activeDeviceDetails) UnmarshalJSON(data []byte) error {
 }
 
 type accountUsage struct {
+ LastActivity time.Time `json:"last_activity"`
  UsedBytes int64 `json:"used_bytes"`
  UploadedBytes int64 `json:"uploaded_bytes"`
  DownloadedBytes int64 `json:"downloaded_bytes"`
@@ -127,6 +128,7 @@ func (u *accountUsage) UnmarshalJSON(data []byte) error {
   Sessions *int64 `json:"active_sessions"`; OldSessions *int64 `json:"ActiveSessions"`
   Devices *int64 `json:"active_devices"`; OldDevices *int64 `json:"ActiveDevices"`
   DeviceDetails []activeDeviceDetails `json:"active_device_details"`; OldDeviceDetails []activeDeviceDetails `json:"ActiveDeviceDetails"`
+  Activity time.Time `json:"last_activity"`
   Seen *time.Time `json:"last_seen"`; OldSeen *time.Time `json:"LastSeen"`
   RemoteIP *string `json:"last_remote_ip"`; OldRemoteIP *string `json:"LastRemoteIP"`
   UserAgent *string `json:"last_user_agent"`; OldUserAgent *string `json:"LastUserAgent"`
@@ -142,7 +144,7 @@ func (u *accountUsage) UnmarshalJSON(data []byte) error {
  chooseString:=func(a,b *string)string{if a!=nil{return *a};if b!=nil{return *b};return ""}
  chooseTime:=func(a,b *time.Time)time.Time{if a!=nil{return *a};if b!=nil{return *b};return time.Time{}}
  u.UsedBytes=chooseInt(v.Used,v.OldUsed);u.UploadedBytes=chooseInt(v.Uploaded,v.OldUploaded);u.DownloadedBytes=chooseInt(v.Downloaded,v.OldDownloaded)
- u.ActiveSessions=chooseInt(v.Sessions,v.OldSessions);u.ActiveDevices=chooseInt(v.Devices,v.OldDevices);u.ActiveDeviceDetails=v.DeviceDetails;if u.ActiveDeviceDetails==nil{u.ActiveDeviceDetails=v.OldDeviceDetails};u.LastSeen=chooseTime(v.Seen,v.OldSeen)
+ u.ActiveSessions=chooseInt(v.Sessions,v.OldSessions);u.ActiveDevices=chooseInt(v.Devices,v.OldDevices);u.ActiveDeviceDetails=v.DeviceDetails;if u.ActiveDeviceDetails==nil{u.ActiveDeviceDetails=v.OldDeviceDetails};u.LastSeen=chooseTime(v.Seen,v.OldSeen);u.LastActivity=v.Activity
  u.LastRemoteIP=chooseString(v.RemoteIP,v.OldRemoteIP);u.LastUserAgent=chooseString(v.UserAgent,v.OldUserAgent)
  u.LastCountryCode=chooseString(v.CountryCode,v.OldCountryCode);u.LastCountry=chooseString(v.Country,v.OldCountry)
  u.LastRegion=chooseString(v.Region,v.OldRegion);u.LastCity=chooseString(v.City,v.OldCity)
@@ -436,6 +438,7 @@ func (s *accountingStore) session(username string, delta int64, remoteIP, userAg
 	}
 	if value.ActiveDevices < 0 { value.ActiveDevices = 0 }
 	if delta > 0 {
+		value.LastActivity = now
 		value.LastSeen = now
 		value.LastRemoteIP = remoteIP
 		value.LastUserAgent = userAgent
@@ -477,6 +480,7 @@ func (s *accountingStore) commitDirection(username string,reserved,actual int,di
 	if actual <= 0 { return nil }
 	value := s.users[username]
 	if value.UsedBytes > int64(^uint64(0)>>1)-int64(actual) { return errors.New("traffic counter overflow") }
+	value.LastActivity = time.Now().UTC()
 	value.UsedBytes += int64(actual)
 	if direction == "upload" { value.UploadedBytes += int64(actual) } else if direction == "download" { value.DownloadedBytes += int64(actual) }
 	s.users[username] = value
@@ -490,6 +494,7 @@ func (s *accountingStore) addBytes(username string, count int64) error {
 	s.mu.Lock(); defer s.mu.Unlock()
 	value := s.users[username]
 	if value.UsedBytes > int64(^uint64(0)>>1)-count { return errors.New("traffic counter overflow") }
+	value.LastActivity = time.Now().UTC()
 	value.UsedBytes += count; s.users[username] = value
 	s.dirtyBytes += count
 	s.changed=true

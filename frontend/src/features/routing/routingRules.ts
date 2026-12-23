@@ -75,7 +75,7 @@ export function normalizeRouting(p:Routing):EditorRouting{
  const rules=compactRules(legacy.flatMap(expand)).filter(r=>{const key=ruleKey(r);if(seen.has(key))return false;seen.add(key);return true});
  return {...p,routing_version:2,block_torrent,rules,direct_dns:p.direct_dns||"77.88.8.8",proxy_dns:p.proxy_dns||"1.1.1.1",proxy_dns_tls_name:p.proxy_dns_tls_name||""};
 }
-export function moveRule(rows:Rule[],from:number,to:number):Rule[]{
+export function moveRule<T>(rows:T[],from:number,to:number):T[]{
  if(from<0||to<0||from>=rows.length||to>=rows.length||from===to)return rows;
  const result=[...rows];const [row]=result.splice(from,1);result.splice(to,0,row);return result;
 }

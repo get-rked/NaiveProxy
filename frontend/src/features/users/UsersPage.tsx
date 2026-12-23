@@ -1,3 +1,5 @@
+import {currentProxyPassword} from "./userDirectory";
+import {UserExit} from "../routing/ServerRouting";
 import React,{useEffect,useRef,useState} from "react";
 import {singBoxProfileLinks,commonSubscriptionLink} from "./subscriptionLinks";
 import QRCode from "qrcode";
@@ -72,15 +74,33 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks,onLoadSubs
  async function updatePolicy(user:PanelUser,patch:Partial<UserPolicy>,username=user.username){
   await onMutate({action:"update",payload:{username,...policyFor(user,patch)}});
  }
+ const editRequest=useRef(0),savedPassword=useRef("");
+ const [passwordLoading,loadPassword]=useState(false),[passwordError,passwordFailed]=useState(false);
+ function closeEdit(){
+  editRequest.current++;savedPassword.current="";setEditUser(undefined);editForm.resetFields();loadPassword(false);passwordFailed(false);
+ }
+ async function startEdit(r:PanelUser){
+  const request=++editRequest.current;
+  savedPassword.current="";loadPassword(true);passwordFailed(false);setEditUser(r);
+  editForm.setFieldsValue({username:r.username,password:"",expires:r.expires_at?dayjs(r.expires_at):null,limit:bytesToGigabytes(r.traffic_limit_bytes||0)});
+  try{
+   const links=await onLoadLinks(r.username);
+   if(editRequest.current!==request)return;
+   savedPassword.current=currentProxyPassword(links.naive_link,r.username);
+   editForm.setFieldValue("password",savedPassword.current);
+  }catch{if(editRequest.current===request)passwordFailed(true)}
+  finally{if(editRequest.current===request)loadPassword(false)}
+ }
  async function editUserSubmit(v:{username:string;password?:string;expires?:Dayjs|null;limit?:number}){
-  if(!editUser||saving)return;
+  if(!editUser||saving||passwordLoading)return;
+  const password=v.password!==savedPassword.current?v.password:undefined;
   setSaving(true);
   try{
   const oldUsername=editUser.username,newUsername=v.username.trim();
-  if(newUsername!==oldUsername){await onMutate({action:"rename",payload:{username:oldUsername,new_username:newUsername,...(v.password?{password:v.password}:{})}});}
-  else if(v.password){await onMutate({action:"rotate",payload:{username:oldUsername,password:v.password}});}
+  if(newUsername!==oldUsername){await onMutate({action:"rename",payload:{username:oldUsername,new_username:newUsername,...(password?{password}:{})}});}
+  else if(password){await onMutate({action:"rotate",payload:{username:oldUsername,password}});}
   await updatePolicy(editUser,{expires_at:v.expires?.toISOString()||"",traffic_limit_bytes:gigabytesToBytes(v.limit)},newUsername);
-  setEditUser(undefined);editForm.resetFields();
+  closeEdit();
   }catch{}finally{setSaving(false)}
  }
  async function showLinks(username:string){
@@ -133,7 +153,7 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks,onLoadSubs
     <div><span>Клиентское приложение</span><b>{r.last_user_agent||"Нет данных"}</b></div>
    </div>}><Tooltip title="Информация о пользователе"><Button aria-label="Информация о пользователе" type="text" size="small" icon={<InfoCircleOutlined/>}/></Tooltip></Popover>
    <Popconfirm title={"Сбросить счётчик трафика пользователя "+r.username+"?"} description="Отправленный и полученный трафик будут обнулены." onConfirm={()=>void onMutate({action:"reset-traffic",payload:{username:r.username}})}><Tooltip title="Сбросить трафик"><Button aria-label="Сбросить трафик" type="text" size="small" icon={<ReloadOutlined/>}/></Tooltip></Popconfirm>
-   <Tooltip title="Изменить"><Button aria-label="Изменить" type="text" size="small" icon={<EditOutlined/>} onClick={()=>{setEditUser(r);editForm.setFieldsValue({username:r.username,password:"",expires:r.expires_at?dayjs(r.expires_at):null,limit:bytesToGigabytes(r.traffic_limit_bytes||0)})}}/></Tooltip>
+   <Tooltip title="Изменить"><Button aria-label="Изменить" type="text" size="small" icon={<EditOutlined/>} onClick={()=>void startEdit(r)}/></Tooltip>
    <Popconfirm title={"Удалить пользователя "+r.username+"?"} onConfirm={()=>void onMutate({action:"delete",payload:{username:r.username}})}><Tooltip title="Удалить"><Button aria-label="Удалить пользователя" type="text" danger size="small" icon={<DeleteOutlined/>}/></Tooltip></Popconfirm>
   </Space>},
   {title:"Включён",key:"enabled",width:84,align:"center" as const,render:(_:unknown,r:PanelUser)=><Switch aria-label={"Включён: "+r.username} size="small" checked={!r.disabled} onChange={checked=>void updatePolicy(r,{disabled:!checked})}/>},
@@ -165,10 +185,11 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks,onLoadSubs
     <Form.Item name="limit" label="Лимит трафика, ГБ" initialValue={0} extra="0 — без ограничения; 1 ГБ = 1024 МБ"><InputNumber min={0} step={0.1} precision={2} style={{width:"100%"}}/></Form.Item>
    </div></Form>
   </Drawer>
-  <Drawer forceRender rootClassName="atlas-user-drawer" width={540} title={<div className="atlas-dialog-title"><span className="atlas-tile-icon"><EditOutlined/></span><div>Изменить пользователя<small>{editUser?.username}</small></div></div>} open={!!editUser} onClose={()=>{if(!saving){setEditUser(undefined);editForm.resetFields()}}} maskClosable={!saving} keyboard={!saving} footer={<div className="atlas-dialog-footer"><Button disabled={saving} onClick={()=>{setEditUser(undefined);editForm.resetFields()}}>Отмена</Button><Button type="primary" loading={saving} onClick={()=>editForm.submit()}>Сохранить изменения</Button></div>}>
-   <Form form={editForm} layout="vertical" onFinish={editUserSubmit} disabled={saving} className="atlas-form"><div className="atlas-form-section"><h3><UserOutlined/> Учётные данные</h3><p>Оставьте пароль пустым, чтобы не менять его.</p>
+  <Drawer forceRender rootClassName="atlas-user-drawer" width={540} title={<div className="atlas-dialog-title"><span className="atlas-tile-icon"><EditOutlined/></span><div>Изменить пользователя<small>{editUser?.username}</small></div></div>} open={!!editUser} onClose={()=>{if(!saving){closeEdit()}}} maskClosable={!saving} keyboard={!saving} footer={<div className="atlas-dialog-footer"><Button disabled={saving} onClick={()=>{closeEdit()}}>Отмена</Button><Button type="primary" loading={saving} disabled={passwordLoading} onClick={()=>editForm.submit()}>Сохранить изменения</Button></div>}>
+   <Form form={editForm} layout="vertical" onFinish={editUserSubmit} disabled={saving||passwordLoading} className="atlas-form"><div className="atlas-form-section"><h3><UserOutlined/> Учётные данные</h3><p>{passwordLoading?"Загрузка пароля…":passwordError?"Не удалось загрузить текущий пароль. Пустое поле оставит его без изменений.":"Новый пароль начнёт действовать после сохранения."}</p>
     <Form.Item name="username" label="Логин" rules={[{required:true,pattern:/^[A-Za-z0-9._-]{1,64}$/}]}><Input/></Form.Item>
-    <Form.Item name="password" label="Новый пароль (пусто — без изменений)" rules={[{min:12,max:128}]}><Input.Password autoComplete="new-password"/></Form.Item>
+    <Form.Item label="Пароль"><Space.Compact style={{width:"100%"}}><Form.Item name="password" noStyle rules={[{required:!passwordError,min:12,max:128}]}><Input aria-label="Пароль" autoComplete="new-password"/></Form.Item><Button disabled={passwordLoading||saving} aria-label="Сгенерировать пароль" title="Сгенерировать случайный пароль" icon={<ReloadOutlined/>} onClick={()=>editForm.setFieldsValue({password:generatePassword()})}/></Space.Compact></Form.Item>
+    {editUser&&<UserExit user={editUser.username}/>}
     </div><div className="atlas-form-section"><h3><ClockCircleOutlined/> Ограничения доступа</h3><p>Управление сроком и объёмом трафика.</p><Form.Item name="expires" label="Действует до (пусто — без срока)"><DatePicker showTime allowClear style={{width:"100%"}}/></Form.Item>
     <Form.Item name="limit" label="Лимит трафика, ГБ" extra="0 — без ограничения"><InputNumber min={0} step={0.1} precision={2} style={{width:"100%"}}/></Form.Item>
    </div></Form>

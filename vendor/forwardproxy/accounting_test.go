@@ -264,3 +264,33 @@ func TestClientIPFromRequestUsesRemoteAndTrustedForwardedHeaders(t *testing.T) {
  proxied.Header.Set("X-Forwarded-For","203.0.113.9, 127.0.0.1")
  if got:=clientIPFromRequest(proxied);got!="203.0.113.9"{t.Fatalf("forwarded client IP = %q",got)}
 }
+
+func TestAccountingTrafficRefreshesPresenceOnly(t *testing.T) {
+	s, err := newAccountingStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.close()
+	if err := s.session("alice", 1, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	start := s.usage("alice")
+	if start.LastActivity.IsZero() {
+		t.Fatal("session start did not set activity")
+	}
+	before := time.Now()
+	if err := s.commitDirection("alice", 0, 100, "download"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(s.usage("alice"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got accountUsage
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.LastActivity.Before(before) || !got.LastSeen.Equal(start.LastSeen) || got.DownloadedBytes != 100 {
+		t.Fatalf("unexpected snapshot: %+v", got)
+	}
+}

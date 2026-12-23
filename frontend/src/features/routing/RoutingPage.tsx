@@ -1,7 +1,8 @@
 import RoutingTools from "./RoutingTools";
+import {RuleTable,RuleDialog} from "./RuleControls";
 import React,{useEffect,useState,useMemo} from "react";
-import {Alert,Button,Card,Input,Modal,Popconfirm,Select,Space,Switch,Table,Tabs,Tag,Tooltip,Typography,message} from "antd";
-import {ArrowDownOutlined,ArrowUpOutlined,DeleteOutlined,EditOutlined,PlusOutlined,ReloadOutlined} from "@ant-design/icons";
+import {Alert,Button,Card,Input,Popconfirm,Select,Space,Switch,Tabs,Tag,Tooltip,Typography,message} from "antd";
+import {PlusOutlined,ReloadOutlined} from "@ant-design/icons";
 import {actions,kinds,defaultRules,normalizeRouting,moveRule,ruleLabel,ruleKey,preset,type Action,type Kind,type Rule,type Routing,type EditorRouting} from "./routingRules";
 import {$,post} from "../../shared/api";
 type GeoStatus={refreshing:boolean;countries?:string[];geo_named?:string[];geosites?:string[];databases:{name:string;ready:boolean;updated_at?:string;database_at?:string;size:number;error?:string}[]};
@@ -27,7 +28,7 @@ function Shadowrocket(){
  </Space>
 }
 type Editor={index:number;rule:Rule};
-type TableRule=Rule&{index:number;fallback?:boolean};
+
 export default function RoutingPage(){
  const [cfg,setCfg]=useState<EditorRouting>();const [loading,setLoading]=useState(false);const [saving,setSaving]=useState(false);const [error,setError]=useState("");
  const [geo,setGeo]=useState<GeoStatus>();const [geoError,setGeoError]=useState("");
@@ -71,19 +72,6 @@ export default function RoutingPage(){
   catch(e){setError(e instanceof Error?e.message:"Не удалось сохранить. Проверьте правила, DNS и наличие ASN в базе.")}
   finally{setSaving(false)}
  };
- const cols=[
-  {title:"№",width:56,render:(_:unknown,r:TableRule)=>r.index+1},
-  {title:"Действие",width:110,render:(_:unknown,r:TableRule)=>{const a=actions.find(a=>a.value===r.action)!;return <Tag color={a.color}>{a.label}</Tag>}},
-  {title:"Вкл.",width:68,render:(_:unknown,r:TableRule)=>r.fallback?null:<Switch size="small" aria-label={"Правило "+(r.index+1)} checked={!r.disabled} disabled={saving} onChange={enabled=>setRows(rows.map((v,i)=>i===r.index?{...v,disabled:!enabled}:v))}/>},
-  {title:"Тип",width:120,render:(_:unknown,r:TableRule)=>r.fallback?"По умолчанию":r.kind==="torrent"?"protocol:":r.kind},
-  {title:"Правило",render:(_:unknown,r:TableRule)=><><Typography.Text disabled={r.disabled} code={!r.fallback} style={{overflowWrap:"anywhere"}}>{r.fallback?"Весь остальной трафик (TCP)":ruleLabel(r)}</Typography.Text>{r.comment&&<div style={{overflowWrap:"anywhere"}}><Typography.Text type="secondary">{r.comment}</Typography.Text></div>}</>},
-  {title:"Управление",width:176,render:(_:unknown,r:TableRule)=>r.fallback?<Typography.Text type="secondary">Последнее правило</Typography.Text>:<Space size={2}>
-   <Tooltip title="Выше"><Button aria-label="Поднять правило" type="text" size="small" icon={<ArrowUpOutlined/>} disabled={saving||r.index===0} onClick={()=>setRows(moveRule(rows,r.index,r.index-1))}/></Tooltip>
-   <Tooltip title="Ниже"><Button aria-label="Опустить правило" type="text" size="small" icon={<ArrowDownOutlined/>} disabled={saving||r.index===rows.length-1} onClick={()=>setRows(moveRule(rows,r.index,r.index+1))}/></Tooltip>
-   <Tooltip title="Редактировать"><Button aria-label="Редактировать правило" type="text" size="small" icon={<EditOutlined/>} disabled={saving} onClick={()=>openEditor(r.index)}/></Tooltip>
-   <Tooltip title="Удалить"><Button aria-label="Удалить правило" type="text" size="small" danger icon={<DeleteOutlined/>} disabled={saving} onClick={()=>setRows(rows.filter((_,i)=>i!==r.index))}/></Tooltip>
-  </Space>}
- ];
  return <><div className="page-heading"><div><Typography.Title level={3}>Маршрутизация</Typography.Title><Typography.Text type="secondary">Клиентские правила подключения</Typography.Text></div></div>
  <Tabs items={[{key:"sing-box",label:"sing-box",children:<Space direction="vertical" size="middle" style={{width:"100%"}}>
  <Alert type="info" showIcon message="Только для sing-box" description="Таблица применяется к удалённым JSON-подпискам sing-box 1.14. Она не изменяет Shadowrocket и серверный ACL."/>
@@ -102,12 +90,7 @@ export default function RoutingPage(){
  {cfg&&<>
   <Typography.Paragraph type="secondary">Правила проверяются сверху вниз. geo: — доменные зоны страны и GeoIP (или именованный сетевой набор), geosite: — домены сервиса и IP, если есть соответствующий набор, domain: — домен и поддомены, ip: — IP/CIDR, asn: — номер автономной системы. DNS сначала сопоставляет домены, затем IP/ASN по ответу резолвера. Блокировка BitTorrent имеет приоритет над правилами таблицы и применяется только к распознанному протоколу, без автоматической блокировки сайтов и DNS.</Typography.Paragraph>
   <RoutingTools cfg={cfg} busy={saving||loading} onDraft={draft=>{patch(draft);message.success("Черновик загружен. Проверьте правила перед сохранением.")}}/>
-  <Table<TableRule> style={{marginTop:16}} onRow={row=>row.fallback||saving?{}:{
-    draggable:true,
-    onDragStart:e=>e.dataTransfer.setData("application/x-route-index",String(row.index)),
-    onDragOver:e=>e.preventDefault(),
-    onDrop:e=>{e.preventDefault();const index=e.dataTransfer.getData("application/x-route-index");if(/^\d+$/.test(index))setRows(moveRule(rows,Number(index),row.index))}
-  }} size="middle" pagination={false} scroll={{x:760}} rowKey={r=>r.fallback?"fallback":ruleKey(r)} columns={cols} dataSource={[...rows.map((r,index)=>({...r,index})),{action:"proxy",kind:"domain",value:"*",index:rows.length,fallback:true}]}/>
+  <RuleTable rows={rows.map(r=>({...r,label:ruleLabel(r)}))} fallback="proxy" saving={saving} openEditor={openEditor} onMove={(from,to)=>setRows(moveRule(rows,from,to))} onToggle={(index,disabled)=>setRows(rows.map((v,i)=>i===index?{...v,disabled}:v))} onDelete={index=>setRows(rows.filter((_,i)=>i!==index))}/>
   <Typography.Paragraph type="secondary" style={{marginTop:8,marginBottom:0}}>Не поддерживаемый NaiveProxy UDP отклоняется. Для Direct UDP разрешён. Блокировка по протоколу не гарантирует обнаружение зашифрованного или замаскированного трафика.</Typography.Paragraph>
  </>}
  </Card>
@@ -126,14 +109,5 @@ export default function RoutingPage(){
  <Typography.Paragraph type="secondary" style={{marginTop:12}}>Сервер проверяет SHA-256 и обновляет базы каждые 24 часа. Country поддерживает все доступные страны, ASN — явно указанные AS-номера из MMDB. До загрузки MMDB используются доступные готовые SRS Loyalsoldier. Доменные наборы сервисов обновляются клиентом из MetaCubeX; IP добавляются при наличии соответствующего набора или известных диапазонов Apple.</Typography.Paragraph></Card>
  <Card title="Обновление профиля"><Typography.Paragraph>В разделе «Пользователи» импортируйте удалённую JSON-подписку. После сохранения правил обновите профиль на клиенте. Автообновление профиля и загрузка наборов правил зависят от клиента.</Typography.Paragraph></Card>
  </Space>},{key:"shadowrocket",label:"Shadowrocket",children:<Shadowrocket/>}]}/>
- <Modal title={editor&&editor.index>=0?"Редактировать правило":"Добавить правило"} open={!!editor} onCancel={()=>setEditor(undefined)} onOk={commitRule} okText="Применить" cancelText="Отмена">
- {editor&&<Space direction="vertical" size="middle" style={{width:"100%"}}>
-  <label style={{display:"grid",gap:6}}>Действие<Select<Action> value={editor.rule.action} options={actions.map(({value,label})=>({value,label}))} onChange={action=>edit({action})}/></label>
-  <label style={{display:"grid",gap:6}}>Тип правила<Select<Kind> value={editor.rule.kind} options={kinds} onChange={kind=>edit({kind,value:""})}/></label>
-  {editor.rule.kind==="geo"||editor.rule.kind==="geosite"?<label style={{display:"grid",gap:6}}>Набор правил<Select showSearch optionFilterProp="label" placeholder="Поиск по коду или названию" value={editor.rule.value||undefined} options={editor.rule.kind==="geo"?countryOptions:geositeOptions} onChange={value=>edit({value})}/><Typography.Text type="secondary">{editor.rule.kind==="geo"?countryOptions.length+" доступных наборов":geositeOptions.length+" доступных наборов"}</Typography.Text></label>:
-  ["domain","ip","asn"].includes(editor.rule.kind)?<label style={{display:"grid",gap:6}}>Значение<Input value={editor.rule.value} placeholder={editor.rule.kind==="asn"?"13335 или AS13335":editor.rule.kind==="ip"?"192.0.2.0/24":"example.org"} onChange={e=>edit({value:e.target.value})}/></label>:<Typography.Text type="secondary">Унаследованное правило BitTorrent. Для блокировки используйте переключатель.</Typography.Text>}
-  <label style={{display:"grid",gap:6}}>Комментарий<Input maxLength={120} value={editor.rule.comment||""} onChange={e=>edit({comment:e.target.value})}/></label>
-  {editError&&<Alert type="error" message={editError}/>}
- </Space>}
- </Modal></>
+ <RuleDialog editor={editor} editError={editError} actions={actions} kinds={kinds} countryOptions={countryOptions} geositeOptions={geositeOptions} edit={edit} close={()=>setEditor(undefined)} commitRule={commitRule}/></>
 }

@@ -4,9 +4,12 @@ import (
 	"naiveproxy-panel/internal/accounts"
 
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -60,12 +63,45 @@ func connect(plan, usersPath, policy string) error {
 				continue
 			}
 		}
-		// Only stdin carries credentials. Neither a process argument nor a
-		// temporary configuration file discloses the selected user's password.
-		config := fmt.Sprintf("proxy = \"https://%s:443\"\nproxy-user = \"%s:%s\"\nresolve = \"%s:443:127.0.0.1\"\n", p.Server.Domain, u[0], u[1], p.Server.Domain)
-		return run(config, "curl", "-q", "--config", "-", "--noproxy", "", "--connect-timeout", "5", "--max-time", "20", "-fsS", "-o", "/dev/null", "https://example.com/")
+		c, err := net.DialTimeout("unix", "/run/naiveproxy-live/users.sock", 3*time.Second)
+		if err != nil {
+			return fmt.Errorf("Direct: нет связи с Caddy: %w", err)
+		}
+		defer c.Close()
+		if err = c.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			return err
+		}
+		cfg, err := directCheckConfig(c, p.Server.Domain, u[0], u[1])
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "curl", "-q", "--config", "-", "--noproxy", "", "--connect-timeout", "5", "--max-time", "20", "-fsS", "-o", "/dev/null", "https://example.com/")
+		cmd.Stdin = strings.NewReader(cfg)
+		cmd.Stderr = os.Stderr
+		return cmd.Run()
 	}
 	return skip
+}
+
+// Credentials and the short-lived capability travel via stdin only.
+func directCheckConfig(c io.ReadWriter, host, user, password string) (string, error) {
+	if err := json.NewEncoder(c).Encode(map[string]string{"Operation": "health.direct", "Username": user}); err != nil {
+		return "", err
+	}
+	var token string
+	if json.NewDecoder(io.LimitReader(c, 256)).Decode(&token) != nil || len(token) != 64 {
+		return "", errors.New("Caddy не подтвердил проверку Direct")
+	}
+	if _, err := hex.DecodeString(token); err != nil {
+		return "", invalid
+	}
+	return fmt.Sprintf(`proxy = "https://%s:443"
+proxy-user = "%s:%s"
+resolve = "%s:443:127.0.0.1"
+proxy-header = "X-Naiveproxy-Health: %s"
+`, host, user, password, host, token), nil
 }
 func diagnose(a []string) error {
 	if len(a) != 10 {
@@ -146,7 +182,7 @@ func diagnose(a []string) error {
 	if portsOK && (p.Egress.ACL == "hardened" || p.Egress.ACL == "plugin_default") {
 		err = connect(plan, users, policy)
 	}
-	report("Авторизованный HTTPS CONNECT", err)
+	report("Авторизованный HTTPS CONNECT через Direct", err)
 	if ufw == "true" && probe("ufw") == nil {
 		report("UFW TCP/443", probe("tcp"))
 		if p.Server.HTTP3 {
