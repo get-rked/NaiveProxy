@@ -1774,6 +1774,72 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertNotIn("systemctl restart", reset)
 
 
+    def test_connection_apply_with_stale_exports_and_no_external_dns(self) -> None:
+        root = self.temp / "server"
+        for name in ("config", "clients", "panel-data", "data", "run"):
+            (root / name).mkdir(parents=True)
+        (root / "config/settings.json").write_bytes(self.plan_path.read_bytes())
+        (root / "config/users.tsv").write_text("")
+        opts = {"user_agent":"Test/1", "mtu":1390, "keepalive":30, "bbr":True, "quic":False}
+        script = r"""
+export NAIVEPROXY_MANAGER_SOURCE_ONLY=1 NAIVEPROXY_MANAGER_TEST_MODE=1
+export NAIVEPROXY_MANAGER_INSTALL_ROOT="$2" NAIVEPROXY_MANAGER_RUNTIME_DIR="$2/run"
+export NAIVEPROXY_MANAGER_CADDY_BIN=/bin/true
+source "$1"
+noninteractive_guard(){ :; }
+caddy_has_forwardproxy(){ :; }
+dig(){ exit 98; }
+service_is_active(){ return 0; }
+systemctl(){ echo "$1 $2" >>"$INSTALL_ROOT/calls"; }
+run_panel_user_health_checks(){ echo health >>"$INSTALL_ROOT/calls"; [[ "$FAIL_HEALTH" != fail ]]; }
+FAIL_HEALTH=${3:-ok}
+trap 'handle_error $? $LINENO "$BASH_COMMAND"' ERR
+install_file_atomically(){ cp "$1" "$2"; chmod "$3" "$2"; }
+install(){ if [[ "$1" == -d ]]; then mkdir -p -- "${!#}"; else command install "$@"; fi; }
+chown(){ :; }
+if [[ ! -e "$MANIFEST_FILE" ]]; then
+  render_caddyfile "$SETTINGS_FILE" "$USERS_FILE" aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa >"$CADDY_CONFIG"
+  render_panel_status "$SETTINGS_FILE" "$USERS_FILE" "$PANEL_STATUS_FILE"
+  echo obsolete >"$OUTPUT_DIR/old.uri"
+  write_manifest "$MANIFEST_FILE"
+  rm "$OUTPUT_DIR/old.uri"
+fi
+panel_connection_change_command
+verify_manifest_drift
+"""
+        for uot in (False, True):
+            payload = {"domain":"proxy.example.com","http3":False,"uot":uot,
+                       "tfo":False,"client_options":json.dumps(opts)}
+            result = subprocess.run([str(BASH), "-c", script, "_", str(SCRIPT), str(root)],
+                input=json.dumps({"operation":"connection.update","payload":payload}),
+                text=True, capture_output=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(json.loads(result.stdout)["ok"])
+            status = json.loads((root / "panel-data/panel-status.json").read_text())
+            self.assertEqual(status["server"]["client"], opts)
+            self.assertEqual(status["server"]["uot"], uot)
+            calls = root / "calls"
+            if uot:
+                self.assertEqual(calls.read_text().splitlines(), ["restart naiveproxy-caddy.service", "health"])
+            else:
+                self.assertFalse(calls.exists())
+
+        before = (root / "config/settings.json").read_bytes()
+        payload["uot"] = False
+        def apply_again():
+            return subprocess.run([str(BASH), "-c", script, "_", str(SCRIPT), str(root), "fail"],
+                input=json.dumps({"operation":"connection.update","payload":payload}),
+                text=True, capture_output=True, timeout=30)
+        failed = apply_again()
+        self.assertEqual(failed.returncode, 66, failed.stderr)
+        self.assertEqual((root / "config/settings.json").read_bytes(), before)
+        self.assertIn("uot_v2", (root / "config/Caddyfile").read_text())
+        self.assertEqual(calls.read_text().splitlines()[-1], "restart naiveproxy-caddy.service")
+        (root / "config/Caddyfile").write_text("external edit")
+        drift = apply_again()
+        self.assertEqual(drift.returncode, 62, drift.stderr)
+        self.assertEqual((root / "config/Caddyfile").read_text(), "external edit")
+
     def test_panel_connection_updates_are_dns_validated_and_transactional(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
         parser = source.split("parse_panel_connection_change_request() {", 1)[1].split(

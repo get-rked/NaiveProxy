@@ -109,6 +109,7 @@ PREPARED_CADDY_FILE=''
 PANEL_DECOY_DOMAIN=''
 PANEL_DECOY_STAGE_FILE=''
 DECOY_ERROR_STAGE=0
+CONNECTION_ERROR_STAGE=0
 
 SOURCE_ONLY="${NAIVEPROXY_MANAGER_SOURCE_ONLY:-0}"
 TEST_MODE="${NAIVEPROXY_MANAGER_TEST_MODE:-0}"
@@ -2031,9 +2032,13 @@ begin_panel_user_transaction() {
   service_is_active && SERVICE_WAS_ACTIVE=1 || SERVICE_WAS_ACTIVE=0
   printf 'service_active=%s\n' "$SERVICE_WAS_ACTIVE" >"${CURRENT_BACKUP}/service.state"
   snapshot_target 'panel-settings' "$SETTINGS_FILE"
-  snapshot_target 'panel-users' "$USERS_FILE"
-  snapshot_target 'panel-user-policy' "$USER_POLICY_FILE"
-  snapshot_target 'panel-outbounds' "${CONFIG_DIR}/outbounds.json"
+  if [[ "${1:-}" == connection ]]; then
+    : >"${CURRENT_BACKUP}/connection"
+  else
+    snapshot_target 'panel-users' "$USERS_FILE"
+    snapshot_target 'panel-user-policy' "$USER_POLICY_FILE"
+    snapshot_target 'panel-outbounds' "${CONFIG_DIR}/outbounds.json"
+  fi
   snapshot_target 'panel-caddyfile' "$CADDY_CONFIG"
   snapshot_target 'panel-status' "$PANEL_STATUS_FILE"
   snapshot_target 'panel-clients' "$OUTPUT_DIR"
@@ -2067,21 +2072,29 @@ rollback_panel_user_transaction() {
   (( TRANSACTION_ARMED == 1 && TRANSACTION_COMMITTED == 0 )) || return 0
   (( ROLLBACK_IN_PROGRESS == 0 )) || return 0
   ROLLBACK_IN_PROGRESS=1
-  warn 'Откатываю изменение пользователей из сохранённого snapshot.'
+  warn 'Восстанавливаю файлы предыдущей конфигурации панели.'
   set +e
   local failed=0
   restore_panel_user_target 'panel-settings' "$SETTINGS_FILE" || failed=1
-  restore_panel_user_target 'panel-users' "$USERS_FILE" || failed=1
-  restore_panel_user_target 'panel-user-policy' "$USER_POLICY_FILE" || failed=1
-  if grep -Fxq panel-outbounds "${CURRENT_BACKUP}/present.list"; then
-    restore_panel_user_target 'panel-outbounds' "${CONFIG_DIR}/outbounds.json" || failed=1
+  if [[ -f "${CURRENT_BACKUP}/connection" ]]; then
+    rollback_firewall_rules || failed=1
+  else
+    restore_panel_user_target 'panel-users' "$USERS_FILE" || failed=1
+    restore_panel_user_target 'panel-user-policy' "$USER_POLICY_FILE" || failed=1
+    if grep -Fxq panel-outbounds "${CURRENT_BACKUP}/present.list"; then
+      restore_panel_user_target 'panel-outbounds' "${CONFIG_DIR}/outbounds.json" || failed=1
+    fi
   fi
   restore_panel_user_target 'panel-caddyfile' "$CADDY_CONFIG" || failed=1
   restore_panel_user_target 'panel-status' "$PANEL_STATUS_FILE" || failed=1
   restore_panel_user_target 'panel-clients' "$OUTPUT_DIR" || failed=1
   restore_panel_user_target 'panel-manifest' "$MANIFEST_FILE" || failed=1
   if (( SERVICE_WAS_ACTIVE == 1 )); then
-    live_user_change sync || failed=1
+    if [[ -f "${CURRENT_BACKUP}/restart-caddy" ]]; then
+      systemctl restart "$SERVICE_NAME" || failed=1
+    elif [[ ! -f "${CURRENT_BACKUP}/connection" ]]; then
+      live_user_change sync || failed=1
+    fi
   fi
   if (( failed == 0 )); then
     rm -f -- "$TRANSACTION_FILE" || failed=1
@@ -2089,7 +2102,7 @@ rollback_panel_user_transaction() {
   set -e
   ROLLBACK_IN_PROGRESS=0
   if (( failed != 0 )); then
-    error "Откат изменения пользователей не завершён; marker сохранён: ${TRANSACTION_FILE}."
+    error "Откат настроек панели не завершён; marker сохранён: ${TRANSACTION_FILE}."
     return 1
   fi
   TRANSACTION_ARMED=0
@@ -2323,6 +2336,7 @@ handle_error() {
   error "Ошибка на строке ${line}; команда: ${command}."
   rollback_transaction || true
   if [[ -n "$CLI_AUDIT_ACTION" ]]; then audit_cli "$CLI_AUDIT_ACTION" error || true; fi
+  if (( CONNECTION_ERROR_STAGE != 0 )); then exit "$CONNECTION_ERROR_STAGE"; fi
   if (( DECOY_ERROR_STAGE != 0 )); then exit "$DECOY_ERROR_STAGE"; fi
   exit "$exit_code"
 }
@@ -2958,7 +2972,7 @@ verify_panel_user_drift() {
 install_panel_user_manifest() {
   local temp
   temp=$(mktemp "${RUNTIME_DIR}/panel-user-manifest.XXXXXX")
-  manager_local stage-resources "$MANIFEST_FILE" "$temp" "$CONFIG_DIR" "$SETTINGS_FILE" "$USERS_FILE" "$CADDY_CONFIG" "$PANEL_STATE_DIR" "$PANEL_STATUS_FILE" "$OUTPUT_DIR"
+  manager_local stage-client-resources "$MANIFEST_FILE" "$temp" "$CONFIG_DIR" "$SETTINGS_FILE" "$USERS_FILE" "$CADDY_CONFIG" "$PANEL_STATE_DIR" "$PANEL_STATUS_FILE" "$OUTPUT_DIR"
   install_file_atomically "$temp" "$MANIFEST_FILE" 0640 root "$SERVICE_GROUP"
 }
 
@@ -2966,7 +2980,7 @@ verify_manifest_drift() {
   [[ -f "$MANIFEST_FILE" && ! -L "$MANIFEST_FILE" ]] || return 0
   local python_bin
   python_bin=$(find_python) || die 'Для проверки drift нужен Python 3.'
-  "$python_bin" - "$MANIFEST_FILE" "$CONFIG_DIR" <<'PY'
+  "$python_bin" - "$MANIFEST_FILE" "$CONFIG_DIR" "${1:-}" <<'PY'
 import hashlib
 import json
 import os
@@ -2978,6 +2992,10 @@ with open(sys.argv[1], "r", encoding="utf-8") as fh:
 bad = []
 for name, expected in manifest.get("resources", {}).items():
     path = pathlib.Path(name)
+    # Only a connection transaction replaces every generated client file.
+    # Keep checking the export directory itself and every other resource.
+    if len(sys.argv)>3 and sys.argv[3] and path.parent == pathlib.Path(sys.argv[3]):
+        continue
     if path.parent == pathlib.Path(sys.argv[2]) and (path.name in {"audit.lock", "audit-policy.json", "audit.jsonl", "audit.jsonl.1"} or path.name.startswith("audit.jsonl.")):
         continue
     expected_kind = expected.get("kind", "file")
@@ -3805,6 +3823,7 @@ parse_panel_connection_change_request() {
 
 validate_connection_dns() {
   local previous_domain=$1
+  [[ "$DOMAIN" != "$previous_domain" ]] || return 0
   local previous_a current_a previous_aaaa current_aaaa
   previous_a=$(dig +short A "$previous_domain" | awk '/^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ {print}' | sort -u)
   current_a=$(dig +short A "$DOMAIN" | awk '/^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ {print}' | sort -u)
@@ -3819,15 +3838,21 @@ validate_connection_dns() {
 apply_panel_connection_state() {
   validate_settings
   validate_user_arrays || die 'Невалидный набор пользователей.'
-  verify_manifest_drift >/dev/null 2>&1 ||
-    die 'Обнаружено внешнее изменение управляемых файлов; изменение подключения остановлено.'
+  if [[ "$CLI_DOMAIN_CHANGE" == 1 ]]; then
+    verify_manifest_drift >/dev/null 2>&1 ||
+      die 'Обнаружено внешнее изменение управляемых файлов; изменение подключения остановлено.'
+    if [[ "$TLS_MODE" == existing ]]; then validate_existing_certificate; fi
+  else
+    [[ "$DOMAIN" == "$PREVIOUS_DOMAIN" ]] || die 'Смена домена доступна только через CLI.'
+    validate_connection_dns "$PREVIOUS_DOMAIN"
+    CONNECTION_ERROR_STAGE=62
+    verify_manifest_drift "$OUTPUT_DIR" >&2 || die 'Изменены управляемые файлы.'
+    verify_panel_user_drift || die 'Изменены управляемые файлы подключения.'
+    CONNECTION_ERROR_STAGE=63
+  fi
   if [[ ! -x "$CADDY_BIN" || -L "$CADDY_BIN" ]] || ! caddy_has_forwardproxy "$CADDY_BIN"; then
     die 'Установленный Caddy не прошёл проверку.'
   fi
-  if [[ "$TLS_MODE" == 'existing' ]]; then
-    validate_existing_certificate
-  fi
-  if [[ "$CLI_DOMAIN_CHANGE" != 1 ]]; then validate_connection_dns "$PREVIOUS_DOMAIN"; fi
   PANEL_BASEPATH=$(manager_local basepath "$CADDY_CONFIG")
   local -a artifacts=()
   local candidate plan
@@ -3835,6 +3860,40 @@ apply_panel_connection_state() {
   plan=$(mktemp "${RUNTIME_DIR}/plan.XXXXXX")
   manager_local connection-plan "$SETTINGS_FILE" "$plan" "$DOMAIN" "$PROBE_SECRET" "$HTTP3_ENABLED" "$PROTECTED_SERVER_IPS" "$UOT_ENABLED" "$TFO_ENABLED" "${PANEL_CONNECTION_REQUEST_FIELDS[4]:-}"
   render_caddyfile "$plan" "$USERS_FILE" "$PANEL_BASEPATH" >"$candidate"
+  if [[ "$CLI_DOMAIN_CHANGE" != 1 ]]; then
+    local restart=0 status
+    if ! cmp -s -- "$candidate" "$CADDY_CONFIG"; then
+      caddy_cli "$CADDY_BIN" adapt --config "$candidate" --adapter caddyfile >/dev/null
+      restart=1
+    fi
+    CONNECTION_ERROR_STAGE=64
+    status=$(mktemp "${RUNTIME_DIR}/panel-status.XXXXXX")
+    render_panel_status "$plan" "$USERS_FILE" "$status"
+    begin_panel_user_transaction connection
+    install_file_atomically "$plan" "$SETTINGS_FILE" 0600 root root
+    install_file_atomically "$status" "$PANEL_STATUS_FILE" 0640 root "$PANEL_GROUP"
+    if (( restart )); then
+      CONNECTION_ERROR_STAGE=65
+      install_file_atomically "$candidate" "$CADDY_CONFIG" 0640 root "$SERVICE_GROUP"
+      : >"${CURRENT_BACKUP}/restart-caddy"
+      systemctl restart "$SERVICE_NAME"
+      CONNECTION_ERROR_STAGE=66
+      run_panel_user_health_checks
+    fi
+    CONNECTION_ERROR_STAGE=67
+    replace_client_bundle "$plan" "$USERS_FILE"
+    CONNECTION_ERROR_STAGE=68
+    install_panel_user_manifest
+    if [[ "$PREVIOUS_HTTP3" != "$HTTP3_ENABLED" ]]; then
+      CONNECTION_ERROR_STAGE=69
+      apply_firewall
+    fi
+    commit_transaction
+    CONNECTION_ERROR_STAGE=0
+    TRANSACTION_SCOPE=full
+    rm -rf --one-file-system -- "$CURRENT_BACKUP" || warn 'Не удалось удалить завершённый снимок подключения.'
+    return 0
+  fi
   artifacts=("$plan" "$USERS_FILE" "$candidate")
   begin_transaction
   install_candidate_config "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
@@ -4138,13 +4197,16 @@ panel_acl_change_command() {
 }
 
 panel_connection_change_command() {
+  CONNECTION_ERROR_STAGE=60
   noninteractive_guard
+  CONNECTION_ERROR_STAGE=61
   [[ -f "$SETTINGS_FILE" && ! -L "$SETTINGS_FILE" && -f "$USERS_FILE" && ! -L "$USERS_FILE" ]] ||
     die 'Управляемая конфигурация подключения не найдена.'
   parse_panel_connection_change_request
   load_settings
   load_users
   PREVIOUS_DOMAIN=$DOMAIN
+  PREVIOUS_HTTP3=$HTTP3_ENABLED
   DOMAIN=${PANEL_CONNECTION_REQUEST_FIELDS[0]}
   HTTP3_ENABLED=${PANEL_CONNECTION_REQUEST_FIELDS[1]}
   UOT_ENABLED=${PANEL_CONNECTION_REQUEST_FIELDS[2]:-$UOT_ENABLED}

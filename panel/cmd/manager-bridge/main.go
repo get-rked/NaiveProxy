@@ -331,7 +331,7 @@ func (b bridge) runConnectionChange(id string, encoded []byte) {
 	if succeeded {
 		b.updateOperation(id, "succeeded")
 	} else {
-		b.updateOperation(id, "failed")
+		b.updateOperationFailure(id, connectionFailure(ctx, err))
 	}
 }
 
