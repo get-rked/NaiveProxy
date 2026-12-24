@@ -26,6 +26,8 @@ type exitSpec struct {
 	AllowedIPs                                                   string `json:"AllowedIPs,omitempty"`
 	MTU                                                          int    `json:"MTU,omitempty"`
 	PersistentKeepalive                                          *int   `json:"PersistentKeepalive,omitempty"`
+	UOT                                                          uint8  `json:"UOT,omitempty"`
+	TFO                                                          bool   `json:"TFO,omitempty"`
 	Name, Type, Endpoint, Username, Secret, PublicKey, Addresses string
 	Disabled                                                     bool
 }
@@ -109,7 +111,9 @@ func (m *routeManager) compile(raw []byte) (*routeTable, error) {
 	}
 	for _, e := range cfg.Exits {
 		// Preserve route references without ever dialing a removed local proxy.
-		if e.Type == "warp-zero-trust" { e = exitSpec{Name: e.Name, Type: "retired", Disabled: true} }
+		if e.Type == "warp-zero-trust" {
+			e = exitSpec{Name: e.Name, Type: "retired", Disabled: true}
+		}
 		if !validName(e.Name) || !e.valid(m.handler) {
 			return nil, invalidRoute
 		}

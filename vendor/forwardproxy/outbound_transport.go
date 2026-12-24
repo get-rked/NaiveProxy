@@ -108,6 +108,9 @@ func (e exitSpec) permits(ip netip.Addr) bool {
 	return false
 }
 func (e exitSpec) valid(h *Handler) bool {
+	if (e.UOT != 0 && e.UOT != 2) || (e.Type != "naive" && (e.UOT != 0 || e.TFO)) {
+		return false
+	}
 	if e.Type == "retired" {
 		return e.Disabled && e == (exitSpec{Name: e.Name, Type: "retired", Disabled: true})
 	}
@@ -172,7 +175,7 @@ func (e *routeExit) connectNetwork(ctx context.Context, h *Handler, network, tar
 			return e.tunnel.dialNetwork(ctx, e.exitSpec, "", network, target)
 		}
 	}
-	if network == "udp" && !e.isWarp() && e.Type != "wireguard" {
+	if network == "udp" && !e.isWarp() && e.Type != "wireguard" && !(e.Type == "naive" && e.UOT == 2) {
 		return nil, noRoute
 	}
 	host, port, _ := net.SplitHostPort(e.Endpoint)
@@ -214,7 +217,7 @@ func (e *routeExit) connectNetwork(ctx context.Context, h *Handler, network, tar
 				return c, nil
 			}
 		case "naive", "https":
-			c, err := e.connectTLS(ctx, addr, host, target)
+			c, err := e.connectTLSNetwork(ctx, addr, host, network, target)
 			if err == nil {
 				return c, nil
 			}
@@ -248,12 +251,15 @@ func (c *streamExit) Close() error {
 	return c.Conn.Close()
 }
 
-func (e *routeExit) connectTLS(ctx context.Context, addr, host, target string) (net.Conn, error) {
+func (e *routeExit) connectTLSNetwork(ctx context.Context, addr, host, network, target string) (net.Conn, error) {
 	protocols := []string{"http/1.1"}
 	if e.Type == "naive" {
 		protocols = []string{"h2"}
 	}
 	d := tls.Dialer{Config: &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, NextProtos: protocols}}
+	if e.TFO && e.Type == "naive" {
+		d.NetDialer = fastOpenDialer()
+	}
 	c, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return nil, err
@@ -261,6 +267,9 @@ func (e *routeExit) connectTLS(ctx context.Context, addr, host, target string) (
 	if e.Type == "naive" && c.(*tls.Conn).ConnectionState().NegotiatedProtocol != "h2" {
 		c.Close()
 		return nil, noRoute
+	}
+	if network == "udp" {
+		return e.openUOT(ctx, c, target)
 	}
 	return e.openConnect(ctx, c, target)
 }
