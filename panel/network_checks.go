@@ -71,46 +71,64 @@ type exitObservation struct {
 	Checked         int64
 }
 
-func exitHealth(rows map[string]exitObservation, now int64) (string, string) {
-	if len(rows) == 0 {
-		return "skipped", "Нет выходов для проверки."
+type diagnosticExit struct {
+	Name     string
+	Disabled bool
+}
+
+func checkEnabledExits(ctx context.Context, exits []diagnosticExit, call func(context.Context, string, any, any) error) (string, string) {
+	pending := make(map[string]bool)
+	var failed []string
+	for _, e := range exits {
+		if e.Disabled || e.Name == "direct" {
+			continue
+		}
+		if ctx.Err() != nil {
+			return "error", "Истекло время запуска проверок."
+		}
+		var accepted bool
+		if call(ctx, "outbounds.check", map[string]string{"Name": e.Name}, &accepted) != nil || !accepted {
+			failed = append(failed, e.Name)
+			continue
+		}
+		pending[e.Name] = true
 	}
-	if direct, ok := rows["direct"]; ok && !direct.Testing && direct.Checked == 0 {
-		delete(rows, "direct")
-		if len(rows) == 0 {
-			return "skipped", "Доступен только Direct. Проверка выхода ещё не запускалась."
+	if len(pending)+len(failed) == 0 {
+		return "skipped", "Нет включённых внешних подключений."
+	}
+	passed := 0
+	// Caddy marks a probe as testing before acknowledging the command.
+	// Never use a previous result while a new probe is in progress.
+	tick := time.NewTicker(300 * time.Millisecond)
+	defer tick.Stop()
+	for len(pending) > 0 {
+		var rows map[string]exitObservation
+		if call(ctx, "outbounds.status", nil, &rows) != nil {
+			return "error", "Не удалось получить результаты проверок от Caddy."
+		}
+		for name := range pending {
+			row := rows[name]
+			if row.Testing {
+				continue
+			}
+			delete(pending, name)
+			if row.Checked > 0 && row.Online {
+				passed++
+			} else {
+				failed = append(failed, name)
+			}
+		}
+		if len(pending) > 0 {
+			select {
+			case <-ctx.Done():
+				return "error", fmt.Sprintf("Истекло время проверки. Без ответа — %d.", len(pending))
+			case <-tick.C:
+			}
 		}
 	}
-	var ok, failed, stale, pending, unknown int
-	for _, r := range rows {
-		switch {
-		case r.Testing:
-			pending++
-		case r.Checked <= 0:
-			unknown++
-		case now-r.Checked > 600 || r.Checked > now+60:
-			stale++
-		case !r.Online:
-			failed++
-		default:
-			ok++
-		}
+	detail := fmt.Sprintf("Успешно — %d", passed)
+	if len(failed) > 0 {
+		return "warning", detail + ". Не прошли проверку — " + strings.Join(failed, ", ")
 	}
-	level := "ok"
-	var notes []string
-	for _, item := range []struct {
-		label string
-		n     int
-	}{{"успешно", ok}, {"ошибки", failed}, {"устарели", stale}, {"в работе", pending}, {"без проверки", unknown}} {
-		if item.n > 0 {
-			notes = append(notes, fmt.Sprintf("%s — %d", item.label, item.n))
-		}
-	}
-	if failed+stale > 0 || (unknown > 0 && ok > 0) {
-		level = "warning"
-		notes = append(notes, "обновите проверку в серверной маршрутизации")
-	} else if ok == 0 {
-		level = "skipped"
-	}
-	return level, "Последние 10 минут · " + strings.Join(notes, ", ")
+	return "ok", detail
 }

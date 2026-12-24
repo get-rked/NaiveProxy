@@ -140,33 +140,17 @@ func (s *server) selfCheck(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	add("outbounds", "Исходящие подключения", func() (string, string) {
-		var rows map[string]exitObservation
-		if svc.call(ctx, "outbounds.status", nil, &rows) != nil {
-			return "error", "Нет связи с модулем маршрутизации Caddy."
-		}
 		var inventory struct {
 			Draft struct {
 				Config struct {
-					Exits []struct {
-						Name     string
-						Disabled bool
-					}
+					Exits []diagnosticExit
 				}
 			}
 		}
 		if svc.call(ctx, "outbounds.get", nil, &inventory) != nil {
 			return "error", "Не удалось прочитать конфигурацию серверной маршрутизации."
 		}
-		for _, e := range inventory.Draft.Config.Exits {
-			if e.Disabled {
-				delete(rows, e.Name)
-				continue
-			}
-			if _, ok := rows[e.Name]; !ok {
-				return "error", "Активный выход отсутствует в Caddy. Повторно примените серверную маршрутизацию."
-			}
-		}
-		return exitHealth(rows, time.Now().Unix())
+		return checkEnabledExits(ctx, inventory.Draft.Config.Exits, svc.call)
 	})
 	add("routing", "Маршрутизация sing-box", func() (string, string) {
 		var raw json.RawMessage
@@ -207,15 +191,14 @@ func (s *server) selfCheck(w http.ResponseWriter, r *http.Request) {
 			return run()
 		})
 	}
-	network("upstream", "Внешний прокси старого формата", func() (string, string) {
-		if cfg.Egress.Upstream == "" {
-			return "skipped", "Дополнительный прокси не настроен."
-		}
-		if checkUpstreamReachable(ctx, cfg.Egress.Upstream) != nil {
-			return "error", "Проверьте доступность внешнего прокси."
-		}
-		return "ok", "TCP-соединение установлено."
-	})
+	if cfg.Egress.Upstream != "" {
+		network("upstream", "Дополнительный прокси (upstream)", func() (string, string) {
+			if checkUpstreamReachable(ctx, cfg.Egress.Upstream) != nil {
+				return "error", "Проверьте доступность внешнего прокси."
+			}
+			return "ok", "TCP-соединение установлено."
+		})
+	}
 	var primary, secondary connectionDiagnostics
 	addresses := sync.OnceValues(func() ([]string, []string) { return resolvePair(ctx, domain, probe) })
 	for _, target := range []struct{ key, label, host string }{

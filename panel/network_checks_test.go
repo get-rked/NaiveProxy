@@ -27,19 +27,40 @@ func TestPanelDNSInventory(t *testing.T) {
 		t.Fatal(string(raw))
 	}
 }
-func TestExitResultsExpire(t *testing.T) {
-	for _, tc := range []struct {
-		row  exitObservation
-		want string
-	}{
-		{exitObservation{}, "skipped"}, {exitObservation{Testing: true}, "skipped"}, {exitObservation{Checked: 1, Online: true}, "warning"}, {exitObservation{Checked: 999}, "warning"}, {exitObservation{Checked: 999, Online: true}, "ok"},
-	} {
-		got, _ := exitHealth(map[string]exitObservation{"node": tc.row}, 1000)
-		if got != tc.want {
-			t.Fatal(tc, got)
+func TestDiagnosticExitProbes(t *testing.T) {
+	exits := []diagnosticExit{{Name: "direct"}, {Name: "off", Disabled: true}, {Name: "one"}, {Name: "two"}}
+	var started []string
+	polls := 0
+	call := func(ctx context.Context, op string, input, output any) error {
+		switch op {
+		case "outbounds.check":
+			started = append(started, input.(map[string]string)["Name"])
+			*output.(*bool) = true
+		case "outbounds.status":
+			polls++
+			*output.(*map[string]exitObservation) = map[string]exitObservation{
+				"one": {Testing: polls == 1, Online: polls == 1, Checked: 1},
+				"two": {Online: true, Checked: 2},
+			}
+		default:
+			t.Fatal(op)
 		}
+		return nil
+	}
+	state, detail := checkEnabledExits(context.Background(), exits, call)
+	if state != "warning" || !strings.Contains(detail, "one") || polls != 2 || !reflect.DeepEqual(started, []string{"one", "two"}) {
+		t.Fatal(state, detail, started, polls)
+	}
+	state, _ = checkEnabledExits(context.Background(), exits[3:], call)
+	if state != "ok" {
+		t.Fatal(state)
+	}
+	state, _ = checkEnabledExits(context.Background(), exits[:2], nil)
+	if state != "skipped" {
+		t.Fatal(state)
 	}
 }
+
 func TestCertificateWarningWindow(t *testing.T) {
 	for _, days := range []int{0, 14, 15, 90} {
 		state, _ := tlsHealth(connectionDiagnostics{TLSValid: true, DaysRemaining: days, NotAfter: time.Now().AddDate(0, 0, days).Format(time.RFC3339)})
