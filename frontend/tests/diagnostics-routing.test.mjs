@@ -24,3 +24,11 @@ test("routing editor preserves disabled rows and notes across import and reorder
  assert.throws(()=>parseExport(JSON.stringify({...cfg,password:"private"})));
  assert.throws(()=>parseExport(JSON.stringify({...cfg,rules:[...rules,rules[1]]})));
 });
+
+import {groupChecks,retryKeys} from "../src/features/diagnostics/checks.ts";
+test("diagnostics prioritizes failing sections and retains unknown checks",()=>{
+ const items=[{key:"storage",status:"ok"},{key:"renewal",status:"warning"},{key:"control",status:"error"},{key:"extension",status:"ok"}];
+ assert.deepEqual(groupChecks(items).map(([,rows])=>rows[0].key),["control","renewal","storage","extension"]);
+ assert.deepEqual(retryKeys(["domain","domain"]),["domain","probe"]);
+ assert.deepEqual(retryKeys(["profile"]),["profile"]);
+});

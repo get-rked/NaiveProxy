@@ -1911,7 +1911,8 @@ PrivateTmp=true
 PrivateDevices=true
 ProtectSystem=strict
 ProtectHome=true
-ReadOnlyPaths=${PANEL_STATUS_FILE}
+# The status file is replaced atomically. Mount its parent so readers see the new inode.
+ReadOnlyPaths=${PANEL_STATE_DIR}
 ReadWritePaths=${PANEL_AUTH_DIR} ${HISTORY_DIR}
 NoNewPrivileges=true
 ProtectKernelTunables=true

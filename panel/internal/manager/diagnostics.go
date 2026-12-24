@@ -152,7 +152,7 @@ func diagnose(a []string) error {
 	report("TCP/UDP listeners", probe("listeners"))
 	report("Панель: локальный HTTP API", run("", "curl", "-q", "-fsS", "--max-time", "5", "http://127.0.0.1:8787/api/health"))
 	report("Manager bridge: Unix socket API", sock.cli("health", nil))
-	for _, check := range [][2]string{{"control", "Сокет управления"}, {"storage", "Диск"}, {"traffic", "Учёт трафика"}, {"policies", "Политики"}, {"subscriptions", "Подписки"}, {"backups", "Резервные копии"}} {
+	for _, check := range [][2]string{{"renewal","Продление TLS для обоих доменов"},{"profile","Сборка профиля sing-box"},{"integrity","Файлы подключения"},{"control", "Сокет управления"}, {"storage", "Диск"}, {"traffic", "Учёт трафика"}, {"policies", "Политики"}, {"subscriptions", "Подписки"}, {"backups", "Резервные копии"}} {
 		item, err := sock.call("diagnostics.local", fields{"key": check[0]})
 		status, _ := item["status"].(string)
 		tag, ok := map[string]string{"ok": " OK ", "error": "FAIL", "warning": "WARN", "skipped": "SKIP"}[status]

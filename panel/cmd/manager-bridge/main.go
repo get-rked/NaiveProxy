@@ -22,7 +22,6 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -56,8 +55,6 @@ type connectionSnapshot struct {
 	Name string `json:"name"`
 	Domain string `json:"domain"`
 	ProbeDomain string `json:"probe_domain"`
-	ResolvedIPs []string `json:"resolved_ips"`
-	ProbeResolvedIPs []string `json:"probe_resolved_ips"`
 	Port int `json:"port"`
 	Protocols []string `json:"protocols"`
 }
@@ -161,14 +158,7 @@ func (b bridge) handle(req request) response {
 		if err != nil {
 			return response{Error: "connection metadata is unavailable"}
 		}
-		for i:=range snapshot.Connections {
-            c:=&snapshot.Connections[i]
-            probe:=make(chan []string,1)
-            go func(domain string){probe<-resolveDomainIPs(domain)}(c.ProbeDomain)
-            c.ResolvedIPs=resolveDomainIPs(c.Domain)
-            c.ProbeResolvedIPs=<-probe
-        }
-        return response{OK: true, Data: map[string][]connectionSnapshot{"connections": snapshot.Connections}}
+		return response{OK: true, Data: map[string][]connectionSnapshot{"connections": snapshot.Connections}}
 	case "acl.get":
 		if len(req.Payload) != 0 && string(req.Payload) != "null" {
 			return response{Error: "operation does not accept a payload"}
@@ -848,29 +838,6 @@ func (b bridge) readSnapshot() (statusSnapshot, error) {
 		}
 	}
 	return snapshot, nil
-}
-
-func resolveDomainIPs(domain string) []string {
-	if domain == "" {
-		return []string{}
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	addresses, err := net.DefaultResolver.LookupIPAddr(ctx, domain)
-	if err != nil {
-		return []string{}
-	}
-	unique := make(map[string]bool, len(addresses))
-	result := make([]string, 0, len(addresses))
-	for _, address := range addresses {
-		value := address.IP.String()
-		if value != "" && !unique[value] {
-			unique[value] = true
-			result = append(result, value)
-		}
-	}
-	sort.Strings(result)
-	return result
 }
 
 func serveConnection(conn net.Conn, b bridge) {

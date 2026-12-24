@@ -127,3 +127,8 @@ func resources(op string, a []string) error {
 	}
 	return os.WriteFile(a[1], append(data, '\n'), 0600)
 }
+
+// VerifyPanelResources mirrors the checks performed before connection edits.
+func VerifyPanelResources(dir, status, clients string) error {
+	return resources("verify-resources", []string{filepath.Join(dir, "manifest.json"), dir, filepath.Join(dir, "settings.json"), filepath.Join(dir, "users.tsv"), filepath.Join(dir, "Caddyfile"), filepath.Dir(status), status, clients})
+}

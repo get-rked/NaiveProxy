@@ -4,7 +4,7 @@ import {EditOutlined,SafetyCertificateOutlined} from "@ant-design/icons";
 import type {ClientOptions,Status,Conn,ConnectionDiagnostics,ConnectionTLSDetails,ConnectionUpdate} from "../../shared/models";
 type Props={status?:Status;connections:Conn[];diagnostic?:ConnectionDiagnostics;onCheckTLS:()=>void;onUpdateConnection:(values:ConnectionUpdate)=>void};
 const date=(v?:string)=>v?new Date(v).toLocaleString("ru-RU"):"—";
-function CertificateCard({title,data}:{title:string;data?:ConnectionTLSDetails}){
+export function CertificateCard({title,data}:{title:string;data?:ConnectionTLSDetails}){
  if(!data)return <Card size="small" title={title}><Typography.Text type="secondary">Нажмите «Проверить TLS», чтобы получить данные сертификата.</Typography.Text></Card>;
  const statusColor=data.tls_valid?"success":data.status==="checking"?"processing":"error";
  return <Card size="small" title={<Space>{title}<Tag color={statusColor}>{data.tls_valid?"Сертификат действителен":data.status}</Tag></Space>}>
@@ -35,7 +35,7 @@ function CertificateCard({title,data}:{title:string;data?:ConnectionTLSDetails})
 export default function ConnectionsPage({status,connections,diagnostic,onCheckTLS,onUpdateConnection}:Props){
  const [tlsOpen,setTlsOpen]=useState(false),[editOpen,setEditOpen]=useState(false);
  const [form]=Form.useForm();
- const rows=connections.map(c=>({key:c.id,domain:c.domain,probe:c.probe_domain||"—",transport:c.protocols.join(" / "),ip:c.resolved_ips?.join(", ")||"—",state:status?.status==="configured"?"ready":"—"}));
+ const rows=connections.map(c=>({key:c.id,domain:c.domain,probe:c.probe_domain||"—",transport:c.protocols.join(" / "),ip:c.resolved_ips??[],state:status?.status==="configured"?"ready":"—"}));
  const h3=Form.useWatch("http3",form)==="true";
  const quic=Form.useWatch("quic",form) && h3;
  const openEdit=()=>{
@@ -47,7 +47,7 @@ export default function ConnectionsPage({status,connections,diagnostic,onCheckTL
  {title:"Домен подключения",dataIndex:"domain",render:(v:string)=><Typography.Text strong>{v}</Typography.Text>},
  {title:"Self-SNI / probe",dataIndex:"probe"},
  {title:"Транспорт",dataIndex:"transport",render:(v:string)=><Tag color="cyan">{v}</Tag>},
- {title:"IP",dataIndex:"ip"},
+ {title:"IP подключения",dataIndex:"ip",render:(ips:string[])=>ips.length?<div style={{overflowWrap:"anywhere",whiteSpace:"normal",maxWidth:220}}>{ips.map(ip=><div key={ip}>{ip}</div>)}</div>:<Tag color="warning">DNS не ответил</Tag>},
  {title:"Статус",dataIndex:"state",render:(v:string)=><Tag color={v==="ready"?"success":"default"}>{v==="ready"?"Готово":v}</Tag>},
  {title:"Действия",width:180,render:()=> <Space wrap><Button size="small" icon={<SafetyCertificateOutlined/>} onClick={()=>{setTlsOpen(true);onCheckTLS()}}>TLS</Button><Button size="small" icon={<EditOutlined/>} onClick={openEdit}>Изменить</Button></Space>}
  ]} locale={{emptyText:"Домены ещё не добавлены"}}/></Card>
@@ -79,7 +79,7 @@ export default function ConnectionsPage({status,connections,diagnostic,onCheckTL
  <Form.Item name="mtu" label="MTU клиентского TUN, байты" extra="1280–9000. Пустое поле оставляет выбор клиенту." rules={[{type:"integer",min:1280,max:9000,message:"Введите целое число от 1280 до 9000"}]}>
  <InputNumber controls={false} style={{width:"100%"}} placeholder="Автоматически"/>
  </Form.Item>
- <Typography.Text type="secondary">После изменения транспорта конфигурация будет проверена, затем служба прокси перезапустится.</Typography.Text>
+ <Typography.Text type="secondary">Caddy перезапустится только при изменении серверной конфигурации.</Typography.Text>
  </Form>
  </Modal>
  </>;
