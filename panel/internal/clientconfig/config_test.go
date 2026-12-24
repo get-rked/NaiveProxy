@@ -41,7 +41,11 @@ func TestTransportOptions(t *testing.T) {
 	for _, uot := range []bool{false, true} {
 		for _, tfo := range []bool{false, true} {
 			p := Profile{Server: "proxy.example.com", Port: 443, Username: "alice", Password: "pw", UOT: uot, TFO: &tfo}
-			_, link := p.links()
+			naive, link := p.links()
+			parsed, err := Parse(naive)
+			if err != nil || parsed.UOT != uot || (parsed.TFO == nil || *parsed.TFO) != tfo {
+				t.Fatal(naive, err)
+			}
 			if strings.Contains(link, "&uot=2") != uot || strings.Contains(link, "&tfo=1") != tfo {
 				t.Fatal(link)
 			}

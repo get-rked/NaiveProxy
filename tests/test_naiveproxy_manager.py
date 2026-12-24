@@ -1678,6 +1678,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         )
         shadow = (output / "shadowrocket-001-alice.uri").read_text()
         self.assertIn("?padding=1&uot=2#alice", shadow)
+        self.assertIn("?padding=1&uot=2#alice", (output / "naive-001-alice.uri").read_text())
         self.assertNotIn("tfo=", shadow)
         outbound = json.loads((output / "sing-box-001-alice-h2.json").read_text())["outbounds"][0]
         self.assertEqual(outbound["udp_over_tcp"], {"enabled": True, "version": 2})
@@ -1702,7 +1703,7 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertEqual(decoded, "alice:Abcdefghijk1_234@proxy.example.com:443")
         self.assertTrue(query.startswith("padding=1&tfo=1#alice"))
         naive = (output / "naive-001-alice.uri").read_text(encoding="utf-8").strip()
-        self.assertTrue(naive.startswith("naive+https://alice:Abcdefghijk1_234@proxy.example.com:443#alice"))
+        self.assertTrue(naive.startswith("naive+https://alice:Abcdefghijk1_234@proxy.example.com:443?padding=1&tfo=1#alice"))
         self.assertEqual((output / "naive-001-alice.png").read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
         self.assertEqual((output / "shadowrocket-001-alice.png").read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
 

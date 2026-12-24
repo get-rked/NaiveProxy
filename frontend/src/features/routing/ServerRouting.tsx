@@ -818,6 +818,7 @@ function Editor() {
                 label={
                   isWG ? "Профиль WireGuard · один Peer" : "Ссылка naive+https"
                 }
+                extra={editing.Type==="naive" ? (editing.UOT===2?"TCP и UDP через UoT v2":"Только TCP. Для UDP импортируйте ссылку с uot=2.") : undefined}
               >
                 <Input.TextArea
                   autoComplete="off"

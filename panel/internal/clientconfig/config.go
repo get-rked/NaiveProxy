@@ -71,7 +71,7 @@ func (p Profile) links() (string, string) {
 	if p.TFO == nil || *p.TFO {
 		params += "&tfo=1"
 	}
-	return "naive+https://" + label + ":" + escape(p.Password) + "@" + addr + "#" + label,
+	return "naive+https://" + label + ":" + escape(p.Password) + "@" + addr + params + "#" + label,
 		"http2://" + encoded + params + "#" + label
 }
 

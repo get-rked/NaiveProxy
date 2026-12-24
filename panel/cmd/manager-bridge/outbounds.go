@@ -20,6 +20,8 @@ type outboundExit struct {
 	AllowedIPs                                                   string `json:"AllowedIPs,omitempty"`
 	MTU                                                          int    `json:"MTU,omitempty"`
 	PersistentKeepalive                                          *int   `json:"PersistentKeepalive,omitempty"`
+	UOT                                                          uint8  `json:"UOT,omitempty"`
+	TFO                                                          bool   `json:"TFO,omitempty"`
 	Name, Type, Endpoint, Username, Secret, PublicKey, Addresses string
 	Disabled                                                     bool
 }
@@ -85,6 +87,9 @@ func (d *outboundDraft) merge(prev outboundDraft) error {
 		return badOutbound
 	}
 	for i, e := range d.Config.Exits {
+		if (e.UOT != 0 && e.UOT != 2) || (e.Type != "naive" && (e.UOT != 0 || e.TFO)) {
+			return badOutbound
+		}
 		if e.Secret != "" {
 			continue
 		}

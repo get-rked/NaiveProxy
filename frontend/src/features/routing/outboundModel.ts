@@ -3,6 +3,8 @@ export type Exit = {
   Name: string;
   Type: string;
   Endpoint: string;
+  UOT?: 2;
+  TFO?: boolean;
   Username: string;
   Secret: string;
   PublicKey: string;
@@ -50,8 +52,16 @@ export function parseProfile(raw: string, type: string): Exit {
       !url.hostname
     )
       throw Error("Нужна ссылка naive+https с логином и паролем");
+    const params = url.searchParams;
+    for (const [key, expected] of [["uot","2"],["padding","1"],["tfo","1"]]) {
+      const values = params.getAll(key);
+      if (values.length > 1 || (values.length && values[0] !== expected))
+        throw Error("Некорректный параметр " + key + " в ссылке NaiveProxy");
+    }
     return {
       ...e,
+      ...(params.has("uot") ? {UOT: 2 as const} : {}),
+      ...(params.has("tfo") ? {TFO:true} : {}),
       Endpoint: url.hostname + ":" + (url.port || 443),
       Username: decodeURIComponent(url.username),
       Secret: decodeURIComponent(url.password),
