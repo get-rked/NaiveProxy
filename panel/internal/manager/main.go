@@ -42,7 +42,7 @@ func dispatch(args []string) error {
 		if len(a) == 3 {
 			return clientconfig.RenderLegacy(a[0], a[1], a[2])
 		}
-	case "verify-resources", "stage-resources":
+	case "verify-resources", "stage-resources", "stage-client-resources":
 		return resources(op, a)
 	case "clients":
 		if len(a) == 3 {

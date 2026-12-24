@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"naiveproxy-panel/internal/accounts"
+	"naiveproxy-panel/internal/clientconfig"
 	"net"
 	"os"
 	"path/filepath"
@@ -94,10 +95,28 @@ func settings(op string, a []string) error {
 	switch op {
 	case "connection.update":
 		h3, ok := p["http3"].(bool)
-		if !domain(name) || len(p) != 2 || !ok {
+		uot, u := p["uot"].(bool)
+		tfo, t := p["tfo"].(bool)
+		var options []byte
+		if raw, exists := p["client_options"]; exists {
+			text, _ := raw.(string)
+			client, err := clientconfig.ParseOptions(text, h3)
+			if err != nil || !u || !t {
+				return invalid
+			}
+			options, _ = json.Marshal(client)
+			delete(p, "client_options")
+		}
+		if !domain(name) || (len(p) != 2 && !(len(p) == 4 && u && t)) || !ok {
 			return invalid
 		}
 		fmt.Printf("%s\n%t\n", name, h3)
+		if u && t {
+			fmt.Printf("%t\n%t\n", uot, tfo)
+		}
+		if options != nil {
+			fmt.Println(string(options))
+		}
 	case "decoy.update":
 		html, _ := p["html"].(string)
 		if !domain(name) || len(p) != 2 || html == "" || len(html) > 2<<20 || strings.ContainsRune(html, 0) {

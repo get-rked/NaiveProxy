@@ -69,7 +69,16 @@ const modes = [
   { value: "balance", label: "По очереди" },
   { value: "urltest", label: "По задержке" },
 ];
-export function UserExit({ user }: { user: string }) {
+export async function assignNewUserExit(user: string, value: string) {
+  const { draft } = await $<Snapshot>(url);
+  if (!targets(draft.Config).includes(value)) throw Error("Маршрут недоступен");
+  await post<Draft>(url, {
+    ...draft,
+    Config: assign(draft.Config, user, value),
+  });
+}
+
+export function UserExit({ user }: { user?: string }) {
   const [draft, set] = useState<Draft>(),
     [busy, wait] = useState(false);
   useEffect(() => {
@@ -91,15 +100,23 @@ export function UserExit({ user }: { user: string }) {
       </Typography.Text>
     );
   const c = draft.Config;
+  const choices = [
+    { value: "", label: "По правилам сервера" },
+    ...options(targets(c)),
+  ];
+  const label = "Исходящее подключение";
+  if (user === undefined)
+    return (
+      <Form.Item label={label} name="outbound" initialValue="">
+        <Select options={choices} />
+      </Form.Item>
+    );
   return (
-    <Form.Item label="Исходящее подключение · применяется сразу">
+    <Form.Item label={label}>
       <Select
         disabled={busy}
         value={Object.hasOwn(c.Users, user) ? c.Users[user] : ""}
-        options={[
-          { value: "", label: "По правилам сервера" },
-          ...options(targets(c)),
-        ]}
+        options={choices}
         onChange={async (value) => {
           wait(true);
           try {
@@ -818,6 +835,7 @@ function Editor() {
                 label={
                   isWG ? "Профиль WireGuard · один Peer" : "Ссылка naive+https"
                 }
+                extra={editing.Type==="naive" ? (editing.UOT===2?"TCP и UDP через UoT v2":"Только TCP. Для UDP импортируйте ссылку с uot=2.") : undefined}
               >
                 <Input.TextArea
                   autoComplete="off"

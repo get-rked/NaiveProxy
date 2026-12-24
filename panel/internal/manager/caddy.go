@@ -4,6 +4,7 @@ package manager
 
 import (
 	"naiveproxy-panel/internal/accounts"
+	"naiveproxy-panel/internal/clientconfig"
 
 	"encoding/json"
 	"errors"
@@ -20,8 +21,11 @@ import (
 
 type Plan struct {
 	Server struct {
+		Client    *clientconfig.Options `json:"client"`
 		Domain    string
 		HTTP3     bool
+		UOT       bool
+		TFO       *bool
 		Port      int      `json:"listen_port"`
 		Redirects bool     `json:"auto_https_redirects"`
 		Protected []string `json:"protected_addresses"`
@@ -263,6 +267,9 @@ func render(a []string) error {
 	}
 	protectedHosts := strings.Join(protected, " ")
 	line("            hardened_acl %s\n            acl_preset %s", protectedHosts, e.Preset)
+	if s.UOT {
+		line("            uot_v2")
+	}
 	if e.Mode != "unrestricted" {
 		var ports []string
 		for _, port := range e.Ports {

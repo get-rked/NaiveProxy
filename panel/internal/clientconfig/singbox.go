@@ -11,7 +11,7 @@ import (
 func (profile Profile) SingBox(directDNS, proxyDNS, tlsName string, apply func(map[string]any)) (string, error) {
 	server, port := profile.Server, profile.Port
 	const outboundTag = "naive-out"
-	outbound := profile.Outbound(outboundTag, false)
+	outbound := profile.Outbound(outboundTag, profile.Options != nil && profile.Options.QUIC)
 	outbound["domain_resolver"] = "bootstrap-dns"
 	// sing-box GUI clients on iOS need a complete VPN configuration, not
 	// merely an outbound definition. The TUN inbound is consumed by the
@@ -45,10 +45,16 @@ func (profile Profile) SingBox(directDNS, proxyDNS, tlsName string, apply func(m
 			"auto_detect_interface": true,
 			"rules": []any{
 				map[string]any{"port": 53, "action": "hijack-dns"},
-				map[string]any{"network": "udp", "action": "reject"},
 			},
 			"final": outboundTag,
 		},
+	}
+	if o := profile.Options; o != nil && o.MTU != 0 {
+		result["inbounds"].([]any)[0].(map[string]any)["mtu"] = o.MTU
+	}
+	if !profile.UOT {
+		route := result["route"].(map[string]any)
+		route["rules"] = append(route["rules"].([]any), map[string]any{"network": "udp", "action": "reject"})
 	}
 	apply(result)
 	// Subscription refresh is an ordinary HTTPS request made by the client

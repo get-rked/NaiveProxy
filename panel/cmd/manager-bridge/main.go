@@ -1,6 +1,7 @@
 package main
 
 import (
+ "naiveproxy-panel/internal/clientconfig"
  "naiveproxy-panel/internal/manager"
  "naiveproxy-panel/internal/accounts"
 	"bufio"
@@ -21,7 +22,6 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -55,8 +55,6 @@ type connectionSnapshot struct {
 	Name string `json:"name"`
 	Domain string `json:"domain"`
 	ProbeDomain string `json:"probe_domain"`
-	ResolvedIPs []string `json:"resolved_ips"`
-	ProbeResolvedIPs []string `json:"probe_resolved_ips"`
 	Port int `json:"port"`
 	Protocols []string `json:"protocols"`
 }
@@ -68,6 +66,9 @@ type statusSnapshot struct {
 		Domain string `json:"domain"`
 		ListenPort int `json:"listen_port"`
 		HTTP3 bool `json:"http3"`
+		UOT bool `json:"uot"`
+		TFO *bool `json:"tfo"`
+		Client *clientconfig.Options `json:"client,omitempty"`
 	} `json:"server"`
 }
 
@@ -143,7 +144,7 @@ func (b bridge) handle(req request) response {
 		if len(req.Payload)!=0 && string(req.Payload)!="null" {return response{Error:"unexpected payload"}}
 		p,err:=b.readClientRouting();if err!=nil{return response{Error:"routing settings unavailable"}};return response{OK:true,Data:p}
 	case "routing.preview":
-        return previewRouting(req)
+        return b.previewRouting(req)
     case "routing.update":
 		return b.updateClientRouting(req)
 	case "decoy.get":
@@ -157,14 +158,7 @@ func (b bridge) handle(req request) response {
 		if err != nil {
 			return response{Error: "connection metadata is unavailable"}
 		}
-		for i:=range snapshot.Connections {
-            c:=&snapshot.Connections[i]
-            probe:=make(chan []string,1)
-            go func(domain string){probe<-resolveDomainIPs(domain)}(c.ProbeDomain)
-            c.ResolvedIPs=resolveDomainIPs(c.Domain)
-            c.ProbeResolvedIPs=<-probe
-        }
-        return response{OK: true, Data: map[string][]connectionSnapshot{"connections": snapshot.Connections}}
+		return response{OK: true, Data: map[string][]connectionSnapshot{"connections": snapshot.Connections}}
 	case "acl.get":
 		if len(req.Payload) != 0 && string(req.Payload) != "null" {
 			return response{Error: "operation does not accept a payload"}
@@ -214,6 +208,9 @@ type userChangePayload struct {
 type connectionChangePayload struct {
 	Domain string `json:"domain"`
 	HTTP3 *bool `json:"http3"`
+	UOT *bool `json:"uot"`
+	TFO *bool `json:"tfo"`
+	ClientOptions string `json:"client_options,omitempty"`
 }
 
 func (b bridge) startConnectionChange(req request) response {
@@ -231,10 +228,13 @@ func (b bridge) startConnectionChange(req request) response {
 	case "connection.update":
 		var payload connectionChangePayload
 		if err := decoder.Decode(&payload); err != nil || decoder.Decode(new(any)) != io.EOF ||
-			payload.HTTP3 == nil || !validConnectionDomain(payload.Domain) {
+			payload.HTTP3 == nil || (payload.UOT == nil) != (payload.TFO == nil) || !validConnectionDomain(payload.Domain) {
 			return response{Error: "invalid connection change request"}
-		}
-	default: return response{Error:"invalid configuration change"}
+  }
+  if payload.ClientOptions!=""{
+   if _,err:=clientconfig.ParseOptions(payload.ClientOptions,*payload.HTTP3);err!=nil||payload.UOT==nil{return response{Error:"invalid client options"}}
+  }
+ default: return response{Error:"invalid configuration change"}
 	}
 	if err := validateManagerCommand(b.managerCommand); err != nil {
 		return response{Error: "connection management is unavailable"}
@@ -321,7 +321,7 @@ func (b bridge) runConnectionChange(id string, encoded []byte) {
 	if succeeded {
 		b.updateOperation(id, "succeeded")
 	} else {
-		b.updateOperation(id, "failed")
+		b.updateOperationFailure(id, connectionFailure(ctx, err))
 	}
 }
 
@@ -838,29 +838,6 @@ func (b bridge) readSnapshot() (statusSnapshot, error) {
 		}
 	}
 	return snapshot, nil
-}
-
-func resolveDomainIPs(domain string) []string {
-	if domain == "" {
-		return []string{}
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	addresses, err := net.DefaultResolver.LookupIPAddr(ctx, domain)
-	if err != nil {
-		return []string{}
-	}
-	unique := make(map[string]bool, len(addresses))
-	result := make([]string, 0, len(addresses))
-	for _, address := range addresses {
-		value := address.IP.String()
-		if value != "" && !unique[value] {
-			unique[value] = true
-			result = append(result, value)
-		}
-	}
-	sort.Strings(result)
-	return result
 }
 
 func serveConnection(conn net.Conn, b bridge) {

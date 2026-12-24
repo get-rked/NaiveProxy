@@ -15,8 +15,22 @@ import (
 func Parse(link string) (Profile, error) {
 	var p Profile
 	u, err := url.Parse(strings.TrimSpace(link))
-	if err != nil || u.Scheme != "naive+https" || u.User == nil || u.Hostname() == "" || u.RawQuery != "" || u.Path != "" {
+	if err != nil || u.Scheme != "naive+https" || u.User == nil || u.Hostname() == "" || u.Path != "" {
 		return p, errors.New("invalid NaiveProxy URI")
+	}
+	params, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return Profile{}, errors.New("invalid NaiveProxy options")
+	}
+	for key, values := range params {
+		expected, known := map[string]string{"padding": "1", "uot": "2", "tfo": "1"}[key]
+		if !known || len(values) != 1 || values[0] != expected {
+			return Profile{}, errors.New("invalid NaiveProxy option")
+		}
+	}
+	p.UOT = params.Has("uot")
+	if params.Has("padding") && !params.Has("tfo") {
+		p.TFO = new(bool)
 	}
 	p.Username = u.User.Username()
 	p.Password, _ = u.User.Password()

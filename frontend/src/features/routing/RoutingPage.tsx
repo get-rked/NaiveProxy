@@ -91,7 +91,7 @@ export default function RoutingPage(){
   <Typography.Paragraph type="secondary">Правила проверяются сверху вниз. geo: — доменные зоны страны и GeoIP (или именованный сетевой набор), geosite: — домены сервиса и IP, если есть соответствующий набор, domain: — домен и поддомены, ip: — IP/CIDR, asn: — номер автономной системы. DNS сначала сопоставляет домены, затем IP/ASN по ответу резолвера. Блокировка BitTorrent имеет приоритет над правилами таблицы и применяется только к распознанному протоколу, без автоматической блокировки сайтов и DNS.</Typography.Paragraph>
   <RoutingTools cfg={cfg} busy={saving||loading} onDraft={draft=>{patch(draft);message.success("Черновик загружен. Проверьте правила перед сохранением.")}}/>
   <RuleTable rows={rows.map(r=>({...r,label:ruleLabel(r)}))} fallback="proxy" saving={saving} openEditor={openEditor} onMove={(from,to)=>setRows(moveRule(rows,from,to))} onToggle={(index,disabled)=>setRows(rows.map((v,i)=>i===index?{...v,disabled}:v))} onDelete={index=>setRows(rows.filter((_,i)=>i!==index))}/>
-  <Typography.Paragraph type="secondary" style={{marginTop:8,marginBottom:0}}>Не поддерживаемый NaiveProxy UDP отклоняется. Для Direct UDP разрешён. Блокировка по протоколу не гарантирует обнаружение зашифрованного или замаскированного трафика.</Typography.Paragraph>
+  <Typography.Paragraph type="secondary" style={{marginTop:8,marginBottom:0}}>Для UDP через прокси включите UoT v2 в разделе «Подключения». При выключенном UoT такие пакеты отклоняются. Для Direct UDP разрешён. Блокировка по протоколу не гарантирует обнаружение зашифрованного или замаскированного трафика.</Typography.Paragraph>
  </>}
  </Card>
  <Card title="Двойной DNS">{cfg&&<Space direction="vertical" size="middle" style={{width:"100%"}}>

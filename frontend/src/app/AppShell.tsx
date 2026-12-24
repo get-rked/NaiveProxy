@@ -55,7 +55,7 @@ export default function AppShell(props:Props){
  {active==="acl"&&<ACLPage/>}
  {active==="routing"&&<RoutingPage/>}
  {active==="backups"&&<BackupsPage/>}
- {active==="diagnostics"&&<DiagnosticsPage diagnostic={props.diagnostic} onCheckTLS={props.onCheckTLS}/> }
+ {active==="diagnostics"&&<DiagnosticsPage/> }
  {active==="security"&&<SecurityPage users={props.users}/>}
  {active==="audit"&&<AuditPage/>}
  {active==="updates"&&<UpdatesPage/>}

@@ -26,6 +26,8 @@ type exitSpec struct {
 	AllowedIPs                                                   string `json:"AllowedIPs,omitempty"`
 	MTU                                                          int    `json:"MTU,omitempty"`
 	PersistentKeepalive                                          *int   `json:"PersistentKeepalive,omitempty"`
+	UOT                                                          uint8  `json:"UOT,omitempty"`
+	TFO                                                          bool   `json:"TFO,omitempty"`
 	Name, Type, Endpoint, Username, Secret, PublicKey, Addresses string
 	Disabled                                                     bool
 }
@@ -109,7 +111,9 @@ func (m *routeManager) compile(raw []byte) (*routeTable, error) {
 	}
 	for _, e := range cfg.Exits {
 		// Preserve route references without ever dialing a removed local proxy.
-		if e.Type == "warp-zero-trust" { e = exitSpec{Name: e.Name, Type: "retired", Disabled: true} }
+		if e.Type == "warp-zero-trust" {
+			e = exitSpec{Name: e.Name, Type: "retired", Disabled: true}
+		}
 		if !validName(e.Name) || !e.valid(m.handler) {
 			return nil, invalidRoute
 		}
@@ -310,13 +314,17 @@ func (t *routeTable) candidates(n string) []string {
 	return a
 }
 func (t *routeTable) dial(ctx context.Context, n, address string) (net.Conn, error) {
+	return t.dialNetwork(ctx, "tcp", n, address)
+}
+
+func (t *routeTable) dialNetwork(ctx context.Context, network, n, address string) (net.Conn, error) {
 	for _, name := range t.candidates(n) {
 		e := t.exits[name]
 		if e == nil || e.Disabled || ctx.Err() != nil {
 			continue
 		}
 		attempt, cancel := context.WithTimeout(ctx, 10*time.Second)
-		c, err := e.connect(attempt, t.handler, address)
+		c, err := e.connectNetwork(attempt, t.handler, network, address)
 		cancel()
 		if err == nil {
 			return &countedExit{Conn: c, e: e}, nil

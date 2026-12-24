@@ -251,7 +251,7 @@ func countryDomainSuffixes(code string) []string {
  return nil
 }
 
-func applyClientRouting(config map[string]any,p clientRouting) {
+func applyClientRouting(config map[string]any,p clientRouting,uot bool) {
  route:=config["route"].(map[string]any)
  route["default_domain_resolver"]="remote-dns"
  if !p.Enabled {return}
@@ -281,7 +281,7 @@ func applyClientRouting(config map[string]any,p clientRouting) {
  addRoute:=func(m map[string]any,action string){
   if action=="block"{m["action"]="reject"}else{
    m["action"]="route";m["outbound"]="direct"
-   if action=="proxy"{m["outbound"]="naive-out";reject:=clone(m);delete(reject,"outbound");reject["network"]="udp";reject["action"]="reject";rules=append(rules,reject)}
+   if action=="proxy"{m["outbound"]="naive-out";if !uot{reject:=clone(m);delete(reject,"outbound");reject["network"]="udp";reject["action"]="reject";rules=append(rules,reject)}}
   }
   rules=append(rules,m)
  }
@@ -373,7 +373,7 @@ func applyClientRouting(config map[string]any,p clientRouting) {
   route["rule_set"]=sets
   config["http_clients"]=[]any{map[string]any{"tag":"rules-http","detour":"naive-out"}};route["default_http_client"]="rules-http"
  }
- rules=append(rules,map[string]any{"network":"udp","action":"reject"})
+ if !uot {rules=append(rules,map[string]any{"network":"udp","action":"reject"})}
  route["rules"]=rules
  dns["rules"]=dnsRules
  config["experimental"]=map[string]any{"cache_file":map[string]any{"enabled":true}}
@@ -381,10 +381,11 @@ func applyClientRouting(config map[string]any,p clientRouting) {
 
 // Compile the draft with synthetic credentials. Never open a user's exports
 // or subscription tokens for a preview, and never write the draft to disk.
-func previewRouting(req request) response {
+func (b bridge) previewRouting(req request) response {
  p,err:=decodeClientRouting(bytes.NewReader(req.Payload))
  if err!=nil {return response{Error:"invalid routing draft"}}
- profile,err:=singBoxSubscriptionWithRouting("naive+https://preview:example@proxy.invalid:443",p)
+ snapshot,_:=b.readSnapshot()
+ profile,err:=compileSubscription("naive+https://preview:example@proxy.invalid:443",p,snapshot.Server.UOT,snapshot.Server.TFO,snapshot.Server.Client)
  if err!=nil {return response{Error:"cannot compile routing draft"}}
  var result struct{
   Route json.RawMessage `json:"route"`

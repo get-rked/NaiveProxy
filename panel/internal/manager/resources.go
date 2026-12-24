@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 	"syscall"
 )
 
@@ -50,7 +52,7 @@ func inspect(path string) (resource, error) {
 // Only update the resources involved in a user transaction. Unrelated paths
 // must retain their original manifest entries for future drift detection.
 func resources(op string, a []string) error {
-	stage := op == "stage-resources"
+	stage := op == "stage-resources" || op == "stage-client-resources"
 	if len(a) < 2 || stage && len(a) < 3 {
 		return invalid
 	}
@@ -87,6 +89,34 @@ func resources(op string, a []string) error {
 	if !stage {
 		return nil
 	}
+	// Client bundles are replaced as a whole. Remove entries for retired
+	// credentials and record the new files, leaving unrelated paths intact.
+	if op == "stage-client-resources" {
+		root := paths[len(paths)-1]
+		if !filepath.IsAbs(root) || filepath.Clean(root) != root || root == "/" {
+			return invalid
+		}
+		for name := range items {
+			if strings.HasPrefix(name, root+"/") {
+				delete(items, name)
+			}
+		}
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			path := filepath.Join(root, entry.Name())
+			item, err := inspect(path)
+			if err != nil || item.Kind != "file" {
+				return invalid
+			}
+			items[path], err = json.Marshal(item)
+			if err != nil {
+				return err
+			}
+		}
+	}
 	doc["resources"], err = json.Marshal(items)
 	if err != nil {
 		return err
@@ -96,4 +126,9 @@ func resources(op string, a []string) error {
 		return err
 	}
 	return os.WriteFile(a[1], append(data, '\n'), 0600)
+}
+
+// VerifyPanelResources mirrors the checks performed before connection edits.
+func VerifyPanelResources(dir, status, clients string) error {
+	return resources("verify-resources", []string{filepath.Join(dir, "manifest.json"), dir, filepath.Join(dir, "settings.json"), filepath.Join(dir, "users.tsv"), filepath.Join(dir, "Caddyfile"), filepath.Dir(status), status, clients})
 }

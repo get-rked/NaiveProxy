@@ -108,7 +108,12 @@ func (e exitSpec) permits(ip netip.Addr) bool {
 	return false
 }
 func (e exitSpec) valid(h *Handler) bool {
-	if e.Type == "retired" { return e.Disabled && e == (exitSpec{Name: e.Name, Type: "retired", Disabled: true}) }
+	if (e.UOT != 0 && e.UOT != 2) || (e.Type != "naive" && (e.UOT != 0 || e.TFO)) {
+		return false
+	}
+	if e.Type == "retired" {
+		return e.Disabled && e == (exitSpec{Name: e.Name, Type: "retired", Disabled: true})
+	}
 	if !e.isWarp() && e.Type != "wireguard" && (e.MTU != 0 || e.PersistentKeepalive != nil || e.AllowedIPs != "") {
 		return false
 	}
@@ -150,8 +155,12 @@ var errPeerDNS = errors.New("peer DNS unavailable")
 var errPeerACL = errors.New("peer blocked by ACL")
 
 func (e *routeExit) connect(ctx context.Context, h *Handler, target string) (net.Conn, error) {
+	return e.connectNetwork(ctx, h, "tcp", target)
+}
+
+func (e *routeExit) connectNetwork(ctx context.Context, h *Handler, network, target string) (net.Conn, error) {
 	if e.Type == "direct" {
-		return h.dialContext(ctx, "tcp", target)
+		return h.dialContext(ctx, network, target)
 	}
 	if e.isWarp() || e.Type == "wireguard" {
 		dest, err := netip.ParseAddrPort(target)
@@ -163,8 +172,11 @@ func (e *routeExit) connect(ctx context.Context, h *Handler, target string) (net
 		ready := e.tunnel.dev != nil
 		e.tunnel.mu.Unlock()
 		if ready {
-			return e.tunnel.dial(ctx, e.exitSpec, "", target)
+			return e.tunnel.dialNetwork(ctx, e.exitSpec, "", network, target)
 		}
+	}
+	if network == "udp" && !e.isWarp() && e.Type != "wireguard" && !(e.Type == "naive" && e.UOT == 2) {
+		return nil, noRoute
 	}
 	host, port, _ := net.SplitHostPort(e.Endpoint)
 	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
@@ -190,7 +202,7 @@ func (e *routeExit) connect(ctx context.Context, h *Handler, target string) (net
 		addr := net.JoinHostPort(a.IP.String(), port)
 		switch e.Type {
 		case "warp", "warp-plus", "wireguard":
-			return e.tunnel.dial(ctx, e.exitSpec, addr, target)
+			return e.tunnel.dialNetwork(ctx, e.exitSpec, addr, network, target)
 		case "socks5":
 			var auth *proxy.Auth
 			if e.Username != "" {
@@ -205,7 +217,7 @@ func (e *routeExit) connect(ctx context.Context, h *Handler, target string) (net
 				return c, nil
 			}
 		case "naive", "https":
-			c, err := e.connectTLS(ctx, addr, host, target)
+			c, err := e.connectTLSNetwork(ctx, addr, host, network, target)
 			if err == nil {
 				return c, nil
 			}
@@ -239,12 +251,15 @@ func (c *streamExit) Close() error {
 	return c.Conn.Close()
 }
 
-func (e *routeExit) connectTLS(ctx context.Context, addr, host, target string) (net.Conn, error) {
+func (e *routeExit) connectTLSNetwork(ctx context.Context, addr, host, network, target string) (net.Conn, error) {
 	protocols := []string{"http/1.1"}
 	if e.Type == "naive" {
 		protocols = []string{"h2"}
 	}
 	d := tls.Dialer{Config: &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, NextProtos: protocols}}
+	if e.TFO && e.Type == "naive" {
+		d.NetDialer = fastOpenDialer()
+	}
 	c, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return nil, err
@@ -252,6 +267,9 @@ func (e *routeExit) connectTLS(ctx context.Context, addr, host, target string) (
 	if e.Type == "naive" && c.(*tls.Conn).ConnectionState().NegotiatedProtocol != "h2" {
 		c.Close()
 		return nil, noRoute
+	}
+	if network == "udp" {
+		return e.openUOT(ctx, c, target)
 	}
 	return e.openConnect(ctx, c, target)
 }
@@ -413,11 +431,15 @@ func (w *wireTunnel) acquire(e exitSpec, addr string) (*netstack.Net, error) {
 	return w.stack, nil
 }
 func (w *wireTunnel) dial(ctx context.Context, e exitSpec, addr, target string) (net.Conn, error) {
+	return w.dialNetwork(ctx, e, addr, "tcp", target)
+}
+
+func (w *wireTunnel) dialNetwork(ctx context.Context, e exitSpec, addr, network, target string) (net.Conn, error) {
 	stack, err := w.acquire(e, addr)
 	if err != nil {
 		return nil, err
 	}
-	c, err := stack.DialContext(ctx, "tcp", target)
+	c, err := stack.DialContext(ctx, network, target)
 	if err != nil {
 		w.release()
 		return nil, err

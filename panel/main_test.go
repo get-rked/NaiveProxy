@@ -445,7 +445,7 @@ func TestConnectionsEndpointRequiresAuthenticationAndReturnsSanitizedInventory(t
 	path := startManagerTestSocket(t, func(request managerRequest) managerResponse {
 		if request.Operation != "connections.list" { t.Errorf("unexpected manager operation %q", request.Operation) }
 		if len(request.Payload) != 0 && string(request.Payload) != "null" { t.Errorf("unexpected connection list payload: %s", request.Payload) }
-		return managerResponse{OK:true, Data:json.RawMessage(`{"connections":[{"id":"primary","name":"Main","domain":"proxy.example.com","port":443,"protocols":["http2"]}]}`)}
+		return managerResponse{OK:true, Data:json.RawMessage(`{"connections":[{"id":"primary","name":"Main","domain":"localhost","probe_domain":"localhost","port":443,"protocols":["http2"]}]}`)}
 	})
 	s.manager = newManagerClient(path)
 	unauthorized := httptest.NewRecorder()
@@ -458,7 +458,9 @@ func TestConnectionsEndpointRequiresAuthenticationAndReturnsSanitizedInventory(t
 	rec := httptest.NewRecorder()
 	s.routes().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK { t.Fatalf("connections request returned %d: %s", rec.Code, rec.Body.String()) }
-	if !strings.Contains(rec.Body.String(), "proxy.example.com") || !strings.Contains(rec.Body.String(), "http2") {
+	var decoded struct{Connections []panelConnection}
+ if json.Unmarshal(rec.Body.Bytes(),&decoded)!=nil||len(decoded.Connections)!=1||len(decoded.Connections[0].ResolvedIPs)==0||len(decoded.Connections[0].ProbeResolvedIPs)==0{t.Fatal("DNS missing from API",rec.Body.String())}
+ if !strings.Contains(rec.Body.String(), "localhost") || !strings.Contains(rec.Body.String(), "http2") {
 		t.Fatalf("connection inventory is incomplete: %s", rec.Body.String())
 	}
 	if strings.Contains(rec.Body.String(), "password") || strings.Contains(rec.Body.String(), "private_key") {

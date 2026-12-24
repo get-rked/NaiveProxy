@@ -18,6 +18,9 @@ func (b bridge) localDiagnostic(req request) response {
         return response{OK:true,Data:map[string]string{"status":level,"detail":detail}}
     }
     switch payload.Key {
+    case "renewal": return result(b.renewalCheck())
+    case "profile": return result(b.profileCheck())
+    case "integrity": return result(b.integrityCheck())
     case "control":
         info,err:=os.Lstat("/run/naiveproxy-live/users.sock")
         if err!=nil || info.Mode()&os.ModeSocket==0 || info.Mode().Perm()!=0600 {

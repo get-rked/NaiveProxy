@@ -949,7 +949,8 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("Group=naiveproxy-panel", unit)
         self.assertIn("127.0.0.1:8787", unit)
         self.assertIn("ReadWritePaths=/opt/NaiveProxy/panel-data/auth", unit)
-        self.assertIn("ReadOnlyPaths=/opt/NaiveProxy/panel-data/panel-status.json", unit)
+        self.assertIn("ReadOnlyPaths=/opt/NaiveProxy/panel-data\n", unit)
+        self.assertNotIn("ReadOnlyPaths=/opt/NaiveProxy/panel-data/panel-status.json", unit)
         self.assertNotIn("SupplementaryGroups=naiveproxy", unit)
         self.assertIn("NoNewPrivileges=true", unit)
         self.assertIn("ProtectSystem=strict", unit)
@@ -1663,6 +1664,26 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         )
         self.assertEqual(result.stdout.strip(), "OK")
 
+    def test_transport_toggles_control_server_and_exports(self) -> None:
+        self.assertNotIn("uot_v2", self.render_config())
+        self.write_plan(base_plan(server__uot=True, server__tfo=False))
+        self.assertIn("uot_v2", self.render_config())
+        output = self.temp / "transport"
+        output.mkdir()
+        self.run_manager(
+            "--internal-render-clients",
+            to_msys(self.plan_path),
+            to_msys(self.users_path),
+            to_msys(output),
+        )
+        shadow = (output / "shadowrocket-001-alice.uri").read_text()
+        self.assertIn("?padding=1&uot=2#alice", shadow)
+        self.assertIn("?padding=1&uot=2#alice", (output / "naive-001-alice.uri").read_text())
+        self.assertNotIn("tfo=", shadow)
+        outbound = json.loads((output / "sing-box-001-alice-h2.json").read_text())["outbounds"][0]
+        self.assertEqual(outbound["udp_over_tcp"], {"enabled": True, "version": 2})
+        self.assertNotIn("tcp_fast_open", outbound)
+
     def test_client_bundle_exports_shadowrocket_and_naive_qr_links(self) -> None:
         self.write_users([("alice", "Abcdefghijk1_234")])
         output = self.temp / "bundle"
@@ -1680,9 +1701,9 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         encoded, query = remainder.split("?", 1)
         decoded = base64.b64decode(encoded).decode("utf-8")
         self.assertEqual(decoded, "alice:Abcdefghijk1_234@proxy.example.com:443")
-        self.assertTrue(query.startswith("padding=1&uot=2&tfo=1#alice"))
+        self.assertTrue(query.startswith("padding=1&tfo=1#alice"))
         naive = (output / "naive-001-alice.uri").read_text(encoding="utf-8").strip()
-        self.assertTrue(naive.startswith("naive+https://alice:Abcdefghijk1_234@proxy.example.com:443#alice"))
+        self.assertTrue(naive.startswith("naive+https://alice:Abcdefghijk1_234@proxy.example.com:443?padding=1&tfo=1#alice"))
         self.assertEqual((output / "naive-001-alice.png").read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
         self.assertEqual((output / "shadowrocket-001-alice.png").read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
 
@@ -1754,6 +1775,72 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
         self.assertIn("live_user_change users.reset-traffic", reset)
         self.assertNotIn("systemctl restart", reset)
 
+
+    def test_connection_apply_with_stale_exports_and_no_external_dns(self) -> None:
+        root = self.temp / "server"
+        for name in ("config", "clients", "panel-data", "data", "run"):
+            (root / name).mkdir(parents=True)
+        (root / "config/settings.json").write_bytes(self.plan_path.read_bytes())
+        (root / "config/users.tsv").write_text("")
+        opts = {"user_agent":"Test/1", "mtu":1390, "keepalive":30, "bbr":True, "quic":False}
+        script = r"""
+export NAIVEPROXY_MANAGER_SOURCE_ONLY=1 NAIVEPROXY_MANAGER_TEST_MODE=1
+export NAIVEPROXY_MANAGER_INSTALL_ROOT="$2" NAIVEPROXY_MANAGER_RUNTIME_DIR="$2/run"
+export NAIVEPROXY_MANAGER_CADDY_BIN=/bin/true
+source "$1"
+noninteractive_guard(){ :; }
+caddy_has_forwardproxy(){ :; }
+dig(){ exit 98; }
+service_is_active(){ return 0; }
+systemctl(){ echo "$1 $2" >>"$INSTALL_ROOT/calls"; }
+run_panel_user_health_checks(){ echo health >>"$INSTALL_ROOT/calls"; [[ "$FAIL_HEALTH" != fail ]]; }
+FAIL_HEALTH=${3:-ok}
+trap 'handle_error $? $LINENO "$BASH_COMMAND"' ERR
+install_file_atomically(){ cp "$1" "$2"; chmod "$3" "$2"; }
+install(){ if [[ "$1" == -d ]]; then mkdir -p -- "${!#}"; else command install "$@"; fi; }
+chown(){ :; }
+if [[ ! -e "$MANIFEST_FILE" ]]; then
+  render_caddyfile "$SETTINGS_FILE" "$USERS_FILE" aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa >"$CADDY_CONFIG"
+  render_panel_status "$SETTINGS_FILE" "$USERS_FILE" "$PANEL_STATUS_FILE"
+  echo obsolete >"$OUTPUT_DIR/old.uri"
+  write_manifest "$MANIFEST_FILE"
+  rm "$OUTPUT_DIR/old.uri"
+fi
+panel_connection_change_command
+verify_manifest_drift
+"""
+        for uot in (False, True):
+            payload = {"domain":"proxy.example.com","http3":False,"uot":uot,
+                       "tfo":False,"client_options":json.dumps(opts)}
+            result = subprocess.run([str(BASH), "-c", script, "_", str(SCRIPT), str(root)],
+                input=json.dumps({"operation":"connection.update","payload":payload}),
+                text=True, capture_output=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(json.loads(result.stdout)["ok"])
+            status = json.loads((root / "panel-data/panel-status.json").read_text())
+            self.assertEqual(status["server"]["client"], opts)
+            self.assertEqual(status["server"]["uot"], uot)
+            calls = root / "calls"
+            if uot:
+                self.assertEqual(calls.read_text().splitlines(), ["restart naiveproxy-caddy.service", "health"])
+            else:
+                self.assertFalse(calls.exists())
+
+        before = (root / "config/settings.json").read_bytes()
+        payload["uot"] = False
+        def apply_again():
+            return subprocess.run([str(BASH), "-c", script, "_", str(SCRIPT), str(root), "fail"],
+                input=json.dumps({"operation":"connection.update","payload":payload}),
+                text=True, capture_output=True, timeout=30)
+        failed = apply_again()
+        self.assertEqual(failed.returncode, 66, failed.stderr)
+        self.assertEqual((root / "config/settings.json").read_bytes(), before)
+        self.assertIn("uot_v2", (root / "config/Caddyfile").read_text())
+        self.assertEqual(calls.read_text().splitlines()[-1], "restart naiveproxy-caddy.service")
+        (root / "config/Caddyfile").write_text("external edit")
+        drift = apply_again()
+        self.assertEqual(drift.returncode, 62, drift.stderr)
+        self.assertEqual((root / "config/Caddyfile").read_text(), "external edit")
 
     def test_panel_connection_updates_are_dns_validated_and_transactional(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")

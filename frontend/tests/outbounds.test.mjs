@@ -113,3 +113,12 @@ test("probe diagnostics use the selected endpoint port and distinguish handshake
   assert.ok(tunnelError({ MTU: 1279 }));
   assert.ok(tunnelError({ PersistentKeepalive: 65536 }));
 });
+test("Naive cascade transport follows the imported link", () => {
+  const url = "naive+https://user:pw@remote.example:443";
+  const e = parseProfile(url + "?padding=1&uot=2&tfo=1#user", "naive");
+  assert.equal(e.UOT, 2);
+  assert.equal(e.TFO, true);
+  assert.equal(parseProfile(url, "naive").UOT, undefined);
+  for (const q of ["uot=1", "uot=2&uot=2", "uot=", "tfo=2"])
+    assert.throws(() => parseProfile(url + "?" + q, "naive"));
+});

@@ -6,41 +6,50 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
-	"os"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
 )
 
-type certificateSummary struct { Subject string `json:"subject"`; Issuer string `json:"issuer"`; SerialNumber string `json:"serial_number"`; NotBefore string `json:"not_before"`; NotAfter string `json:"not_after"`; DNSNames []string `json:"dns_names"`; SignatureAlgorithm string `json:"signature_algorithm"`; PublicKeyAlgorithm string `json:"public_key_algorithm"` }
+type certificateSummary struct {
+	Subject            string   `json:"subject"`
+	Issuer             string   `json:"issuer"`
+	SerialNumber       string   `json:"serial_number"`
+	NotBefore          string   `json:"not_before"`
+	NotAfter           string   `json:"not_after"`
+	DNSNames           []string `json:"dns_names"`
+	SignatureAlgorithm string   `json:"signature_algorithm"`
+	PublicKeyAlgorithm string   `json:"public_key_algorithm"`
+}
 
 type connectionDiagnostics struct {
-	Status       string   `json:"status"`
-	Domain       string   `json:"domain"`
-	Port         int      `json:"port"`
-	ResolvedIPs  []string `json:"resolved_ips"`
-	TLSValid     bool     `json:"tls_valid"`
-	TLSVersion   string   `json:"tls_version,omitempty"`
-	CipherSuite  string   `json:"cipher_suite,omitempty"`
-	Subject      string   `json:"subject,omitempty"`
-	Issuer       string   `json:"issuer,omitempty"`
-	SerialNumber string   `json:"serial_number,omitempty"`
-	DNSNames []string `json:"dns_names"`
-	IPAddresses []string `json:"ip_addresses"`
-	EmailAddresses []string `json:"email_addresses"`
-	SignatureAlgorithm string `json:"signature_algorithm,omitempty"`
-	PublicKeyAlgorithm string `json:"public_key_algorithm,omitempty"`
-	Version int `json:"certificate_version,omitempty"`
-	Chain []certificateSummary `json:"chain"`
-	NotBefore    string   `json:"not_before,omitempty"`
-	NotAfter     string   `json:"not_after,omitempty"`
-	DaysRemaining int     `json:"days_remaining"`
-	Error        string   `json:"error,omitempty"`
-	CheckedAt    string   `json:"checked_at"`
+	Status             string               `json:"status"`
+	Domain             string               `json:"domain"`
+	Port               int                  `json:"port"`
+	ResolvedIPs        []string             `json:"resolved_ips"`
+	TLSValid           bool                 `json:"tls_valid"`
+	TLSVersion         string               `json:"tls_version,omitempty"`
+	CipherSuite        string               `json:"cipher_suite,omitempty"`
+	Subject            string               `json:"subject,omitempty"`
+	Issuer             string               `json:"issuer,omitempty"`
+	SerialNumber       string               `json:"serial_number,omitempty"`
+	DNSNames           []string             `json:"dns_names"`
+	IPAddresses        []string             `json:"ip_addresses"`
+	EmailAddresses     []string             `json:"email_addresses"`
+	SignatureAlgorithm string               `json:"signature_algorithm,omitempty"`
+	PublicKeyAlgorithm string               `json:"public_key_algorithm,omitempty"`
+	Version            int                  `json:"certificate_version,omitempty"`
+	Chain              []certificateSummary `json:"chain"`
+	NotBefore          string               `json:"not_before,omitempty"`
+	NotAfter           string               `json:"not_after,omitempty"`
+	DaysRemaining      int                  `json:"days_remaining"`
+	Error              string               `json:"error,omitempty"`
+	CheckedAt          string               `json:"checked_at"`
 }
 
 func validDNSName(domain string) bool {
@@ -78,31 +87,34 @@ func (s *server) connectionDiagnostics(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 7*time.Second)
 	defer cancel()
 	probe := strings.TrimSpace(cfg.Privacy.ProbeSecret)
-	if configured, listErr := (panelServices{manager:s.manager}).ListConnections(r.Context()); listErr == nil && len(configured) > 0 && strings.TrimSpace(configured[0].ProbeDomain) != "" {
+	if configured, listErr := (panelServices{manager: s.manager}).ListConnections(r.Context()); listErr == nil && len(configured) > 0 && strings.TrimSpace(configured[0].ProbeDomain) != "" {
 		probe = strings.TrimSpace(configured[0].ProbeDomain)
 	}
 	if !validDNSName(probe) || strings.EqualFold(probe, cfg.Server.Domain) {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error":"probe domain is unavailable"})
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "probe domain is unavailable"})
 		return
 	}
-	primary,secondary:=inspectPair(ctx,cfg.Server.Domain,probe,cfg.Server.ListenPort)
-    writeJSON(w,http.StatusOK,map[string]any{"connection":primary,"probe":secondary})
+	primary, secondary := inspectPair(ctx, cfg.Server.Domain, probe, cfg.Server.ListenPort)
+	writeJSON(w, http.StatusOK, map[string]any{"connection": primary, "probe": secondary})
 }
 
-func inspectPair(ctx context.Context,domain,probe string,port int)(connectionDiagnostics,connectionDiagnostics){
-    primary:=make(chan connectionDiagnostics,1)
-    go func(){ primary<-inspectConnectionTLS(ctx,domain,port) }()
-    secondary:=inspectConnectionTLS(ctx,probe,port)
-    return <-primary,secondary
+func inspectPair(ctx context.Context, domain, probe string, port int) (connectionDiagnostics, connectionDiagnostics) {
+	primary := make(chan connectionDiagnostics, 1)
+	go func() { primary <- inspectConnectionTLS(ctx, domain, port) }()
+	secondary := inspectConnectionTLS(ctx, probe, port)
+	return <-primary, secondary
 }
 
 func inspectConnectionTLS(ctx context.Context, domain string, port int) connectionDiagnostics {
+	return inspectEndpoint(ctx, domain, port, false)
+}
+func inspectEndpoint(ctx context.Context, domain string, port int, local bool) connectionDiagnostics {
 	result := connectionDiagnostics{
-		Status: "checking",
-		Domain: domain,
-		Port: port,
+		Status:      "checking",
+		Domain:      domain,
+		Port:        port,
 		ResolvedIPs: []string{},
-		CheckedAt: time.Now().UTC().Format(time.RFC3339),
+		CheckedAt:   time.Now().UTC().Format(time.RFC3339),
 	}
 	if !validDNSName(domain) || port < 1 || port > 65535 {
 		result.Status = "invalid_target"
@@ -110,27 +122,21 @@ func inspectConnectionTLS(ctx context.Context, domain string, port int) connecti
 		return result
 	}
 
-	lookupCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	addresses, err := net.DefaultResolver.LookupIPAddr(lookupCtx, domain)
-	if err != nil {
-		result.Status = "dns_error"
-		result.Error = "Не удалось получить IP-адрес домена: " + safeDiagnosticError(err)
-		return result
+	address := domain
+	if local {
+		address = "127.0.0.1"
+	} else {
+		result.ResolvedIPs = resolveIPs(ctx, domain)
+		if len(result.ResolvedIPs) == 0 {
+			result.Status = "dns_error"
+			result.Error = "Проверьте записи A и AAAA домена."
+			return result
+		}
 	}
-	for _, address := range addresses {
-		result.ResolvedIPs = append(result.ResolvedIPs, address.IP.String())
-	}
-	if len(result.ResolvedIPs) == 0 {
-		result.Status = "dns_error"
-		result.Error = "Для домена не найдены IP-адреса."
-		return result
-	}
-
 	dialCtx, cancelDial := context.WithTimeout(ctx, 4*time.Second)
 	defer cancelDial()
 	dialer := &net.Dialer{Timeout: 4 * time.Second}
-	rawConn, err := dialer.DialContext(dialCtx, "tcp", net.JoinHostPort(domain, strconv.Itoa(port)))
+	rawConn, err := dialer.DialContext(dialCtx, "tcp", net.JoinHostPort(address, strconv.Itoa(port)))
 	if err != nil {
 		result.Status = "tls_unreachable"
 		result.Error = "Не удалось установить TCP-соединение для проверки TLS: " + safeDiagnosticError(err)
@@ -166,14 +172,16 @@ func inspectConnectionTLS(ctx context.Context, domain string, port int) connecti
 	result.SerialNumber = strings.ToUpper(hex.EncodeToString(leaf.SerialNumber.Bytes()))
 	result.DNSNames = append([]string{}, leaf.DNSNames...)
 	result.IPAddresses = make([]string, 0, len(leaf.IPAddresses))
-	for _, ip := range leaf.IPAddresses { result.IPAddresses = append(result.IPAddresses, ip.String()) }
+	for _, ip := range leaf.IPAddresses {
+		result.IPAddresses = append(result.IPAddresses, ip.String())
+	}
 	result.EmailAddresses = append([]string{}, leaf.EmailAddresses...)
 	result.SignatureAlgorithm = leaf.SignatureAlgorithm.String()
 	result.PublicKeyAlgorithm = leaf.PublicKeyAlgorithm.String()
 	result.Version = leaf.Version
 	result.Chain = make([]certificateSummary, 0, len(state.PeerCertificates))
 	for _, cert := range state.PeerCertificates {
-		result.Chain = append(result.Chain, certificateSummary{Subject:cert.Subject.String(), Issuer:cert.Issuer.String(), SerialNumber:strings.ToUpper(hex.EncodeToString(cert.SerialNumber.Bytes())), NotBefore:cert.NotBefore.UTC().Format(time.RFC3339), NotAfter:cert.NotAfter.UTC().Format(time.RFC3339), DNSNames:append([]string{}, cert.DNSNames...), SignatureAlgorithm:cert.SignatureAlgorithm.String(), PublicKeyAlgorithm:cert.PublicKeyAlgorithm.String()})
+		result.Chain = append(result.Chain, certificateSummary{Subject: cert.Subject.String(), Issuer: cert.Issuer.String(), SerialNumber: strings.ToUpper(hex.EncodeToString(cert.SerialNumber.Bytes())), NotBefore: cert.NotBefore.UTC().Format(time.RFC3339), NotAfter: cert.NotAfter.UTC().Format(time.RFC3339), DNSNames: append([]string{}, cert.DNSNames...), SignatureAlgorithm: cert.SignatureAlgorithm.String(), PublicKeyAlgorithm: cert.PublicKeyAlgorithm.String()})
 	}
 	result.NotBefore = leaf.NotBefore.UTC().Format(time.RFC3339)
 	result.NotAfter = leaf.NotAfter.UTC().Format(time.RFC3339)
@@ -188,10 +196,10 @@ func inspectConnectionTLS(ctx context.Context, domain string, port int) connecti
 		roots = x509.NewCertPool()
 	}
 	_, verifyErr := leaf.Verify(x509.VerifyOptions{
-		DNSName: domain,
-		Roots: roots,
+		DNSName:       domain,
+		Roots:         roots,
 		Intermediates: intermediates,
-		CurrentTime: time.Now(),
+		CurrentTime:   time.Now(),
 	})
 	if verifyErr != nil {
 		result.Status = "tls_invalid"
