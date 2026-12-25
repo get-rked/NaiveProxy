@@ -147,7 +147,7 @@ func (t *routeTable) runProbe(parent context.Context, e *routeExit) {
 			s.Error = "handshake"
 		}
 	} else {
-		s = t.traceFamily(ctx, e, false)
+		s = t.traceFamily(ctx, e, e.Type == "direct" && e.source.v4 == "off")
 	}
 	s.Checked = start.Unix()
 	e.status.Store(&s)
@@ -228,7 +228,9 @@ func (t *routeTable) trace(ctx context.Context, e *routeExit, host, ip string) e
 		s.Error = "invalid_trace"
 	} else if !s.Online {
 		s.Error = "warp_off"
-		if e.Type == "warp-plus" { s.Error = "warp_plus_off" }
+		if e.Type == "warp-plus" {
+			s.Error = "warp_plus_off"
+		}
 	}
 	return s
 }

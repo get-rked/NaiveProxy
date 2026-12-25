@@ -42,11 +42,13 @@ type routeRule struct {
 	prefix        netip.Prefix
 }
 type routeConfig struct {
-	Default string
-	Exits   []exitSpec
-	Groups  []routeGroup
-	Rules   []routeRule
-	Users   map[string]string
+	SourceIPv4 string `json:"SourceIPv4,omitempty"`
+	SourceIPv6 string `json:"SourceIPv6,omitempty"`
+	Default    string
+	Exits      []exitSpec
+	Groups     []routeGroup
+	Rules      []routeRule
+	Users      map[string]string
 }
 
 var invalidRoute = errors.New("invalid outbound configuration")
@@ -71,6 +73,7 @@ type exitStatus struct {
 	Sent, Received          uint64
 }
 type routeExit struct {
+	source sourcePolicy
 	exitSpec
 	sent, received atomic.Uint64
 	testing        atomic.Bool
@@ -106,6 +109,11 @@ func (m *routeManager) compile(raw []byte) (*routeTable, error) {
 		return nil, invalidRoute
 	}
 	t := &routeTable{cfg: cfg, handler: m.handler, exits: map[string]*routeExit{"direct": {exitSpec: exitSpec{Name: "direct", Type: "direct"}}}, groups: map[string]*groupState{}}
+	source := sourcePolicy{cfg.SourceIPv4, cfg.SourceIPv6}
+	if !source.valid(m.candidate) {
+		return nil, invalidRoute
+	}
+	t.exits["direct"].source = source
 	validName := func(s string) bool {
 		return routeName.MatchString(s) && s != "block" && t.exits[s] == nil && t.groups[s] == nil
 	}
@@ -117,7 +125,11 @@ func (m *routeManager) compile(raw []byte) (*routeTable, error) {
 		if !validName(e.Name) || !e.valid(m.handler) {
 			return nil, invalidRoute
 		}
-		t.exits[e.Name] = &routeExit{exitSpec: e}
+		exit := &routeExit{exitSpec: e}
+		if e.Type == "naive" || e.Type == "https" || e.Type == "socks5" {
+			exit.source = source
+		}
+		t.exits[e.Name] = exit
 	}
 	for _, g := range cfg.Groups {
 		if !validName(g.Name) || len(g.Members) < 1 || len(g.Members) > 32 {
@@ -210,7 +222,7 @@ func (m *routeManager) reload() error {
 	old := m.current.Load()
 	if old != nil {
 		for name, e := range t.exits {
-			if prev := old.exits[name]; prev != nil && prev.exitSpec.sameSettings(e.exitSpec) {
+			if prev := old.exits[name]; prev != nil && prev.source == e.source && prev.exitSpec.sameSettings(e.exitSpec) {
 				t.exits[name] = prev
 			}
 		}

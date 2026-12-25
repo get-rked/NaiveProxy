@@ -160,7 +160,14 @@ func (e *routeExit) connect(ctx context.Context, h *Handler, target string) (net
 
 func (e *routeExit) connectNetwork(ctx context.Context, h *Handler, network, target string) (net.Conn, error) {
 	if e.Type == "direct" {
-		return h.dialContext(ctx, network, target)
+		d := net.Dialer{Timeout: time.Duration(h.DialTimeout), KeepAlive: 30 * time.Second}
+		if err := e.source.bind(&d, network, target); err != nil {
+			return nil, err
+		}
+		if d.LocalAddr == nil {
+			return h.dialContext(ctx, network, target)
+		}
+		return d.DialContext(ctx, network, target)
 	}
 	if e.isWarp() || e.Type == "wireguard" {
 		dest, err := netip.ParseAddrPort(target)
@@ -208,7 +215,11 @@ func (e *routeExit) connectNetwork(ctx context.Context, h *Handler, network, tar
 			if e.Username != "" {
 				auth = &proxy.Auth{User: e.Username, Password: e.Secret}
 			}
-			d, err := proxy.SOCKS5("tcp", addr, auth, &net.Dialer{})
+			peer := &net.Dialer{}
+			if e.source.bind(peer, "tcp", addr) != nil {
+				continue
+			}
+			d, err := proxy.SOCKS5("tcp", addr, auth, peer)
 			if err != nil {
 				return nil, err
 			}
@@ -259,6 +270,12 @@ func (e *routeExit) connectTLSNetwork(ctx context.Context, addr, host, network, 
 	d := tls.Dialer{Config: &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, NextProtos: protocols}}
 	if e.TFO && e.Type == "naive" {
 		d.NetDialer = fastOpenDialer()
+	}
+	if d.NetDialer == nil {
+		d.NetDialer = &net.Dialer{}
+	}
+	if err := e.source.bind(d.NetDialer, "tcp", addr); err != nil {
+		return nil, err
 	}
 	c, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
