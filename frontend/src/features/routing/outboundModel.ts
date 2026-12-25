@@ -16,6 +16,8 @@ export type Exit = {
 };
 export type Group = { Name: string; Mode: string; Members: string[] };
 export type Config = {
+  SourceIPv4?: string;
+  SourceIPv6?: string;
   Default: string;
   Exits: Exit[];
   Groups: Group[];

@@ -60,6 +60,8 @@ func TestOutboundApplyAndRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.Config.Users["alice"] = "block"
+	d.Config.SourceIPv4 = "192.0.2.10"
+	d.Config.SourceIPv6 = "off"
 	accepted := true
 	calls := 0
 	rpc := func(op, name string, raw json.RawMessage, dst any) bool {
@@ -88,16 +90,17 @@ func TestOutboundApplyAndRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Config.Users["alice"] != "block" {
+	if d.Config.Users["alice"] != "block" || d.Config.SourceIPv4 != "192.0.2.10" || d.Config.SourceIPv6 != "off" {
 		t.Fatal("assignment lost")
 	}
 	d.Config.Users["alice"] = "direct"
+	d.Config.SourceIPv4 = ""
 	accepted = false
 	if send().OK || calls != 3 {
 		t.Fatal("missing reload after failure", calls)
 	}
 	got, _, err := readOutbound(path)
-	if err != nil || got.Revision != d.Revision || got.Config.Users["alice"] != "block" {
+	if err != nil || got.Revision != d.Revision || got.Config.Users["alice"] != "block" || got.Config.SourceIPv4 != "192.0.2.10" {
 		t.Fatal("rollback failed", err)
 	}
 }

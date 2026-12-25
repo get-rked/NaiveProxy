@@ -26,9 +26,11 @@ type outboundExit struct {
 	Disabled                                                     bool
 }
 type outboundConfig struct {
-	Default string
-	Exits   []outboundExit
-	Rules   []struct {
+	SourceIPv4 string `json:"SourceIPv4,omitempty"`
+	SourceIPv6 string `json:"SourceIPv6,omitempty"`
+	Default    string
+	Exits      []outboundExit
+	Rules      []struct {
 		Match, Target string
 		Disabled      bool   `json:"Disabled,omitempty"`
 		Comment       string `json:"Comment,omitempty"`
@@ -210,7 +212,7 @@ func (b bridge) serveOutbounds(req request, rpc func(string, string, json.RawMes
 		if err != nil {
 			return fail
 		}
-		return response{OK: true, Data: map[string]any{"draft": prev.redact(), "users": snap.Usernames}}
+		return response{OK: true, Data: map[string]any{"draft": prev.redact(), "users": snap.Usernames, "sources": availableSources()}}
 	}
 	if req.Operation != "outbounds.update" {
 		return fail

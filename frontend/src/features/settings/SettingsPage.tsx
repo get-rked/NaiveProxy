@@ -1,5 +1,6 @@
+import NetworkSettings from "./NetworkSettings";
 import React,{useEffect,useState} from "react";
-import {Alert,Button,Card,Form,Input,Typography} from "antd";
+import {Alert,Button,Card,Form,Input,Typography,Tabs} from "antd";
 import {$} from "../../shared/api";
 import {UserOutlined,LockOutlined} from "@ant-design/icons";
 import type {AccountUpdate} from "../../shared/models";
@@ -32,7 +33,9 @@ export default function SettingsPage({onSave}:Props){
   finally{setSaving(undefined)}
  };
  return <>
-  <div className="page-heading"><div><Typography.Title level={3}>Настройки</Typography.Title><Typography.Text type="secondary">Учётная запись администратора</Typography.Text></div></div>
+  <div className="page-heading"><div><Typography.Title level={3}>Настройки</Typography.Title></div></div>
+  <Tabs items={[
+   {key:"account",label:"Учётная запись",children:<>
   <div className="atlas-settings-grid"><Card className="atlas-settings-card" title={<div className="atlas-dialog-title"><span className="atlas-tile-icon"><UserOutlined/></span><div>Изменение логина<small>Учётная запись администратора</small></div></div>}>
    {loadError&&<Alert type="warning" showIcon message={loadError} style={{marginBottom:16}}/>}
    <Typography.Paragraph>Текущий логин: <Typography.Text strong>{currentUsername||"—"}</Typography.Text></Typography.Paragraph>
@@ -57,5 +60,8 @@ export default function SettingsPage({onSave}:Props){
    </Form>
   </Card></div>
   <Alert type="info" showIcon message="После изменения логина или пароля потребуется войти в панель заново." style={{marginTop:16}}/>
+   </>},
+   {key:"network",label:"Сеть",children:<NetworkSettings/>}
+  ]}/>
  </>;
 }
