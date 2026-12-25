@@ -33,7 +33,9 @@ func connectionFailure(ctx context.Context, err error) string {
 		case 68:
 			return "Не удалось обновить манифест клиентских файлов."
 		case 69:
-			return "Не удалось применить правила межсетевого экрана для HTTP/3."
+			return "Не удалось применить правила UFW для порта подключения."
+		case 70:
+			return "Порт занят. Выберите свободный TCP-порт и при HTTP/3 проверьте UDP."
 		}
 	}
 	return "Не удалось применить настройки. Подробности в журнале naiveproxy-manager-bridge."

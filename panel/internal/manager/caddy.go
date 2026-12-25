@@ -202,7 +202,7 @@ func render(a []string) error {
 	if err != nil {
 		return err
 	}
-	if !domain(s.Domain) || s.Port != 443 || len(s.Protected) > 2 {
+	if !domain(s.Domain) || !ValidListenPort(s.Port) || len(s.Protected) > 2 {
 		return invalid
 	}
 	hosts := []string{s.Domain}
@@ -230,13 +230,16 @@ func render(a []string) error {
 		protocols += " h3"
 	}
 	line("{\n    order forward_proxy first\n    admin off\n    servers {\n        protocols %s\n    }", protocols)
+	if s.Port != 443 {
+		line("    https_port %d", s.Port)
+	}
 	if !s.Redirects {
 		line("    auto_https disable_redirects")
 	}
 	if v.Exclude == nil || *v.Exclude {
 		line("    log {\n        exclude http.log.error\n        exclude http.handlers.forward_proxy\n    }")
 	}
-	line("}\n\n:443, %s {\n    encode zstd gzip", strings.Join(hosts, ", "))
+	line("}\n\n:%d, %s {\n    encode zstd gzip", s.Port, strings.Join(hosts, ", "))
 	if p.TLS.Mode == "existing" {
 		line("    tls %q %q", p.TLS.Certificate, p.TLS.Key)
 	} else if p.TLS.Email != "" {

@@ -92,7 +92,7 @@ export type UserMutation =
   | { action: "update"; payload: { username: string } & UserPolicy }
   | { action: "reset-traffic"; payload: { username: string } }
   | { action: "rename"; payload: { username: string; new_username: string; password?: string } };
-export type ConnectionUpdate = { domain: string; http3: boolean; uot: boolean; tfo: boolean; client:ClientOptions };
+export type ConnectionUpdate = { listen_port:number; domain: string; http3: boolean; uot: boolean; tfo: boolean; client:ClientOptions };
 export type AccountUpdate = {kind:"username";username:string;current_password:string} | {kind:"password";current_password:string;new_password:string};
 
 export type UsersResponse = { users: PanelUser[] };

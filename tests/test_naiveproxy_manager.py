@@ -344,16 +344,37 @@ class NaiveProxyManagerTestCase(unittest.TestCase):
             "/root/source-fullchain.pem\n/root/source-privkey.pem",
         )
 
-    def test_non_443_listener_is_rejected(self) -> None:
+    def test_listener_port_and_target_ports_are_independent(self) -> None:
         self.write_plan(base_plan(server__listen_port=8443))
-        result = self.run_manager(
-            "--internal-validate-settings",
-            to_msys(self.plan_path),
-            to_msys(self.users_path),
-            check=False,
-        )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("TCP/443", result.stderr)
+        config = self.render_config()
+        self.assertIn("https_port 8443", config)
+        self.assertIn(":8443, proxy.example.com, probe.example.com {", config)
+        self.assertIn("ports 80 443", config)
+        for port in (0, 80, 8787, 65536, -1):
+            self.write_plan(base_plan(server__listen_port=port))
+            result = self.run_manager("--internal-validate-settings", str(self.plan_path),
+                                      str(self.users_path), check=False)
+            self.assertNotEqual(result.returncode, 0, port)
+
+    def test_managed_port_firewall_migration(self) -> None:
+        script = r"""
+export NAIVEPROXY_MANAGER_SOURCE_ONLY=1
+source "$1"
+CURRENT_BACKUP=$2
+ufw(){
+  case "$1" in
+    status) echo 'Status: active' ;;
+    show) printf "%s\n" "ufw allow 443/tcp comment 'naiveproxy-manager'" "ufw allow 443/udp comment 'external'" "ufw allow 80/tcp" ;;
+    *) printf "%s " "$@" >>"$CURRENT_BACKUP/log" ;;
+  esac
+}
+LISTEN_PORT=8443 PREVIOUS_LISTEN_PORT=443 HTTP3_ENABLED=true
+apply_firewall
+"""
+        subprocess.run([str(BASH), "-c", script, "_", str(SCRIPT), str(self.temp)], check=True)
+        self.assertEqual((self.temp / "firewall.added").read_text().splitlines(), ["8443/tcp", "8443/udp"])
+        self.assertEqual((self.temp / "firewall.removed").read_text().splitlines(), ["443/tcp"])
+        self.assertNotIn("443/udp", (self.temp / "log").read_text().split())
 
     def test_duplicate_username_is_rejected(self) -> None:
         self.write_users(
@@ -1794,6 +1815,7 @@ dig(){ exit 98; }
 service_is_active(){ return 0; }
 systemctl(){ echo "$1 $2" >>"$INSTALL_ROOT/calls"; }
 run_panel_user_health_checks(){ echo health >>"$INSTALL_ROOT/calls"; [[ "$FAIL_HEALTH" != fail ]]; }
+socket_lines(){ :; }
 FAIL_HEALTH=${3:-ok}
 trap 'handle_error $? $LINENO "$BASH_COMMAND"' ERR
 install_file_atomically(){ cp "$1" "$2"; chmod "$3" "$2"; }
@@ -1812,6 +1834,8 @@ verify_manifest_drift
         for uot in (False, True):
             payload = {"domain":"proxy.example.com","http3":False,"uot":uot,
                        "tfo":False,"client_options":json.dumps(opts)}
+            if uot:
+                payload["listen_port"] = 8443
             result = subprocess.run([str(BASH), "-c", script, "_", str(SCRIPT), str(root)],
                 input=json.dumps({"operation":"connection.update","payload":payload}),
                 text=True, capture_output=True, timeout=30)
@@ -1820,6 +1844,8 @@ verify_manifest_drift
             status = json.loads((root / "panel-data/panel-status.json").read_text())
             self.assertEqual(status["server"]["client"], opts)
             self.assertEqual(status["server"]["uot"], uot)
+            self.assertEqual(status["server"]["listen_port"], 8443 if uot else 443)
+            self.assertEqual(status["connections"][0]["port"], 8443 if uot else 443)
             calls = root / "calls"
             if uot:
                 self.assertEqual(calls.read_text().splitlines(), ["restart naiveproxy-caddy.service", "health"])
@@ -1828,6 +1854,7 @@ verify_manifest_drift
 
         before = (root / "config/settings.json").read_bytes()
         payload["uot"] = False
+        payload["listen_port"] = 443
         def apply_again():
             return subprocess.run([str(BASH), "-c", script, "_", str(SCRIPT), str(root), "fail"],
                 input=json.dumps({"operation":"connection.update","payload":payload}),
@@ -2157,7 +2184,7 @@ replace_client_bundle "$SETTINGS_FILE" "$USERS_FILE"
         # Exercise main -> settings -> DNS -> back -> panel data -> back ->
         # users -> edit -> back -> users -> back -> diagnostics -> cleanup -> exit.
         choices = self.temp / "choices"
-        choices.write_text("2\n1\n4\n2\n5\n1\n3\n5\n4\n3\n4\n5\n6\n")
+        choices.write_text("2\n1\n4\n2\n6\n1\n3\n5\n4\n3\n4\n5\n6\n")
         trace = self.temp / "trace"
         code = r'''
 require_root(){ :; }

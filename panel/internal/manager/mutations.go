@@ -49,6 +49,10 @@ func object(d *json.Decoder, nested bool) (map[string]any, error) {
 			return nil, invalid
 		}
 		switch value.(type) {
+		case json.Number:
+			if k != "listen_port" || nested {
+				return nil, invalid
+			}
 		case string, bool, map[string]any:
 		default:
 			return nil, invalid
@@ -66,6 +70,7 @@ func parse(r io.Reader, limit int64) (string, map[string]any, error) {
 		return "", nil, invalid
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
 	m, err := object(d, true)
 	if err != nil || len(m) != 2 {
 		return "", nil, invalid
@@ -94,6 +99,18 @@ func settings(op string, a []string) error {
 	name = strings.TrimSuffix(strings.ToLower(name), ".")
 	switch op {
 	case "connection.update":
+		var port int
+		if raw, exists := p["listen_port"]; exists {
+			n, ok := raw.(json.Number)
+			if !ok {
+				return invalid
+			}
+			port, err = strconv.Atoi(string(n))
+			if err != nil || !ValidListenPort(port) {
+				return invalid
+			}
+			delete(p, "listen_port")
+		}
 		h3, ok := p["http3"].(bool)
 		uot, u := p["uot"].(bool)
 		tfo, t := p["tfo"].(bool)
@@ -114,7 +131,12 @@ func settings(op string, a []string) error {
 		if u && t {
 			fmt.Printf("%t\n%t\n", uot, tfo)
 		}
-		if options != nil {
+		if port != 0 {
+			if !u {
+				fmt.Print("\n\n")
+			}
+			fmt.Printf("%s\n%d\n", options, port)
+		} else if options != nil {
 			fmt.Println(string(options))
 		}
 	case "decoy.update":

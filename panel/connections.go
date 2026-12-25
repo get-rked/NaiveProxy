@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"naiveproxy-panel/internal/clientconfig"
+	"naiveproxy-panel/internal/manager"
 	"net/http"
 	"os"
 	"strings"
@@ -26,11 +27,12 @@ func (s *server) connections(w http.ResponseWriter, r *http.Request) {
 func (s *server) updateConnection(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	var input struct {
-		Domain string                `json:"domain"`
-		HTTP3  *bool                 `json:"http3"`
-		UOT    *bool                 `json:"uot"`
-		TFO    *bool                 `json:"tfo"`
-		Client *clientconfig.Options `json:"client,omitempty"`
+		ListenPort *int                  `json:"listen_port"`
+		Domain     string                `json:"domain"`
+		HTTP3      *bool                 `json:"http3"`
+		UOT        *bool                 `json:"uot"`
+		TFO        *bool                 `json:"tfo"`
+		Client     *clientconfig.Options `json:"client,omitempty"`
 	}
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
@@ -49,11 +51,15 @@ func (s *server) updateConnection(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "DNS domain changes are only available through CLI"})
 		return
 	}
+	if input.ListenPort != nil && !manager.ValidListenPort(*input.ListenPort) {
+		http.Error(w, "Недопустимый порт подключения", 400)
+		return
+	}
 	if input.HTTP3 == nil || !input.Client.Valid(*input.HTTP3) || (input.Client != nil && input.UOT == nil) || (input.UOT == nil) != (input.TFO == nil) || len(input.Domain) < 4 || !strings.Contains(input.Domain, ".") || !validDNSName(input.Domain) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid domain"})
 		return
 	}
-	result, err := (panelServices{manager: s.manager}).UpdateConnection(r.Context(), input.Domain, *input.HTTP3, input.UOT, input.TFO, input.Client)
+	result, err := (panelServices{manager: s.manager}).UpdateConnection(r.Context(), input.Domain, *input.HTTP3, input.UOT, input.TFO, input.Client, input.ListenPort)
 	if err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "connection change could not be started"})
 		return

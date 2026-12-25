@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSubscriptionTransport(t *testing.T) {
@@ -56,4 +57,45 @@ func TestConnectionErrorReachesOperationStatus(t *testing.T) {
 	if !r.OK || v["status"] != "failed" || !strings.Contains(v["error"], "манифест") || strings.Contains(v["error"], "secret") {
 		t.Fatalf("failure status: %+v", r)
 	}
+}
+
+func TestBridgeConnectionPort(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "manager")
+	script := `#!/bin/sh
+[ "$1" = "--internal-panel-connection-change" ] || exit 1
+grep -q '"listen_port":8443' || exit 1
+echo '{"ok":true}'
+`
+	if err := os.WriteFile(path, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	b := bridge{managerCommand: path, operations: newOperationRegistry()}
+	send := func(port string) response {
+		return b.handle(request{Operation: "connection.update", Payload: json.RawMessage(`{"domain":"proxy.example.org","http3":true,"uot":true,"tfo":true,"listen_port":` + port + `}`)})
+	}
+	for _, port := range []string{"0", "80", "8787", "65536", "-1", "1.5", `"8443"`} {
+		if send(port).OK {
+			t.Fatal("accepted invalid port", port)
+		}
+	}
+	got := send("8443")
+	if !got.OK {
+		t.Fatal(got.Error)
+	}
+	id := got.Data.(map[string]string)["operation_id"]
+	for i := 0; i < 150; i++ {
+		result := b.operationStatus(request{Payload: json.RawMessage(`{"id":"` + id + `"}`)})
+		if !result.OK {
+			t.Fatal(result.Error)
+		}
+		v := result.Data.(map[string]string)
+		if v["status"] == "succeeded" {
+			return
+		}
+		if v["status"] == "failed" {
+			t.Fatal(v["error"])
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("manager did not complete")
 }

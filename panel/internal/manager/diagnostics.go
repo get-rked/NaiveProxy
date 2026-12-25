@@ -31,7 +31,7 @@ func connect(plan, usersPath, policy string) error {
 	if err != nil {
 		return err
 	}
-	if !domain(p.Server.Domain) || p.Server.Port != 443 {
+	if !domain(p.Server.Domain) || !ValidListenPort(p.Server.Port) {
 		return invalid
 	}
 	users, err := accounts.Read(usersPath)
@@ -71,7 +71,7 @@ func connect(plan, usersPath, policy string) error {
 		if err = c.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 			return err
 		}
-		cfg, err := directCheckConfig(c, p.Server.Domain, u[0], u[1])
+		cfg, err := directCheckConfig(c, p.Server.Domain, u[0], u[1], p.Server.Port)
 		if err != nil {
 			return err
 		}
@@ -86,7 +86,10 @@ func connect(plan, usersPath, policy string) error {
 }
 
 // Credentials and the short-lived capability travel via stdin only.
-func directCheckConfig(c io.ReadWriter, host, user, password string) (string, error) {
+func directCheckConfig(c io.ReadWriter, host, user, password string, port int) (string, error) {
+	if !ValidListenPort(port) {
+		return "", invalid
+	}
 	if err := json.NewEncoder(c).Encode(map[string]string{"Operation": "health.direct", "Username": user}); err != nil {
 		return "", err
 	}
@@ -97,11 +100,11 @@ func directCheckConfig(c io.ReadWriter, host, user, password string) (string, er
 	if _, err := hex.DecodeString(token); err != nil {
 		return "", invalid
 	}
-	return fmt.Sprintf(`proxy = "https://%s:443"
+	return fmt.Sprintf(`proxy = "https://%s:%d"
 proxy-user = "%s:%s"
-resolve = "%s:443:127.0.0.1"
+resolve = "%s:%d:127.0.0.1"
 proxy-header = "X-Naiveproxy-Health: %s"
-`, host, user, password, host, token), nil
+`, host, port, user, password, host, port, token), nil
 }
 func diagnose(a []string) error {
 	if len(a) != 10 {
@@ -113,9 +116,10 @@ func diagnose(a []string) error {
 		return err
 	}
 	host := p.Server.Domain
-	if !domain(host) || p.Server.Port != 443 {
+	if !domain(host) || !ValidListenPort(p.Server.Port) {
 		return invalid
 	}
+	endpoint := fmt.Sprintf("%s:%d", host, p.Server.Port)
 	failures := 0
 	report := func(label string, err error) {
 		status := " OK "
@@ -145,14 +149,14 @@ func diagnose(a []string) error {
 	report("DNS A/AAAA обоих доменов", probe("dns"))
 	for _, name := range []string{host, p.Privacy.Probe} {
 		if name != "" {
-			report("TLS: "+name, run("", "openssl", "s_client", "-connect", "127.0.0.1:443", "-servername", name, "-verify_hostname", name, "-verify_return_error"))
+			report("TLS: "+name, run("", "openssl", "s_client", "-connect", fmt.Sprintf("127.0.0.1:%d", p.Server.Port), "-servername", name, "-verify_hostname", name, "-verify_return_error"))
 		}
 	}
 	report("HTTP/2 ALPN", probe("alpn"))
 	report("TCP/UDP listeners", probe("listeners"))
 	report("Панель: локальный HTTP API", run("", "curl", "-q", "-fsS", "--max-time", "5", "http://127.0.0.1:8787/api/health"))
 	report("Manager bridge: Unix socket API", sock.cli("health", nil))
-	for _, check := range [][2]string{{"renewal","Продление TLS для обоих доменов"},{"profile","Сборка профиля sing-box"},{"integrity","Файлы подключения"},{"control", "Сокет управления"}, {"storage", "Диск"}, {"traffic", "Учёт трафика"}, {"policies", "Политики"}, {"subscriptions", "Подписки"}, {"backups", "Резервные копии"}} {
+	for _, check := range [][2]string{{"renewal", "Продление TLS для обоих доменов"}, {"profile", "Сборка профиля sing-box"}, {"integrity", "Файлы подключения"}, {"control", "Сокет управления"}, {"storage", "Диск"}, {"traffic", "Учёт трафика"}, {"policies", "Политики"}, {"subscriptions", "Подписки"}, {"backups", "Резервные копии"}} {
 		item, err := sock.call("diagnostics.local", fields{"key": check[0]})
 		status, _ := item["status"].(string)
 		tag, ok := map[string]string{"ok": " OK ", "error": "FAIL", "warning": "WARN", "skipped": "SKIP"}[status]
@@ -166,7 +170,7 @@ func diagnose(a []string) error {
 		fmt.Printf("[%s] %s — %v\n", tag, check[1], item["detail"])
 	}
 	for _, route := range [][2]string{{"api/health", "200"}, {"api/status", "401"}} {
-		out, err := exec.Command("curl", "-q", "-sS", "-o", "/dev/null", "-w", "%{http_code}", "--resolve", host+":443:127.0.0.1", "--connect-timeout", "3", "--max-time", "8", "https://"+host+"/"+base+"/"+route[0]).Output()
+		out, err := exec.Command("curl", "-q", "-sS", "-o", "/dev/null", "-w", "%{http_code}", "--resolve", endpoint+":127.0.0.1", "--connect-timeout", "3", "--max-time", "8", "https://"+endpoint+"/"+base+"/"+route[0]).Output()
 		if string(out) != route[1] {
 			err = invalid
 		}
@@ -184,9 +188,9 @@ func diagnose(a []string) error {
 	}
 	report("Авторизованный HTTPS CONNECT через Direct", err)
 	if ufw == "true" && probe("ufw") == nil {
-		report("UFW TCP/443", probe("tcp"))
+		report(fmt.Sprintf("UFW TCP/%d", p.Server.Port), probe("tcp"))
 		if p.Server.HTTP3 {
-			report("UFW UDP/443", probe("udp"))
+			report(fmt.Sprintf("UFW UDP/%d", p.Server.Port), probe("udp"))
 		}
 	}
 	if failures != 0 {

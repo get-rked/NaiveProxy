@@ -8,7 +8,8 @@ type OperationSnapshot = {
 
 const transientStatusCodes = new Set([502, 503, 504]);
 
-export async function waitForOperation(operationID: string): Promise<void> {
+export async function waitForOperation(operationID: string, onDisconnect?: () => void): Promise<void> {
+  let disconnected = 0;
   let lastTransientError: unknown;
   for (let attempt = 0; attempt < 300; attempt++) {
     await new Promise<void>(resolve => setTimeout(resolve, 1500));
@@ -21,9 +22,11 @@ export async function waitForOperation(operationID: string): Promise<void> {
       } else if (!(error instanceof TypeError)) {
         throw error;
       }
+      if (onDisconnect && ++disconnected === 3) { onDisconnect(); return; }
       lastTransientError = error;
       continue;
     }
+    disconnected = 0;
     if (snapshot.status === "succeeded") return;
     if (snapshot.status === "failed") throw new Error(snapshot.error || "Операция завершилась с ошибкой");
   }

@@ -4,6 +4,7 @@ import (
 	"naiveproxy-panel/internal/manager"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -11,7 +12,10 @@ import (
 func (b bridge) renewalCheck() (string, string) {
 	dir := filepath.Join(b.installRoot, "config")
 	var cfg struct {
-		Server  struct{ Domain string }
+		Server struct {
+			Domain string
+			Port   int `json:"listen_port"`
+		}
 		Privacy struct {
 			Probe string `json:"probe_secret"`
 		}
@@ -24,16 +28,23 @@ func (b bridge) renewalCheck() (string, string) {
 	if err != nil {
 		return "error", "Не удалось прочитать конфигурацию Caddy."
 	}
-	return renewalMode(cfg.TLS.Mode, cfg.Server.Domain, cfg.Privacy.Probe, string(raw))
+	return renewalMode(cfg.TLS.Mode, cfg.Server.Domain, cfg.Privacy.Probe, string(raw), cfg.Server.Port)
 }
-func renewalMode(mode, domain, probe, config string) (string, string) {
+func renewalMode(mode, domain, probe, config string, port int) (string, string) {
+	if !manager.ValidListenPort(port) {
+		return "error", "Недопустимый порт TLS."
+	}
+	portOK := port == 443
 	if !validConnectionDomain(domain) || !validConnectionDomain(probe) || strings.EqualFold(domain, probe) {
 		return "error", "Не заданы два разных домена для TLS."
 	}
 	site := false
 	for _, line := range strings.Split(config, "\n") {
 		line = strings.TrimSpace(line)
-		if line == ":443, "+domain+", "+probe+" {" {
+		if line == "https_port "+strconv.Itoa(port) {
+			portOK = true
+		}
+		if line == ":"+strconv.Itoa(port)+", "+domain+", "+probe+" {" {
 			site = true
 		}
 		f := strings.Fields(line)
@@ -47,7 +58,7 @@ func renewalMode(mode, domain, probe, config string) (string, string) {
 			return "error", "Вместо ACME в Caddyfile указаны файлы сертификата. Проверьте режим TLS."
 		}
 	}
-	if !site {
+	if !site || !portOK {
 		return "error", "Проверьте оба имени в блоке сайта Caddyfile."
 	}
 	switch mode {

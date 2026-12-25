@@ -1,5 +1,5 @@
 import {useCallback,useEffect,useState} from "react";
-import {message} from "antd";
+import {message,Modal} from "antd";
 import {$,post} from "../shared/api";
 import {waitForOperation} from "../shared/operations";
 import type {AccountUpdate,AcceptedOperation,Bundle,Conn,ConnectionDiagnostics,ConnectionUpdate,Status,UserMutation,UsersResponse,ConnectionsResponse,PanelUser} from "../shared/models";
@@ -66,12 +66,26 @@ export function usePanelController(){
  const updateConnection=useCallback(async(values:ConnectionUpdate)=>{
   try{
    const accepted=await post<AcceptedOperation,ConnectionUpdate>("api/connection/update",values);
+   if (values.listen_port !== (status?.listen_port || connections[0]?.port || 443)) {
+    const next = new URL(window.location.href);
+    next.port = String(values.listen_port);
+    let disconnected = false;
+    await waitForOperation(accepted.operation_id, () => { disconnected = true; });
+    Modal.info({
+     title: disconnected ? "Старый порт перестал отвечать" : "Порт изменён",
+     content: "Новый адрес панели — " + next.origin + ". После перехода проверьте подключение и замените ссылки подписок. Если новый адрес недоступен, проверьте прежний адрес и журнал Manager Bridge.",
+     okText: "Открыть панель",
+     closable: true,
+     onOk: () => window.location.assign(next.href),
+    });
+    return;
+   }
    await waitForOperation(accepted.operation_id);
    toast.success("Подключение обновлено");
    await refresh();
    await checkTLS();
   }catch(error){toast.error(error instanceof Error?error.message:"Ошибка изменения подключения")}
- },[refresh,checkTLS,toast]);
+ },[refresh,checkTLS,toast,status,connections]);
 
  const saveAccount=useCallback(async(values:AccountUpdate)=>{
   try{

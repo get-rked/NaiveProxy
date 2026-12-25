@@ -53,7 +53,7 @@ def main():
             binary = root / "bin/caddy"
             shutil.copy2(caddy, binary)
             settings, users, config = (root / "config" / n for n in ("settings.json", "users.tsv", "Caddyfile"))
-            settings.write_text(json.dumps(base_plan(tls__mode="existing", tls__certificate=str(cert), tls__private_key=str(key), decoy__root=str(root / "www"))))
+            settings.write_text(json.dumps(base_plan(server__listen_port=8443, tls__mode="existing", tls__certificate=str(cert), tls__private_key=str(key), decoy__root=str(root / "www"))))
             users.write_text("alice\tDummyPassword12345\n")
             policy = root / "config/users-policy.json"
             policy.write_text('{"users":{}}\n')
@@ -136,7 +136,7 @@ ReadWritePaths={root}/data/caddy
                     # Type=notify can report ready just before the HTTPS listener
                     # accepts connections. Retry only connection/TLS failures.
                     for attempt in range(20):
-                        p = subprocess.run(["curl", "--noproxy", "*", "-fsS", "--connect-timeout", "2", "--max-time", "5", "--cacert", str(cert), "--resolve", f"{domain}:443:127.0.0.1", f"https://{domain}/"], text=True, capture_output=True)
+                        p = subprocess.run(["curl", "--noproxy", "*", "-fsS", "--connect-timeout", "2", "--max-time", "5", "--cacert", str(cert), "--resolve", f"{domain}:8443:127.0.0.1", f"https://{domain}:8443/"], text=True, capture_output=True)
                         if p.returncode == 0:
                             return p.stdout
                         if p.returncode not in (7, 28, 35, 52, 56):
@@ -145,7 +145,7 @@ ReadWritePaths={root}/data/caddy
                     subprocess.run(["journalctl", "-u", SERVICE, "-n", "50", "--no-pager"], check=False)
                     raise AssertionError(f"HTTPS fetch failed for {domain}: {p.stderr}")
                 def assert_isolated(domain):
-                    headers = run("curl", "--noproxy", "*", "-fsS", "--cacert", str(cert), "--resolve", f"{domain}:443:127.0.0.1", "-D", "-", "-o", "/dev/null", f"https://{domain}/", capture_output=True).stdout.lower()
+                    headers = run("curl", "--noproxy", "*", "-fsS", "--cacert", str(cert), "--resolve", f"{domain}:8443:127.0.0.1", "-D", "-", "-o", "/dev/null", f"https://{domain}:8443/", capture_output=True).stdout.lower()
                     policy = next(line for line in headers.splitlines() if line.startswith("content-security-policy:"))
                     assert "sandbox;" in policy and "script-src 'none'" in policy and "connect-src 'none'" in policy and "form-action 'none'" in policy
                     assert "img-src * data: blob:;" in policy
@@ -192,6 +192,21 @@ ReadWritePaths={root}/data/caddy
                 assert not stale.exists()
                 assert not (root / "data/transaction.json").exists()
                 print("Verified first publication, both domains, update without restart, and unchanged users/settings.")
+                # Return the same two TLS sites to the default port via the real
+                # connection plan, retaining their certificate and users.
+                updated = root / "new-settings"
+                run(str(root / "bin/naiveproxy-manager-bridge"), "--local", "connection-plan",
+                    str(settings), str(updated), *DOMAINS, "true", "", "false", "true", "", "443")
+                with config.open("w") as f:
+                    run("bash", str(SCRIPT), "--internal-render-config", str(updated), str(users), BASE, env=env, stdout=f)
+                run("systemctl", "restart", SERVICE)
+                for name in DOMAINS:
+                    run("curl", "--noproxy", "*", "-fsS", "--cacert", str(cert), "--retry", "5",
+                        "--retry-connrefused", "--max-time", "5", "--resolve", f"{name}:443:127.0.0.1",
+                        f"https://{name}/", stdout=subprocess.DEVNULL)
+                assert not run("ss", "-Hltn", "sport = :8443", capture_output=True).stdout.strip()
+                assert run("ss", "-Hlun", "sport = :443", capture_output=True).stdout.strip()
+                print("Verified HTTPS migration from 8443 to 443 on both names and UDP/443 for HTTP/3.")
             finally:
                 subprocess.run(["systemctl", "stop", SERVICE], check=False)
                 subprocess.run(["nft", "delete", "table", "inet", "naiveproxy_egress"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
