@@ -4243,7 +4243,6 @@ panel_acl_change_command() {
 }
 
 panel_connection_change_command() {
-  if [[ -n "${INVOCATION_ID:-}" ]]; then BRIDGE_FIREWALL=1; fi
   CONNECTION_ERROR_STAGE=60
   noninteractive_guard
   CONNECTION_ERROR_STAGE=61
@@ -5448,6 +5447,7 @@ main() {
       ;;
     --internal-panel-connection-change)
       [[ $# == 1 ]] || die 'Команда принимает только JSON из stdin.'
+      BRIDGE_FIREWALL=1
       panel_connection_change_command
       ;;
     --internal-panel-acl-change)

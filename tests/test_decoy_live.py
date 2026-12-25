@@ -31,6 +31,15 @@ def main():
         raise SystemExit("Built Caddy not found")
     if subprocess.run(["getent", "passwd", "naiveproxy"], stdout=subprocess.DEVNULL).returncode == 0:
         raise SystemExit("Existing NaiveProxy identity")
+    if Path("/usr/sbin/ufw").exists():
+        # Exercise only read operations outside a restricted bridge-like unit.
+        run("systemd-run", "--quiet", "--collect", "--wait", "--pipe",
+            "--property=ProtectSystem=strict", "--property=NoNewPrivileges=true",
+            "--property=CapabilityBoundingSet=CAP_CHOWN CAP_DAC_READ_SEARCH CAP_DAC_OVERRIDE",
+            "--", "/bin/bash", "-c",
+            'export NAIVEPROXY_MANAGER_SOURCE_ONLY=1; source "$1"; BRIDGE_FIREWALL=1; run_ufw status; run_ufw show added',
+            "_", str(SCRIPT), stdout=subprocess.DEVNULL)
+        print("Verified read-only UFW access from restricted unit.")
     run("groupadd", "--system", "naiveproxy")
     run("useradd", "--system", "--gid", "naiveproxy", "--no-create-home", "--shell", "/usr/sbin/nologin", "naiveproxy")
     try:

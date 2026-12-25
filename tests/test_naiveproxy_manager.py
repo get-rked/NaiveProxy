@@ -1816,6 +1816,14 @@ service_is_active(){ return 0; }
 systemctl(){ echo "$1 $2" >>"$INSTALL_ROOT/calls"; }
 run_panel_user_health_checks(){ echo health >>"$INSTALL_ROOT/calls"; [[ "$FAIL_HEALTH" != fail ]]; }
 socket_lines(){ :; }
+# The isolated transaction must never invoke the runner's firewall.
+ufw(){
+  case "$1" in
+    status) echo 'Status: active' ;;
+    show) echo "ufw allow 443/tcp comment 'naiveproxy-manager'" ;;
+    *) printf '%s ' "$@" >>"$INSTALL_ROOT/ufw-events" ;;
+  esac
+}
 FAIL_HEALTH=${3:-ok}
 trap 'handle_error $? $LINENO "$BASH_COMMAND"' ERR
 install_file_atomically(){ cp "$1" "$2"; chmod "$3" "$2"; }
@@ -1852,6 +1860,10 @@ verify_manifest_drift
             else:
                 self.assertFalse(calls.exists())
 
+        events = (root / "ufw-events").read_text()
+        self.assertIn("allow 8443/tcp", events)
+        self.assertIn("--force delete allow 443/tcp", events)
+        self.assertNotIn("8443/udp", events)
         before = (root / "config/settings.json").read_bytes()
         payload["uot"] = False
         payload["listen_port"] = 443
@@ -2235,6 +2247,7 @@ cli_installed_guard(){ :; }
 noninteractive_guard(){ :; }
 cli_bridge(){ printf '%s\n' "$@"; }
 change_panel_domains_flow(){ printf '%s\n' "$@"; }
+change_port_flow(){ printf 'port:%s' "$1"; }
 change_panel_basepath_flow(){ printf 'basepath:%s\n' "$1"; }
 change_panel_admin_flow(){ printf 'admin:%s\n' "$1"; }
 uninstall_flow(){ printf 'uninstall:%s:%s\n' "$1" "$2"; }
@@ -2257,6 +2270,8 @@ cli_dispatch "$@"
         self.assertEqual(invoke("users","rename","alice","bob").stdout.splitlines(), ["users.rename","alice","bob",""])
         self.assertEqual(invoke("users","list","--json").stdout.splitlines(), ["users.list","--json"])
         self.assertEqual(invoke("panel","set-domains","--probe","NEW.example.com","--yes").stdout.splitlines(), ["--yes","","new.example.com"])
+        self.assertEqual(invoke("panel","set-port","8443","--yes").stdout.strip(), "port:8443")
+        self.assertNotEqual(invoke("panel","set-port","8787","--yes",check=False).returncode,0)
         self.assertEqual(invoke("panel","rotate-basepath","--yes").stdout.strip(), "basepath:--yes")
         self.assertEqual(invoke("panel","reset-admin","--yes").stdout.strip(), "admin:--yes")
         self.assertEqual(invoke("uninstall","--yes").stdout.strip(), "uninstall:--yes:")
