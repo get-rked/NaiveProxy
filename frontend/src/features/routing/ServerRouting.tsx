@@ -314,6 +314,19 @@ function Editor() {
     setPublic(e ? draftPublic.current.get(e) || "" : "");
     keyFail("");
     setManual(false);
+    if (e && !e.Secret && ["naive", "https", "socks5"].includes(e.Type) &&
+        saved.some(row => row.Name === e.Name && row.Type === e.Type &&
+          row.Endpoint === e.Endpoint && row.Username === e.Username)) {
+      const { Name, Type, Endpoint, Username } = e;
+      fetchingKeys(true);
+      post<{Secret: string}>(url + "/password", {
+        Name, Type, Endpoint, Username, Revision: draft.Revision,
+      }).then(({ Secret }) => {
+        loadedKey.current = Secret;
+        edit({ ...e, Secret });
+      }).catch(() => keyFail("Не удалось загрузить пароль. Закройте окно и обновите список."))
+        .finally(() => fetchingKeys(false));
+    }
     if (e && !retired && ["warp", warpPlus, "wireguard"].includes(e.Type) && !e.Secret) {
       fetchingKeys(true);
       post<WireGuardResult>("api/outbounds/wireguard", {
@@ -774,6 +787,7 @@ function Editor() {
             loadedKey.current &&
             editing.Secret === loadedKey.current &&
             editing.Endpoint === prior.Endpoint &&
+            editing.Username === prior.Username &&
             editing.PublicKey === prior.PublicKey;
           update({
             Exits: [
@@ -854,7 +868,7 @@ function Editor() {
                 label={
                   isWG ? "Профиль WireGuard · один Peer" : "Ссылка naive+https"
                 }
-                extra={editing.Type==="naive" ? (editing.UOT===2?"TCP и UDP через UoT v2":"Только TCP. Для UDP импортируйте ссылку с uot=2.") : undefined}
+                extra={editing.Type === "naive" ? "После импорта параметры можно изменить вручную." : undefined}
               >
                 <Input.TextArea
                   autoComplete="off"
@@ -892,7 +906,8 @@ function Editor() {
                     value={editing.Endpoint}
                     placeholder="host.example:443"
                     onChange={(e) =>
-                      edit({ ...editing, Endpoint: e.target.value.trim() })
+                      edit({ ...editing, Endpoint: e.target.value.trim(),
+                        ...(!isWG && editing.Secret === loadedKey.current && editing.Endpoint !== e.target.value.trim() ? { Secret: "" } : {}) })
                     }
                   />
                 </Form.Item>
@@ -920,7 +935,8 @@ function Editor() {
                     <Input
                       value={editing.Username}
                       onChange={(e) =>
-                        edit({ ...editing, Username: e.target.value })
+                        edit({ ...editing, Username: e.target.value,
+                          ...(editing.Secret === loadedKey.current && editing.Username !== e.target.value ? { Secret: "" } : {}) })
                       }
                     />
                   </Form.Item>
@@ -995,11 +1011,10 @@ function Editor() {
                       }}
                     />
                   ) : (
-                    <Input.Password
-                      autoComplete="new-password"
-                      placeholder={
-                        original ? "Пусто — сохранить для прежнего узла" : ""
-                      }
+                    <Input
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder={original ? "Пусто — сохранить для прежнего узла" : ""}
                       value={editing.Secret}
                       onChange={(e) =>
                         edit({ ...editing, Secret: e.target.value })
@@ -1007,6 +1022,22 @@ function Editor() {
                     />
                   )}
                 </Form.Item>
+                {editing.Type === "naive" && (
+                  <Space size="large" wrap>
+                    <Form.Item label="UoT v2">
+                      <Switch aria-label="UoT v2" checked={editing.UOT === 2}
+                        onChange={on => edit({ ...editing, UOT: on ? 2 : undefined })} />
+                    </Form.Item>
+                    <Form.Item label="Padding">
+                      <Switch aria-label="Padding" checked={!editing.DisablePadding}
+                        onChange={on => edit({ ...editing, DisablePadding: !on || undefined })} />
+                    </Form.Item>
+                    <Form.Item label="TFO">
+                      <Switch aria-label="TFO" checked={!!editing.TFO}
+                        onChange={on => edit({ ...editing, TFO: on || undefined })} />
+                    </Form.Item>
+                  </Space>
+                )}
               </>
           </Form>
         )}

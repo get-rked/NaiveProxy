@@ -20,6 +20,7 @@ type outboundExit struct {
 	AllowedIPs                                                   string `json:"AllowedIPs,omitempty"`
 	MTU                                                          int    `json:"MTU,omitempty"`
 	PersistentKeepalive                                          *int   `json:"PersistentKeepalive,omitempty"`
+	DisablePadding bool `json:"DisablePadding,omitempty"`
 	UOT                                                          uint8  `json:"UOT,omitempty"`
 	TFO                                                          bool   `json:"TFO,omitempty"`
 	Name, Type, Endpoint, Username, Secret, PublicKey, Addresses string
@@ -89,7 +90,7 @@ func (d *outboundDraft) merge(prev outboundDraft) error {
 		return badOutbound
 	}
 	for i, e := range d.Config.Exits {
-		if (e.UOT != 0 && e.UOT != 2) || (e.Type != "naive" && (e.UOT != 0 || e.TFO)) {
+		if (e.UOT != 0 && e.UOT != 2) || (e.Type != "naive" && (e.UOT != 0 || e.TFO || e.DisablePadding)) {
 			return badOutbound
 		}
 		if e.Secret != "" {
@@ -205,6 +206,19 @@ func (b bridge) serveOutbounds(req request, rpc func(string, string, json.RawMes
 	}
 	prev, original, err := readOutbound(path)
 	if err != nil {
+		return fail
+	}
+	if req.Operation == "outbounds.password" {
+		var q struct{ Name, Revision, Type, Endpoint, Username string }
+		if decodeOutbound(req.Payload, &q) != nil || q.Name == "" || q.Revision != prev.Revision {
+			return fail
+		}
+		for _, e := range prev.Config.Exits {
+			if e.Name == q.Name && e.Type == q.Type && e.Endpoint == q.Endpoint && e.Username == q.Username &&
+				(e.Type == "naive" || e.Type == "https" || e.Type == "socks5") {
+				return response{OK: true, Data: map[string]string{"Secret": e.Secret}}
+			}
+		}
 		return fail
 	}
 	if req.Operation == "outbounds.get" {

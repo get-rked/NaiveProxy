@@ -121,3 +121,35 @@ func TestOutboundTunnelEdit(t *testing.T) {
 		}
 	}
 }
+
+func TestOutboundPasswordRequiresCurrentPeer(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "outbounds.json")
+	b := bridge{policyFile: filepath.Join(dir, "policy")}
+	for _, kind := range []string{"naive", "https", "socks5", "wireguard"} {
+		e := outboundExit{Name: "edge", Type: kind, Username: "alice", Endpoint: "edge.example:443", Secret: "test-secret"}
+		data, _ := json.Marshal(outboundConfig{Exits: []outboundExit{e}})
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		d, _, err := readOutbound(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		get := func(rev, endpoint string) response {
+			raw, _ := json.Marshal(map[string]string{"Name": e.Name, "Revision": rev, "Type": kind, "Endpoint": endpoint, "Username": e.Username})
+			return b.serveOutbounds(request{Operation: "outbounds.password", Payload: raw}, nil)
+		}
+		if get("stale", e.Endpoint).OK || get(d.Revision, "other.example:443").OK {
+			t.Fatal("returned password for stale or changed peer")
+		}
+		r := get(d.Revision, e.Endpoint)
+		if kind == "wireguard" {
+			if r.OK {
+				t.Fatal("returned private key through password endpoint")
+			}
+		} else if !r.OK || r.Data.(map[string]string)["Secret"] != e.Secret {
+			t.Fatal("missing password", kind)
+		}
+	}
+}

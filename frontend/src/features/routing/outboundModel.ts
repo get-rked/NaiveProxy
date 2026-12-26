@@ -5,6 +5,7 @@ export type Exit = {
   Endpoint: string;
   UOT?: 2;
   TFO?: boolean;
+  DisablePadding?: boolean;
   Username: string;
   Secret: string;
   PublicKey: string;
@@ -57,11 +58,12 @@ export function parseProfile(raw: string, type: string): Exit {
     const params = url.searchParams;
     for (const [key, expected] of [["uot","2"],["padding","1"],["tfo","1"]]) {
       const values = params.getAll(key);
-      if (values.length > 1 || (values.length && values[0] !== expected))
+      if (values.length > 1 || (values.length && values[0] !== expected && !(key === "padding" && values[0] === "0")))
         throw Error("Некорректный параметр " + key + " в ссылке NaiveProxy");
     }
     return {
       ...e,
+      ...(params.get("padding") === "0" ? { DisablePadding: true } : {}),
       ...(params.has("uot") ? {UOT: 2 as const} : {}),
       ...(params.has("tfo") ? {TFO:true} : {}),
       Endpoint: url.hostname + ":" + (url.port || 443),

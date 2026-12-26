@@ -121,6 +121,10 @@ test("Naive cascade transport follows the imported link", () => {
   const e = parseProfile(url + "?padding=1&uot=2&tfo=1#user", "naive");
   assert.equal(e.UOT, 2);
   assert.equal(e.TFO, true);
+  assert.equal(!!e.DisablePadding, false);
+  assert.equal(!!parseProfile(url, "naive").DisablePadding, false);
+  assert.equal(parseProfile(url + "?padding=0", "naive").DisablePadding, true);
+  assert.throws(() => parseProfile(url + "?padding=0&padding=1", "naive"));
   assert.equal(parseProfile(url, "naive").UOT, undefined);
   for (const q of ["uot=1", "uot=2&uot=2", "uot=", "tfo=2"])
     assert.throws(() => parseProfile(url + "?" + q, "naive"));
