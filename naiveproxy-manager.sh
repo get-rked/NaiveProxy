@@ -79,7 +79,7 @@ LOCK_FILE="${NAIVEPROXY_MANAGER_LOCK_FILE:-/run/lock/naiveproxy-manager.lock}"
 # Keep installer staging outside the bridge RuntimeDirectory. systemd
 # removes that directory on a full stop during rollback.
 case "${1:-}" in
-  --apply-manifest|--apply-quick|'') RUNTIME_DIR="${NAIVEPROXY_MANAGER_RUNTIME_DIR:-/run/naiveproxy-install}" ;;
+  --apply-manifest|--apply-quick|--repair-fail2ban|'') RUNTIME_DIR="${NAIVEPROXY_MANAGER_RUNTIME_DIR:-/run/naiveproxy-install}" ;;
   *) RUNTIME_DIR="${NAIVEPROXY_MANAGER_RUNTIME_DIR:-/run/naiveproxy-manager}" ;;
 esac
 BUILD_ROOT="${NAIVEPROXY_MANAGER_BUILD_ROOT:-${INSTALL_ROOT}/.build}"
@@ -1040,12 +1040,169 @@ check_supported_platform() {
   have systemctl || die 'Не найден systemd.'
 }
 
+# Only the login handler consumes these markers. Never ban the shared proxy port.
+panel_fail2ban_files() {
+  local dir=$1
+  mkdir -p "$dir"/{action.d,filter.d,jail.d}
+  cat >"$dir/filter.d/naiveproxy-panel.conf" <<'F2B'
+# Managed by NaiveProxy Manager
+[Definition]
+journalmatch = _SYSTEMD_UNIT=naiveproxy-panel.service _TRANSPORT=stdout
+failregex = ^\s*(?:\S+\s+)?(?:naiveproxy-panel(?:\[\d+\])?:\s+)?NP_PANEL_AUTH_FAILED ip=<ADDR>\s*$
+ignoreregex =
+F2B
+  cat >"$dir/jail.d/naiveproxy-panel.local" <<'F2B'
+# Managed by NaiveProxy Manager
+[naiveproxy-panel]
+enabled = true
+backend = systemd
+filter = naiveproxy-panel
+usedns = no
+maxretry = 5
+findtime = 600
+bantime = 3600
+bantime.increment = true
+bantime.maxtime = 86400
+action = naiveproxy-panel
+F2B
+  cat >"$dir/action.d/naiveproxy-panel.conf" <<'F2B'
+# Managed by NaiveProxy Manager
+[Definition]
+actionstart =
+actionstop =
+actioncheck =
+actionban = /usr/bin/python3 -I /etc/fail2ban/action.d/naiveproxy-panel.py ban <ip> <bantime>
+actionprolong = /usr/bin/python3 -I /etc/fail2ban/action.d/naiveproxy-panel.py ban <ip> <bantime>
+actionunban = /usr/bin/python3 -I /etc/fail2ban/action.d/naiveproxy-panel.py unban <ip>
+F2B
+  cat >"$dir/action.d/naiveproxy-panel.py" <<'F2B'
+# Managed by NaiveProxy Manager
+import ipaddress, os, pathlib, sys, tempfile, time
+directory = pathlib.Path("/run/naiveproxy-panel-bans")
+ip = ipaddress.ip_address(sys.argv[2])
+if "%" in str(ip):
+    raise ValueError("scoped address")
+target = directory / str(getattr(ip, "ipv4_mapped", None) or ip)
+if sys.argv[1] == "unban":
+    target.unlink(missing_ok=True)
+elif sys.argv[1] == "ban":
+    duration = int(sys.argv[3])
+    if not 0 < duration <= 86400:
+        raise ValueError("invalid duration")
+    directory.mkdir(mode=0o755, exist_ok=True)
+    if directory.is_symlink() or directory.stat().st_uid != 0:
+        raise ValueError("invalid directory")
+    directory.chmod(0o755)
+    with tempfile.NamedTemporaryFile(dir=directory, delete=False, mode="w") as f:
+        f.write(str(int(time.time()) + duration))
+        os.fchmod(f.fileno(), 0o644)
+    os.replace(f.name, target)
+else:
+    raise ValueError("invalid operation")
+F2B
+}
+
+configure_panel_fail2ban() {
+  info 'Проверяю защиту входа в панель через Fail2ban.'
+  /usr/bin/python3 -I -c 'from systemd import journal' || return 1
+  local stage
+  stage=$(mktemp -d "$RUNTIME_DIR/fail2ban.XXXXXX") || return 1
+  panel_fail2ban_files "$stage" || return 1
+  /usr/bin/python3 -I - "$stage" <<'PY' || return 1
+import os, pathlib, subprocess, sys, tempfile, time
+root = pathlib.Path("/etc/fail2ban")
+stage = pathlib.Path(sys.argv[1])
+client = "/usr/bin/fail2ban-client"
+unit = "fail2ban.service"
+jail = "naiveproxy-panel"
+def run(*args, check=True):
+    return subprocess.run(args, check=check, timeout=60, stdout=subprocess.PIPE, text=True)
+def active():
+    return run("systemctl", "is-active", "--quiet", unit, check=False).returncode == 0
+def publish(path, data, mode):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        f.write(data)
+        os.fchmod(f.fileno(), mode)
+    os.replace(f.name, path)
+old = {}
+running = active()
+try:
+    sources = sorted(stage.glob("*/naiveproxy-panel.*"))
+    if len(sources) != 4 or any(p.stat().st_size == 0 for p in sources):
+        raise RuntimeError("incomplete Fail2ban configuration")
+    for source in sources:
+        dest = root / source.relative_to(stage)
+        if dest.is_symlink() or dest.parent.is_symlink():
+            raise ValueError("unsafe Fail2ban path: " + str(dest))
+        dest.parent.mkdir(exist_ok=True, mode=0o755)
+        data = source.read_bytes()
+        if dest.exists():
+            before = dest.read_bytes()
+            if before == data:
+                continue
+            old[dest] = (before, dest.stat().st_mode & 0o777)
+        else:
+            old[dest] = None
+        publish(dest, data, 0o644)
+    run(client, "-t")
+    run("systemctl", "enable", "--now", unit)
+    for _ in range(30):
+        if run(client, "ping", check=False).returncode == 0:
+            break
+        time.sleep(0.3)
+    else:
+        raise RuntimeError("Fail2ban did not start")
+    if running:
+        run(client, "reload", "--if-exists", jail)
+    for _ in range(20):
+        if run(client, "status", jail, check=False).returncode == 0:
+            break
+        time.sleep(0.25)
+    else:
+        raise RuntimeError("panel jail did not start")
+    for key, value in [("maxretry","5"),("findtime","600"),("bantime","3600")]:
+        if run(client, "get", jail, key).stdout.strip() != value:
+            raise RuntimeError("unexpected " + key)
+    if jail not in run(client, "get", jail, "actions").stdout.strip().splitlines()[-1].split(", "):
+        raise RuntimeError("missing panel action")
+    if "NP_PANEL_AUTH_FAILED" not in run(client, "get", jail, "failregex").stdout:
+        raise RuntimeError("missing panel filter")
+    if "_SYSTEMD_UNIT=naiveproxy-panel.service" not in run(client, "get", jail, "journalmatch").stdout:
+        raise RuntimeError("missing panel journal match")
+except Exception:
+    for dest, prior in old.items():
+        if prior is None:
+            dest.unlink(missing_ok=True)
+        else:
+            publish(dest, *prior)
+    if running:
+        if (root / "jail.d/naiveproxy-panel.local").exists():
+            run(client, "reload", "--if-exists", jail, check=False)
+        else:
+            run(client, "stop", jail, check=False)
+    raise
+PY
+  rm -rf -- "$stage"
+  success 'Fail2ban: защита входа в панель активна.'
+}
+
+remove_panel_fail2ban() {
+  local file
+  if grep -Fqx '# Managed by NaiveProxy Manager' /etc/fail2ban/jail.d/naiveproxy-panel.local 2>/dev/null; then
+    fail2ban-client stop naiveproxy-panel >/dev/null 2>&1 || true
+  fi
+  for file in /etc/fail2ban/{jail.d/naiveproxy-panel.local,filter.d/naiveproxy-panel.conf,action.d/naiveproxy-panel.conf,action.d/naiveproxy-panel.py}; do
+    if grep -Fqx '# Managed by NaiveProxy Manager' "$file" 2>/dev/null; then rm -f -- "$file"; fi
+  done
+  rm -rf -- /run/naiveproxy-panel-bans
+}
+
 install_dependencies() {
   info 'Устанавливаю проверенные системные зависимости.'
   export DEBIAN_FRONTEND=noninteractive
   apt-get -o DPkg::Lock::Timeout=300 update
   apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends \
-    ca-certificates curl dnsutils git iproute2 nftables openssl python3 qrencode tar xz-utils util-linux
+    ca-certificates curl dnsutils fail2ban python3-systemd git iproute2 nftables openssl python3 qrencode tar xz-utils util-linux
   maybe_fail 'dependencies'
 }
 
@@ -1912,12 +2069,14 @@ render_panel_service_unit() {
   cat <<EOF >"$target"
 [Unit]
 Description=NaiveProxy management panel
-After=network.target
+After=network.target fail2ban.service
 
 [Service]
 Type=simple
 User=${PANEL_USER}
 Group=${PANEL_GROUP}
+StandardError=journal
+SyslogIdentifier=naiveproxy-panel
 ExecStart=${PANEL_BIN} -listen 127.0.0.1:${PANEL_PORT} -status-file ${PANEL_STATUS_FILE} -auth-file ${PANEL_AUTH_FILE} -admin-recovery-public-key ${ADMIN_RECOVERY_PUBLIC_KEY} -history-file ${HISTORY_DIR}/history.sqlite
 Restart=on-failure
 RestartSec=3s
@@ -3156,6 +3315,9 @@ apply_installation() {
   # Fail closed before the first managed mutation, independently of errexit.
   require_prepared_panel "${5:-fresh}" || { error 'Установка запрещена: панель не прошла обязательные проверки.'; return 1; }
 
+  if [[ "${5:-fresh}" == fresh ]]; then
+    configure_panel_fail2ban || { error 'Проверка Fail2ban не пройдена. Установка остановлена.'; return 1; }
+  fi
   update_progress backup
   # Service identities must exist before transaction snapshots and file installation.
   ensure_service_identity
@@ -4565,6 +4727,7 @@ uninstall_flow() {
   remove_all_managed_ufw_rules
   systemctl daemon-reload
   commit_transaction
+  remove_panel_fail2ban
   remove_legacy_management_link
   rm -f -- /run/lock/naiveproxy-manager-bridge-operations.json
   safe_remove_managed_target "$STATE_DIR"
@@ -5074,6 +5237,7 @@ cli_installed_guard() {
 cli_usage() {
   cat <<'EOF'
 Использование: naiveproxy-manager [команда]
+  --repair-fail2ban   Установить и восстановить защиту входа в панель
 
   Без аргументов / --manage              Интерактивное меню
   users list [--json]                     Список пользователей
@@ -5428,6 +5592,15 @@ main() {
     users|panel|update|status|diagnose|cleanup|uninstall)
       shift
       cli_dispatch "$command" "$@"
+      ;;
+    --repair-fail2ban)
+      [[ $# == 1 ]] || die 'Лишние аргументы.'
+      cli_installed_guard
+      noninteractive_guard
+      if ! command -v fail2ban-client >/dev/null || ! /usr/bin/python3 -c 'from systemd import journal' 2>/dev/null; then
+        install_dependencies
+      fi
+      configure_panel_fail2ban
       ;;
     --internal-system-check)
       [[ $# == 2 ]] || return 1

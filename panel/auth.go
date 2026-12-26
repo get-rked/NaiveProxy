@@ -216,7 +216,7 @@ func (a *authManager) cookiePath() string {
 
 func (a *authManager) login(w http.ResponseWriter,r *http.Request) {
 	if r.Method!=http.MethodPost { http.Error(w,"method not allowed",http.StatusMethodNotAllowed); return }
-	ip:=clientIP(r); if !a.allowLogin(ip) { http.Error(w,"too many attempts",http.StatusTooManyRequests); return }
+	ip:=clientIP(r); if panelIPBanned(panelBanDir,ip,time.Now()) || !a.allowLogin(ip) { http.Error(w,"too many attempts",http.StatusTooManyRequests); return }
 	var input struct{ Username string `json:"username"`; Password string `json:"password"`; Code string `json:"code"` }
 	if !strictSecurityJSON(w,r,&input) { return }
 	if !a.acquireHashSlot() { http.Error(w,"authentication is busy",http.StatusTooManyRequests); return }
@@ -226,7 +226,7 @@ func (a *authManager) login(w http.ResponseWriter,r *http.Request) {
 	a.mu.Unlock()
 	usernameOK:=subtle.ConstantTimeCompare([]byte(input.Username),[]byte(record.Username))==1
 	passwordOK:=passwordMatchesRecord(record, input.Password)
-	if !usernameOK || !passwordOK { http.Error(w,"invalid credentials",http.StatusUnauthorized); return }
+	if !usernameOK || !passwordOK { panelLoginFailure(ip); http.Error(w,"invalid credentials",http.StatusUnauthorized); return }
 	id,err:=randomToken(32); if err!=nil { http.Error(w,"session unavailable",http.StatusInternalServerError); return }
 	csrf,err:=randomToken(24); if err!=nil { http.Error(w,"session unavailable",http.StatusInternalServerError); return }
 	a.mu.Lock()
@@ -237,7 +237,7 @@ func (a *authManager) login(w http.ResponseWriter,r *http.Request) {
 	}
 	if record.TOTPSecret!="" {
   step,ok:=verifyTOTP(record.TOTPSecret,input.Code,time.Now(),record.TOTPLastStep)
-  if !ok {a.mu.Unlock();http.Error(w,"invalid or missing TOTP code",http.StatusUnauthorized);return}
+  if !ok {a.mu.Unlock();panelLoginFailure(ip);http.Error(w,"invalid or missing TOTP code",http.StatusUnauthorized);return}
   record.TOTPLastStep=step
   if err:=writeAuthFile(a.path,record);err!=nil{a.mu.Unlock();http.Error(w,"authentication storage unavailable",http.StatusServiceUnavailable);return}
   a.file=record
