@@ -1,28 +1,60 @@
 package main
 
 import (
+	"errors"
 	"net/netip"
 	"path/filepath"
+	"strings"
 )
 
-// Construct an effective policy for the subscription, leaving stored preferences
-// and client-side direct/bootstrap resolvers untouched.
+func (p *clientRouting) validateIPv6DNS() error {
+	if p.DirectDNS6 == "" {
+		p.DirectDNS6 = "2a02:6b8::feed:ff"
+	}
+	for _, field := range []*string{&p.DirectDNS6, &p.ProxyDNS6} {
+		if field == &p.ProxyDNS6 && *field == "" && !p.PreferProxy6 && p.ProxyDNS6TLSName == "" {
+			continue
+		}
+		ip, err := netip.ParseAddr(strings.TrimSpace(*field))
+		if err != nil || !ip.Is6() || ip.Is4In6() || ip.Zone() != "" || ip.IsMulticast() || ip.IsUnspecified() {
+			return errors.New("invalid IPv6 DNS address")
+		}
+		if field == &p.ProxyDNS6 && (!ip.IsGlobalUnicast() || ip.IsPrivate()) {
+			return errors.New("proxy DNS must be public")
+		}
+		*field = ip.String()
+	}
+	p.ProxyDNS6TLSName = strings.ToLower(strings.TrimSpace(p.ProxyDNS6TLSName))
+	if name := p.ProxyDNS6TLSName; name != "" && (len(name) > 253 || !routingDomain.MatchString(name)) {
+		return errors.New("invalid IPv6 DNS TLS name")
+	}
+	return nil
+}
+
+// Select endpoints on a copy. Direct DNS runs on the client, independently of server egress.
 func (b bridge) egressDNS(p clientRouting) (clientRouting, error) {
 	if err := p.validateDNS(); err != nil {
 		return p, err
 	}
-	if b.policyFile == "" {
+	if p.UseDirect6 {
+		p.DirectDNS = p.DirectDNS6
+	}
+	var c outboundConfig
+	if b.policyFile != "" {
+		draft, _, err := readOutbound(filepath.Join(filepath.Dir(b.policyFile), "outbounds.json"))
+		if err != nil {
+			return p, err
+		}
+		c = draft.Config
+	}
+	p.preferIPv6 = c.SourceIPv4 == "off"
+	if p.ProxyDNS6 != "" && (p.preferIPv6 || (p.PreferProxy6 && c.SourceIPv6 != "off")) {
+		p.ProxyDNS, p.ProxyDNSTLSName = p.ProxyDNS6, p.ProxyDNS6TLSName
 		return p, nil
 	}
-	draft, _, err := readOutbound(filepath.Join(filepath.Dir(b.policyFile), "outbounds.json"))
-	if err != nil {
-		return p, err
-	}
-	c := draft.Config
 	if c.SourceIPv4 != "off" && c.SourceIPv6 != "off" {
 		return p, nil
 	}
-	p.preferIPv6 = c.SourceIPv4 == "off"
 	// Do not infer a provider from a custom TLS name or change its identity.
 	for _, pair := range [][2]string{
 		{"1.1.1.1", "2606:4700:4700::1111"},

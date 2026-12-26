@@ -61,3 +61,44 @@ func TestEgressDNS(t *testing.T) {
 		}
 	}
 }
+
+func TestSeparateDNSFamilies(t *testing.T) {
+	dir := t.TempDir()
+	b := bridge{policyFile: filepath.Join(dir, "policy.json")}
+	p := defaultClientRouting()
+	p.ProxyDNS6 = "2001:db8::53"
+	p.ProxyDNS6TLSName = "DNS.Example.org"
+	p.DirectDNS6 = "fd00::53"
+	for _, tc := range []struct {
+		v4, v6                string
+		direct, prefer, want6 bool
+	}{
+		{"off", "", false, false, true}, {"", "off", true, true, false}, {"", "", true, true, true}, {"", "", false, false, false},
+	} {
+		raw, _ := json.Marshal(outboundConfig{Default: "direct", SourceIPv4: tc.v4, SourceIPv6: tc.v6})
+		if err := os.WriteFile(filepath.Join(dir, "outbounds.json"), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		p.UseDirect6, p.PreferProxy6 = tc.direct, tc.prefer
+		q, err := b.egressDNS(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		direct, proxy, tls := p.DirectDNS, p.ProxyDNS, "cloudflare-dns.com"
+		if tc.direct {
+			direct = p.DirectDNS6
+		}
+		if tc.want6 {
+			proxy, tls = p.ProxyDNS6, "dns.example.org"
+		}
+		if q.DirectDNS != direct || q.ProxyDNS != proxy || q.proxyDNSTLSName() != tls {
+			t.Fatalf("%+v: %+v", tc, q)
+		}
+	}
+	for _, ip := range []string{"1.1.1.1", "::ffff:1.1.1.1", "fd00::1", "fe80::1%eth0", "::1", "::", "ff02::1"} {
+		p.ProxyDNS6 = ip
+		if p.validateDNS() == nil {
+			t.Errorf("accepted %s", ip)
+		}
+	}
+}

@@ -51,7 +51,7 @@ export default function RoutingPage(){
  },[geo]);
  const patch=(p:Partial<EditorRouting>)=>{setPrevious(cfg);setCfg(old=>old?{...old,...p}:old);setDirty(true)};
  const setRows=(next:Rule[])=>patch({rules:next});
- const reset=()=>patch({enabled:true,block_torrent:true,routing_version:2,split_dns:true,sniff:true,interval:"24h",direct_dns:"77.88.8.8",proxy_dns:"1.1.1.1",proxy_dns_tls_name:"",rules:defaultRules()});
+ const reset=()=>patch({enabled:true,block_torrent:true,routing_version:2,split_dns:true,sniff:true,interval:"24h",direct_dns:"77.88.8.8",proxy_dns:"1.1.1.1",proxy_dns_tls_name:"",direct_dns_ipv6:"2a02:6b8::feed:ff",proxy_dns_ipv6:"2606:4700:4700::1111",proxy_dns_ipv6_tls_name:"",use_direct_ipv6:false,prefer_proxy_ipv6:false,rules:defaultRules()});
  const openEditor=(index:number)=>{setEditError("");setEditor({index,rule:index<0?preset("direct","domain"): {...rows[index]}})};
  const edit=(changes:Partial<Rule>)=>{setEditError("");setEditor(old=>old?{...old,rule:{...old.rule,...changes}}:old)};
  const commitRule=()=>{
@@ -67,6 +67,8 @@ export default function RoutingPage(){
  const save=async()=>{
   if(!cfg)return;
   if(!cfg.direct_dns?.trim()||!cfg.proxy_dns?.trim()){setError("Укажите оба DNS-адреса");return}
+  if(cfg.direct_dns.includes(":")||cfg.proxy_dns.includes(":")){setError("Введите IPv6-адреса в строке IPv6");return}
+  if(!cfg.direct_dns_ipv6?.trim()||((cfg.prefer_proxy_ipv6||cfg.proxy_dns_ipv6_tls_name)&&!cfg.proxy_dns_ipv6?.trim())){setError("Укажите IPv6-адрес DNS");return}
   setSaving(true);setError("");
   try{assign(await post<Routing>("api/routing",{...cfg,sniff:cfg.sniff||hasTorrent,rules:rows}));message.success("Настройки сохранены. Обновите удалённый профиль sing-box.")}
   catch(e){setError(e instanceof Error?e.message:"Не удалось сохранить. Проверьте правила, DNS и наличие ASN в базе.")}
@@ -97,11 +99,18 @@ export default function RoutingPage(){
  <Card title="Двойной DNS">{cfg&&<Space direction="vertical" size="middle" style={{width:"100%"}}>
   <Space wrap><Switch checked={cfg.split_dns} disabled={saving} onChange={split_dns=>patch({split_dns})}/><Typography.Text strong>Раздельный DNS для Direct и Proxy</Typography.Text></Space>
   <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(210px,1fr))",gap:16}}>
-   <label style={{display:"grid",gap:6}}><Typography.Text strong>Direct DNS</Typography.Text><Input value={cfg.direct_dns} disabled={saving} placeholder="77.88.8.8" onChange={e=>patch({direct_dns:e.target.value})}/><Typography.Text type="secondary">UDP / 53, напрямую</Typography.Text></label>
-   <label style={{display:"grid",gap:6}}><Typography.Text strong>Proxy DNS</Typography.Text><Input value={cfg.proxy_dns} disabled={saving} placeholder="1.1.1.1" onChange={e=>patch({proxy_dns:e.target.value})}/><Typography.Text type="secondary">DoH / 443, через NaiveProxy</Typography.Text></label>
-   <label style={{display:"grid",gap:6}}><Typography.Text strong>TLS-имя Proxy DNS (необязательно)</Typography.Text><Input value={cfg.proxy_dns_tls_name} disabled={saving} placeholder="Автоматически" onChange={e=>patch({proxy_dns_tls_name:e.target.value})}/><Typography.Text type="secondary">Для собственного DoH-сервера</Typography.Text></label>
+   <label style={{display:"grid",gap:6}}><Typography.Text strong>Direct DNS · IPv4</Typography.Text><Input value={cfg.direct_dns} disabled={saving} placeholder="77.88.8.8" onChange={e=>patch({direct_dns:e.target.value})}/><Typography.Text type="secondary">UDP / 53, напрямую</Typography.Text></label>
+   <label style={{display:"grid",gap:6}}><Typography.Text strong>Proxy DNS · IPv4</Typography.Text><Input value={cfg.proxy_dns} disabled={saving} placeholder="1.1.1.1" onChange={e=>patch({proxy_dns:e.target.value})}/><Typography.Text type="secondary">DoH / 443, через NaiveProxy</Typography.Text></label>
+   <label style={{display:"grid",gap:6}}><Typography.Text strong>TLS-имя Proxy DNS · IPv4</Typography.Text><Input value={cfg.proxy_dns_tls_name} disabled={saving} placeholder="Автоматически" onChange={e=>patch({proxy_dns_tls_name:e.target.value})}/><Typography.Text type="secondary">Для собственного DoH-сервера</Typography.Text></label>
   </div>
-  <Typography.Paragraph type="secondary" style={{marginBottom:0}}>Введите IPv4 или IPv6. Proxy DNS должен поддерживать HTTPS по пути /dns-query и иметь действительный TLS-сертификат. Системный DNS сохраняется для запуска прокси и локальных имён при включённом прямом правиле LAN и раздельном DNS. При отключении раздельного DNS неизвестные и обычные имена используют Proxy DNS.</Typography.Paragraph>
+  <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(210px,1fr))",gap:16}}>
+   <label style={{display:"grid",gap:6}}><Typography.Text strong>Direct DNS · IPv6</Typography.Text><Input value={cfg.direct_dns_ipv6} disabled={saving} placeholder="2a02:6b8::feed:ff" onChange={e=>patch({direct_dns_ipv6:e.target.value})}/><Typography.Text type="secondary">UDP / 53, напрямую</Typography.Text></label>
+   <label style={{display:"grid",gap:6}}><Typography.Text strong>Proxy DNS · IPv6</Typography.Text><Input value={cfg.proxy_dns_ipv6} disabled={saving} placeholder="2606:4700:4700::1111" onChange={e=>patch({proxy_dns_ipv6:e.target.value})}/><Typography.Text type="secondary">DoH / 443, через NaiveProxy</Typography.Text></label>
+   <label style={{display:"grid",gap:6}}><Typography.Text strong>TLS-имя Proxy DNS · IPv6</Typography.Text><Input value={cfg.proxy_dns_ipv6_tls_name} disabled={saving} placeholder="Автоматически" onChange={e=>patch({proxy_dns_ipv6_tls_name:e.target.value})}/><Typography.Text type="secondary">Для собственного DoH-сервера</Typography.Text></label>
+  </div>
+  <Space wrap><Switch checked={cfg.use_direct_ipv6} disabled={saving} onChange={use_direct_ipv6=>patch({use_direct_ipv6})}/><Typography.Text>Direct DNS через IPv6 (нужен IPv6 на устройстве)</Typography.Text></Space>
+  <Space wrap><Switch checked={cfg.prefer_proxy_ipv6} disabled={saving} onChange={prefer_proxy_ipv6=>patch({prefer_proxy_ipv6})}/><Typography.Text>Предпочитать IPv6 для Proxy DNS, если доступны оба протокола</Typography.Text></Space>
+  <Typography.Paragraph type="secondary" style={{marginBottom:0}}>При отключении IPv4 на сервере Proxy DNS автоматически использует IPv6. При отключении IPv6 используется IPv4. TLS-имя необязательно. Proxy DNS должен поддерживать HTTPS по пути /dns-query и иметь действительный TLS-сертификат. Системный DNS сохраняется для запуска прокси и локальных имён при включённом прямом правиле LAN и раздельном DNS. При отключении раздельного DNS неизвестные и обычные имена используют Proxy DNS.</Typography.Paragraph>
  </Space>}</Card>
  <Card title="Географические базы Loyalsoldier" extra={<Button disabled={geo?.refreshing} onClick={()=>void refreshGeo()}>Обновить базы</Button>}>
  {geoError&&<Alert type="error" message={geoError}/>}{geo?.refreshing&&<Typography.Paragraph type="secondary">Выполняется обновление…</Typography.Paragraph>}

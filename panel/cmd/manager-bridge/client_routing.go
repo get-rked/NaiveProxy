@@ -33,6 +33,11 @@ type clientRouting struct {
  BlockAds bool `json:"block_ads"`
  DirectApple bool `json:"direct_apple"`
  BlockTorrent bool `json:"block_torrent"`
+ DirectDNS6 string `json:"direct_dns_ipv6"`
+ ProxyDNS6 string `json:"proxy_dns_ipv6"`
+ ProxyDNS6TLSName string `json:"proxy_dns_ipv6_tls_name"`
+ UseDirect6 bool `json:"use_direct_ipv6"`
+ PreferProxy6 bool `json:"prefer_proxy_ipv6"`
  DirectDNS string `json:"direct_dns"`
  ProxyDNS string `json:"proxy_dns"`
  ProxyDNSTLSName string `json:"proxy_dns_tls_name"`
@@ -71,6 +76,7 @@ func normalizeRoutingValue(raw string) (string,string,error) {
 }
 
 func (p *clientRouting) validateDNS() error {
+ if err:=p.validateIPv6DNS();err!=nil{return err}
  if p.DirectDNS=="" {p.DirectDNS="77.88.8.8"}
  if p.ProxyDNS=="" {p.ProxyDNS="1.1.1.1"}
  for _,value:=range []*string{&p.DirectDNS,&p.ProxyDNS} {

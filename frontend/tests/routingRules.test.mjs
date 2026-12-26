@@ -16,3 +16,15 @@ test("complete old preset groups collapse without moving custom exceptions",()=>
  assert.equal(p.rules[3].action,"block");
  assert.deepEqual(normalizeRouting(p).rules,p.rules);
 });
+import {parseExport} from "../src/features/routing/routingRules.ts";
+test("IPv6 resolver defaults, compatibility and export",()=>{
+ const p=normalizeRouting(legacy);
+ assert.equal(p.direct_dns_ipv6,"2a02:6b8::feed:ff");
+ assert.equal(p.proxy_dns_ipv6,"2606:4700:4700::1111");
+ assert.equal(p.use_direct_ipv6,false);
+ const custom=normalizeRouting({...legacy,proxy_dns:"2001:db8::53",proxy_dns_tls_name:"dns.example.org",direct_dns:"fd00::53"});
+ assert.equal(custom.proxy_dns_ipv6_tls_name,"dns.example.org");
+ assert.ok(custom.use_direct_ipv6&&custom.prefer_proxy_ipv6);
+ assert.deepEqual(parseExport(JSON.stringify(custom)),custom);
+ assert.throws(()=>parseExport(JSON.stringify({...p,use_direct_ipv6:"false"})));
+});
