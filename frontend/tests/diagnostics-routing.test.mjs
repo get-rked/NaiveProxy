@@ -32,3 +32,10 @@ test("diagnostics prioritizes failing sections and retains unknown checks",()=>{
  assert.deepEqual(retryKeys(["domain","domain"]),["domain","probe"]);
  assert.deepEqual(retryKeys(["profile"]),["profile"]);
 });
+
+test("panel protection groups service and live rules and retries both",()=>{
+ const rows=[{key:"fail2ban",status:"ok"},{key:"panel_jail",status:"error",detail:"sensitive"}];
+ assert.deepEqual(groupChecks(rows),[["Защита панели",rows]]);
+ for(const row of rows) assert.deepEqual(retryKeys([row.key]).sort(),["fail2ban","panel_jail"]);
+ assert.ok(!safeReport(rows).includes("sensitive"));
+});

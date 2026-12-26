@@ -115,6 +115,16 @@ func (s *server) selfCheck(w http.ResponseWriter, r *http.Request) {
 			return "error", "Проверьте " + unit.name + " в systemd. Состояние — " + state
 		})
 	}
+	add("fail2ban", "Служба Fail2ban", func() (string, string) {
+		switch systemdUnitState(ctx, "fail2ban.service") {
+		case "active":
+			return "ok", "Служба активна."
+		case "unknown":
+			return "warning", "Не удалось запросить состояние Fail2ban у systemd."
+		default:
+			return "error", "Служба не запущена или не установлена. Выполните sudo naiveproxy-manager --repair-fail2ban"
+		}
+	})
 	add("config", "Параметры подключения", func() (string, string) {
 		if !valid {
 			return "error", "Проверьте файл состояния панели, домен и порт."
@@ -128,7 +138,7 @@ func (s *server) selfCheck(w http.ResponseWriter, r *http.Request) {
 		return "ok", "Caddy успешно проверил конфигурацию."
 	})
 	for _, local := range []struct{ key, label string }{
-		{"integrity", "Целостность файлов подключения"}, {"renewal", "Автопродление TLS"}, {"profile", "Сборка подписки sing-box"}, {"control", "Управление пользователями"}, {"storage", "Диск сервера"}, {"traffic", "Учёт трафика"},
+		{"panel_jail", "Правила защиты входа в панель"}, {"integrity", "Целостность файлов подключения"}, {"renewal", "Автопродление TLS"}, {"profile", "Сборка подписки sing-box"}, {"control", "Управление пользователями"}, {"storage", "Диск сервера"}, {"traffic", "Учёт трафика"},
 		{"policies", "Сроки и квоты"}, {"subscriptions", "Хранилище подписок"}, {"backups", "Резервные копии"},
 	} {
 		add(local.key, local.label, func() (string, string) {

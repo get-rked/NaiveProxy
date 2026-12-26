@@ -10,6 +10,7 @@ export function safeReport(checks:Check[]){
 }
 
 const sections = [
+ ["Защита панели", ["fail2ban","panel_jail"]],
  ["Домены и сертификаты", ["domain","probe","local_domain","local_probe","tls","renewal"]],
  ["Службы и конфигурация", ["manager","panel","bridge","caddy","config","caddy_config","integrity","control"]],
  ["Транспорт и маршрутизация", ["h2","h3","outbounds","routing","profile","geo","upstream"]],
@@ -30,5 +31,6 @@ export function groupChecks(checks:Check[]){
 export function retryKeys(keys:string[]){
  const selected=new Set(keys);
  if(selected.has("domain")||selected.has("probe")){selected.add("domain");selected.add("probe")}
+ if(selected.has("fail2ban")||selected.has("panel_jail")){selected.add("fail2ban");selected.add("panel_jail")}
  return [...selected];
 }

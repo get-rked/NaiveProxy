@@ -1,4 +1,5 @@
 """Exercise the standalone installer without changing host jails or services."""
+import hashlib
 import os
 from pathlib import Path
 import subprocess
@@ -48,6 +49,12 @@ class PanelJailTests(unittest.TestCase):
             self.assertEqual(dest.read_bytes(), src.read_bytes())
         self.assertEqual(other.read_text(), "[sshd]\nenabled = true\n")
         self.assertNotIn("nftables", (self.root / "jail.d/naiveproxy-panel.local").read_text())
+
+    def test_diagnostic_file_digests(self):
+        check = (SCRIPT.parent / "panel/cmd/manager-bridge/panel_ban_check.go").read_text()
+        for src in self.stage.glob("*/*"):
+            digest = hashlib.sha256(src.read_bytes()).hexdigest()
+            self.assertIn(f'"{src.relative_to(self.stage).as_posix()}", "{digest}"', check)
 
     def test_rollback(self):
         self.apply()

@@ -18,6 +18,7 @@ func (b bridge) localDiagnostic(req request) response {
         return response{OK:true,Data:map[string]string{"status":level,"detail":detail}}
     }
     switch payload.Key {
+    case "panel_jail": return result(checkPanelJail())
     case "renewal": return result(b.renewalCheck())
     case "profile": return result(b.profileCheck())
     case "integrity": return result(b.integrityCheck())
