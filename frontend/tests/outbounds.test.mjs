@@ -108,6 +108,9 @@ import {
 test("probe diagnostics use the selected endpoint port and distinguish handshake and HTTPS", () => {
   assert.match(probeFailure("handshake", "[2606:4700::1]:4500"), /UDP.*4500/);
   assert.match(probeFailure("http_403", "example.org:2408", 12345), /HTTP 403/);
+  assert.match(probeFailure("trace_eof", ""), /закрылось/);
+  assert.match(probeFailure("trace_family", ""), /семейства/);
+  assert.match(probeFailure("disabled", ""), /отключён/);
   assert.match(probeFailure("allowed_ips", "example.org:2408"), /AllowedIPs/);
   assert.equal(tunnelError(emptyExit("warp")), "");
   assert.ok(tunnelError({ MTU: 1279 }));

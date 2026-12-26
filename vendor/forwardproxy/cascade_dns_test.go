@@ -27,3 +27,15 @@ func TestCascadeDNSAnswer(t *testing.T) {
 		t.Fatal("mismatched answer")
 	}
 }
+
+func TestPartialTraceFailure(t *testing.T) {
+	v4 := exitStatus{Online: true, IP: "192.0.2.1"}
+	v6 := exitStatus{Error: "trace_eof", DNS6: "ok"}
+	s := combineTraces(v4, v6)
+	if !s.Online || s.Error != "" || s.Error6 != "trace_eof" || s.DNS6 != "ok" || s.IPv6 != "" {
+		t.Fatal(s)
+	}
+	if sameTraceFamily("2606:4700:4700::1111", "::ffff:192.0.2.1") || !sameTraceFamily("2606:4700:4700::1111", "2001:db8::1") {
+		t.Fatal("wrong trace family")
+	}
+}

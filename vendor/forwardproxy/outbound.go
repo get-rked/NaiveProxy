@@ -63,6 +63,7 @@ var services = map[string][]string{
 }
 
 type exitStatus struct {
+	Error4, Error6          string
 	PeerIP, DNS4, DNS6      string
 	Error                   string
 	LastHandshake           int64

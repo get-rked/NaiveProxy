@@ -15,6 +15,7 @@ import {
   Table,
   Tabs,
   Tag,
+  Tooltip,
   Typography,
   message,
 } from "antd";
@@ -40,6 +41,8 @@ import RoutingPage from "./RoutingPage";
 const url = "api/outbounds";
 type Stat = {
   Error?: string;
+  Error4?: string;
+  Error6?: string;
   LastHandshake?: number;
   Testing?: boolean;
   Online: boolean;
@@ -423,11 +426,22 @@ function Editor() {
             title: "Выходной IP",
             render: (_, e) => {
               const s = stats[e.Name];
-              return s?.IP || s?.IPv6 ? (
+              if (!s?.Checked) return "—";
+              const address = (ip: string, error?: string) => {
+                if (ip) return ip;
+                if (!error) return "—";
+                if (error === "disabled") return "Отключён";
+                const label = error === "timeout" ? "Тайм-аут" :
+                  error === "trace_eof" ? "Обрыв" : error === "tls" ? "Ошибка TLS" :
+                  error.startsWith("http_") ? "HTTP " + error.slice(5) : "Нет ответа";
+                const detail = probeFailure(error, e.Endpoint);
+                return <Tooltip title={detail}><Typography.Text tabIndex={0} type="warning" aria-label={detail} underline>{label}</Typography.Text></Tooltip>;
+              };
+              return (
                 <Space direction="vertical" size={0} style={{ maxWidth: "100%", overflowWrap: "anywhere" }}>
                   {s.PeerIP && <small>Узел · {s.PeerIP}</small>}
-                  <span>IPv4 · {s.IP || "—"}</span>
-                  <span>IPv6 · {s.IPv6 || "—"}</span>
+                  <span>IPv4 · {address(s.IP, s.Error4)}</span>
+                  <span>IPv6 · {address(s.IPv6, s.Error6)}</span>
                   {s.DNS4 && <small>DoH · IPv4 {s.DNS4 === "ok" ? "✓" : "×"} · IPv6 {s.DNS6 === "ok" ? "✓" : "×"}</small>}
                   <small>
                     {s.Country}
@@ -437,8 +451,6 @@ function Editor() {
                         : ""}
                   </small>
                 </Space>
-              ) : (
-                "—"
               );
             },
           },
@@ -532,7 +544,7 @@ function Editor() {
         );
       })}
       <Typography.Text type="secondary">
-        Cloudflare Trace показывает выходные адреса. Прочерк означает, что адрес не подтверждён. Для каскада отдельно проверяется Cloudflare DNS через HTTPS.
+        Cloudflare Trace показывает выходные адреса. Наведите на ошибку IPv4 или IPv6, чтобы увидеть причину. Для каскада отдельно проверяется Cloudflare DNS через HTTPS.
         Счётчики сбрасываются при изменении профиля или перезапуске.
       </Typography.Text>
     </Space>

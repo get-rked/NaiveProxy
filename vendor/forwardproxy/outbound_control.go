@@ -136,13 +136,21 @@ func (t *routeTable) runProbe(parent context.Context, e *routeExit) {
 		if e.Type == "direct" && ((v6 && e.source.v6 == "off") || (!v6 && e.source.v4 == "off")) {
 			return exitStatus{Error: "disabled"}
 		}
+		if e.Type != "naive" && e.Type != "https" && e.Type != "socks5" {
+			return t.traceFamily(ctx, e, v6)
+		}
+		ip := "1.1.1.1"
+		if v6 {
+			ip = "2606:4700:4700::1111"
+		}
+		// A stalled trace must not consume the DNS probe's deadline.
+		dns := make(chan string, 1)
+		go func() { dns <- t.probeDoH(ctx, e, ip) }()
 		s := t.traceFamily(ctx, e, v6)
-		if e.Type == "naive" || e.Type == "https" || e.Type == "socks5" {
-			if v6 {
-				s.DNS6 = t.probeDoH(ctx, e, "2606:4700:4700::1111")
-			} else {
-				s.DNS4 = t.probeDoH(ctx, e, "1.1.1.1")
-			}
+		if v6 {
+			s.DNS6 = <-dns
+		} else {
+			s.DNS4 = <-dns
 		}
 		return s
 	}
@@ -167,6 +175,7 @@ func combineTraces(v4, v6 exitStatus) exitStatus {
 	}
 	s.IP, s.IPv6 = v4.IP, v6.IP
 	s.DNS4, s.DNS6 = v4.DNS4, v6.DNS6
+	s.Error4, s.Error6 = v4.Error, v6.Error
 	return s
 }
 
@@ -178,7 +187,7 @@ func (t *routeTable) traceFamily(ctx context.Context, e *routeExit, v6 bool) exi
 	wg := e.isWarp() || e.Type == "wireguard"
 	var s exitStatus
 	s.Error = "allowed_ips"
-	if wg {
+	if wg || e.Type == "naive" || e.Type == "https" || e.Type == "socks5" {
 		lookup, stop := context.WithTimeout(ctx, 2*time.Second)
 		ips, _ := net.DefaultResolver.LookupNetIP(lookup, network, "www.cloudflare.com")
 		stop()
@@ -222,8 +231,10 @@ func (t *routeTable) trace(ctx context.Context, e *routeExit, host, ip string) e
 	if err != nil {
 		s.Error = "connect"
 		var cert *tls.CertificateVerificationError
-		if errors.Is(err, context.DeadlineExceeded) {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			s.Error = "timeout"
+		} else if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			s.Error = "trace_eof"
 		} else if errors.As(err, &cert) {
 			s.Error = "tls"
 		} else if errors.Is(err, errTunnelStart) {
@@ -246,6 +257,10 @@ func (t *routeTable) trace(ctx context.Context, e *routeExit, host, ip string) e
 		return s
 	}
 	parseExitTrace(data, e.Type, &s)
+	if s.IP != "" && !sameTraceFamily(ip, s.IP) {
+		s.IP, s.Online, s.Error = "", false, "trace_family"
+		return s
+	}
 	if s.IP == "" {
 		s.Error = "invalid_trace"
 	} else if !s.Online {
@@ -277,4 +292,10 @@ func parseExitTrace(data []byte, kind string, s *exitStatus) {
 	case "warp-plus":
 		s.Online = s.Online && s.Warp == "plus"
 	}
+}
+
+func sameTraceFamily(target, reported string) bool {
+	a, err := netip.ParseAddr(target)
+	b, other := netip.ParseAddr(reported)
+	return err == nil && other == nil && a.Unmap().Is4() == b.Unmap().Is4()
 }

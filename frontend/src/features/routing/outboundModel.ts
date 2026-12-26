@@ -148,6 +148,9 @@ export function probeFailure(
       "Нет рукопожатия WireGuard. Проверьте исходящий UDP на порт " +
       port +
       ", адрес узла, регистрацию и ключи.",
+    disabled: "Протокол отключён в настройках сети.",
+    trace_eof: "Соединение закрылось до получения ответа Cloudflare Trace. Проверьте выход с последнего сервера.",
+    trace_family: "Cloudflare вернул адрес другого семейства IP.",
     timeout: "Истекло время ожидания Cloudflare Trace.",
     connect:
       "Не удалось подключиться к Cloudflare Trace через выбранный выход.",
