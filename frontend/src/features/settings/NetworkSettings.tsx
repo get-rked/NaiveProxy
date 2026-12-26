@@ -95,7 +95,7 @@ export default function NetworkSettings() {
         {invalid && <Alert showIcon type="warning" message="Оставьте включённым хотя бы одно семейство адресов."/>}
         {unavailable && <Alert showIcon type="warning" message="Адрес отсутствует на сервере. Выберите доступный IP или автоматический режим."/>}
         {error && <Alert showIcon type="error" message={error}/>}
-        {saved && <Alert showIcon type="success" message="Настройки применены к новым соединениям."/>}
+        {saved && <Alert showIcon type="success" message="Настройки применены к новым соединениям. При отключении или включении IPv4 или IPv6 обновите подписки sing-box и перезапустите подключение."/>}
         <Space wrap>
           <Button type="primary" htmlType="submit" loading={saving} disabled={!changed || !snapshot || invalid || unavailable}>Применить</Button>
           <Button onClick={() => void load()}>Обновить список</Button>

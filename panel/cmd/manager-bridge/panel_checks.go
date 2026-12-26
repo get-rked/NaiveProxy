@@ -80,6 +80,13 @@ func (b bridge) profileCheck() (string, string) {
 	if err != nil {
 		return "error", "Не удалось прочитать клиентские правила."
 	}
+	policy, err = b.egressDNS(policy)
+	if err != nil {
+		return "error", "Не удалось прочитать параметры исходящей сети."
+	}
+	if policy.dnsFamilyMismatch {
+		return "warning", "Семейство адреса Proxy DNS отключено для Direct. Укажите совместимый адрес DNS или проверьте маршрут через туннель."
+	}
 	_, err = compileSubscription("naive+https://preview:example@proxy.invalid:443", policy, snapshot.Server.UOT, snapshot.Server.TFO, snapshot.Server.Client)
 	if err != nil {
 		return "error", "Не удалось собрать тестовую подписку. Проверьте DNS и правила."
@@ -92,7 +99,7 @@ func (b bridge) profileCheck() (string, string) {
 	if snapshot.Server.UOT {
 		udp = "UoT v2 включён"
 	}
-	return "ok", "Тестовая подписка сформирована · " + transport + " · " + udp + "."
+	return "ok", "Тестовая подписка сформирована · " + transport + " · " + udp + " · Proxy DNS " + policy.ProxyDNS + "."
 }
 func (b bridge) integrityCheck() (string, string) {
 	dir := filepath.Join(b.installRoot, "config")

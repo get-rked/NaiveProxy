@@ -1,0 +1,63 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestEgressDNS(t *testing.T) {
+	dir := t.TempDir()
+	b := bridge{policyFile: filepath.Join(dir, "users-policy.json")}
+	for _, tc := range []struct {
+		v4, v6, ip, tls, want, strategy string
+		warn                            bool
+	}{
+		{"", "", "1.1.1.1", "", "1.1.1.1", "prefer_ipv4", false},
+		{"off", "", "1.1.1.1", "", "2606:4700:4700::1111", "prefer_ipv6", false},
+		{"off", "2001:db8::1", "8.8.8.8", "dns.google", "2001:4860:4860::8888", "prefer_ipv6", false},
+		{"off", "", "9.9.9.9", "", "2620:fe::fe", "prefer_ipv6", false},
+		{"off", "", "1.1.1.1", "custom.example", "1.1.1.1", "prefer_ipv6", true},
+		{"off", "", "192.0.2.1", "custom.example", "192.0.2.1", "prefer_ipv6", true},
+		{"off", "", "2001:db8::2", "custom.example", "2001:db8::2", "prefer_ipv6", false},
+		{"", "off", "2606:4700:4700::1111", "", "1.1.1.1", "prefer_ipv4", false},
+	} {
+		raw, _ := json.Marshal(outboundConfig{Default: "direct", SourceIPv4: tc.v4, SourceIPv6: tc.v6})
+		if err := os.WriteFile(filepath.Join(dir, "outbounds.json"), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		policy := defaultClientRouting()
+		policy.ProxyDNS, policy.ProxyDNSTLSName = tc.ip, tc.tls
+		effective, err := b.egressDNS(policy)
+		if err != nil || effective.dnsFamilyMismatch != tc.warn || policy.ProxyDNS != tc.ip {
+			t.Fatal(tc, err)
+		}
+		for _, enabled := range []bool{false, true} {
+			effective.Enabled = enabled
+			profile, err := singBoxSubscriptionWithRouting("naive+https://user:pass@proxy.example.org:8443", effective)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var cfg struct {
+				DNS struct {
+					Strategy string
+					Servers  []struct {
+						Tag, Server, Detour string
+						TLS                 struct {
+							Name string `json:"server_name"`
+						}
+					}
+				}
+			}
+			if json.Unmarshal([]byte(profile), &cfg) != nil || len(cfg.DNS.Servers) != 3 {
+				t.Fatal("bad DNS configuration")
+			}
+			servers := cfg.DNS.Servers
+			remote := servers[2]
+			if servers[0].Tag != "bootstrap-dns" || servers[1].Server != policy.DirectDNS || remote.Server != tc.want || remote.Detour != "naive-out" || remote.TLS.Name != policy.proxyDNSTLSName() || cfg.DNS.Strategy != tc.strategy {
+				t.Fatal(tc, cfg.DNS)
+			}
+		}
+	}
+}

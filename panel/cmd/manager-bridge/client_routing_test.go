@@ -34,7 +34,9 @@ func TestClientRoutingSettingsAndProfiles(t *testing.T) {
    if err:=os.WriteFile(filepath.Join(dir,"disabled-routing-1.14.json"),[]byte(off),0600);err!=nil {t.Fatal(err)}
    name:="routing-1.14.json"
    if err:=os.WriteFile(filepath.Join(dir,name),[]byte(config),0600);err!=nil {t.Fatal(err)}
-   base,err:=compileSubscription("naive+https://alice:dummy-password@proxy.example.com:443",defaults,true,nil,&clientconfig.Options{UserAgent:"Test/1",KeepAlive:30,MTU:1400});if err!=nil {t.Fatal(err)}
+   networkDir:=t.TempDir();if err:=os.WriteFile(filepath.Join(networkDir,"outbounds.json"),[]byte(`{"Default":"direct","SourceIPv4":"off"}`),0600);err!=nil{t.Fatal(err)}
+   ipv6Policy,err:=(bridge{policyFile:filepath.Join(networkDir,"users-policy.json")}).egressDNS(defaults);if err!=nil{t.Fatal(err)}
+   base,err:=compileSubscription("naive+https://alice:dummy-password@proxy.example.com:443",ipv6Policy,true,nil,&clientconfig.Options{UserAgent:"Test/1",KeepAlive:30,MTU:1400});if err!=nil {t.Fatal(err)}
    if err:=os.WriteFile(filepath.Join(dir,"base-"+name),[]byte(base),0600);err!=nil {t.Fatal(err)}
    ordered:=defaults;ordered.RoutingVersion=2;ordered.Rules=defaults.orderedRules();ordered.Rules=append(ordered.Rules,clientRouteRule{Action:"proxy",Kind:"domain",Value:"example.org"},clientRouteRule{Action:"block",Kind:"ip",Value:"192.0.2.0/24"},clientRouteRule{Action:"direct",Kind:"geo",Value:"de"},clientRouteRule{Action:"proxy",Kind:"geosite",Value:"youtube"})
    ordered.DirectDNS="8.8.8.8";ordered.ProxyDNS="9.9.9.9"

@@ -25,6 +25,7 @@ type clientRouteRule struct {
 }
 
 type clientRouting struct {
+ preferIPv6, dnsFamilyMismatch bool
  Enabled bool `json:"enabled"`
  DirectRU bool `json:"direct_ru"`
  DirectBY bool `json:"direct_by"`
@@ -254,6 +255,7 @@ func countryDomainSuffixes(code string) []string {
 func applyClientRouting(config map[string]any,p clientRouting,uot bool) {
  route:=config["route"].(map[string]any)
  route["default_domain_resolver"]="remote-dns"
+ if p.preferIPv6 {config["dns"].(map[string]any)["strategy"]="prefer_ipv6"}
  if !p.Enabled {return}
  dns:=config["dns"].(map[string]any)
  var rules,dnsRules,addressDNSRules,sets []any
@@ -384,6 +386,7 @@ func applyClientRouting(config map[string]any,p clientRouting,uot bool) {
 func (b bridge) previewRouting(req request) response {
  p,err:=decodeClientRouting(bytes.NewReader(req.Payload))
  if err!=nil {return response{Error:"invalid routing draft"}}
+ p,err=b.egressDNS(p);if err!=nil{return response{Error:"cannot read egress DNS settings"}}
  snapshot,_:=b.readSnapshot()
  profile,err:=compileSubscription("naive+https://preview:example@proxy.invalid:443",p,snapshot.Server.UOT,snapshot.Server.TFO,snapshot.Server.Client)
  if err!=nil {return response{Error:"cannot compile routing draft"}}

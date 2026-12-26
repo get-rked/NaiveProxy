@@ -253,6 +253,8 @@ func (b bridge) subscriptionContent(req request) response {
 	if payload.Format == "sing-box" || payload.Format == "sing-box-1.14" {
 		policy, err := b.readClientRouting()
 		if err != nil { return response{Error: "routing settings unavailable"} }
+		policy, err = b.egressDNS(policy)
+		if err != nil { return response{Error:"egress settings unavailable"} }
 		content, err := compileSubscription(bundle.NaiveLink, policy, snapshot.Server.UOT,snapshot.Server.TFO,snapshot.Server.Client)
 		if err != nil {
 			return response{Error: "subscription is temporarily unavailable"}
