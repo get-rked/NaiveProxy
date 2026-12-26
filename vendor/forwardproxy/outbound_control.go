@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/netip"
 	"path/filepath"
 	"strconv"
@@ -129,28 +130,44 @@ func (t *routeTable) runProbe(parent context.Context, e *routeExit) {
 	defer cancel()
 	start := time.Now()
 	wg := e.isWarp() || e.Type == "wireguard"
-	var s exitStatus
-	if wg {
-		// Give each address family its own attempt within the same overall deadline.
-		ch := make(chan exitStatus, 1)
-		go func() { ch <- t.traceFamily(ctx, e, true) }()
-		s = t.traceFamily(ctx, e, false)
-		v6 := <-ch
-		if !s.Online && (v6.Online || s.Error == "allowed_ips" || s.IP == "" && v6.IP != "") {
-			ip := s.IP
-			s = v6
-			s.IP = ip
+	// Test destinations independently. Source families only constrain the
+	// connection to a proxy peer, never the addresses beyond that peer.
+	probe := func(v6 bool) exitStatus {
+		if e.Type == "direct" && ((v6 && e.source.v6 == "off") || (!v6 && e.source.v4 == "off")) {
+			return exitStatus{Error: "disabled"}
 		}
-		s.IPv6 = v6.IP
+		s := t.traceFamily(ctx, e, v6)
+		if e.Type == "naive" || e.Type == "https" || e.Type == "socks5" {
+			if v6 {
+				s.DNS6 = t.probeDoH(ctx, e, "2606:4700:4700::1111")
+			} else {
+				s.DNS4 = t.probeDoH(ctx, e, "1.1.1.1")
+			}
+		}
+		return s
+	}
+	ch := make(chan exitStatus, 1)
+	go func() { ch <- probe(true) }()
+	v4 := probe(false)
+	s := combineTraces(v4, <-ch)
+	if wg {
 		s.LastHandshake = e.tunnel.lastHandshake()
 		if !s.Online && s.LastHandshake == 0 && (s.Error == "timeout" || s.Error == "connect") {
 			s.Error = "handshake"
 		}
-	} else {
-		s = t.traceFamily(ctx, e, e.Type == "direct" && e.source.v4 == "off")
 	}
 	s.Checked = start.Unix()
 	e.status.Store(&s)
+}
+
+func combineTraces(v4, v6 exitStatus) exitStatus {
+	s := v4
+	if !s.Online && (v6.Online || s.Error == "disabled" || s.Error == "allowed_ips" || s.IP == "" && v6.IP != "") {
+		s = v6
+	}
+	s.IP, s.IPv6 = v4.IP, v6.IP
+	s.DNS4, s.DNS6 = v4.DNS4, v6.DNS6
+	return s
 }
 
 func (t *routeTable) traceFamily(ctx context.Context, e *routeExit, v6 bool) exitStatus {
@@ -195,6 +212,11 @@ func (t *routeTable) trace(ctx context.Context, e *routeExit, host, ip string) e
 		return e.connect(ctx, t.handler, net.JoinHostPort(ip, "443"))
 	}}
 	req, _ := http.NewRequestWithContext(ctx, "GET", "https://"+host+"/cdn-cgi/trace", nil)
+	if e.Type == "naive" || e.Type == "https" {
+		req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
+			s.PeerIP, _, _ = net.SplitHostPort(info.Conn.RemoteAddr().String())
+		}}))
+	}
 	resp, err := tr.RoundTrip(req)
 	s.Latency = time.Since(start).Milliseconds()
 	if err != nil {

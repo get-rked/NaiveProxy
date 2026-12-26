@@ -5,6 +5,8 @@ import (
 	"net/netip"
 	"path/filepath"
 	"strings"
+
+	"github.com/oschwald/maxminddb-golang"
 )
 
 func (p *clientRouting) validateIPv6DNS() error {
@@ -31,8 +33,78 @@ func (p *clientRouting) validateIPv6DNS() error {
 	return nil
 }
 
+// A proxy source address constrains the next hop, not the remote exit.
+// Match literal resolver addresses like routeTable.choose, including forced users.
+func (c outboundConfig) cascadeDNS(user, ip, dir string) bool {
+	target := c.Users[user]
+	if target == "" {
+		target = c.Default
+		addr, _ := netip.ParseAddr(ip)
+		var country string
+		for _, r := range c.Rules {
+			if r.Disabled {
+				continue
+			}
+			kind, v, _ := strings.Cut(r.Match, ":")
+			if kind == "geo" {
+				if country == "" {
+					db, err := maxminddb.Open(filepath.Join(dir, "outbound-country.mmdb"))
+					if err != nil {
+						return false
+					}
+					var rec struct {
+						Country struct {
+							Code string `maxminddb:"iso_code"`
+						} `maxminddb:"country"`
+					}
+					err = db.Lookup(addr.AsSlice(), &rec)
+					db.Close()
+					if err != nil || rec.Country.Code == "" {
+						return false
+					}
+					country = strings.ToLower(rec.Country.Code)
+				}
+				if country == v {
+					target = r.Target
+					break
+				}
+			}
+			if kind == "cidr" {
+				prefix, err := netip.ParsePrefix(v)
+				if err == nil && prefix.Contains(addr) {
+					target = r.Target
+					break
+				}
+			}
+		}
+	}
+	names := []string{target}
+	for _, g := range c.Groups {
+		if g.Name == target {
+			names = g.Members
+			if g.Mode == "manual" && len(names) > 0 {
+				names = names[:1]
+			}
+			break
+		}
+	}
+	for _, e := range c.Exits {
+		if e.Disabled || (e.Type != "naive" && e.Type != "https" && e.Type != "socks5") {
+			continue
+		}
+		for _, name := range names {
+			if name == e.Name {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (b bridge) egressDNS(p clientRouting) (clientRouting, error) { return b.userEgressDNS(p, "") }
+
 // Select endpoints on a copy. Direct DNS runs on the client, independently of server egress.
-func (b bridge) egressDNS(p clientRouting) (clientRouting, error) {
+func (b bridge) userEgressDNS(p clientRouting, user string) (clientRouting, error) {
 	if err := p.validateDNS(); err != nil {
 		return p, err
 	}
@@ -46,6 +118,16 @@ func (b bridge) egressDNS(p clientRouting) (clientRouting, error) {
 			return p, err
 		}
 		c = draft.Config
+	}
+	resolver := p.ProxyDNS
+	if p.PreferProxy6 {
+		resolver = p.ProxyDNS6
+	}
+	if c.cascadeDNS(user, resolver, filepath.Dir(b.policyFile)) {
+		if p.PreferProxy6 {
+			p.ProxyDNS, p.ProxyDNSTLSName = p.ProxyDNS6, p.ProxyDNS6TLSName
+		}
+		return p, nil
 	}
 	p.preferIPv6 = c.SourceIPv4 == "off"
 	if p.ProxyDNS6 != "" && (p.preferIPv6 || (p.PreferProxy6 && c.SourceIPv6 != "off")) {

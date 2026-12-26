@@ -102,3 +102,41 @@ func TestSeparateDNSFamilies(t *testing.T) {
 		}
 	}
 }
+
+func TestCascadeDNSIndependentOfNextHop(t *testing.T) {
+	dir := t.TempDir()
+	b := bridge{policyFile: filepath.Join(dir, "policy.json")}
+	var cfg outboundConfig
+	if err := json.Unmarshal([]byte(`{"SourceIPv4":"off","Default":"pool","Groups":[{"Name":"pool","Mode":"manual","Members":["hop"]}],"Exits":[{"Name":"hop","Type":"naive"}],"Users":{"local":"direct","forced":"hop"}}`), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		user          string
+		prefer, local bool
+	}{
+		{"", false, false}, {"local", false, true}, {"forced", false, false}, {"forced", true, false},
+	} {
+		raw, _ := json.Marshal(cfg)
+		if err := os.WriteFile(filepath.Join(dir, "outbounds.json"), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		p := defaultClientRouting()
+		p.PreferProxy6 = tc.prefer
+		p.ProxyDNS6 = "2606:4700:4700::1111"
+		q, err := b.userEgressDNS(p, tc.user)
+		want := p.ProxyDNS
+		if tc.prefer || tc.local {
+			want = p.ProxyDNS6
+		}
+		if err != nil || q.ProxyDNS != want || q.preferIPv6 != tc.local || q.DirectDNS != p.DirectDNS {
+			t.Fatalf("%+v: %+v %v", tc, q, err)
+		}
+	}
+	cfg.Default = "direct"
+	if err := json.Unmarshal([]byte(`{"Rules":[{"Match":"cidr:1.1.1.1/32","Target":"hop"}]}`), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.cascadeDNS("", "1.1.1.1", dir) || cfg.cascadeDNS("", "8.8.8.8", dir) || cfg.cascadeDNS("local", "1.1.1.1", dir) || !cfg.cascadeDNS("forced", "8.8.8.8", dir) {
+		t.Fatal("route precedence")
+	}
+}

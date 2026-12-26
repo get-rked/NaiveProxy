@@ -45,6 +45,9 @@ type Stat = {
   Online: boolean;
   IP: string;
   IPv6: string;
+  PeerIP?: string;
+  DNS4?: string;
+  DNS6?: string;
   ASN?: number;
   Country: string;
   Latency: number;
@@ -240,7 +243,9 @@ function Editor() {
         ) {
           show(
             row.Online
-              ? "Проверка пройдена"
+              ? row.DNS4 === "failed" && row.DNS6 === "failed"
+                ? "Выход доступен, но Cloudflare DNS не ответил"
+                : "Проверка пройдена"
               : probeFailure(
                   row.Error,
                   draft?.Config.Exits.find((e) => e.Name === name)?.Endpoint ??
@@ -420,8 +425,10 @@ function Editor() {
               const s = stats[e.Name];
               return s?.IP || s?.IPv6 ? (
                 <Space direction="vertical" size={0} style={{ maxWidth: "100%", overflowWrap: "anywhere" }}>
-                  <span>{s.IP}</span>
-                  <span>{s.IPv6}</span>
+                  {s.PeerIP && <small>Узел · {s.PeerIP}</small>}
+                  <span>IPv4 · {s.IP || "—"}</span>
+                  <span>IPv6 · {s.IPv6 || "—"}</span>
+                  {s.DNS4 && <small>DoH · IPv4 {s.DNS4 === "ok" ? "✓" : "×"} · IPv6 {s.DNS6 === "ok" ? "✓" : "×"}</small>}
                   <small>
                     {s.Country}
                     {s.ASN ? " · AS" + s.ASN : ""}
@@ -514,7 +521,7 @@ function Editor() {
                 ? "info"
                 : result === "Проверка пройдена"
                   ? "success"
-                  : "error"
+                  : result.startsWith("Выход доступен") ? "warning" : "error"
             }
             message={
               <span role="status">
@@ -525,7 +532,7 @@ function Editor() {
         );
       })}
       <Typography.Text type="secondary">
-        Проверка выполняется для сохранённого профиля через Cloudflare Trace.
+        Cloudflare Trace показывает выходные адреса. Прочерк означает, что адрес не подтверждён. Для каскада отдельно проверяется Cloudflare DNS через HTTPS.
         Счётчики сбрасываются при изменении профиля или перезапуске.
       </Typography.Text>
     </Space>

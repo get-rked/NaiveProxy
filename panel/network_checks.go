@@ -67,6 +67,7 @@ func tlsHealth(d connectionDiagnostics) (string, string) {
 }
 
 type exitObservation struct {
+	DNS4, DNS6      string
 	Online, Testing bool
 	Checked         int64
 }
@@ -78,7 +79,8 @@ type diagnosticExit struct {
 
 func checkEnabledExits(ctx context.Context, exits []diagnosticExit, call func(context.Context, string, any, any) error) (string, string) {
 	pending := make(map[string]bool)
-	var failed []string
+	var failed, dns []string
+	dnsWarning := false
 	for _, e := range exits {
 		if e.Disabled || e.Name == "direct" {
 			continue
@@ -114,6 +116,20 @@ func checkEnabledExits(ctx context.Context, exits []diagnosticExit, call func(co
 			delete(pending, name)
 			if row.Checked > 0 && row.Online {
 				passed++
+				if row.DNS4 != "" || row.DNS6 != "" {
+					families := []string{}
+					if row.DNS4 == "ok" {
+						families = append(families, "IPv4")
+					}
+					if row.DNS6 == "ok" {
+						families = append(families, "IPv6")
+					}
+					if len(families) == 0 {
+						dnsWarning = true
+						families = append(families, "нет ответа")
+					}
+					dns = append(dns, name+" — "+strings.Join(families, " и "))
+				}
 			} else {
 				failed = append(failed, name)
 			}
@@ -127,8 +143,15 @@ func checkEnabledExits(ctx context.Context, exits []diagnosticExit, call func(co
 		}
 	}
 	detail := fmt.Sprintf("Успешно — %d", passed)
+	if len(dns) > 0 {
+		sort.Strings(dns)
+		detail += ". Cloudflare DNS через каскад · " + strings.Join(dns, ", ")
+	}
 	if len(failed) > 0 {
 		return "warning", detail + ". Не прошли проверку — " + strings.Join(failed, ", ")
+	}
+	if dnsWarning {
+		return "warning", detail
 	}
 	return "ok", detail
 }
