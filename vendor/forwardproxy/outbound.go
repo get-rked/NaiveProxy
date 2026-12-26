@@ -26,6 +26,7 @@ type exitSpec struct {
 	AllowedIPs                                                   string `json:"AllowedIPs,omitempty"`
 	MTU                                                          int    `json:"MTU,omitempty"`
 	PersistentKeepalive                                          *int   `json:"PersistentKeepalive,omitempty"`
+	DisablePadding bool `json:"DisablePadding,omitempty"`
 	UOT                                                          uint8  `json:"UOT,omitempty"`
 	TFO                                                          bool   `json:"TFO,omitempty"`
 	Name, Type, Endpoint, Username, Secret, PublicKey, Addresses string

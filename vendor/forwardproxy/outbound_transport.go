@@ -108,7 +108,7 @@ func (e exitSpec) permits(ip netip.Addr) bool {
 	return false
 }
 func (e exitSpec) valid(h *Handler) bool {
-	if (e.UOT != 0 && e.UOT != 2) || (e.Type != "naive" && (e.UOT != 0 || e.TFO)) {
+	if (e.UOT != 0 && e.UOT != 2) || (e.Type != "naive" && (e.UOT != 0 || e.TFO || e.DisablePadding)) {
 		return false
 	}
 	if e.Type == "retired" {
@@ -321,16 +321,22 @@ func (e *routeExit) openConnect(ctx context.Context, c net.Conn, target string) 
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Padding", strings.Repeat("~", 48))
+	if !e.DisablePadding {
+		req.Header.Set("Padding", strings.Repeat("~", 48))
+	}
 	pr, pw := io.Pipe()
 	req.Body = pr
 	resp, err := cc.RoundTrip(req)
-	if err != nil || resp.StatusCode != 200 || resp.Header.Get("Padding") == "" {
+	if err != nil || resp.StatusCode != 200 || (!e.DisablePadding && resp.Header.Get("Padding") == "") {
 		pw.Close()
 		cc.Close()
 		return nil, noRoute
 	}
 	c.SetDeadline(time.Time{})
+	if e.DisablePadding {
+		ok = true
+		return &streamExit{Conn: c, reader: resp.Body, writer: pw, cleanup: func() { pw.Close(); resp.Body.Close(); cc.Close() }}, nil
+	}
 	// Both directions use the same eight-frame codec as our inbound listener.
 	in, decoded := io.Pipe()
 	plain, out := io.Pipe()
