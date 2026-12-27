@@ -146,7 +146,28 @@ func (t *routeTable) runProbe(parent context.Context, e *routeExit) {
 		// A stalled trace must not consume the DNS probe's deadline.
 		dns := make(chan string, 1)
 		go func() { dns <- t.probeDoH(ctx, e, ip) }()
-		s := t.traceFamily(ctx, e, v6)
+		traceCtx := ctx
+		if v6 {
+			var stop context.CancelFunc
+			traceCtx, stop = context.WithTimeout(ctx, 8*time.Second)
+			defer stop()
+		}
+		s := t.traceFamily(traceCtx, e, v6)
+		if v6 && !s.Online && ctx.Err() == nil {
+			// Keep the target pinned and use the same exit as the primary check.
+			// A direct dial or the peer's AAAA record cannot prove the exit IP.
+			const host = "api6.ipify.org"
+			ips, _ := net.DefaultResolver.LookupNetIP(ctx, "ip6", host)
+			for _, addr := range ips {
+				if !addr.Is6() || addr.Is4In6() || addr.Zone() != "" || t.handler.hardenedIPDenied(net.IP(addr.AsSlice())) {
+					continue
+				}
+				if alt := t.trace(ctx, e, host, addr.String()); alt.Online {
+					s = alt
+				}
+				break
+			}
+		}
 		if v6 {
 			s.DNS6 = <-dns
 		} else {
@@ -220,7 +241,11 @@ func (t *routeTable) trace(ctx context.Context, e *routeExit, host, ip string) e
 	tr := &http.Transport{DisableKeepAlives: true, DialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
 		return e.connect(ctx, t.handler, net.JoinHostPort(ip, "443"))
 	}}
-	req, _ := http.NewRequestWithContext(ctx, "GET", "https://"+host+"/cdn-cgi/trace", nil)
+	path := "/cdn-cgi/trace"
+	if host == "api6.ipify.org" {
+		path = "/"
+	}
+	req, _ := http.NewRequestWithContext(ctx, "GET", "https://"+host+path, nil)
 	if e.Type == "naive" || e.Type == "https" {
 		req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
 			s.PeerIP, _, _ = net.SplitHostPort(info.Conn.RemoteAddr().String())
@@ -256,7 +281,12 @@ func (t *routeTable) trace(ctx context.Context, e *routeExit, host, ip string) e
 		s.Error = "read"
 		return s
 	}
-	parseExitTrace(data, e.Type, &s)
+	if host == "api6.ipify.org" {
+		s.IP = parsePublicIPv6(data)
+		s.Online = s.IP != ""
+	} else {
+		parseExitTrace(data, e.Type, &s)
+	}
 	if s.IP != "" && !sameTraceFamily(ip, s.IP) {
 		s.IP, s.Online, s.Error = "", false, "trace_family"
 		return s
@@ -298,4 +328,13 @@ func sameTraceFamily(target, reported string) bool {
 	a, err := netip.ParseAddr(target)
 	b, other := netip.ParseAddr(reported)
 	return err == nil && other == nil && a.Unmap().Is4() == b.Unmap().Is4()
+}
+
+func parsePublicIPv6(data []byte) string {
+	addr, err := netip.ParseAddr(strings.TrimSpace(string(data)))
+	if err != nil || !addr.Is6() || addr.Is4In6() || addr.Zone() != "" ||
+		hardenedDestinationDenied(net.IP(addr.AsSlice()), "maximum") {
+		return ""
+	}
+	return addr.String()
 }

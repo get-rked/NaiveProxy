@@ -39,3 +39,16 @@ func TestPartialTraceFailure(t *testing.T) {
 		t.Fatal("wrong trace family")
 	}
 }
+
+func TestCascadeFallbackIPv6(t *testing.T) {
+	for _, raw := range []string{"192.0.2.1", "::ffff:192.0.2.1", "::1", "fd00::1", "fe80::1%eth0", "invalid", "2606:4700::1\nextra"} {
+		if parsePublicIPv6([]byte(raw)) != "" {
+			t.Fatal("invalid address accepted", raw)
+		}
+	}
+	ip := parsePublicIPv6([]byte("2606:4700:0000::1\n"))
+	got := combineTraces(exitStatus{Online: true, IP: "192.0.2.1"}, exitStatus{Online: ip != "", IP: ip})
+	if got.IPv6 != "2606:4700::1" || got.IP != "192.0.2.1" {
+		t.Fatal(got)
+	}
+}
