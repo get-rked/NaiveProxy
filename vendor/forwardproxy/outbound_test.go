@@ -298,10 +298,14 @@ func TestOutboundDisabledRules(t *testing.T) {
 
 func TestOutboundDiagnosticBeforeFirstSave(t *testing.T) {
 	h := &Handler{PolicyFile: filepath.Join(t.TempDir(), "policy"), accounting: &accountingStore{}}
-	started, release := make(chan struct{}), make(chan struct{})
+	started, release := make(chan string, 2), make(chan struct{})
 	defer close(release)
-	h.dialContext = func(context.Context, string, string) (net.Conn, error) {
-		close(started)
+	h.dialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		select {
+		case started <- addr:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 		<-release
 		return nil, io.EOF
 	}
@@ -319,10 +323,17 @@ func TestOutboundDiagnosticBeforeFirstSave(t *testing.T) {
 	if m.command(req) != true || !status()["direct"].Testing || m.command(req) != true {
 		t.Fatal("check was not acknowledged synchronously")
 	}
-	select {
-	case <-started:
-	case <-time.After(2 * time.Second):
-		t.Fatal("probe not started")
+	want := map[string]bool{"1.1.1.1:443": true, "[2606:4700:4700::1111]:443": true}
+	for len(want) > 0 {
+		select {
+		case addr := <-started:
+			if !want[addr] {
+				t.Fatalf("unexpected or repeated probe: %s", addr)
+			}
+			delete(want, addr)
+		case <-time.After(2 * time.Second):
+			t.Fatal("missing probes", want)
+		}
 	}
 }
 

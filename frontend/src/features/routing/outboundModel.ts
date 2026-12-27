@@ -5,6 +5,7 @@ export type Exit = {
   Endpoint: string;
   UOT?: 2;
   TFO?: boolean;
+  DisablePadding?: boolean;
   Username: string;
   Secret: string;
   PublicKey: string;
@@ -16,6 +17,8 @@ export type Exit = {
 };
 export type Group = { Name: string; Mode: string; Members: string[] };
 export type Config = {
+  SourceIPv4?: string;
+  SourceIPv6?: string;
   Default: string;
   Exits: Exit[];
   Groups: Group[];
@@ -55,11 +58,12 @@ export function parseProfile(raw: string, type: string): Exit {
     const params = url.searchParams;
     for (const [key, expected] of [["uot","2"],["padding","1"],["tfo","1"]]) {
       const values = params.getAll(key);
-      if (values.length > 1 || (values.length && values[0] !== expected))
+      if (values.length > 1 || (values.length && values[0] !== expected && !(key === "padding" && values[0] === "0")))
         throw Error("Некорректный параметр " + key + " в ссылке NaiveProxy");
     }
     return {
       ...e,
+      ...(params.get("padding") === "0" ? { DisablePadding: true } : {}),
       ...(params.has("uot") ? {UOT: 2 as const} : {}),
       ...(params.has("tfo") ? {TFO:true} : {}),
       Endpoint: url.hostname + ":" + (url.port || 443),
@@ -146,6 +150,9 @@ export function probeFailure(
       "Нет рукопожатия WireGuard. Проверьте исходящий UDP на порт " +
       port +
       ", адрес узла, регистрацию и ключи.",
+    disabled: "Протокол отключён в настройках сети.",
+    trace_eof: "Соединение закрылось до получения ответа Cloudflare Trace. Проверьте выход с последнего сервера.",
+    trace_family: "Cloudflare вернул адрес другого семейства IP.",
     timeout: "Истекло время ожидания Cloudflare Trace.",
     connect:
       "Не удалось подключиться к Cloudflare Trace через выбранный выход.",
@@ -211,4 +218,21 @@ export function exitNeedsApply(exit: Exit, saved: Exit[]) {
       (field) => exit[field] !== previous[field],
     )
   );
+}
+
+export function exitProbeSummary(row: {
+  IP?: string; IPv6?: string; Error4?: string; Error6?: string;
+  DNS4?: string; DNS6?: string;
+}, endpoint: string) {
+  if (row.IP && !row.IPv6 && row.Error6 !== "disabled") {
+    const reason = row.Error6 ? probeFailure(row.Error6, endpoint) : "Нет результата проверки IPv6.";
+    return "Выход доступен по IPv4. IPv6: " + reason +
+      (row.DNS6 === "failed" ? " DoH по IPv6 тоже не ответил. Проверьте исходящий IPv6 на последнем сервере каскада." : "");
+  }
+  if (row.IPv6 && !row.IP && row.Error4 !== "disabled")
+    return "Выход доступен по IPv6. IPv4: " + probeFailure(row.Error4, endpoint);
+  if (row.DNS4 === "failed" || row.DNS6 === "failed")
+    return "Выход доступен, но DoH не ответил по " +
+      [row.DNS4 === "failed" && "IPv4", row.DNS6 === "failed" && "IPv6"].filter(Boolean).join(" и ");
+  return "Проверка пройдена";
 }

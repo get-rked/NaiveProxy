@@ -60,6 +60,8 @@ func TestOutboundApplyAndRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.Config.Users["alice"] = "block"
+	d.Config.SourceIPv4 = "192.0.2.10"
+	d.Config.SourceIPv6 = "off"
 	accepted := true
 	calls := 0
 	rpc := func(op, name string, raw json.RawMessage, dst any) bool {
@@ -88,16 +90,17 @@ func TestOutboundApplyAndRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Config.Users["alice"] != "block" {
+	if d.Config.Users["alice"] != "block" || d.Config.SourceIPv4 != "192.0.2.10" || d.Config.SourceIPv6 != "off" {
 		t.Fatal("assignment lost")
 	}
 	d.Config.Users["alice"] = "direct"
+	d.Config.SourceIPv4 = ""
 	accepted = false
 	if send().OK || calls != 3 {
 		t.Fatal("missing reload after failure", calls)
 	}
 	got, _, err := readOutbound(path)
-	if err != nil || got.Revision != d.Revision || got.Config.Users["alice"] != "block" {
+	if err != nil || got.Revision != d.Revision || got.Config.Users["alice"] != "block" || got.Config.SourceIPv4 != "192.0.2.10" {
 		t.Fatal("rollback failed", err)
 	}
 }
@@ -115,6 +118,38 @@ func TestOutboundTunnelEdit(t *testing.T) {
 	for _, field := range []string{`"MTU":1420`, `"PersistentKeepalive":0`, `"AllowedIPs":"10.0.0.0/8"`} {
 		if !strings.Contains(string(raw), field) {
 			t.Fatal(field)
+		}
+	}
+}
+
+func TestOutboundPasswordRequiresCurrentPeer(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "outbounds.json")
+	b := bridge{policyFile: filepath.Join(dir, "policy")}
+	for _, kind := range []string{"naive", "https", "socks5", "wireguard"} {
+		e := outboundExit{Name: "edge", Type: kind, Username: "alice", Endpoint: "edge.example:443", Secret: "test-secret"}
+		data, _ := json.Marshal(outboundConfig{Exits: []outboundExit{e}})
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		d, _, err := readOutbound(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		get := func(rev, endpoint string) response {
+			raw, _ := json.Marshal(map[string]string{"Name": e.Name, "Revision": rev, "Type": kind, "Endpoint": endpoint, "Username": e.Username})
+			return b.serveOutbounds(request{Operation: "outbounds.password", Payload: raw}, nil)
+		}
+		if get("stale", e.Endpoint).OK || get(d.Revision, "other.example:443").OK {
+			t.Fatal("returned password for stale or changed peer")
+		}
+		r := get(d.Revision, e.Endpoint)
+		if kind == "wireguard" {
+			if r.OK {
+				t.Fatal("returned private key through password endpoint")
+			}
+		} else if !r.OK || r.Data.(map[string]string)["Secret"] != e.Secret {
+			t.Fatal("missing password", kind)
 		}
 	}
 }

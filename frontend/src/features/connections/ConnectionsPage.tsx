@@ -35,13 +35,13 @@ export function CertificateCard({title,data}:{title:string;data?:ConnectionTLSDe
 export default function ConnectionsPage({status,connections,diagnostic,onCheckTLS,onUpdateConnection}:Props){
  const [tlsOpen,setTlsOpen]=useState(false),[editOpen,setEditOpen]=useState(false);
  const [form]=Form.useForm();
- const rows=connections.map(c=>({key:c.id,domain:c.domain,probe:c.probe_domain||"—",transport:c.protocols.join(" / "),ip:c.resolved_ips??[],state:status?.status==="configured"?"ready":"—"}));
+ const rows=connections.map(c=>({key:c.id,domain:c.domain+":"+c.port,probe:c.probe_domain||"—",transport:c.protocols.join(" / "),ip:c.resolved_ips??[],state:status?.status==="configured"?"ready":"—"}));
  const h3=Form.useWatch("http3",form)==="true";
  const quic=Form.useWatch("quic",form) && h3;
  const openEdit=()=>{
  const c=status?.client;
- form.setFieldsValue({user_agent:c?.user_agent??"sing-box",keepalive:(c?.keepalive??-1)<0?null:c?.keepalive,mtu:c?.mtu||null,quic:c?.quic??false,bbr:c?.bbr??true,uot:status?.uot??false,tfo:status?.tfo??true,http3:status?.http3?"true":"false"});setEditOpen(true)};
- const save=(v:ClientOptions & {http3:string;uot:boolean;tfo:boolean})=>{onUpdateConnection({client:{user_agent:(v.user_agent??"").trim(),keepalive:v.keepalive??-1,mtu:v.mtu??0,quic:v.http3==="true"&&v.quic,bbr:v.bbr},domain:status?.domain||connections[0]?.domain||"",uot:v.uot,tfo:v.tfo,http3:v.http3==="true"});setEditOpen(false)};
+ form.setFieldsValue({listen_port:status?.listen_port||connections[0]?.port||443,user_agent:c?.user_agent??"sing-box",keepalive:(c?.keepalive??-1)<0?null:c?.keepalive,mtu:c?.mtu||null,quic:c?.quic??false,bbr:c?.bbr??true,uot:status?.uot??false,tfo:status?.tfo??true,http3:status?.http3?"true":"false"});setEditOpen(true)};
+ const save=(v:ClientOptions & {listen_port:number;http3:string;uot:boolean;tfo:boolean})=>{onUpdateConnection({listen_port:v.listen_port,client:{user_agent:(v.user_agent??"").trim(),keepalive:v.keepalive??-1,mtu:v.mtu??0,quic:v.http3==="true"&&v.quic,bbr:v.bbr},domain:status?.domain||connections[0]?.domain||"",uot:v.uot,tfo:v.tfo,http3:v.http3==="true"});setEditOpen(false)};
  return <><div className="page-heading"><div><Typography.Title level={3}>Домены и Self-SNI</Typography.Title><Typography.Text type="secondary">Проверка DNS и настройка SNI-профилей</Typography.Text></div></div>
  <Card className="atlas-table-card"><div className="atlas-table-toolbar"><div><strong>Настроенные подключения</strong><small>Домены, транспорт и TLS</small></div></div><Table scroll={{x:850}} rowKey="key" dataSource={rows} pagination={false} columns={[
  {title:"Домен подключения",dataIndex:"domain",render:(v:string)=><Typography.Text strong>{v}</Typography.Text>},
@@ -61,6 +61,9 @@ export default function ConnectionsPage({status,connections,diagnostic,onCheckTL
  <Form form={form} layout="vertical" onValuesChange={v=>{if(v.http3==="false") form.setFieldValue("quic",false)}} onFinish={save}>
  <Typography.Paragraph type="secondary">Изменение DNS-записей доступно только через CLI.</Typography.Paragraph>
  <Form.Item name="http3" label="Тип подключения" rules={[{required:true}]}><Radio.Group className="atlas-choice-group"><Radio value="false"><span><strong>HTTPS / HTTP/2</strong><small>Подключение по TCP и TLS</small></span></Radio><Radio value="true"><span><strong>HTTP/2 + HTTP/3</strong><small>Дополнительная поддержка QUIC</small></span></Radio></Radio.Group></Form.Item>
+ <Form.Item name="listen_port" label="Порт подключения" extra="Общий порт прокси и панели. При смене порта обновите ссылки и подписки. Заранее разрешите новый порт в firewall провайдера." rules={[{required:true,type:"integer",min:1,max:65535,message:"Введите целое число от 1 до 65535"},{validator:(_,v)=>v===80||v===8787?Promise.reject(new Error("Порты 80 и 8787 зарезервированы")):Promise.resolve()}]}>
+  <InputNumber controls={false} inputMode="numeric" style={{width:"100%"}} placeholder="443"/>
+ </Form.Item>
  <Form.Item name="uot" label="UDP over TCP (UoT v2)" valuePropName="checked" extra="UDP через прокси только для разрешённых адресов и портов."><Switch aria-label="UDP over TCP (UoT v2)" /></Form.Item>
  <Form.Item name="tfo" label="TCP Fast Open (TFO)" valuePropName="checked" extra="Для TCP при поддержке клиента и ОС. После сохранения обновите подписку или импортируйте профиль заново."><Switch aria-label="TCP Fast Open (TFO)" /></Form.Item>
  <Typography.Title level={5}>Профиль sing-box</Typography.Title>

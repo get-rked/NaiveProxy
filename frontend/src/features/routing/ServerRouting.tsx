@@ -15,6 +15,7 @@ import {
   Table,
   Tabs,
   Tag,
+  Tooltip,
   Typography,
   message,
 } from "antd";
@@ -22,6 +23,7 @@ import { $, post, ApiError } from "../../shared/api";
 import {
   assign,
   probeFailure,
+  exitProbeSummary,
   tunnelError,
   exitNeedsApply,
   emptyExit,
@@ -40,11 +42,16 @@ import RoutingPage from "./RoutingPage";
 const url = "api/outbounds";
 type Stat = {
   Error?: string;
+  Error4?: string;
+  Error6?: string;
   LastHandshake?: number;
   Testing?: boolean;
   Online: boolean;
   IP: string;
   IPv6: string;
+  PeerIP?: string;
+  DNS4?: string;
+  DNS6?: string;
   ASN?: number;
   Country: string;
   Latency: number;
@@ -240,7 +247,7 @@ function Editor() {
         ) {
           show(
             row.Online
-              ? "Проверка пройдена"
+              ? exitProbeSummary(row, draft?.Config.Exits.find((e) => e.Name === name)?.Endpoint ?? "")
               : probeFailure(
                   row.Error,
                   draft?.Config.Exits.find((e) => e.Name === name)?.Endpoint ??
@@ -306,6 +313,19 @@ function Editor() {
     setPublic(e ? draftPublic.current.get(e) || "" : "");
     keyFail("");
     setManual(false);
+    if (e && !e.Secret && ["naive", "https", "socks5"].includes(e.Type) &&
+        saved.some(row => row.Name === e.Name && row.Type === e.Type &&
+          row.Endpoint === e.Endpoint && row.Username === e.Username)) {
+      const { Name, Type, Endpoint, Username } = e;
+      fetchingKeys(true);
+      post<{Secret: string}>(url + "/password", {
+        Name, Type, Endpoint, Username, Revision: draft.Revision,
+      }).then(({ Secret }) => {
+        loadedKey.current = Secret;
+        edit({ ...e, Secret });
+      }).catch(() => keyFail("Не удалось загрузить пароль. Закройте окно и обновите список."))
+        .finally(() => fetchingKeys(false));
+    }
     if (e && !retired && ["warp", warpPlus, "wireguard"].includes(e.Type) && !e.Secret) {
       fetchingKeys(true);
       post<WireGuardResult>("api/outbounds/wireguard", {
@@ -418,10 +438,23 @@ function Editor() {
             title: "Выходной IP",
             render: (_, e) => {
               const s = stats[e.Name];
-              return s?.IP || s?.IPv6 ? (
+              if (!s?.Checked) return "—";
+              const address = (ip: string, error?: string) => {
+                if (ip) return ip;
+                if (!error) return "—";
+                if (error === "disabled") return "Отключён";
+                const label = error === "timeout" ? "Тайм-аут" :
+                  error === "trace_eof" ? "Обрыв" : error === "tls" ? "Ошибка TLS" :
+                  error.startsWith("http_") ? "HTTP " + error.slice(5) : "Нет ответа";
+                const detail = probeFailure(error, e.Endpoint);
+                return <Tooltip title={detail}><Typography.Text tabIndex={0} type="warning" aria-label={detail} underline>{label}</Typography.Text></Tooltip>;
+              };
+              return (
                 <Space direction="vertical" size={0} style={{ maxWidth: "100%", overflowWrap: "anywhere" }}>
-                  <span>{s.IP}</span>
-                  <span>{s.IPv6}</span>
+                  {s.PeerIP && <small>IP узла · {s.PeerIP}</small>}
+                  <span>IPv4 · {address(s.IP, s.Error4)}</span>
+                  <span>IPv6 · {address(s.IPv6, s.Error6)}</span>
+                  {s.DNS4 && <small>DoH · IPv4 {s.DNS4 === "ok" ? "✓" : "×"} · IPv6 {s.DNS6 === "ok" ? "✓" : "×"}</small>}
                   <small>
                     {s.Country}
                     {s.ASN ? " · AS" + s.ASN : ""}
@@ -430,8 +463,6 @@ function Editor() {
                         : ""}
                   </small>
                 </Space>
-              ) : (
-                "—"
               );
             },
           },
@@ -514,7 +545,7 @@ function Editor() {
                 ? "info"
                 : result === "Проверка пройдена"
                   ? "success"
-                  : "error"
+                  : result.startsWith("Выход доступен") ? "warning" : "error"
             }
             message={
               <span role="status">
@@ -525,7 +556,7 @@ function Editor() {
         );
       })}
       <Typography.Text type="secondary">
-        Проверка выполняется для сохранённого профиля через Cloudflare Trace.
+        Выходные адреса проверяются через Cloudflare Trace. Для IPv6 каскада резервная проверка идёт через api6.ipify.org. Наведите на ошибку IPv4 или IPv6, чтобы увидеть причину. Для каскада отдельно проверяется Cloudflare DNS через HTTPS.
         Счётчики сбрасываются при изменении профиля или перезапуске.
       </Typography.Text>
     </Space>
@@ -755,6 +786,7 @@ function Editor() {
             loadedKey.current &&
             editing.Secret === loadedKey.current &&
             editing.Endpoint === prior.Endpoint &&
+            editing.Username === prior.Username &&
             editing.PublicKey === prior.PublicKey;
           update({
             Exits: [
@@ -835,7 +867,7 @@ function Editor() {
                 label={
                   isWG ? "Профиль WireGuard · один Peer" : "Ссылка naive+https"
                 }
-                extra={editing.Type==="naive" ? (editing.UOT===2?"TCP и UDP через UoT v2":"Только TCP. Для UDP импортируйте ссылку с uot=2.") : undefined}
+                extra={editing.Type === "naive" ? "После импорта параметры можно изменить вручную." : undefined}
               >
                 <Input.TextArea
                   autoComplete="off"
@@ -873,7 +905,8 @@ function Editor() {
                     value={editing.Endpoint}
                     placeholder="host.example:443"
                     onChange={(e) =>
-                      edit({ ...editing, Endpoint: e.target.value.trim() })
+                      edit({ ...editing, Endpoint: e.target.value.trim(),
+                        ...(!isWG && editing.Secret === loadedKey.current && editing.Endpoint !== e.target.value.trim() ? { Secret: "" } : {}) })
                     }
                   />
                 </Form.Item>
@@ -901,7 +934,8 @@ function Editor() {
                     <Input
                       value={editing.Username}
                       onChange={(e) =>
-                        edit({ ...editing, Username: e.target.value })
+                        edit({ ...editing, Username: e.target.value,
+                          ...(editing.Secret === loadedKey.current && editing.Username !== e.target.value ? { Secret: "" } : {}) })
                       }
                     />
                   </Form.Item>
@@ -976,11 +1010,10 @@ function Editor() {
                       }}
                     />
                   ) : (
-                    <Input.Password
-                      autoComplete="new-password"
-                      placeholder={
-                        original ? "Пусто — сохранить для прежнего узла" : ""
-                      }
+                    <Input
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder={original ? "Пусто — сохранить для прежнего узла" : ""}
                       value={editing.Secret}
                       onChange={(e) =>
                         edit({ ...editing, Secret: e.target.value })
@@ -988,6 +1021,22 @@ function Editor() {
                     />
                   )}
                 </Form.Item>
+                {editing.Type === "naive" && (
+                  <Space size="large" wrap>
+                    <Form.Item label="UoT v2">
+                      <Switch aria-label="UoT v2" checked={editing.UOT === 2}
+                        onChange={on => edit({ ...editing, UOT: on ? 2 : undefined })} />
+                    </Form.Item>
+                    <Form.Item label="Padding">
+                      <Switch aria-label="Padding" checked={!editing.DisablePadding}
+                        onChange={on => edit({ ...editing, DisablePadding: !on || undefined })} />
+                    </Form.Item>
+                    <Form.Item label="TFO">
+                      <Switch aria-label="TFO" checked={!!editing.TFO}
+                        onChange={on => edit({ ...editing, TFO: on || undefined })} />
+                    </Form.Item>
+                  </Space>
+                )}
               </>
           </Form>
         )}

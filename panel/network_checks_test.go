@@ -85,3 +85,19 @@ func TestSelectiveDiagnosticsMissingProbe(t *testing.T) {
 		t.Fatal(w.Body.String())
 	}
 }
+
+func TestCascadeDoHHealth(t *testing.T) {
+	for _, tc := range []struct{ v4, v6, status, detail string }{{"ok", "failed", "ok", "IPv4"}, {"failed", "ok", "ok", "IPv6"}, {"failed", "failed", "warning", "нет ответа"}} {
+		state, detail := checkEnabledExits(context.Background(), []diagnosticExit{{Name: "hop"}}, func(_ context.Context, op string, _ any, out any) error {
+			if op == "outbounds.check" {
+				*out.(*bool) = true
+			} else {
+				*out.(*map[string]exitObservation) = map[string]exitObservation{"hop": {Online: true, Checked: 1, DNS4: tc.v4, DNS6: tc.v6}}
+			}
+			return nil
+		})
+		if state != tc.status || !strings.Contains(detail, tc.detail) {
+			t.Fatal(state, detail)
+		}
+	}
+}

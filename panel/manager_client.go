@@ -24,6 +24,9 @@ const (
 
 var allowedManagerOperations = map[string]bool{
 	"health": true,
+	"panel-bans.status": true,
+	"panel-bans.unban": true,
+	"outbounds.password": true,
 	"users.list": true,
 	"users.clients": true,
 	"users.subscription": true,

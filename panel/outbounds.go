@@ -21,6 +21,9 @@ func (s *server) outbounds(w http.ResponseWriter, r *http.Request) {
 		}
 		payload = json.RawMessage(raw)
 		op = "outbounds.update"
+		if r.URL.Path == "/api/outbounds/password" {
+			op = "outbounds.password"
+		}
 		if r.URL.Path == "/api/outbounds/check" {
 			op = "outbounds.check"
 		}

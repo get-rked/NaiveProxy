@@ -111,6 +111,8 @@ func newOperationRegistry() *operationRegistry {
 func (b bridge) handle(req request) response {
  if stableUpdateMutation(req.Operation)&&b.stableUpdateActive(){return response{Error:"stable update is running; retry after completion"}}
 	switch req.Operation {
+	case "panel-bans.status", "panel-bans.unban":
+		return panelBanRequest(req)
 	case "health":
 		if len(req.Payload) != 0 && string(req.Payload) != "null" {
 			return response{Error: "operation does not accept a payload"}
@@ -139,7 +141,7 @@ func (b bridge) handle(req request) response {
         subscriptionMutex.Lock();defer subscriptionMutex.Unlock()
 		return b.subscriptionContent(req)
     case "wgcf.start","wgcf.poll","outbounds.wireguard":return b.wireguardRequest(req)
-    case "outbounds.get","outbounds.update","outbounds.status","outbounds.check": return b.outbounds(req)
+    case "outbounds.password","outbounds.get","outbounds.update","outbounds.status","outbounds.check": return b.outbounds(req)
 	case "routing.get":
 		if len(req.Payload)!=0 && string(req.Payload)!="null" {return response{Error:"unexpected payload"}}
 		p,err:=b.readClientRouting();if err!=nil{return response{Error:"routing settings unavailable"}};return response{OK:true,Data:p}
@@ -206,6 +208,7 @@ type userChangePayload struct {
 }
 
 type connectionChangePayload struct {
+ ListenPort *int `json:"listen_port,omitempty"`
 	Domain string `json:"domain"`
 	HTTP3 *bool `json:"http3"`
 	UOT *bool `json:"uot"`
@@ -228,7 +231,7 @@ func (b bridge) startConnectionChange(req request) response {
 	case "connection.update":
 		var payload connectionChangePayload
 		if err := decoder.Decode(&payload); err != nil || decoder.Decode(new(any)) != io.EOF ||
-			payload.HTTP3 == nil || (payload.UOT == nil) != (payload.TFO == nil) || !validConnectionDomain(payload.Domain) {
+			(payload.ListenPort!=nil && !manager.ValidListenPort(*payload.ListenPort)) || payload.HTTP3 == nil || (payload.UOT == nil) != (payload.TFO == nil) || !validConnectionDomain(payload.Domain) {
 			return response{Error: "invalid connection change request"}
   }
   if payload.ClientOptions!=""{

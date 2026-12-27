@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/netip"
 	"path/filepath"
 	"strconv"
@@ -129,28 +130,74 @@ func (t *routeTable) runProbe(parent context.Context, e *routeExit) {
 	defer cancel()
 	start := time.Now()
 	wg := e.isWarp() || e.Type == "wireguard"
-	var s exitStatus
-	if wg {
-		// Give each address family its own attempt within the same overall deadline.
-		ch := make(chan exitStatus, 1)
-		go func() { ch <- t.traceFamily(ctx, e, true) }()
-		s = t.traceFamily(ctx, e, false)
-		v6 := <-ch
-		if !s.Online && (v6.Online || s.Error == "allowed_ips" || s.IP == "" && v6.IP != "") {
-			ip := s.IP
-			s = v6
-			s.IP = ip
+	// Test destinations independently. Source families only constrain the
+	// connection to a proxy peer, never the addresses beyond that peer.
+	probe := func(v6 bool) exitStatus {
+		if e.Type == "direct" && ((v6 && e.source.v6 == "off") || (!v6 && e.source.v4 == "off")) {
+			return exitStatus{Error: "disabled"}
 		}
-		s.IPv6 = v6.IP
+		if e.Type != "naive" && e.Type != "https" && e.Type != "socks5" {
+			return t.traceFamily(ctx, e, v6)
+		}
+		ip := "1.1.1.1"
+		if v6 {
+			ip = "2606:4700:4700::1111"
+		}
+		// A stalled trace must not consume the DNS probe's deadline.
+		dns := make(chan string, 1)
+		go func() { dns <- t.probeDoH(ctx, e, ip) }()
+		traceCtx := ctx
+		if v6 {
+			var stop context.CancelFunc
+			traceCtx, stop = context.WithTimeout(ctx, 8*time.Second)
+			defer stop()
+		}
+		s := t.traceFamily(traceCtx, e, v6)
+		if v6 && !s.Online && ctx.Err() == nil {
+			// Keep the target pinned and use the same exit as the primary check.
+			// A direct dial or the peer's AAAA record cannot prove the exit IP.
+			const host = "api6.ipify.org"
+			ips, _ := net.DefaultResolver.LookupNetIP(ctx, "ip6", host)
+			for _, addr := range ips {
+				if !addr.Is6() || addr.Is4In6() || addr.Zone() != "" || t.handler.hardenedIPDenied(net.IP(addr.AsSlice())) {
+					continue
+				}
+				if alt := t.trace(ctx, e, host, addr.String()); alt.Online {
+					s = alt
+				}
+				break
+			}
+		}
+		if v6 {
+			s.DNS6 = <-dns
+		} else {
+			s.DNS4 = <-dns
+		}
+		return s
+	}
+	ch := make(chan exitStatus, 1)
+	go func() { ch <- probe(true) }()
+	v4 := probe(false)
+	s := combineTraces(v4, <-ch)
+	if wg {
 		s.LastHandshake = e.tunnel.lastHandshake()
 		if !s.Online && s.LastHandshake == 0 && (s.Error == "timeout" || s.Error == "connect") {
 			s.Error = "handshake"
 		}
-	} else {
-		s = t.traceFamily(ctx, e, false)
 	}
 	s.Checked = start.Unix()
 	e.status.Store(&s)
+}
+
+func combineTraces(v4, v6 exitStatus) exitStatus {
+	s := v4
+	if !s.Online && (v6.Online || s.Error == "disabled" || s.Error == "allowed_ips" || s.IP == "" && v6.IP != "") {
+		s = v6
+	}
+	s.IP, s.IPv6 = v4.IP, v6.IP
+	s.DNS4, s.DNS6 = v4.DNS4, v6.DNS6
+	s.Error4, s.Error6 = v4.Error, v6.Error
+	return s
 }
 
 func (t *routeTable) traceFamily(ctx context.Context, e *routeExit, v6 bool) exitStatus {
@@ -161,7 +208,7 @@ func (t *routeTable) traceFamily(ctx context.Context, e *routeExit, v6 bool) exi
 	wg := e.isWarp() || e.Type == "wireguard"
 	var s exitStatus
 	s.Error = "allowed_ips"
-	if wg {
+	if wg || e.Type == "naive" || e.Type == "https" || e.Type == "socks5" {
 		lookup, stop := context.WithTimeout(ctx, 2*time.Second)
 		ips, _ := net.DefaultResolver.LookupNetIP(lookup, network, "www.cloudflare.com")
 		stop()
@@ -194,14 +241,25 @@ func (t *routeTable) trace(ctx context.Context, e *routeExit, host, ip string) e
 	tr := &http.Transport{DisableKeepAlives: true, DialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
 		return e.connect(ctx, t.handler, net.JoinHostPort(ip, "443"))
 	}}
-	req, _ := http.NewRequestWithContext(ctx, "GET", "https://"+host+"/cdn-cgi/trace", nil)
+	path := "/cdn-cgi/trace"
+	if host == "api6.ipify.org" {
+		path = "/"
+	}
+	req, _ := http.NewRequestWithContext(ctx, "GET", "https://"+host+path, nil)
+	if e.Type == "naive" || e.Type == "https" {
+		req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
+			s.PeerIP, _, _ = net.SplitHostPort(info.Conn.RemoteAddr().String())
+		}}))
+	}
 	resp, err := tr.RoundTrip(req)
 	s.Latency = time.Since(start).Milliseconds()
 	if err != nil {
 		s.Error = "connect"
 		var cert *tls.CertificateVerificationError
-		if errors.Is(err, context.DeadlineExceeded) {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			s.Error = "timeout"
+		} else if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			s.Error = "trace_eof"
 		} else if errors.As(err, &cert) {
 			s.Error = "tls"
 		} else if errors.Is(err, errTunnelStart) {
@@ -223,12 +281,23 @@ func (t *routeTable) trace(ctx context.Context, e *routeExit, host, ip string) e
 		s.Error = "read"
 		return s
 	}
-	parseExitTrace(data, e.Type, &s)
+	if host == "api6.ipify.org" {
+		s.IP = parsePublicIPv6(data)
+		s.Online = s.IP != ""
+	} else {
+		parseExitTrace(data, e.Type, &s)
+	}
+	if s.IP != "" && !sameTraceFamily(ip, s.IP) {
+		s.IP, s.Online, s.Error = "", false, "trace_family"
+		return s
+	}
 	if s.IP == "" {
 		s.Error = "invalid_trace"
 	} else if !s.Online {
 		s.Error = "warp_off"
-		if e.Type == "warp-plus" { s.Error = "warp_plus_off" }
+		if e.Type == "warp-plus" {
+			s.Error = "warp_plus_off"
+		}
 	}
 	return s
 }
@@ -253,4 +322,19 @@ func parseExitTrace(data []byte, kind string, s *exitStatus) {
 	case "warp-plus":
 		s.Online = s.Online && s.Warp == "plus"
 	}
+}
+
+func sameTraceFamily(target, reported string) bool {
+	a, err := netip.ParseAddr(target)
+	b, other := netip.ParseAddr(reported)
+	return err == nil && other == nil && a.Unmap().Is4() == b.Unmap().Is4()
+}
+
+func parsePublicIPv6(data []byte) string {
+	addr, err := netip.ParseAddr(strings.TrimSpace(string(data)))
+	if err != nil || !addr.Is6() || addr.Is4In6() || addr.Zone() != "" ||
+		hardenedDestinationDenied(net.IP(addr.AsSlice()), "maximum") {
+		return ""
+	}
+	return addr.String()
 }

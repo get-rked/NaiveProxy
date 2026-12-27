@@ -108,6 +108,9 @@ import {
 test("probe diagnostics use the selected endpoint port and distinguish handshake and HTTPS", () => {
   assert.match(probeFailure("handshake", "[2606:4700::1]:4500"), /UDP.*4500/);
   assert.match(probeFailure("http_403", "example.org:2408", 12345), /HTTP 403/);
+  assert.match(probeFailure("trace_eof", ""), /закрылось/);
+  assert.match(probeFailure("trace_family", ""), /семейства/);
+  assert.match(probeFailure("disabled", ""), /отключён/);
   assert.match(probeFailure("allowed_ips", "example.org:2408"), /AllowedIPs/);
   assert.equal(tunnelError(emptyExit("warp")), "");
   assert.ok(tunnelError({ MTU: 1279 }));
@@ -118,7 +121,19 @@ test("Naive cascade transport follows the imported link", () => {
   const e = parseProfile(url + "?padding=1&uot=2&tfo=1#user", "naive");
   assert.equal(e.UOT, 2);
   assert.equal(e.TFO, true);
+  assert.equal(!!e.DisablePadding, false);
+  assert.equal(!!parseProfile(url, "naive").DisablePadding, false);
+  assert.equal(parseProfile(url + "?padding=0", "naive").DisablePadding, true);
+  assert.throws(() => parseProfile(url + "?padding=0&padding=1", "naive"));
   assert.equal(parseProfile(url, "naive").UOT, undefined);
   for (const q of ["uot=1", "uot=2&uot=2", "uot=", "tfo=2"])
     assert.throws(() => parseProfile(url + "?" + q, "naive"));
+});
+
+import {exitProbeSummary} from "../src/features/routing/outboundModel.ts";
+test("partial IPv6 and DoH failures do not look like full success",()=>{
+ const row={IP:"192.0.2.1",Error6:"trace_eof",DNS4:"ok",DNS6:"failed"};
+ assert.match(exitProbeSummary(row,""),/IPv4.*IPv6.*закрылось.*DoH/);
+ assert.match(exitProbeSummary({...row,IPv6:"2001:db8::1"},""),/DoH.*IPv6/);
+ assert.equal(exitProbeSummary({IP:row.IP,IPv6:"2001:db8::1"},""),"Проверка пройдена");
 });

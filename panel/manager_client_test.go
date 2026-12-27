@@ -189,3 +189,31 @@ func TestManagerClientRejectsUnknownResponseFields(t *testing.T) {
 		t.Fatal("response with an unknown field was accepted")
 	}
 }
+
+func TestPanelJailAndOutboundSecretRPC(t *testing.T) {
+	path := startManagerTestSocket(t, func(req managerRequest) managerResponse {
+		switch req.Operation {
+		case "panel-bans.status", "panel-bans.unban":
+			return managerResponse{OK: true, Data: json.RawMessage(`{"IPs":[]}`)}
+		case "outbounds.password":
+			return managerResponse{OK: true, Data: json.RawMessage(`{"Secret":"sample"}`)}
+		default:
+			t.Errorf("unexpected operation %q", req.Operation)
+			return managerResponse{}
+		}
+	})
+	c := newManagerClient(path)
+	for _, op := range []string{"panel-bans.status", "panel-bans.unban"} {
+		var result struct{ IPs []string }
+		if err := c.call(context.Background(), op, map[string]string{"IP": "192.0.2.1"}, &result); err != nil || result.IPs == nil {
+			t.Fatalf("%s: %v", op, err)
+		}
+	}
+	var result struct{ Secret string }
+	if err := c.call(context.Background(), "outbounds.password", map[string]string{"Name": "test"}, &result); err != nil || result.Secret != "sample" {
+		t.Fatal("password RPC failed", err)
+	}
+	if allowedManagerOperations["panel-bans.exec"] {
+		t.Fatal("unexpected privileged operation")
+	}
+}

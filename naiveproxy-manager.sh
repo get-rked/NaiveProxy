@@ -22,7 +22,7 @@ readonly APP_VERSION='1.0.0'
 readonly FORWARDPROXY_UPSTREAM_COMMIT='d62c80d3dd2c706b6b87579844d2397bddd18317'
 readonly FORWARDPROXY_DIR='vendor/forwardproxy'
 # Immutable repository snapshot containing the adapted, build-tested vendored module.
-readonly FORWARDPROXY_SOURCE_REF='03c199cc50f34fa7a6213e7cd85ab66f23130ddb'
+readonly FORWARDPROXY_SOURCE_REF='38e9280fcf21892da4b8a20e59a8ac768da32067'
 readonly NAIVE_CLIENT_RELEASE='v150.0.7871.63-1'
 
 # Default secure build: current patched Caddy with the pinned naïve plugin commit.
@@ -42,8 +42,7 @@ readonly BRIDGE_SERVICE_NAME='naiveproxy-manager-bridge.service'
 readonly PANEL_USER='naiveproxy-panel'
 readonly PANEL_GROUP='naiveproxy-panel'
 readonly PANEL_PORT='8787'
-# Immutable panel source snapshot; advance this ref when publishing panel changes.
-# Track the active development branch so panel updates do not require manually advancing a pinned commit.
+# Stable installations follow main unless the administrator selects another source.
 readonly PANEL_SOURCE_REF='refs/heads/main'
 readonly UPDATE_SOURCE_SCHEMA=1
 
@@ -79,7 +78,7 @@ LOCK_FILE="${NAIVEPROXY_MANAGER_LOCK_FILE:-/run/lock/naiveproxy-manager.lock}"
 # Keep installer staging outside the bridge RuntimeDirectory. systemd
 # removes that directory on a full stop during rollback.
 case "${1:-}" in
-  --apply-manifest|--apply-quick|'') RUNTIME_DIR="${NAIVEPROXY_MANAGER_RUNTIME_DIR:-/run/naiveproxy-install}" ;;
+  --apply-manifest|--apply-quick|--repair-fail2ban|'') RUNTIME_DIR="${NAIVEPROXY_MANAGER_RUNTIME_DIR:-/run/naiveproxy-install}" ;;
   *) RUNTIME_DIR="${NAIVEPROXY_MANAGER_RUNTIME_DIR:-/run/naiveproxy-manager}" ;;
 esac
 BUILD_ROOT="${NAIVEPROXY_MANAGER_BUILD_ROOT:-${INSTALL_ROOT}/.build}"
@@ -436,6 +435,19 @@ is_valid_email_or_empty() {
   [[ "$value" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]]
 }
 
+valid_listen_port() {
+  [[ "$1" =~ ^[1-9][0-9]{0,4}$ && "$1" != 80 && "$1" != "$PANEL_PORT" ]] && is_valid_port "$1"
+}
+
+prompt_listen_port() {
+  local value
+  while true; do
+    value=$(prompt_value 'Порт подключения прокси и панели' "$LISTEN_PORT")
+    if valid_listen_port "$value"; then LISTEN_PORT=$value; return 0; fi
+    warn 'Укажите порт от 1 до 65535, кроме 80 и 8787.'
+  done
+}
+
 is_valid_port() {
   local value=$1
   [[ "$value" =~ ^[0-9]+$ ]] || return 1
@@ -459,15 +471,16 @@ is_valid_duration() {
 }
 
 is_valid_username() {
-  local value=$1
+  local LC_ALL=C value=$1
   (( ${#value} >= 1 && ${#value} <= 64 )) || return 1
   [[ "$value" =~ ^[A-Za-z0-9._-]+$ ]]
 }
 
 is_valid_password() {
-  local value=$1
+  # Keep the character class literal: Bash otherwise expands $() before matching.
+  local LC_ALL=C value=$1 pattern='^[A-Za-z0-9._~!$()*+,=@%/-]+$'
   (( ${#value} >= 12 && ${#value} <= 128 )) || return 1
-  [[ "$value" =~ ^[A-Za-z0-9._~!$()*+,=@%/-]+$ ]]
+  [[ "$value" =~ $pattern ]]
 }
 
 is_valid_url_token() {
@@ -607,9 +620,10 @@ validate_settings() {
   valid_acl_preset "$ACL_PRESET" || { error 'Некорректный пресет ACL.'; return 1; }
   is_valid_domain "$DOMAIN" || die 'Некорректный домен.'
   DOMAIN=${DOMAIN,,}
-  is_valid_port "$LISTEN_PORT" || die 'Некорректный порт сервера.'
-  [[ "$LISTEN_PORT" == '443' ]] ||
-    die 'Naïve forwardproxy должен слушать TCP/443: нестандартный серверный порт не поддерживается upstream-контрактом.'
+  valid_listen_port "$LISTEN_PORT" || die 'Недопустимый порт подключения. Порты 80 и 8787 зарезервированы.'
+  if [[ "$TLS_MODE" == acme && "$LISTEN_PORT" != 443 && "$OPEN_HTTP_PORT" != true ]]; then
+    warn 'Для автоматического TLS на нестандартном порту обеспечьте доступ к TCP/80 для ACME HTTP-01.'
+  fi
   [[ "$TLS_MODE" == 'acme' || "$TLS_MODE" == 'existing' ]] || die 'Некорректный режим TLS.'
   is_valid_email_or_empty "$ACME_EMAIL" || die 'Некорректный email ACME.'
   [[ "$HTTP3_ENABLED" == 'true' || "$HTTP3_ENABLED" == 'false' ]] || die 'Некорректный режим HTTP/3.'
@@ -913,19 +927,27 @@ write_users_file() {
 load_users() {
   local source=${1:-$USERS_FILE}
   assert_sensitive_file_security "$source" 'users.tsv'
-  USERNAMES=()
-  PASSWORDS=()
-  local username password extra
-  while IFS=$'\t' read -r username password extra; do
-    username=${username%$'\r'}
-    password=${password%$'\r'}
-    extra=${extra%$'\r'}
-    [[ -n "$username" ]] || continue
-    [[ -z "${extra:-}" ]] || die 'users.tsv содержит лишние поля.'
-    USERNAMES+=("$username")
-    PASSWORDS+=("$password")
-  done <"$source"
-  validate_user_arrays || die 'users.tsv не прошёл валидацию.'
+  local row username password line=0
+  local -a names=() secrets=()
+  local -A seen=()
+  while IFS= read -r row || [[ -n "$row" ]]; do
+    ((line+=1))
+    row=${row%$'\r'}
+    [[ -n "$row" ]] || continue
+    [[ "$row" == *$'\t'* ]] || { error "users.tsv, строка $line: нет разделителя TAB."; return 1; }
+    username=${row%%$'\t'*}
+    password=${row#*$'\t'}
+    [[ "$password" != *$'\t'* ]] || { error "users.tsv, строка $line: лишние поля."; return 1; }
+    is_valid_username "$username" || { error "users.tsv, строка $line: недопустимый логин."; return 1; }
+    is_valid_password "$password" || { error "users.tsv, строка $line: недопустимый символ или длина пароля вне диапазона 12–128."; return 1; }
+    [[ -z "${seen[$username]+x}" ]] || { error "users.tsv, строка $line: повтор логина из строки ${seen[$username]}."; return 1; }
+    (( ${#names[@]} < 500 )) || { error "users.tsv, строка $line: превышен лимит 500 пользователей."; return 1; }
+    seen[$username]=$line
+    names+=("$username")
+    secrets+=("$password")
+  done <"$source" || return 1
+  USERNAMES=("${names[@]}")
+  PASSWORDS=("${secrets[@]}")
 }
 
 # During installation use the freshly built candidate, including on upgrades
@@ -1026,12 +1048,169 @@ check_supported_platform() {
   have systemctl || die 'Не найден systemd.'
 }
 
+# Only the login handler consumes these markers. Never ban the shared proxy port.
+panel_fail2ban_files() {
+  local dir=$1
+  mkdir -p "$dir"/{action.d,filter.d,jail.d}
+  cat >"$dir/filter.d/naiveproxy-panel.conf" <<'F2B'
+# Managed by NaiveProxy Manager
+[Definition]
+journalmatch = _SYSTEMD_UNIT=naiveproxy-panel.service _TRANSPORT=stdout
+failregex = ^\s*(?:\S+\s+)?(?:naiveproxy-panel(?:\[\d+\])?:\s+)?NP_PANEL_AUTH_FAILED ip=<ADDR>\s*$
+ignoreregex =
+F2B
+  cat >"$dir/jail.d/naiveproxy-panel.local" <<'F2B'
+# Managed by NaiveProxy Manager
+[naiveproxy-panel]
+enabled = true
+backend = systemd
+filter = naiveproxy-panel
+usedns = no
+maxretry = 5
+findtime = 600
+bantime = 3600
+bantime.increment = true
+bantime.maxtime = 86400
+action = naiveproxy-panel
+F2B
+  cat >"$dir/action.d/naiveproxy-panel.conf" <<'F2B'
+# Managed by NaiveProxy Manager
+[Definition]
+actionstart =
+actionstop =
+actioncheck =
+actionban = /usr/bin/python3 -I /etc/fail2ban/action.d/naiveproxy-panel.py ban <ip> <bantime>
+actionprolong = /usr/bin/python3 -I /etc/fail2ban/action.d/naiveproxy-panel.py ban <ip> <bantime>
+actionunban = /usr/bin/python3 -I /etc/fail2ban/action.d/naiveproxy-panel.py unban <ip>
+F2B
+  cat >"$dir/action.d/naiveproxy-panel.py" <<'F2B'
+# Managed by NaiveProxy Manager
+import ipaddress, os, pathlib, sys, tempfile, time
+directory = pathlib.Path("/run/naiveproxy-panel-bans")
+ip = ipaddress.ip_address(sys.argv[2])
+if "%" in str(ip):
+    raise ValueError("scoped address")
+target = directory / str(getattr(ip, "ipv4_mapped", None) or ip)
+if sys.argv[1] == "unban":
+    target.unlink(missing_ok=True)
+elif sys.argv[1] == "ban":
+    duration = int(sys.argv[3])
+    if not 0 < duration <= 86400:
+        raise ValueError("invalid duration")
+    directory.mkdir(mode=0o755, exist_ok=True)
+    if directory.is_symlink() or directory.stat().st_uid != 0:
+        raise ValueError("invalid directory")
+    directory.chmod(0o755)
+    with tempfile.NamedTemporaryFile(dir=directory, delete=False, mode="w") as f:
+        f.write(str(int(time.time()) + duration))
+        os.fchmod(f.fileno(), 0o644)
+    os.replace(f.name, target)
+else:
+    raise ValueError("invalid operation")
+F2B
+}
+
+configure_panel_fail2ban() {
+  info 'Проверяю защиту входа в панель через Fail2ban.'
+  /usr/bin/python3 -I -c 'from systemd import journal' || return 1
+  local stage
+  stage=$(mktemp -d "$RUNTIME_DIR/fail2ban.XXXXXX") || return 1
+  panel_fail2ban_files "$stage" || return 1
+  /usr/bin/python3 -I - "$stage" <<'PY' || return 1
+import os, pathlib, subprocess, sys, tempfile, time
+root = pathlib.Path("/etc/fail2ban")
+stage = pathlib.Path(sys.argv[1])
+client = "/usr/bin/fail2ban-client"
+unit = "fail2ban.service"
+jail = "naiveproxy-panel"
+def run(*args, check=True):
+    return subprocess.run(args, check=check, timeout=60, stdout=subprocess.PIPE, text=True)
+def active():
+    return run("systemctl", "is-active", "--quiet", unit, check=False).returncode == 0
+def publish(path, data, mode):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        f.write(data)
+        os.fchmod(f.fileno(), mode)
+    os.replace(f.name, path)
+old = {}
+running = active()
+try:
+    sources = sorted(stage.glob("*/naiveproxy-panel.*"))
+    if len(sources) != 4 or any(p.stat().st_size == 0 for p in sources):
+        raise RuntimeError("incomplete Fail2ban configuration")
+    for source in sources:
+        dest = root / source.relative_to(stage)
+        if dest.is_symlink() or dest.parent.is_symlink():
+            raise ValueError("unsafe Fail2ban path: " + str(dest))
+        dest.parent.mkdir(exist_ok=True, mode=0o755)
+        data = source.read_bytes()
+        if dest.exists():
+            before = dest.read_bytes()
+            if before == data:
+                continue
+            old[dest] = (before, dest.stat().st_mode & 0o777)
+        else:
+            old[dest] = None
+        publish(dest, data, 0o644)
+    run(client, "-t")
+    run("systemctl", "enable", "--now", unit)
+    for _ in range(30):
+        if run(client, "ping", check=False).returncode == 0:
+            break
+        time.sleep(0.3)
+    else:
+        raise RuntimeError("Fail2ban did not start")
+    if running:
+        run(client, "reload", "--if-exists", jail)
+    for _ in range(20):
+        if run(client, "status", jail, check=False).returncode == 0:
+            break
+        time.sleep(0.25)
+    else:
+        raise RuntimeError("panel jail did not start")
+    for key, value in [("maxretry","5"),("findtime","600"),("bantime","3600")]:
+        if run(client, "get", jail, key).stdout.strip() != value:
+            raise RuntimeError("unexpected " + key)
+    if jail not in run(client, "get", jail, "actions").stdout.strip().splitlines()[-1].split(", "):
+        raise RuntimeError("missing panel action")
+    if "NP_PANEL_AUTH_FAILED" not in run(client, "get", jail, "failregex").stdout:
+        raise RuntimeError("missing panel filter")
+    if "_SYSTEMD_UNIT=naiveproxy-panel.service" not in run(client, "get", jail, "journalmatch").stdout:
+        raise RuntimeError("missing panel journal match")
+except Exception:
+    for dest, prior in old.items():
+        if prior is None:
+            dest.unlink(missing_ok=True)
+        else:
+            publish(dest, *prior)
+    if running:
+        if (root / "jail.d/naiveproxy-panel.local").exists():
+            run(client, "reload", "--if-exists", jail, check=False)
+        else:
+            run(client, "stop", jail, check=False)
+    raise
+PY
+  rm -rf -- "$stage"
+  success 'Fail2ban: защита входа в панель активна.'
+}
+
+remove_panel_fail2ban() {
+  local file
+  if grep -Fqx '# Managed by NaiveProxy Manager' /etc/fail2ban/jail.d/naiveproxy-panel.local 2>/dev/null; then
+    fail2ban-client stop naiveproxy-panel >/dev/null 2>&1 || true
+  fi
+  for file in /etc/fail2ban/{jail.d/naiveproxy-panel.local,filter.d/naiveproxy-panel.conf,action.d/naiveproxy-panel.conf,action.d/naiveproxy-panel.py}; do
+    if grep -Fqx '# Managed by NaiveProxy Manager' "$file" 2>/dev/null; then rm -f -- "$file"; fi
+  done
+  rm -rf -- /run/naiveproxy-panel-bans
+}
+
 install_dependencies() {
   info 'Устанавливаю проверенные системные зависимости.'
   export DEBIAN_FRONTEND=noninteractive
   apt-get -o DPkg::Lock::Timeout=300 update
   apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends \
-    ca-certificates curl dnsutils git iproute2 nftables openssl python3 qrencode tar xz-utils util-linux
+    ca-certificates curl dnsutils fail2ban python3-systemd git iproute2 nftables openssl python3 qrencode tar xz-utils util-linux
   maybe_fail 'dependencies'
 }
 
@@ -1260,17 +1439,18 @@ socket_lines() {
 }
 
 check_port_conflicts() {
-  service_is_active && {
+  if service_is_active && [[ "${PREVIOUS_LISTEN_PORT:-$LISTEN_PORT}" == "$LISTEN_PORT" ]]; then
     info 'Управляемый сервис уже активен; его listener будет проверен после reload.'
     return 0
-  }
-  local occupied
-  occupied=$(socket_lines tcp 443 || true)
-  [[ -z "$occupied" ]] || die 'TCP/443 уже занят сторонним процессом. Установщик не перезаписывает чужой web stack.'
-  if [[ "$HTTP3_ENABLED" == 'true' ]]; then
-    occupied=$(socket_lines udp 443 || true)
-    [[ -z "$occupied" ]] || die 'UDP/443 уже занят сторонним процессом; HTTP/3 нельзя включить безопасно.'
   fi
+  local occupied
+  occupied=$(socket_lines tcp "$LISTEN_PORT" || true)
+  [[ -z "$occupied" ]] || die "TCP/$LISTEN_PORT уже занят сторонним процессом. Установщик не перезаписывает чужой web stack."
+  if [[ "$HTTP3_ENABLED" == 'true' ]]; then
+    occupied=$(socket_lines udp "$LISTEN_PORT" || true)
+    [[ -z "$occupied" ]] || die "UDP/$LISTEN_PORT уже занят сторонним процессом; HTTP/3 нельзя включить безопасно."
+  fi
+  if [[ "${PREVIOUS_LISTEN_PORT:-$LISTEN_PORT}" != "$LISTEN_PORT" ]]; then return 0; fi
   if [[ "$OPEN_HTTP_PORT" == 'true' || "$AUTO_HTTPS_REDIRECTS" == 'true' ]]; then
     occupied=$(socket_lines tcp 80 || true)
     [[ -z "$occupied" ]] || die 'TCP/80 уже занят сторонним процессом; ACME/HTTPS redirect могут конфликтовать.'
@@ -1897,12 +2077,14 @@ render_panel_service_unit() {
   cat <<EOF >"$target"
 [Unit]
 Description=NaiveProxy management panel
-After=network.target
+After=network.target fail2ban.service
 
 [Service]
 Type=simple
 User=${PANEL_USER}
 Group=${PANEL_GROUP}
+StandardError=journal
+SyslogIdentifier=naiveproxy-panel
 ExecStart=${PANEL_BIN} -listen 127.0.0.1:${PANEL_PORT} -status-file ${PANEL_STATUS_FILE} -auth-file ${PANEL_AUTH_FILE} -admin-recovery-public-key ${ADMIN_RECOVERY_PUBLIC_KEY} -history-file ${HISTORY_DIR}/history.sqlite
 Restart=on-failure
 RestartSec=3s
@@ -2192,12 +2374,12 @@ rollback_firewall_rules() {
   local rule
   for rule in "${FIREWALL_RULES_ADDED[@]}"; do
     if ufw_rule_exists "$rule"; then
-      ufw --force delete allow "$rule" comment "$APP_ID" >/dev/null 2>&1 || failed=1
+      run_ufw --force delete allow "$rule" comment "$APP_ID" >/dev/null 2>&1 || failed=1
     fi
   done
   for rule in "${FIREWALL_RULES_REMOVED[@]}"; do
     if ! ufw_rule_exists "$rule"; then
-      ufw allow "$rule" comment "$APP_ID" >/dev/null 2>&1 || failed=1
+      run_ufw allow "$rule" comment "$APP_ID" >/dev/null 2>&1 || failed=1
     fi
   done
   (( failed == 0 ))
@@ -2349,34 +2531,50 @@ handle_signal() {
   exit 130
 }
 
+# Only the fixed UFW executable runs outside the bridge sandbox. The
+# manager itself retains its restricted filesystem and capabilities.
+run_ufw() {
+  if [[ "${BRIDGE_FIREWALL:-0}" == 1 ]]; then
+    /usr/bin/systemd-run --quiet --wait --pipe --collect --property=RuntimeMaxSec=25s --setenv=LC_ALL=C -- /usr/sbin/ufw "$@"
+  else
+    LC_ALL=C ufw "$@"
+  fi
+}
+
 ufw_is_active() {
   have ufw || return 1
   local status
-  status=$(ufw status 2>/dev/null) || return 1
+  status=$(run_ufw status) || return 2
   grep -Fq 'Status: active' <<<"${status%%$'\n'*}"
 }
 
 ufw_rule_exists() {
   local rule=$1
   local added
-  added=$(ufw show added 2>/dev/null) || return 1
-  grep -Fq "ufw allow ${rule} comment '${APP_ID}'" <<<"$added"
+  added=$(run_ufw show added) || return 2
+  grep -Fxq -e "ufw allow ${rule} comment '${APP_ID}'" -e "ufw allow ${rule} comment ${APP_ID}" <<<"$added"
+}
+
+ufw_allow_exists() {
+  local rule=$1 added
+  added=$(run_ufw show added) || return 2
+  grep -Eq "^ufw allow ${rule}( comment |$)" <<<"$added"
 }
 
 add_managed_ufw_rule() {
   local rule=$1
-  ufw_rule_exists "$rule" && return 0
+  if ufw_allow_exists "$rule"; then return 0; else [[ $? == 1 ]] || return 1; fi
   FIREWALL_RULES_ADDED+=("$rule")
   [[ -n "$CURRENT_BACKUP" ]] && printf '%s\n' "$rule" >>"${CURRENT_BACKUP}/firewall.added"
-  ufw allow "$rule" comment "$APP_ID" >/dev/null
+  run_ufw allow "$rule" comment "$APP_ID" >/dev/null
 }
 
 remove_managed_ufw_rule() {
   local rule=$1
-  ufw_rule_exists "$rule" || return 0
+  if ufw_rule_exists "$rule"; then :; else [[ $? == 1 ]] || return 1; return 0; fi
   FIREWALL_RULES_REMOVED+=("$rule")
   [[ -n "$CURRENT_BACKUP" ]] && printf '%s\n' "$rule" >>"${CURRENT_BACKUP}/firewall.removed"
-  ufw --force delete allow "$rule" comment "$APP_ID" >/dev/null
+  run_ufw --force delete allow "$rule" comment "$APP_ID" >/dev/null
 }
 
 apply_firewall() {
@@ -2384,21 +2582,27 @@ apply_firewall() {
     info 'Управление UFW отключено; проверьте firewall самостоятельно.'
     return 0
   }
-  if ! ufw_is_active; then
+  if ufw_is_active; then :; else
+    [[ $? == 1 ]] || die 'Не удалось проверить UFW.'
     info 'UFW не активен; установщик не включает его автоматически.'
     return 0
   fi
 
-  add_managed_ufw_rule '443/tcp'
+  add_managed_ufw_rule "${LISTEN_PORT}/tcp"
   if [[ "$HTTP3_ENABLED" == 'true' ]]; then
-    add_managed_ufw_rule '443/udp'
+    add_managed_ufw_rule "${LISTEN_PORT}/udp"
   else
-    remove_managed_ufw_rule '443/udp'
+    remove_managed_ufw_rule "${LISTEN_PORT}/udp"
   fi
-  if [[ "$OPEN_HTTP_PORT" == 'true' ]]; then
+  if [[ "$OPEN_HTTP_PORT" == true ]]; then
     add_managed_ufw_rule '80/tcp'
   else
     remove_managed_ufw_rule '80/tcp'
+  fi
+  if [[ "${PREVIOUS_LISTEN_PORT:-$LISTEN_PORT}" != "$LISTEN_PORT" ]]; then
+    valid_listen_port "$PREVIOUS_LISTEN_PORT" || die 'Недопустимый предыдущий порт.'
+    remove_managed_ufw_rule "${PREVIOUS_LISTEN_PORT}/tcp"
+    remove_managed_ufw_rule "${PREVIOUS_LISTEN_PORT}/udp"
   fi
   success 'Правила UFW обновлены.'
   maybe_fail 'firewall_changed'
@@ -2780,9 +2984,9 @@ wait_for_decoy_domain_tls() {
   local domain=$1 attempt code
   for ((attempt = 1; attempt <= 90; attempt++)); do
     code=$(curl -sS -o /dev/null -w '%{http_code}' \
-      --resolve "${domain}:443:127.0.0.1" \
+      --resolve "${domain}:${LISTEN_PORT}:127.0.0.1" \
       --connect-timeout 3 --max-time 8 \
-      "https://${domain}/" 2>/dev/null || true)
+      "https://${domain}:${LISTEN_PORT}/" 2>/dev/null || true)
     if [[ "$code" =~ ^[234][0-9][0-9]$ ]]; then return 0; fi
     sleep 2
   done
@@ -2793,9 +2997,9 @@ wait_for_tls_and_decoy() {
   local attempt code
   for ((attempt = 1; attempt <= 90; attempt++)); do
     code=$(curl -sS -o /dev/null -w '%{http_code}' \
-      --resolve "${DOMAIN}:443:127.0.0.1" \
+      --resolve "${DOMAIN}:${LISTEN_PORT}:127.0.0.1" \
       --connect-timeout 3 --max-time 8 \
-      "https://${DOMAIN}/" 2>/dev/null || true)
+      "https://${DOMAIN}:${LISTEN_PORT}/" 2>/dev/null || true)
     if [[ "$code" =~ ^[234][0-9][0-9]$ ]]; then
       return 0
     fi
@@ -2813,7 +3017,7 @@ verify_h2_alpn() {
   output=$(mktemp "${RUNTIME_DIR}/openssl-alpn.XXXXXX")
   chmod 0600 "$output"
   timeout 15 openssl s_client \
-    -connect '127.0.0.1:443' \
+    -connect "127.0.0.1:$LISTEN_PORT" \
     -servername "$DOMAIN" -alpn h2 \
     </dev/null >"$output" 2>/dev/null || true
   if ! grep -Fq 'ALPN protocol: h2' "$output"; then
@@ -2849,31 +3053,28 @@ verify_proxy_connect_if_supported() {
 }
 
 verify_listeners() {
-  [[ -n "$(socket_lines tcp 443 || true)" ]] || die 'TCP/443 не слушается.'
+  [[ -n "$(socket_lines tcp "$LISTEN_PORT" || true)" ]] || die "TCP/$LISTEN_PORT не слушается."
   if [[ "$HTTP3_ENABLED" == 'true' ]]; then
-    [[ -n "$(socket_lines udp 443 || true)" ]] || die 'HTTP/3 выбран, но UDP/443 не слушается.'
-  else
-    [[ -z "$(socket_lines udp 443 || true)" ]] ||
-      die 'HTTP/3 отключён, но UDP/443 всё равно слушается.'
+    [[ -n "$(socket_lines udp "$LISTEN_PORT" || true)" ]] || die "HTTP/3 выбран, но UDP/$LISTEN_PORT не слушается."
   fi
 }
 
 verify_panel_http() {
   local login_code='' status_code
-  local panel_url="https://${DOMAIN}/${PANEL_BASEPATH}/login"
+  local panel_url="https://${DOMAIN}:${LISTEN_PORT}/${PANEL_BASEPATH}/login"
   info 'Проверяю доступность панели через публичный HTTPS-маршрут.'
   for _ in $(seq 1 30); do
     login_code=$(curl -k -sS -o /dev/null -w '%{http_code}' \
-      --resolve "${DOMAIN}:443:127.0.0.1" \
+      --resolve "${DOMAIN}:${LISTEN_PORT}:127.0.0.1" \
       --connect-timeout 3 --max-time 8 "$panel_url" 2>/dev/null || true)
     [[ "$login_code" == '200' ]] && break
     sleep 2
   done
   [[ "$login_code" == '200' ]] || die 'Страница входа панели не отвечает через Caddy.'
   status_code=$(curl -k -sS -o /dev/null -w '%{http_code}' \
-    --resolve "${DOMAIN}:443:127.0.0.1" \
+    --resolve "${DOMAIN}:${LISTEN_PORT}:127.0.0.1" \
     --connect-timeout 3 --max-time 8 \
-    "https://${DOMAIN}/${PANEL_BASEPATH}/api/status" 2>/dev/null || true)
+    "https://${DOMAIN}:${LISTEN_PORT}/${PANEL_BASEPATH}/api/status" 2>/dev/null || true)
   [[ "$status_code" == '401' ]] ||
     die 'Защищённый API панели не требует входа или недоступен.'
   success 'Панель доступна, а API корректно требует авторизацию.'
@@ -3046,7 +3247,7 @@ read_panel_basepath() {
 show_panel_credentials() {
   load_settings
   read_panel_basepath
-  printf 'URL: https://%s/%s/login\n' "$DOMAIN" "$PANEL_BASEPATH"
+  printf 'URL: https://%s:%s/%s/login\n' "$DOMAIN" "$LISTEN_PORT" "$PANEL_BASEPATH"
   "$PANEL_BIN" -auth-file "$PANEL_AUTH_FILE" -admin-recovery-private-key "$ADMIN_RECOVERY_KEY" -show-admin | "$PANEL_BIN" -format-credentials recovered
 }
 change_panel_domains_flow() {
@@ -3070,7 +3271,7 @@ change_panel_domains_flow() {
   fi
   PREVIOUS_DOMAIN=$old_domain
   validate_dns
-  CLI_DOMAIN_CHANGE=1
+  local CLI_DOMAIN_CHANGE=1
   apply_panel_connection_state
   success 'DNS-имена обновлены. Используйте новые ссылки подключения.'
 }
@@ -3122,6 +3323,9 @@ apply_installation() {
   # Fail closed before the first managed mutation, independently of errexit.
   require_prepared_panel "${5:-fresh}" || { error 'Установка запрещена: панель не прошла обязательные проверки.'; return 1; }
 
+  if [[ "${5:-fresh}" == fresh ]]; then
+    configure_panel_fail2ban || { error 'Проверка Fail2ban не пройдена. Установка остановлена.'; return 1; }
+  fi
   update_progress backup
   # Service identities must exist before transaction snapshots and file installation.
   ensure_service_identity
@@ -3170,7 +3374,7 @@ apply_installation() {
   prune_completed_update_snapshots "$CURRENT_BACKUP" || warn 'Не удалось очистить старые автоматические снимки; установка сохранена.'
   remove_legacy_management_link
   if [[ -n "$PANEL_CREDENTIALS_FILE" && -f "$PANEL_CREDENTIALS_FILE" ]]; then
-    printf '\nДоступ к панели (сохраните эти данные сейчас):\nURL: https://%s/%s/login\n' "$DOMAIN" "$PANEL_BASEPATH" >&2
+    printf '\nДоступ к панели (сохраните эти данные сейчас):\nURL: https://%s:%s/%s/login\n' "$DOMAIN" "$LISTEN_PORT" "$PANEL_BASEPATH" >&2
     "$PANEL_BIN" -format-credentials generated <"$PANEL_CREDENTIALS_FILE" >&2
   fi
 }
@@ -3368,8 +3572,8 @@ collect_tls() {
 collect_transport() {
   local choice
   choice=$(menu 'Сетевой протокол' \
-    'HTTPS / HTTP/2 (TCP 443)' \
-    'HTTPS / HTTP/2 + QUIC / HTTP/3 (TCP и UDP 443)')
+    "HTTPS / HTTP/2 (TCP $LISTEN_PORT)" \
+    "HTTPS / HTTP/2 + QUIC / HTTP/3 (TCP и UDP $LISTEN_PORT)")
   if [[ "$choice" == '1' ]]; then
     HTTP3_ENABLED='false'
   else
@@ -3536,6 +3740,7 @@ collect_quick_configuration() {
   INSTALL_MODE='quick'
   SERVER_BUILD_MODE='source_patched'
   prompt_domain "$DOMAIN"
+  prompt_listen_port
   prompt_probe_domain "$PROBE_SECRET"
   TLS_MODE='acme'
   ACME_EMAIL=''
@@ -3572,6 +3777,7 @@ collect_guided_configuration() {
   INSTALL_MODE='guided'
   SERVER_BUILD_MODE='source_patched'
   prompt_domain "$DOMAIN"
+  prompt_listen_port
   collect_tls
   collect_transport
   if [[ "$allow_keep" == 'true' ]]; then
@@ -3598,6 +3804,7 @@ collect_expert_configuration() {
   local allow_keep=${1:-false}
   INSTALL_MODE='expert'
   prompt_domain "$DOMAIN"
+  prompt_listen_port
   collect_tls
   collect_transport
   if [[ "$allow_keep" == 'true' ]]; then
@@ -3725,6 +3932,7 @@ run_install_flow() {
     confirm_drift_if_needed
   fi
 
+  if [[ "$existing" == true ]]; then PREVIOUS_LISTEN_PORT=$LISTEN_PORT; fi
   collect_quick_configuration "$existing"
 
   validate_settings
@@ -3819,7 +4027,7 @@ parse_panel_connection_change_request() {
   local parsed
   parsed=$(manager_local connection.update) || die 'Некорректное подключение.'
   mapfile -t PANEL_CONNECTION_REQUEST_FIELDS <<<"$parsed"
-  (( ${#PANEL_CONNECTION_REQUEST_FIELDS[@]} == 2 || ${#PANEL_CONNECTION_REQUEST_FIELDS[@]} == 4 || ${#PANEL_CONNECTION_REQUEST_FIELDS[@]} == 5 )) || die 'Запрос изменения подключения неполон.'
+  (( ${#PANEL_CONNECTION_REQUEST_FIELDS[@]} == 2 || ${#PANEL_CONNECTION_REQUEST_FIELDS[@]} == 4 || ${#PANEL_CONNECTION_REQUEST_FIELDS[@]} == 6 || ${#PANEL_CONNECTION_REQUEST_FIELDS[@]} == 5 )) || die 'Запрос изменения подключения неполон.'
 }
 
 validate_connection_dns() {
@@ -3838,6 +4046,13 @@ validate_connection_dns() {
 }
 apply_panel_connection_state() {
   validate_settings
+  if [[ "${PREVIOUS_LISTEN_PORT:-$LISTEN_PORT}" != "$LISTEN_PORT" ]]; then
+    CONNECTION_ERROR_STAGE=70
+    check_port_conflicts
+  elif [[ "${PREVIOUS_HTTP3:-true}" == false && "$HTTP3_ENABLED" == true ]]; then
+    CONNECTION_ERROR_STAGE=70
+    [[ -z "$(socket_lines udp "$LISTEN_PORT")" ]] || die "UDP/$LISTEN_PORT уже занят."
+  fi
   validate_user_arrays || die 'Невалидный набор пользователей.'
   if [[ "$CLI_DOMAIN_CHANGE" == 1 ]]; then
     verify_manifest_drift >/dev/null 2>&1 ||
@@ -3859,7 +4074,7 @@ apply_panel_connection_state() {
   local candidate plan
   candidate=$(mktemp "${RUNTIME_DIR}/Caddyfile.XXXXXX")
   plan=$(mktemp "${RUNTIME_DIR}/plan.XXXXXX")
-  manager_local connection-plan "$SETTINGS_FILE" "$plan" "$DOMAIN" "$PROBE_SECRET" "$HTTP3_ENABLED" "$PROTECTED_SERVER_IPS" "$UOT_ENABLED" "$TFO_ENABLED" "${PANEL_CONNECTION_REQUEST_FIELDS[4]:-}"
+  manager_local connection-plan "$SETTINGS_FILE" "$plan" "$DOMAIN" "$PROBE_SECRET" "$HTTP3_ENABLED" "$PROTECTED_SERVER_IPS" "$UOT_ENABLED" "$TFO_ENABLED" "${PANEL_CONNECTION_REQUEST_FIELDS[4]:-}" "$LISTEN_PORT"
   render_caddyfile "$plan" "$USERS_FILE" "$PANEL_BASEPATH" >"$candidate"
   if [[ "$CLI_DOMAIN_CHANGE" != 1 ]]; then
     local restart=0 status
@@ -3885,7 +4100,7 @@ apply_panel_connection_state() {
     replace_client_bundle "$plan" "$USERS_FILE"
     CONNECTION_ERROR_STAGE=68
     install_panel_user_manifest
-    if [[ "$PREVIOUS_HTTP3" != "$HTTP3_ENABLED" ]]; then
+    if [[ "$PREVIOUS_HTTP3" != "$HTTP3_ENABLED" || "$PREVIOUS_LISTEN_PORT" != "$LISTEN_PORT" ]]; then
       CONNECTION_ERROR_STAGE=69
       apply_firewall
     fi
@@ -4065,9 +4280,9 @@ verify_published_decoy() {
   received=$(mktemp "${RUNTIME_DIR}/decoy-verify.XXXXXX")
   local attempt
   for ((attempt=1; attempt<=10; attempt++)); do
-    if curl --noproxy '*' -fsS --resolve "${domain}:443:127.0.0.1" \
+    if curl --noproxy '*' -fsS --resolve "${domain}:${LISTEN_PORT}:127.0.0.1" \
         --connect-timeout 2 --max-time 5 -H 'Cache-Control: no-cache' \
-        "https://${domain}/" -o "$received" && cmp -s -- "$expected" "$received"; then
+        "https://${domain}:${LISTEN_PORT}/" -o "$received" && cmp -s -- "$expected" "$received"; then
       rm -f -- "$received"
       success 'Опубликованный HTML совпадает с сохранённым файлом.'
       return 0
@@ -4208,6 +4423,8 @@ panel_connection_change_command() {
   load_users
   PREVIOUS_DOMAIN=$DOMAIN
   PREVIOUS_HTTP3=$HTTP3_ENABLED
+  PREVIOUS_LISTEN_PORT=$LISTEN_PORT
+  LISTEN_PORT=${PANEL_CONNECTION_REQUEST_FIELDS[5]:-$LISTEN_PORT}
   DOMAIN=${PANEL_CONNECTION_REQUEST_FIELDS[0]}
   HTTP3_ENABLED=${PANEL_CONNECTION_REQUEST_FIELDS[1]}
   UOT_ENABLED=${PANEL_CONNECTION_REQUEST_FIELDS[2]:-$UOT_ENABLED}
@@ -4407,8 +4624,8 @@ show_installation_status() {
     printf 'Forwardproxy module: %s\n' \
       "$(caddy_has_forwardproxy "$CADDY_BIN" && printf yes || printf no)"
   fi
-  printf 'TCP/443 listener: %s\n' "$( [[ -n "$(socket_lines tcp 443 || true)" ]] && printf yes || printf no )"
-  printf 'UDP/443 listener: %s\n' "$( [[ -n "$(socket_lines udp 443 || true)" ]] && printf yes || printf no )"
+  printf 'TCP/%s listener: %s\n' "$LISTEN_PORT" "$( [[ -n "$(socket_lines tcp "$LISTEN_PORT" || true)" ]] && printf yes || printf no )"
+  printf 'UDP/%s listener: %s\n' "$LISTEN_PORT" "$( [[ -n "$(socket_lines udp "$LISTEN_PORT" || true)" ]] && printf yes || printf no )"
   if verify_manifest_drift >/dev/null 2>&1; then
     printf 'Config drift: no\n'
   else
@@ -4441,8 +4658,8 @@ system_check() {
     alpn) load_settings; verify_h2_alpn ;;
     listeners) load_settings; verify_listeners ;;
     ufw) ufw_is_active ;;
-    tcp) ufw_rule_exists '443/tcp' ;;
-    udp) ufw_rule_exists '443/udp' ;;
+    tcp) load_settings; ufw_allow_exists "${LISTEN_PORT}/tcp" ;;
+    udp) load_settings; ufw_allow_exists "${LISTEN_PORT}/udp" ;;
     *) return 1 ;;
   esac
 }
@@ -4464,7 +4681,7 @@ cleanup_managed_garbage() {
 remove_all_managed_ufw_rules() {
   have ufw || return 0
   local rule
-  for rule in '80/tcp' '443/tcp' '443/udp'; do
+  for rule in '80/tcp' "${LISTEN_PORT}/tcp" "${LISTEN_PORT}/udp"; do
     remove_managed_ufw_rule "$rule"
   done
 }
@@ -4518,6 +4735,7 @@ uninstall_flow() {
   remove_all_managed_ufw_rules
   systemctl daemon-reload
   commit_transaction
+  remove_panel_fail2ban
   remove_legacy_management_link
   rm -f -- /run/lock/naiveproxy-manager-bridge-operations.json
   safe_remove_managed_target "$STATE_DIR"
@@ -4544,6 +4762,10 @@ restore_target_from_backup() {
 }
 
 rollback_previous_operation_flow() {
+  local PREVIOUS_LISTEN_PORT
+  if [[ -f "$SETTINGS_FILE" && ! -L "$SETTINGS_FILE" ]]; then
+    PREVIOUS_LISTEN_PORT=$(load_settings "$SETTINGS_FILE" && printf '%s' "$LISTEN_PORT")
+  fi
   local -a backups=()
   mapfile -t backups < <(
     find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -name 'transaction-*' \
@@ -4688,7 +4910,7 @@ ${APP_NAME} ${APP_VERSION}
   sudo bash naiveproxy-manager.sh
   sudo naiveproxy-manager --status
   sudo naiveproxy-manager --diagnose
-  sudo naiveproxy-manager --apply-quick PROXY_DOMAIN PROBE_DOMAIN --yes
+  sudo naiveproxy-manager --apply-quick PROXY_DOMAIN PROBE_DOMAIN [--port PORT] --yes
   sudo naiveproxy-manager
   sudo naiveproxy-manager --apply-manifest SETTINGS_JSON USERS_TSV --yes
   naiveproxy-manager.sh --version
@@ -4719,6 +4941,10 @@ noninteractive_guard() {
 }
 
 apply_noninteractive_loaded_plan() {
+  local PREVIOUS_LISTEN_PORT=$LISTEN_PORT
+  if [[ -f "$SETTINGS_FILE" && ! -L "$SETTINGS_FILE" ]]; then
+    PREVIOUS_LISTEN_PORT=$(load_settings "$SETTINGS_FILE" && printf '%s' "$LISTEN_PORT")
+  fi
   update_progress dependencies
   validate_settings
   validate_user_arrays || die 'Невалидный набор пользователей.'
@@ -4751,8 +4977,11 @@ apply_noninteractive_loaded_plan() {
 }
 
 apply_quick_noninteractive() {
-  [[ $# == 3 && "$3" == '--yes' ]] ||
-    die 'Формат: --apply-quick PROXY_DOMAIN PROBE_DOMAIN --yes'
+  if [[ $# == 5 && "$3" == --port && "$5" == --yes ]]; then
+    LISTEN_PORT=$4
+  elif [[ $# != 3 || "${3:-}" != --yes ]]; then
+    die 'Формат: --apply-quick PROXY_DOMAIN PROBE_DOMAIN [--port PORT] --yes'
+  fi
   noninteractive_guard
   DOMAIN=${1,,}
   PROBE_SECRET=${2,,}
@@ -4826,7 +5055,7 @@ change_panel_basepath_flow() {
   install_file_atomically "$caddy_candidate" "$CADDY_CONFIG" 0640 root "$SERVICE_GROUP"
   if ! systemctl restart "$PANEL_SERVICE_NAME" || ! systemctl restart "$SERVICE_NAME" ||
      ! systemctl is-active --quiet "$PANEL_SERVICE_NAME" || ! systemctl is-active --quiet "$SERVICE_NAME" ||
-     ! curl -k -fsS -o /dev/null --resolve "${DOMAIN}:443:127.0.0.1" --connect-timeout 3 --max-time 8 "https://${DOMAIN}/${PANEL_BASEPATH}/login"; then
+     ! curl -k -fsS -o /dev/null --resolve "${DOMAIN}:${LISTEN_PORT}:127.0.0.1" --connect-timeout 3 --max-time 8 "https://${DOMAIN}:${LISTEN_PORT}/${PANEL_BASEPATH}/login"; then
     warn 'Не удалось применить новый адрес. Возвращаю прежние файлы конфигурации.'
     install_file_atomically "$old_auth" "$PANEL_AUTH_FILE" 0600 "$PANEL_USER" "$PANEL_GROUP"
     install_file_atomically "$old_caddy" "$CADDY_CONFIG" 0640 root "$SERVICE_GROUP"
@@ -4836,7 +5065,7 @@ change_panel_basepath_flow() {
   fi
   install_manifest
   success 'Секретный адрес панели изменён.'
-  printf '\nНовый адрес панели: https://%s/%s/login\n\n' "$DOMAIN" "$PANEL_BASEPATH"
+  printf '\nНовый адрес панели: https://%s:%s/%s/login\n\n' "$DOMAIN" "$LISTEN_PORT" "$PANEL_BASEPATH"
 }
 
 change_panel_admin_flow() {
@@ -4866,7 +5095,7 @@ change_panel_admin_flow() {
     die 'Не удалось перезапустить панель. Прежние данные администратора восстановлены.'
   fi
   install_manifest
-  panel_url="https://${DOMAIN}/${PANEL_BASEPATH}/login"
+  panel_url="https://${DOMAIN}:${LISTEN_PORT}/${PANEL_BASEPATH}/login"
   printf '\nНовые данные администратора панели (сохраните их сейчас):\nURL: %s\n%s\n\n' "$panel_url" "$credentials" >&2
   success 'Данные администратора успешно сгенерированы и применены.'
 }
@@ -4918,6 +5147,20 @@ management_locked_action() {
   LOCK_ACQUIRED=0
 }
 
+change_port_flow() {
+  local PREVIOUS_LISTEN_PORT PREVIOUS_DOMAIN PREVIOUS_HTTP3
+  load_settings
+  load_users
+  PREVIOUS_DOMAIN=$DOMAIN
+  PREVIOUS_HTTP3=$HTTP3_ENABLED
+  PREVIOUS_LISTEN_PORT=$LISTEN_PORT
+  if [[ $# == 1 ]]; then LISTEN_PORT=$1; else prompt_listen_port; fi
+  [[ "$LISTEN_PORT" != "$PREVIOUS_LISTEN_PORT" ]] || { info 'Порт не изменился.'; return 0; }
+  apply_panel_connection_state
+  printf 'Адрес панели: https://%s:%s/%s/login\n' "$DOMAIN" "$LISTEN_PORT" "$PANEL_BASEPATH"
+  info 'Обновите клиентские профили и ссылки подписок.'
+}
+
 panel_settings_flow() {
   local choice
   while true; do
@@ -4926,13 +5169,15 @@ panel_settings_flow() {
       'Посмотреть данные панели' \
       'Изменить basePath' \
       'Изменить данные администратора' \
+      'Изменить порт прокси и панели' \
       'Назад')
     case "$choice" in
       1) management_locked_action change_panel_domains_flow ;;
       2) management_locked_action show_panel_credentials ;;
       3) management_locked_action change_panel_basepath_flow ;;
       4) management_locked_action change_panel_admin_flow ;;
-      5) return 0 ;;
+      5) management_locked_action change_port_flow ;;
+      6) return 0 ;;
     esac
   done
 }
@@ -5000,6 +5245,7 @@ cli_installed_guard() {
 cli_usage() {
   cat <<'EOF'
 Использование: naiveproxy-manager [команда]
+  --repair-fail2ban   Установить и восстановить защиту входа в панель
 
   Без аргументов / --manage              Интерактивное меню
   users list [--json]                     Список пользователей
@@ -5017,6 +5263,7 @@ cli_usage() {
 
   panel show                              URL, логин и доступный пароль
   panel domains                           Текущие DNS-имена
+  panel set-port PORT --yes
   panel set-domains [--proxy DOMAIN] [--probe DOMAIN] --yes
   panel rotate-basepath --yes              Сгенерировать новый адрес панели
   panel reset-admin --yes                  Сгенерировать новые данные админа
@@ -5145,6 +5392,13 @@ cli_panel_command() {
       cli_installed_guard
       noninteractive_guard
       case "$action" in rotate-basepath) change_panel_basepath_flow --yes ;; reset-admin) change_panel_admin_flow --yes ;; reset-totp) reset_panel_totp ;; esac ;;
+    set-port)
+      if [[ $# != 2 || "${2:-}" != --yes ]] || ! valid_listen_port "${1:-}"; then
+        die 'Формат: panel set-port PORT --yes'
+      fi
+      cli_installed_guard
+      noninteractive_guard
+      change_port_flow "$1" ;;
     set-domains)
       while (( $# > 0 )); do
         case "$1" in
@@ -5172,7 +5426,7 @@ cli_dispatch() {
     users) cli_users_command "$@" ;;
     update) cli_update_command "$@" ;;
     panel)
-      case "${1:-}" in set-domains|rotate-basepath|reset-admin|reset-totp) CLI_AUDIT_ACTION="panel.$1" ;; esac
+      case "${1:-}" in set-domains|set-port|rotate-basepath|reset-admin|reset-totp) CLI_AUDIT_ACTION="panel.$1" ;; esac
       if [[ -n "$CLI_AUDIT_ACTION" ]]; then audit_cli "$CLI_AUDIT_ACTION" started || true; fi
       cli_panel_command "$@"
       if [[ -n "$CLI_AUDIT_ACTION" ]]; then audit_cli "$CLI_AUDIT_ACTION" succeeded || true; fi
@@ -5347,6 +5601,15 @@ main() {
       shift
       cli_dispatch "$command" "$@"
       ;;
+    --repair-fail2ban)
+      [[ $# == 1 ]] || die 'Лишние аргументы.'
+      cli_installed_guard
+      noninteractive_guard
+      if ! command -v fail2ban-client >/dev/null || ! /usr/bin/python3 -c 'from systemd import journal' 2>/dev/null; then
+        install_dependencies
+      fi
+      configure_panel_fail2ban
+      ;;
     --internal-system-check)
       [[ $# == 2 ]] || return 1
       system_check "$2"
@@ -5365,6 +5628,7 @@ main() {
       ;;
     --internal-panel-connection-change)
       [[ $# == 1 ]] || die 'Команда принимает только JSON из stdin.'
+      BRIDGE_FIREWALL=1
       panel_connection_change_command
       ;;
     --internal-panel-acl-change)

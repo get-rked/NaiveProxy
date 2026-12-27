@@ -198,10 +198,11 @@ func (s panelServices) ListConnections(ctx context.Context) ([]panelConnection, 
 	return result.Connections, nil
 }
 
-func (s panelServices) UpdateConnection(ctx context.Context, domain string, http3 bool, uot, tfo *bool, client *clientconfig.Options) (acceptedOperation, error) {
+func (s panelServices) UpdateConnection(ctx context.Context, domain string, http3 bool, uot, tfo *bool, client *clientconfig.Options, port *int) (acceptedOperation, error) {
 	var result acceptedOperation
 	payload := map[string]any{"domain": domain, "http3": http3}
-	if uot != nil && tfo != nil { payload["uot"], payload["tfo"] = *uot, *tfo }
+	if port!=nil {payload["listen_port"]=*port}
+ if uot != nil && tfo != nil { payload["uot"], payload["tfo"] = *uot, *tfo }
 	if client!=nil{raw,err:=json.Marshal(client);if err!=nil{return result,err};payload["client_options"]=string(raw)}
  if err := s.call(ctx, "connection.update", payload, &result); err != nil { return acceptedOperation{}, err }
 	if !panelOperationIDPattern.MatchString(result.OperationID) || result.Status != "accepted" {

@@ -25,6 +25,7 @@ type clientRouteRule struct {
 }
 
 type clientRouting struct {
+ preferIPv6, dnsFamilyMismatch bool
  Enabled bool `json:"enabled"`
  DirectRU bool `json:"direct_ru"`
  DirectBY bool `json:"direct_by"`
@@ -32,6 +33,11 @@ type clientRouting struct {
  BlockAds bool `json:"block_ads"`
  DirectApple bool `json:"direct_apple"`
  BlockTorrent bool `json:"block_torrent"`
+ DirectDNS6 string `json:"direct_dns_ipv6"`
+ ProxyDNS6 string `json:"proxy_dns_ipv6"`
+ ProxyDNS6TLSName string `json:"proxy_dns_ipv6_tls_name"`
+ UseDirect6 bool `json:"use_direct_ipv6"`
+ PreferProxy6 bool `json:"prefer_proxy_ipv6"`
  DirectDNS string `json:"direct_dns"`
  ProxyDNS string `json:"proxy_dns"`
  ProxyDNSTLSName string `json:"proxy_dns_tls_name"`
@@ -70,6 +76,7 @@ func normalizeRoutingValue(raw string) (string,string,error) {
 }
 
 func (p *clientRouting) validateDNS() error {
+ if err:=p.validateIPv6DNS();err!=nil{return err}
  if p.DirectDNS=="" {p.DirectDNS="77.88.8.8"}
  if p.ProxyDNS=="" {p.ProxyDNS="1.1.1.1"}
  for _,value:=range []*string{&p.DirectDNS,&p.ProxyDNS} {
@@ -254,6 +261,7 @@ func countryDomainSuffixes(code string) []string {
 func applyClientRouting(config map[string]any,p clientRouting,uot bool) {
  route:=config["route"].(map[string]any)
  route["default_domain_resolver"]="remote-dns"
+ if p.preferIPv6 {config["dns"].(map[string]any)["strategy"]="prefer_ipv6"}
  if !p.Enabled {return}
  dns:=config["dns"].(map[string]any)
  var rules,dnsRules,addressDNSRules,sets []any
@@ -272,7 +280,7 @@ func applyClientRouting(config map[string]any,p clientRouting,uot bool) {
  setTags:=map[string]bool{}
  addSet:=func(tag,path string) {
   if setTags[tag]{return};setTags[tag]=true
-  item:=map[string]any{"type":"remote","tag":tag,"format":"binary","url":"https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/"+path+".srs","http_client":"rules-http","update_interval":p.Interval}
+  item:=map[string]any{"type":"remote","tag":tag,"format":"binary","url":"https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/"+path+".srs","http_client":"rules-http","update_interval":p.Interval}
   if strings.HasPrefix(tag,"geo-") {code:=strings.TrimPrefix(tag,"geo-");if routingcatalog.HasGeoIPSet(code){item["url"]="https://cdn.jsdelivr.net/gh/Loyalsoldier/geoip@release/srs/"+code+".srs"}else{item["format"]="source";item["url"]="https://geo.invalid/"+tag+".json"}}
   if strings.HasPrefix(tag,"asn-"){item["format"]="source";item["url"]="https://geo.invalid/"+tag+".json"}
   sets=append(sets,item)
@@ -371,7 +379,10 @@ func applyClientRouting(config map[string]any,p clientRouting,uot bool) {
  }
  if len(sets)>0 {
   route["rule_set"]=sets
-  config["http_clients"]=[]any{map[string]any{"tag":"rules-http","detour":"naive-out"}};route["default_http_client"]="rules-http"
+  // A fresh tunnel has no cached sets. Bootstrap only rule downloads
+  // with the native dialer and local DNS, independently of naive-out.
+  config["http_clients"]=[]any{map[string]any{"tag":"rules-http","domain_resolver":"bootstrap-dns"}}
+  route["default_http_client"]="rules-http"
  }
  if !uot {rules=append(rules,map[string]any{"network":"udp","action":"reject"})}
  route["rules"]=rules
@@ -384,6 +395,7 @@ func applyClientRouting(config map[string]any,p clientRouting,uot bool) {
 func (b bridge) previewRouting(req request) response {
  p,err:=decodeClientRouting(bytes.NewReader(req.Payload))
  if err!=nil {return response{Error:"invalid routing draft"}}
+ p,err=b.egressDNS(p);if err!=nil{return response{Error:"cannot read egress DNS settings"}}
  snapshot,_:=b.readSnapshot()
  profile,err:=compileSubscription("naive+https://preview:example@proxy.invalid:443",p,snapshot.Server.UOT,snapshot.Server.TFO,snapshot.Server.Client)
  if err!=nil {return response{Error:"cannot compile routing draft"}}

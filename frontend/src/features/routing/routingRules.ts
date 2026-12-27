@@ -4,6 +4,7 @@ export type Rule={action:Action;kind:Kind;value:string;disabled?:boolean;comment
 type LegacyRule={action:Action;kind:Kind|"country"|"lan"|"ads"|"apple";value:string;disabled?:boolean;comment?:string};
 export type Routing={
  enabled:boolean;direct_ru:boolean;direct_by:boolean;direct_lan:boolean;block_ads:boolean;direct_apple?:boolean;block_torrent?:boolean;routing_version?:number;
+ direct_dns_ipv6?:string;proxy_dns_ipv6?:string;proxy_dns_ipv6_tls_name?:string;use_direct_ipv6?:boolean;prefer_proxy_ipv6?:boolean;
  split_dns:boolean;sniff:boolean;interval:string;direct_dns?:string;proxy_dns?:string;proxy_dns_tls_name?:string;
  direct:string[];proxy:string[];reject:string[];rules?:LegacyRule[]|null;
 };
@@ -73,7 +74,15 @@ export function normalizeRouting(p:Routing):EditorRouting{
  }
  const seen=new Set<string>();
  const rules=compactRules(legacy.flatMap(expand)).filter(r=>{const key=ruleKey(r);if(seen.has(key))return false;seen.add(key);return true});
- return {...p,routing_version:2,block_torrent,rules,direct_dns:p.direct_dns||"77.88.8.8",proxy_dns:p.proxy_dns||"1.1.1.1",proxy_dns_tls_name:p.proxy_dns_tls_name||""};
+ const direct6=p.direct_dns?.includes(":")===true, proxy6=p.proxy_dns?.includes(":")===true;
+ const cloudflare=(!p.proxy_dns||p.proxy_dns==="1.1.1.1")&&(!p.proxy_dns_tls_name||p.proxy_dns_tls_name==="cloudflare-dns.com");
+ return {...p,routing_version:2,block_torrent,rules,
+  direct_dns:direct6?"77.88.8.8":p.direct_dns||"77.88.8.8",
+  proxy_dns:proxy6?"1.1.1.1":p.proxy_dns||"1.1.1.1",proxy_dns_tls_name:proxy6?"":p.proxy_dns_tls_name||"",
+  direct_dns_ipv6:(direct6?p.direct_dns:p.direct_dns_ipv6)||"2a02:6b8::feed:ff",
+  proxy_dns_ipv6:(proxy6?p.proxy_dns:p.proxy_dns_ipv6)||(cloudflare?"2606:4700:4700::1111":""),
+  proxy_dns_ipv6_tls_name:(proxy6?p.proxy_dns_tls_name:p.proxy_dns_ipv6_tls_name)||"",
+  use_direct_ipv6:direct6||!!p.use_direct_ipv6,prefer_proxy_ipv6:proxy6||!!p.prefer_proxy_ipv6};
 }
 export function moveRule<T>(rows:T[],from:number,to:number):T[]{
  if(from<0||to<0||from>=rows.length||to>=rows.length||from===to)return rows;
@@ -103,7 +112,10 @@ export function parseExport(text:string):EditorRouting {
  if(p?.routing_version!==2||!Array.isArray(p.rules)||p.rules.length>100||
     !["enabled","split_dns","sniff","block_torrent"].every(k=>typeof p[k]==="boolean")||
     !["direct_dns","proxy_dns","interval"].every(k=>typeof p[k]==="string"))throw Error("Некорректный формат настроек");
- const allowed=["enabled","direct_ru","direct_by","direct_lan","block_ads","direct_apple","block_torrent","routing_version","split_dns","sniff","interval","direct_dns","proxy_dns","proxy_dns_tls_name","direct","proxy","reject","rules"];
+ const addresses=["direct_dns_ipv6","proxy_dns_ipv6","proxy_dns_ipv6_tls_name","proxy_dns_tls_name"];
+ const flags=["use_direct_ipv6","prefer_proxy_ipv6"];
+ if(addresses.some(k=>k in p&&typeof p[k]!=="string")||flags.some(k=>k in p&&typeof p[k]!=="boolean"))throw Error("Некорректные параметры DNS");
+ const allowed=[...addresses,...flags,"enabled","direct_ru","direct_by","direct_lan","block_ads","direct_apple","block_torrent","routing_version","split_dns","sniff","interval","direct_dns","proxy_dns","proxy_dns_tls_name","direct","proxy","reject","rules"];
  if(Object.keys(p).some(key=>!allowed.includes(key)))throw Error("Неизвестные параметры");
  const seen=new Set<string>();
  for(const r of p.rules){
@@ -112,5 +124,5 @@ export function parseExport(text:string):EditorRouting {
   if(seen.has(ruleKey(r)))throw Error("Дублирующееся правило");
   seen.add(ruleKey(r));
  }
- return p as EditorRouting;
+ return normalizeRouting(p);
 }

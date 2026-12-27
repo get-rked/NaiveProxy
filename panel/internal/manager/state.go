@@ -27,8 +27,13 @@ func basePath(path string) error {
 }
 
 // Preserve unrelated settings (including extensions from a newer release).
+// Port 80 belongs to HTTP redirects and ACME, 8787 to the loopback panel.
+func ValidListenPort(port int) bool {
+	return port > 0 && port <= 65535 && port != 80 && port != 8787
+}
+
 func connectionPlan(a []string) error {
-	if (len(a) != 6 && len(a) != 8 && len(a) != 9) || !domain(a[2]) || !domain(a[3]) || a[2] == a[3] {
+	if (len(a) != 6 && len(a) != 8 && len(a) != 9 && len(a) != 10) || !domain(a[2]) || !domain(a[3]) || a[2] == a[3] {
 		return invalid
 	}
 	h3, err := strconv.ParseBool(a[4])
@@ -55,7 +60,14 @@ func connectionPlan(a []string) error {
 	}
 	server["domain"], _ = json.Marshal(a[2])
 	server["http3"], _ = json.Marshal(h3)
-	if len(a) == 9 && a[8] != "" {
+	if len(a) == 10 {
+		port, err := strconv.Atoi(a[9])
+		if err != nil || !ValidListenPort(port) {
+			return invalid
+		}
+		server["listen_port"], _ = json.Marshal(port)
+	}
+	if len(a) >= 9 && a[8] != "" {
 		client, err := clientconfig.ParseOptions(a[8], h3)
 		if err != nil {
 			return invalid
