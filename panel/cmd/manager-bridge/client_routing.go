@@ -280,7 +280,7 @@ func applyClientRouting(config map[string]any,p clientRouting,uot bool) {
  setTags:=map[string]bool{}
  addSet:=func(tag,path string) {
   if setTags[tag]{return};setTags[tag]=true
-  item:=map[string]any{"type":"remote","tag":tag,"format":"binary","url":"https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/"+path+".srs","http_client":"rules-http","update_interval":p.Interval}
+  item:=map[string]any{"type":"remote","tag":tag,"format":"binary","url":"https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/"+path+".srs","http_client":"rules-http","update_interval":p.Interval}
   if strings.HasPrefix(tag,"geo-") {code:=strings.TrimPrefix(tag,"geo-");if routingcatalog.HasGeoIPSet(code){item["url"]="https://cdn.jsdelivr.net/gh/Loyalsoldier/geoip@release/srs/"+code+".srs"}else{item["format"]="source";item["url"]="https://geo.invalid/"+tag+".json"}}
   if strings.HasPrefix(tag,"asn-"){item["format"]="source";item["url"]="https://geo.invalid/"+tag+".json"}
   sets=append(sets,item)
@@ -379,7 +379,10 @@ func applyClientRouting(config map[string]any,p clientRouting,uot bool) {
  }
  if len(sets)>0 {
   route["rule_set"]=sets
-  config["http_clients"]=[]any{map[string]any{"tag":"rules-http","detour":"naive-out"}};route["default_http_client"]="rules-http"
+  // A fresh tunnel has no cached sets. Bootstrap only rule downloads
+  // with the native dialer and local DNS, independently of naive-out.
+  config["http_clients"]=[]any{map[string]any{"tag":"rules-http","domain_resolver":"bootstrap-dns"}}
+  route["default_http_client"]="rules-http"
  }
  if !uot {rules=append(rules,map[string]any{"network":"udp","action":"reject"})}
  route["rules"]=rules

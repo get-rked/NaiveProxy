@@ -341,3 +341,50 @@ func TestSubscriptionRefreshBypassesOwnServerACL(t *testing.T) {
   }
  }
 }
+
+func TestColdStartGeoSiteDownloads(t *testing.T) {
+	const prefix = "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/"
+	for _, explicit := range []bool{false, true} {
+		p := defaultClientRouting()
+		ads, apple := "ads", "apple"
+		if explicit {
+			p.RoutingVersion = 2
+			p.Rules = []clientRouteRule{
+				{Action: "block", Kind: "geosite", Value: "category-ads-all"},
+				{Action: "direct", Kind: "geosite", Value: "apple"},
+			}
+			ads, apple = "geosite-category-ads-all", "geosite-apple"
+		}
+		raw, err := singBoxSubscriptionWithRouting("naive+https://alice:dummy-password@proxy.example.com:443", p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cfg struct {
+			Clients []map[string]any `json:"http_clients"`
+			Route struct {
+				Final string
+				Sets []map[string]any `json:"rule_set"`
+			}
+		}
+		if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Route.Final != "naive-out" || len(cfg.Clients) != 1 || cfg.Clients[0]["tag"] != "rules-http" ||
+			cfg.Clients[0]["domain_resolver"] != "bootstrap-dns" || cfg.Clients[0]["detour"] != nil {
+			t.Fatal("unexpected startup dialer or traffic route")
+		}
+		want := map[string]string{ads: prefix+"category-ads-all.srs", apple: prefix+"apple.srs"}
+		for _, set := range cfg.Route.Sets {
+			tag, _ := set["tag"].(string)
+			if url, ok := want[tag]; ok {
+				if set["url"] != url || set["http_client"] != "rules-http" || set["format"] != "binary" {
+					t.Fatalf("unexpected download configuration for %s", tag)
+				}
+				delete(want, tag)
+			}
+		}
+		if len(want) != 0 {
+			t.Fatal("missing rule sets", want)
+		}
+	}
+}
