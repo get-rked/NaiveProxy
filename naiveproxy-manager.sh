@@ -472,15 +472,16 @@ is_valid_duration() {
 }
 
 is_valid_username() {
-  local value=$1
+  local LC_ALL=C value=$1
   (( ${#value} >= 1 && ${#value} <= 64 )) || return 1
   [[ "$value" =~ ^[A-Za-z0-9._-]+$ ]]
 }
 
 is_valid_password() {
-  local value=$1
+  # Keep the character class literal: Bash otherwise expands $() before matching.
+  local LC_ALL=C value=$1 pattern='^[A-Za-z0-9._~!$()*+,=@%/-]+$'
   (( ${#value} >= 12 && ${#value} <= 128 )) || return 1
-  [[ "$value" =~ ^[A-Za-z0-9._~!$()*+,=@%/-]+$ ]]
+  [[ "$value" =~ $pattern ]]
 }
 
 is_valid_url_token() {
@@ -927,19 +928,27 @@ write_users_file() {
 load_users() {
   local source=${1:-$USERS_FILE}
   assert_sensitive_file_security "$source" 'users.tsv'
-  USERNAMES=()
-  PASSWORDS=()
-  local username password extra
-  while IFS=$'\t' read -r username password extra; do
-    username=${username%$'\r'}
-    password=${password%$'\r'}
-    extra=${extra%$'\r'}
-    [[ -n "$username" ]] || continue
-    [[ -z "${extra:-}" ]] || die 'users.tsv содержит лишние поля.'
-    USERNAMES+=("$username")
-    PASSWORDS+=("$password")
-  done <"$source"
-  validate_user_arrays || die 'users.tsv не прошёл валидацию.'
+  local row username password line=0
+  local -a names=() secrets=()
+  local -A seen=()
+  while IFS= read -r row || [[ -n "$row" ]]; do
+    ((line+=1))
+    row=${row%$'\r'}
+    [[ -n "$row" ]] || continue
+    [[ "$row" == *$'\t'* ]] || { error "users.tsv, строка $line: нет разделителя TAB."; return 1; }
+    username=${row%%$'\t'*}
+    password=${row#*$'\t'}
+    [[ "$password" != *$'\t'* ]] || { error "users.tsv, строка $line: лишние поля."; return 1; }
+    is_valid_username "$username" || { error "users.tsv, строка $line: недопустимый логин."; return 1; }
+    is_valid_password "$password" || { error "users.tsv, строка $line: недопустимый символ или длина пароля вне диапазона 12–128."; return 1; }
+    [[ -z "${seen[$username]+x}" ]] || { error "users.tsv, строка $line: повтор логина из строки ${seen[$username]}."; return 1; }
+    (( ${#names[@]} < 500 )) || { error "users.tsv, строка $line: превышен лимит 500 пользователей."; return 1; }
+    seen[$username]=$line
+    names+=("$username")
+    secrets+=("$password")
+  done <"$source" || return 1
+  USERNAMES=("${names[@]}")
+  PASSWORDS=("${secrets[@]}")
 }
 
 # During installation use the freshly built candidate, including on upgrades

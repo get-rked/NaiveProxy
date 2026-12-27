@@ -376,6 +376,23 @@ apply_firewall
         self.assertEqual((self.temp / "firewall.removed").read_text().splitlines(), ["443/tcp"])
         self.assertNotIn("443/udp", (self.temp / "log").read_text().split())
 
+    def test_update_accepts_panel_password_alphabet(self) -> None:
+        password = "Abcdef12345._~!$()*+,=@%/-"
+        payload = ("alice\t" + password + "\r\nbob\t" + password).encode()
+        self.users_path.write_bytes(payload)
+        self.run_manager("--internal-validate-settings", to_msys(self.plan_path), to_msys(self.users_path))
+        self.assertEqual(self.users_path.read_bytes(), payload)
+
+    def test_bad_account_reports_only_location_and_reason(self) -> None:
+        for record in ("privateUser\tsecret:invalid", "privateUser\t\tsecretprivate", "privateUser secretprivate"):
+            self.users_path.write_bytes(("alice\tValidPassword9\n\n" + record).encode())
+            result = self.run_manager("--internal-validate-settings", to_msys(self.plan_path),
+                                      to_msys(self.users_path), check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("строка 3", result.stderr)
+            for value in ("privateUser", "secret", "ValidPassword9"):
+                self.assertNotIn(value, result.stdout + result.stderr)
+
     def test_duplicate_username_is_rejected(self) -> None:
         self.write_users(
             [
