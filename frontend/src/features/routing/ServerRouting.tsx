@@ -23,6 +23,7 @@ import { $, post, ApiError } from "../../shared/api";
 import {
   assign,
   probeFailure,
+  exitProbeSummary,
   tunnelError,
   exitNeedsApply,
   emptyExit,
@@ -246,9 +247,7 @@ function Editor() {
         ) {
           show(
             row.Online
-              ? row.DNS4 === "failed" && row.DNS6 === "failed"
-                ? "Выход доступен, но Cloudflare DNS не ответил"
-                : "Проверка пройдена"
+              ? exitProbeSummary(row, draft?.Config.Exits.find((e) => e.Name === name)?.Endpoint ?? "")
               : probeFailure(
                   row.Error,
                   draft?.Config.Exits.find((e) => e.Name === name)?.Endpoint ??
@@ -452,7 +451,7 @@ function Editor() {
               };
               return (
                 <Space direction="vertical" size={0} style={{ maxWidth: "100%", overflowWrap: "anywhere" }}>
-                  {s.PeerIP && <small>Узел · {s.PeerIP}</small>}
+                  {s.PeerIP && <small>IP узла · {s.PeerIP}</small>}
                   <span>IPv4 · {address(s.IP, s.Error4)}</span>
                   <span>IPv6 · {address(s.IPv6, s.Error6)}</span>
                   {s.DNS4 && <small>DoH · IPv4 {s.DNS4 === "ok" ? "✓" : "×"} · IPv6 {s.DNS6 === "ok" ? "✓" : "×"}</small>}
@@ -557,7 +556,7 @@ function Editor() {
         );
       })}
       <Typography.Text type="secondary">
-        Cloudflare Trace показывает выходные адреса. Наведите на ошибку IPv4 или IPv6, чтобы увидеть причину. Для каскада отдельно проверяется Cloudflare DNS через HTTPS.
+        Выходные адреса проверяются через Cloudflare Trace. Для IPv6 каскада резервная проверка идёт через api6.ipify.org. Наведите на ошибку IPv4 или IPv6, чтобы увидеть причину. Для каскада отдельно проверяется Cloudflare DNS через HTTPS.
         Счётчики сбрасываются при изменении профиля или перезапуске.
       </Typography.Text>
     </Space>

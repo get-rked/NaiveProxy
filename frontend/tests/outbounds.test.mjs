@@ -129,3 +129,11 @@ test("Naive cascade transport follows the imported link", () => {
   for (const q of ["uot=1", "uot=2&uot=2", "uot=", "tfo=2"])
     assert.throws(() => parseProfile(url + "?" + q, "naive"));
 });
+
+import {exitProbeSummary} from "../src/features/routing/outboundModel.ts";
+test("partial IPv6 and DoH failures do not look like full success",()=>{
+ const row={IP:"192.0.2.1",Error6:"trace_eof",DNS4:"ok",DNS6:"failed"};
+ assert.match(exitProbeSummary(row,""),/IPv4.*IPv6.*закрылось.*DoH/);
+ assert.match(exitProbeSummary({...row,IPv6:"2001:db8::1"},""),/DoH.*IPv6/);
+ assert.equal(exitProbeSummary({IP:row.IP,IPv6:"2001:db8::1"},""),"Проверка пройдена");
+});
