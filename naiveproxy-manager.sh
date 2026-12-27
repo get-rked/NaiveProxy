@@ -478,7 +478,7 @@ is_valid_username() {
 
 is_valid_password() {
   # Keep the character class literal: Bash otherwise expands $() before matching.
-  local LC_ALL=C value=$1 pattern='^[A-Za-z0-9._~!$()*+,=@%/-]+$'
+  local LC_ALL=C value=$1 pattern='^[A-Za-z0-9._~!()*+$,=@%/-]+$'
   (( ${#value} >= 12 && ${#value} <= 128 )) || return 1
   [[ "$value" =~ $pattern ]]
 }
