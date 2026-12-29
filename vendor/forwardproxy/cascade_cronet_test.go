@@ -103,6 +103,9 @@ func TestOutboundNaiveH2Cascade(t *testing.T) {
 				x, y := net.Pipe()
 				defer x.Close()
 				defer y.Close()
+				stop := context.AfterFunc(r.Context(), func() { x.Close() })
+				defer stop()
+				x.SetDeadline(time.Now().Add(15 * time.Second))
 				go io.Copy(y, y)
 				dualStream(x, r.Body, w, padded)
 			}))
@@ -152,5 +155,34 @@ func TestCronetPin(t *testing.T) {
 	}
 	if _, err := d.DialContext(context.Background(), "udp", M.ParseSocksaddr(d.peer.String())); err != noRoute {
 		t.Fatal("unexpected UDP socket")
+	}
+}
+
+func TestCascadeRejectsUntrustedTLS(t *testing.T) {
+	e := routeExit{exitSpec: exitSpec{Type: "naive", Username: "u", Secret: "p"}}
+	peer := testCascadeServer(t, &e, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("CONNECT reached an untrusted server")
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	// Same server and SNI, fresh engine with only production trust roots.
+	fresh := routeExit{exitSpec: e.exitSpec}
+	defer fresh.naive.retire()
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	c, err := fresh.connectNaive(ctx, peer.String(), "exit.example.org", "tcp", "8.8.8.8:443")
+	if err == nil {
+		c.Close()
+		t.Fatal("untrusted TLS accepted")
+	}
+	if ctx.Err() != nil {
+		t.Fatal("TLS verification timed out instead of rejecting the certificate")
+	}
+}
+
+func TestCascadeSourceFamilyOff(t *testing.T) {
+	e := routeExit{exitSpec: exitSpec{Type: "naive", TFO: true}, source: sourcePolicy{v6: "off"}}
+	_, err := e.startNaive(netip.MustParseAddrPort("[2001:db8::1]:443"), "exit.example.org", "")
+	if err != noRoute {
+		t.Fatal("disabled IPv6 peer reached Cronet", err)
 	}
 }
