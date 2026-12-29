@@ -3,9 +3,12 @@ package forwardproxy
 import (
 	"context"
 	"encoding/base64"
+	"errors"
+	"log"
 	"net"
 	"net/netip"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -15,6 +18,33 @@ import (
 	M "github.com/sagernet/sing/common/metadata"
 	"github.com/sagernet/sing/common/uot"
 )
+
+type cascadeFailure struct {
+	code string
+	err  error
+}
+
+func (f *cascadeFailure) Error() string { return f.code }
+func (f *cascadeFailure) Unwrap() error { return f.err }
+
+func cascadeErrorCode(err error) string {
+	var failure *cascadeFailure
+	var native cronet.NetError
+	switch {
+	case errors.As(err, &failure):
+		return failure.code
+	case errors.As(err, &native):
+		return "cronet_" + native.Name()
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case err.Error() == "unexpected response status: 407":
+		return "cronet_auth"
+	case strings.HasPrefix(err.Error(), "unexpected response status: "):
+		return "cronet_connect"
+	default:
+		return "cronet_stream"
+	}
+}
 
 // The engine may open additional TCP sockets. Every socket must use the
 // exact peer approved by the outer resolver and ACL, even on reconnect.
@@ -49,7 +79,15 @@ func (e *routeExit) startNaive(peer netip.AddrPort, host, roots string) (*cronet
 	}
 	// Never search the working directory or the system for an arbitrary ABI.
 	if err := cronet.LoadLibrary(exe + ".cronet.so"); err != nil {
-		return nil, err
+		return nil, &cascadeFailure{"cronet_library", err}
+	}
+	// Supply the same system trust store used by Ubuntu's HTTPS clients.
+	if roots == "" {
+		pem, readErr := os.ReadFile("/etc/ssl/certs/ca-certificates.crt")
+		if readErr != nil || len(pem) == 0 {
+			return nil, &cascadeFailure{"cronet_ca", readErr}
+		}
+		roots = string(pem)
 	}
 	client, err := cronet.NewNaiveClient(cronet.NaiveClientOptions{
 		ServerAddress: M.ParseSocksaddr(peer.String()),
@@ -65,10 +103,10 @@ func (e *routeExit) startNaive(peer netip.AddrPort, host, roots string) (*cronet
 		TrustedRootCertificates: roots,
 	})
 	if err != nil {
-		return nil, err
+		return nil, &cascadeFailure{"cronet_init", err}
 	}
 	if err := client.Start(); err != nil {
-		return nil, err
+		return nil, &cascadeFailure{"cronet_init", err}
 	}
 	return client, nil
 }
@@ -79,6 +117,7 @@ type naivePool struct {
 	mu      sync.Mutex
 	clients map[netip.AddrPort]*naiveEngine
 	retired bool
+	lastLog time.Time
 }
 
 type naiveEngine struct {
@@ -157,6 +196,15 @@ func (p *naivePool) release(peer netip.AddrPort, engine *naiveEngine) {
 	engine.idle = timer
 }
 
+func (p *naivePool) report(code string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if time.Since(p.lastLog) >= 30*time.Second {
+		p.lastLog = time.Now()
+		log.Printf("naive cascade failed: %s", code)
+	}
+}
+
 func (p *naivePool) retire() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -219,7 +267,10 @@ func (e *routeExit) connectNaive(ctx context.Context, addr, host, network, targe
 			var reply map[string]string
 			reply, err = raw.WaitForHeadersContext(ctx)
 			if err == nil && reply[":status"] != "200" {
-				err = noRoute
+				err = &cascadeFailure{"cronet_connect", noRoute}
+				if reply[":status"] == "407" {
+					err = &cascadeFailure{"cronet_auth", noRoute}
+				}
 			}
 		}
 		// Unlike DialContext this stream isn't tracked by NaiveClient.

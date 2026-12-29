@@ -186,3 +186,12 @@ func TestCascadeSourceFamilyOff(t *testing.T) {
 		t.Fatal("disabled IPv6 peer reached Cronet", err)
 	}
 }
+
+func TestCascadeErrorCode(t *testing.T) {
+	if got := cascadeErrorCode(cronet.NetError(-202)); got != "cronet_ERR_CERT_AUTHORITY_INVALID" {
+		t.Fatal(got)
+	}
+	if got := cascadeErrorCode(&cascadeFailure{"cronet_library", os.ErrNotExist}); got != "cronet_library" {
+		t.Fatal(got)
+	}
+}

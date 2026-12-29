@@ -256,7 +256,10 @@ func (t *routeTable) trace(ctx context.Context, e *routeExit, host, ip string) e
 	if err != nil {
 		s.Error = "connect"
 		var cert *tls.CertificateVerificationError
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		var failure *cascadeFailure
+		if errors.As(err, &failure) {
+			s.Error = failure.code
+		} else if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			s.Error = "timeout"
 		} else if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 			s.Error = "trace_eof"

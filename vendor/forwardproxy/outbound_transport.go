@@ -200,6 +200,7 @@ func (e *routeExit) connectNetwork(ctx context.Context, h *Handler, network, tar
 			return nil, errPeerACL
 		}
 	}
+	var lastFailure *cascadeFailure
 	for _, a := range ips {
 		if h.hardenedIPDenied(a.IP) || a.Zone != "" {
 			continue
@@ -230,8 +231,10 @@ func (e *routeExit) connectNetwork(ctx context.Context, h *Handler, network, tar
 			if err == nil {
 				return c, nil
 			}
+			lastFailure = &cascadeFailure{cascadeErrorCode(err), err}
 			if ctx.Err() != nil {
-				return nil, ctx.Err()
+				e.naive.report(lastFailure.code)
+				return nil, lastFailure
 			}
 		case "https":
 			c, err := e.connectHTTPS(ctx, addr, host, target)
@@ -239,6 +242,13 @@ func (e *routeExit) connectNetwork(ctx context.Context, h *Handler, network, tar
 				return c, nil
 			}
 		}
+	}
+	if lastFailure != nil {
+		e.naive.report(lastFailure.code)
+		return nil, lastFailure
+	}
+	if e.Type == "naive" {
+		return nil, errPeerACL
 	}
 	return nil, noRoute
 }
