@@ -23,6 +23,7 @@ import (
 
 type routeUser struct{}
 type exitSpec struct {
+	Transport string `json:"Transport,omitempty"`
 	AllowedIPs                                                   string `json:"AllowedIPs,omitempty"`
 	MTU                                                          int    `json:"MTU,omitempty"`
 	PersistentKeepalive                                          *int   `json:"PersistentKeepalive,omitempty"`
@@ -64,6 +65,7 @@ var services = map[string][]string{
 }
 
 type exitStatus struct {
+	LastTransport string `json:"LastTransport,omitempty"`
 	Error4, Error6          string
 	PeerIP, DNS4, DNS6      string
 	Error                   string
@@ -82,6 +84,9 @@ type routeExit struct {
 	testing        atomic.Bool
 	status         atomic.Pointer[exitStatus]
 	tunnel         wireTunnel
+	naive          naivePool
+	quic           naivePool
+	lastTransport  atomic.Uint32
 }
 type groupState struct {
 	routeGroup
@@ -246,7 +251,10 @@ func (t *routeTable) drain(next *routeTable) {
 	}
 	for name, e := range t.exits {
 		if next == nil || next.exits[name] != e {
-			if next != nil && e.isWarp() {
+			if e.Type == "naive" {
+				e.naive.retire()
+				e.quic.retire()
+			} else if next != nil && e.isWarp() {
 				e.tunnel.stopForReplacement()
 			} else {
 				e.tunnel.retire()

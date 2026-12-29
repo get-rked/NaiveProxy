@@ -48,6 +48,12 @@ func (m *routeManager) command(req liveChange) any {
 				if p := e.status.Load(); p != nil {
 					s = *p
 				}
+				switch e.lastTransport.Load() {
+				case 2:
+					s.LastTransport = "h2"
+				case 3:
+					s.LastTransport = "h3"
+				}
 				s.Testing = testing
 				s.Sent = e.sent.Load()
 				s.Received = e.received.Load()
@@ -256,7 +262,10 @@ func (t *routeTable) trace(ctx context.Context, e *routeExit, host, ip string) e
 	if err != nil {
 		s.Error = "connect"
 		var cert *tls.CertificateVerificationError
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		var failure *cascadeFailure
+		if errors.As(err, &failure) {
+			s.Error = failure.code
+		} else if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			s.Error = "timeout"
 		} else if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 			s.Error = "trace_eof"

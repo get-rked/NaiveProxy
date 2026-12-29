@@ -3,6 +3,7 @@ export type Exit = {
   Name: string;
   Type: string;
   Endpoint: string;
+  Transport?: "h2" | "h3" | "auto";
   UOT?: 2;
   TFO?: boolean;
   DisablePadding?: boolean;
@@ -49,13 +50,18 @@ export function parseProfile(raw: string, type: string): Exit {
   if (type === "naive") {
     const url = new URL(raw.trim());
     if (
-      url.protocol !== "naive+https:" ||
+      !["naive+https:", "naive+quic:"].includes(url.protocol) ||
       !url.username ||
       !url.password ||
       !url.hostname
     )
-      throw Error("Нужна ссылка naive+https с логином и паролем");
+      throw Error("Нужна ссылка naive+https или naive+quic с логином и паролем");
     const params = url.searchParams;
+    const quic = params.getAll("quic");
+    if (quic.length > 1 || (quic.length && !["0", "1"].includes(quic[0])) ||
+        (url.protocol === "naive+quic:" && quic[0] === "0"))
+      throw Error("Некорректный параметр quic в ссылке NaiveProxy");
+    const http3 = url.protocol === "naive+quic:" || quic[0] === "1";
     for (const [key, expected] of [["uot","2"],["padding","1"],["tfo","1"]]) {
       const values = params.getAll(key);
       if (values.length > 1 || (values.length && values[0] !== expected && !(key === "padding" && values[0] === "0")))
@@ -63,6 +69,7 @@ export function parseProfile(raw: string, type: string): Exit {
     }
     return {
       ...e,
+      ...(http3 ? { Transport: "h3" as const } : {}),
       ...(params.get("padding") === "0" ? { DisablePadding: true } : {}),
       ...(params.has("uot") ? {UOT: 2 as const} : {}),
       ...(params.has("tfo") ? {TFO:true} : {}),
@@ -142,6 +149,7 @@ export function probeFailure(
   endpoint: string,
   handshake?: number,
 ) {
+  if (code?.startsWith("cronet_ERR_")) return "Ошибка Chromium при подключении к следующему узлу · " + code.slice(7);
   const port = endpoint.split(":").pop();
   const messages: Record<string, string> = {
     allowed_ips:
@@ -159,6 +167,12 @@ export function probeFailure(
     tunnel_start:
       "Не удалось запустить WireGuard. Проверьте конфигурацию туннеля и доступность UDP-сокета на VPS.",
     peer_dns: "Не удалось определить IP узла. Проверьте Endpoint и DNS.",
+    cronet_auth: "Второй сервер отклонил авторизацию прокси (HTTP 407).",
+    cronet_ca: "Не удалось открыть хранилище сертификатов Ubuntu.",
+    cronet_library: "Не удалось загрузить библиотеку Cronet.",
+    cronet_init: "Не удалось запустить сетевой стек Chromium.",
+    cronet_connect: "Второй сервер отклонил CONNECT. Проверьте учётные данные и разрешённые порты.",
+    cronet_stream: "Не удалось открыть поток через Chromium.",
     peer_acl: "Доступ к узлу запрещён серверными правилами ACL.",
     tls: "Не удалось проверить TLS-сертификат Cloudflare.",
     read: "Ошибка чтения ответа Cloudflare.",
@@ -214,7 +228,7 @@ export function exitNeedsApply(exit: Exit, saved: Exit[]) {
   const previous = saved.find((row) => row.Name === exit.Name);
   return (
     !previous ||
-    (Object.keys(exit) as (keyof Exit)[]).some(
+    (Object.keys({ ...previous, ...exit }) as (keyof Exit)[]).some(
       (field) => exit[field] !== previous[field],
     )
   );

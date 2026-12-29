@@ -50,6 +50,7 @@ type Stat = {
   IP: string;
   IPv6: string;
   PeerIP?: string;
+  LastTransport?: "h2" | "h3";
   DNS4?: string;
   DNS6?: string;
   ASN?: number;
@@ -63,7 +64,7 @@ type Stat = {
 const options = (a: string[]) => a.map((value) => ({ value, label: value }));
 const types = ["naive", "https", "socks5", "wireguard", "warp", warpPlus];
 const names = [
-  "NaiveProxy · HTTP/2",
+  "NaiveProxy",
   "HTTPS CONNECT",
   "SOCKS5",
   "WireGuard",
@@ -406,7 +407,20 @@ function Editor() {
             dataIndex: "Type",
             width: "17%",
             ellipsis: true,
-            render: (value: string) => value === "retired" ? "Нужна настройка" : names[types.indexOf(value)] || value,
+            render: (value: string, e) => {
+              if (value === "retired") return "Нужна настройка";
+              if (value !== "naive") return names[types.indexOf(value)] || value;
+              const mode = e.Transport === "auto" ? "Авто" : e.Transport === "h3" ? "HTTP/3" : "HTTP/2";
+              const last = stats[e.Name]?.LastTransport;
+              return (
+                <Space direction="vertical" size={0}>
+                  <span>NaiveProxy · {mode}</span>
+                  {last && !exitNeedsApply(e, saved) && (
+                    <small>Последнее соединение · {last === "h3" ? "HTTP/3" : "HTTP/2"}</small>
+                  )}
+                </Space>
+              );
+            },
           },
           {
             title: "Состояние",
@@ -445,6 +459,8 @@ function Editor() {
                 if (error === "disabled") return "Отключён";
                 const label = error === "timeout" ? "Тайм-аут" :
                   error === "trace_eof" ? "Обрыв" : error === "tls" ? "Ошибка TLS" :
+                  error.startsWith("cronet_") ? error.slice(7) :
+                  error === "peer_dns" ? "DNS узла" : error === "peer_acl" ? "ACL узла" :
                   error.startsWith("http_") ? "HTTP " + error.slice(5) : "Нет ответа";
                 const detail = probeFailure(error, e.Endpoint);
                 return <Tooltip title={detail}><Typography.Text tabIndex={0} type="warning" aria-label={detail} underline>{label}</Typography.Text></Tooltip>;
@@ -865,9 +881,9 @@ function Editor() {
               editing.Type === "naive") && (
               <Form.Item
                 label={
-                  isWG ? "Профиль WireGuard · один Peer" : "Ссылка naive+https"
+                  isWG ? "Профиль WireGuard · один Peer" : "Ссылка NaiveProxy"
                 }
-                extra={editing.Type === "naive" ? "После импорта параметры можно изменить вручную." : undefined}
+                extra={editing.Type === "naive" ? "Поддерживаются naive+https и naive+quic. После импорта можно изменить транспорт." : undefined}
               >
                 <Input.TextArea
                   autoComplete="off"
@@ -1022,20 +1038,43 @@ function Editor() {
                   )}
                 </Form.Item>
                 {editing.Type === "naive" && (
-                  <Space size="large" wrap>
-                    <Form.Item label="UoT v2">
-                      <Switch aria-label="UoT v2" checked={editing.UOT === 2}
-                        onChange={on => edit({ ...editing, UOT: on ? 2 : undefined })} />
+                  <>
+                    <Form.Item
+                      label="Транспорт каскада"
+                      extra={editing.Transport === "auto"
+                        ? "Сначала HTTP/3. Если QUIC недоступен, подключение пойдёт по HTTP/2 к тому же узлу."
+                        : editing.Transport === "h3"
+                          ? "На следующем сервере включите HTTP/3 и разрешите UDP на порту узла. Переход на TCP отключён."
+                          : "Соединение с узлом по TCP. Для существующих подключений это режим по умолчанию."}
+                    >
+                      <Select
+                        aria-label="Транспорт каскада"
+                        value={editing.Transport ?? "h2"}
+                        options={[
+                          { value: "h2", label: "HTTP/2 · TCP" },
+                          { value: "h3", label: "HTTP/3 · QUIC" },
+                          { value: "auto", label: "Авто · HTTP/3 → HTTP/2" },
+                        ]}
+                        onChange={(v: NonNullable<Exit["Transport"]>) => edit({ ...editing, Transport: v })}
+                      />
                     </Form.Item>
-                    <Form.Item label="Padding">
-                      <Switch aria-label="Padding" checked={!editing.DisablePadding}
-                        onChange={on => edit({ ...editing, DisablePadding: !on || undefined })} />
-                    </Form.Item>
-                    <Form.Item label="TFO">
-                      <Switch aria-label="TFO" checked={!!editing.TFO}
-                        onChange={on => edit({ ...editing, TFO: on || undefined })} />
-                    </Form.Item>
-                  </Space>
+                    <Space size="large" wrap>
+                      <Form.Item label="UoT v2">
+                        <Switch aria-label="UoT v2" checked={editing.UOT === 2}
+                          onChange={on => edit({ ...editing, UOT: on ? 2 : undefined })} />
+                      </Form.Item>
+                      <Form.Item label="Padding">
+                        <Switch aria-label="Padding" checked={!editing.DisablePadding}
+                          onChange={on => edit({ ...editing, DisablePadding: !on || undefined })} />
+                      </Form.Item>
+                      {editing.Transport !== "h3" && (
+                      <Form.Item label={editing.Transport === "auto" ? "TFO для HTTP/2" : "TFO"}>
+                        <Switch aria-label="TFO" checked={!!editing.TFO}
+                          onChange={on => edit({ ...editing, TFO: on || undefined })} />
+                      </Form.Item>
+                      )}
+                    </Space>
+                  </>
                 )}
               </>
           </Form>

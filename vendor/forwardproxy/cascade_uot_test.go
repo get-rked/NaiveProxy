@@ -3,10 +3,8 @@ package forwardproxy
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -16,6 +14,11 @@ import (
 )
 
 func TestCascadeUOTTwoHops(t *testing.T) {
+	t.Run("h2", func(t *testing.T) { testCascadeUOT(t, "h2", 2) })
+	t.Run("h3", func(t *testing.T) { testCascadeUOT(t, "h3", 3) })
+}
+
+func testCascadeUOT(t *testing.T, mode string, proto int) {
 	socket, err := net.ListenPacket("udp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -43,8 +46,9 @@ func TestCascadeUOTTwoHops(t *testing.T) {
 		}
 		return net.Dial("udp4", socket.LocalAddr().String())
 	}
-	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "CONNECT" || r.ProtoMajor != 2 || r.Host != uot.MagicAddress+":0" || r.Header.Get("Padding") == "" {
+	exit := routeExit{exitSpec: exitSpec{Type: "naive", Username: "alice", Secret: "pw", UOT: 2, Transport: mode}}
+	peer := testCascadeServer(t, &exit, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "CONNECT" || r.ProtoMajor != proto || r.Host != uot.MagicAddress+":0" || r.Header.Get("Padding") == "" {
 			t.Error("wrong cascade transport")
 			w.WriteHeader(400)
 			return
@@ -52,24 +56,13 @@ func TestCascadeUOTTwoHops(t *testing.T) {
 		r = r.WithContext(context.WithValue(r.Context(), caddy.ReplacerCtxKey, caddy.NewReplacer()))
 		_ = second.ServeHTTP(w, r, nil)
 	}))
-	srv.EnableHTTP2 = true
-	srv.StartTLS()
-	defer srv.Close()
 	first := Handler{UOT: true, HardenedACL: true, AllowedPorts: []int{443}, aclRules: []aclRule{&aclAllRule{allow: true}}}
-	exit := routeExit{exitSpec: exitSpec{Type: "naive", Username: "alice", Secret: "pw", UOT: 2}}
 	first.dialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		if network != "udp" {
 			t.Error(network)
 			return nil, noRoute
 		}
-		config := srv.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
-		config.NextProtos = []string{"h2"}
-		conn, err := (&tls.Dialer{Config: config}).DialContext(ctx, "tcp", srv.Listener.Addr().String())
-		if err != nil {
-			t.Error(err)
-			return nil, err
-		}
-		return exit.openUOT(ctx, conn, addr)
+		return exit.connectNaive(ctx, peer.String(), "exit.example.org", network, addr)
 	}
 	ctx, cancel := context.WithTimeout(context.WithValue(context.Background(), routeUser{}, "first-user"), 8*time.Second)
 	defer cancel()

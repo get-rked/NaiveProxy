@@ -22,15 +22,19 @@ jobs:
       - name: Test vendored forwardproxy module
         working-directory: vendor/forwardproxy
         run: |
+          export CRONET_TEST_LIBRARY="$RUNNER_TEMP/caddy-vendored.cronet.so"
+          bash prepare-cronet.sh "$CRONET_TEST_LIBRARY"
           go mod tidy
-          go test ./...
-          go test -race ./...
+          CGO_ENABLED=0 go test -tags=with_purego ./...
+          go test -race -tags=with_purego ./...
       - name: Build Caddy with vendored forwardproxy
         run: |
           go install github.com/caddyserver/xcaddy/cmd/xcaddy@v0.4.5
-          xcaddy build v2.11.4 --output "$RUNNER_TEMP/caddy-vendored" \
+          export XCADDY_GO_BUILD_FLAGS="-ldflags '-w -s' -trimpath -tags=nobadger,nomysql,nopgx,with_purego"
+          CGO_ENABLED=0 xcaddy build v2.11.4 --output "$RUNNER_TEMP/caddy-vendored" \
             --with "github.com/caddyserver/forwardproxy=$GITHUB_WORKSPACE/vendor/forwardproxy"
           "$RUNNER_TEMP/caddy-vendored" list-modules --versions | grep -F 'http.handlers.forward_proxy'
+          go version -m "$RUNNER_TEMP/caddy-vendored" | grep -F 'github.com/sagernet/cronet-go'
           ! go version -m "$RUNNER_TEMP/caddy-vendored" | grep -F 'github.com/klzgrad/forwardproxy'
       - name: Test real Decoy publication through Caddy and egress firewall
         run: |

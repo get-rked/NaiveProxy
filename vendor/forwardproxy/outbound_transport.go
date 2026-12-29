@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -18,7 +17,6 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/net/http2"
 	"golang.org/x/net/proxy"
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
@@ -108,6 +106,9 @@ func (e exitSpec) permits(ip netip.Addr) bool {
 	return false
 }
 func (e exitSpec) valid(h *Handler) bool {
+	if e.Transport != "" && (e.Type != "naive" || (e.Transport != "h2" && e.Transport != "h3" && e.Transport != "auto")) {
+		return false
+	}
 	if (e.UOT != 0 && e.UOT != 2) || (e.Type != "naive" && (e.UOT != 0 || e.TFO || e.DisablePadding)) {
 		return false
 	}
@@ -202,8 +203,13 @@ func (e *routeExit) connectNetwork(ctx context.Context, h *Handler, network, tar
 			return nil, errPeerACL
 		}
 	}
+	var lastFailure *cascadeFailure
 	for _, a := range ips {
 		if h.hardenedIPDenied(a.IP) || a.Zone != "" {
+			continue
+		}
+		if e.Type == "naive" && ((a.IP.To4() != nil && e.source.v4 == "off") ||
+			(a.IP.To4() == nil && e.source.v6 == "off")) {
 			continue
 		}
 		addr := net.JoinHostPort(a.IP.String(), port)
@@ -227,52 +233,51 @@ func (e *routeExit) connectNetwork(ctx context.Context, h *Handler, network, tar
 			if err == nil {
 				return c, nil
 			}
-		case "naive", "https":
-			c, err := e.connectTLSNetwork(ctx, addr, host, network, target)
+		case "naive":
+			c, err := e.connectNaive(ctx, addr, host, network, target)
+			if err == nil {
+				return c, nil
+			}
+			lastFailure = &cascadeFailure{cascadeErrorCode(err), err}
+			if ctx.Err() != nil {
+				e.naive.report(lastFailure.code)
+				return nil, lastFailure
+			}
+		case "https":
+			c, err := e.connectHTTPS(ctx, addr, host, target)
 			if err == nil {
 				return c, nil
 			}
 		}
+	}
+	if lastFailure != nil {
+		e.naive.report(lastFailure.code)
+		return nil, lastFailure
+	}
+	if e.Type == "naive" {
+		return nil, errPeerACL
 	}
 	return nil, noRoute
 }
 
 type streamExit struct {
 	net.Conn
-	reader  io.Reader
-	writer  io.Writer
-	cleanup func()
+	reader *bufio.Reader
 }
 
-func (c *streamExit) Read(b []byte) (int, error)  { return c.reader.Read(b) }
-func (c *streamExit) Write(b []byte) (int, error) { return c.writer.Write(b) }
+func (c *streamExit) Read(b []byte) (int, error) { return c.reader.Read(b) }
 func (c *streamExit) CloseWrite() error {
-	if w, ok := c.writer.(closeWriter); ok {
+	if w, ok := c.Conn.(closeWriter); ok {
 		return w.CloseWrite()
-	}
-	if w, ok := c.writer.(*io.PipeWriter); ok {
-		return w.Close()
 	}
 	return nil
 }
-func (c *streamExit) Close() error {
-	if c.cleanup != nil {
-		c.cleanup()
-	}
-	return c.Conn.Close()
-}
 
-func (e *routeExit) connectTLSNetwork(ctx context.Context, addr, host, network, target string) (net.Conn, error) {
-	protocols := []string{"http/1.1"}
-	if e.Type == "naive" {
-		protocols = []string{"h2"}
-	}
-	d := tls.Dialer{Config: &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, NextProtos: protocols}}
-	if e.TFO && e.Type == "naive" {
-		d.NetDialer = fastOpenDialer()
-	}
-	if d.NetDialer == nil {
-		d.NetDialer = &net.Dialer{}
+// Conventional HTTPS proxies only. Naive exits never fall back to Go TLS.
+func (e *routeExit) connectHTTPS(ctx context.Context, addr, host, target string) (net.Conn, error) {
+	d := tls.Dialer{
+		Config:    &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}},
+		NetDialer: &net.Dialer{},
 	}
 	if err := e.source.bind(d.NetDialer, "tcp", addr); err != nil {
 		return nil, err
@@ -281,15 +286,9 @@ func (e *routeExit) connectTLSNetwork(ctx context.Context, addr, host, network, 
 	if err != nil {
 		return nil, err
 	}
-	if e.Type == "naive" && c.(*tls.Conn).ConnectionState().NegotiatedProtocol != "h2" {
-		c.Close()
-		return nil, noRoute
-	}
-	if network == "udp" {
-		return e.openUOT(ctx, c, target)
-	}
 	return e.openConnect(ctx, c, target)
 }
+
 func (e *routeExit) openConnect(ctx context.Context, c net.Conn, target string) (net.Conn, error) {
 	ok := false
 	defer func() {
@@ -304,54 +303,17 @@ func (e *routeExit) openConnect(ctx context.Context, c net.Conn, target string) 
 	if e.Username != "" {
 		req.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(e.Username+":"+e.Secret)))
 	}
-	if e.Type == "https" {
-		if req.Write(c) != nil {
-			return nil, noRoute
-		}
-		reader := bufio.NewReader(c)
-		resp, err := http.ReadResponse(reader, req)
-		if err != nil || resp.StatusCode != 200 {
-			return nil, noRoute
-		}
-		c.SetDeadline(time.Time{})
-		ok = true
-		return &streamExit{Conn: c, reader: reader, writer: c}, nil
+	if e.Type != "https" || req.Write(c) != nil {
+		return nil, noRoute
 	}
-	cc, err := (&http2.Transport{}).NewClientConn(c)
-	if err != nil {
-		return nil, err
-	}
-	if !e.DisablePadding {
-		req.Header.Set("Padding", strings.Repeat("~", 48))
-	}
-	pr, pw := io.Pipe()
-	req.Body = pr
-	resp, err := cc.RoundTrip(req)
-	if err != nil || resp.StatusCode != 200 || (!e.DisablePadding && resp.Header.Get("Padding") == "") {
-		pw.Close()
-		cc.Close()
+	reader := bufio.NewReader(c)
+	resp, err := http.ReadResponse(reader, req)
+	if err != nil || resp.StatusCode != 200 {
 		return nil, noRoute
 	}
 	c.SetDeadline(time.Time{})
-	if e.DisablePadding {
-		ok = true
-		return &streamExit{Conn: c, reader: resp.Body, writer: pw, cleanup: func() { pw.Close(); resp.Body.Close(); cc.Close() }}, nil
-	}
-	// Both directions use the same eight-frame codec as our inbound listener.
-	in, decoded := io.Pipe()
-	plain, out := io.Pipe()
-	go func() {
-		_, err := flushingIoCopy(pw, plain, make([]byte, 65536), AddPadding)
-		pw.CloseWithError(err)
-		plain.CloseWithError(err)
-	}()
-	go func() {
-		_, err := flushingIoCopy(decoded, resp.Body, make([]byte, 65536), RemovePadding)
-		decoded.CloseWithError(err)
-		resp.Body.Close()
-	}()
 	ok = true
-	return &streamExit{Conn: c, reader: in, writer: out, cleanup: func() { out.Close(); in.Close(); pw.Close(); resp.Body.Close(); cc.Close() }}, nil
+	return &streamExit{Conn: c, reader: reader}, nil
 }
 
 // A userspace tunnel never modifies host routes, DNS, interfaces or SSH.
