@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/miekg/dns"
@@ -51,6 +52,7 @@ func cascadeErrorCode(err error) string {
 type pinnedDialer struct {
 	peer netip.AddrPort
 	dial *net.Dialer
+	quic bool
 }
 
 // Chromium may suppress AAAA queries based on its own reachability probe.
@@ -65,12 +67,16 @@ func (d pinnedDialer) resolverPeer() netip.AddrPort {
 }
 
 func (d pinnedDialer) DialContext(ctx context.Context, network string, dst M.Socksaddr) (net.Conn, error) {
-	if network != "tcp" || dst.Fqdn != "" || (dst.Addr.Unmap() != d.peer.Addr() && dst.Addr.Unmap() != d.resolverPeer().Addr()) || dst.Port != d.peer.Port() {
+	want := "tcp"
+	if d.quic {
+		want = "udp"
+	}
+	if network != want || dst.Fqdn != "" || (dst.Addr.Unmap() != d.peer.Addr() && dst.Addr.Unmap() != d.resolverPeer().Addr()) || dst.Port != d.peer.Port() {
 		return nil, noRoute
 	}
-	family := "tcp4"
+	family := want + "4"
 	if d.peer.Addr().Is6() {
-		family = "tcp6"
+		family = want + "6"
 	}
 	return d.dial.DialContext(ctx, family, d.peer.String())
 }
@@ -79,13 +85,16 @@ func (pinnedDialer) ListenPacket(context.Context, M.Socksaddr) (net.PacketConn, 
 	return nil, noRoute
 }
 
-func (e *routeExit) startNaive(peer netip.AddrPort, host, roots string) (*cronet.NaiveClient, error) {
+func (e *routeExit) startNaive(peer netip.AddrPort, host, roots string, quic bool) (*cronet.NaiveClient, error) {
 	d := &net.Dialer{}
-	if e.TFO {
+	network := "tcp"
+	if quic {
+		network = "udp"
+	} else if e.TFO {
 		d = fastOpenDialer()
 	}
 	d.Timeout = 8 * time.Second
-	if err := e.source.bind(d, "tcp", peer.String()); err != nil {
+	if err := e.source.bind(d, network, peer.String()); err != nil {
 		return nil, err
 	}
 	exe, err := os.Executable()
@@ -104,7 +113,7 @@ func (e *routeExit) startNaive(peer netip.AddrPort, host, roots string) (*cronet
 		}
 		roots = string(pem)
 	}
-	socket := pinnedDialer{peer, d}
+	socket := pinnedDialer{peer: peer, dial: d, quic: quic}
 	resolverPeer := peer
 	if net.ParseIP(host) == nil {
 		resolverPeer = socket.resolverPeer()
@@ -112,6 +121,7 @@ func (e *routeExit) startNaive(peer netip.AddrPort, host, roots string) (*cronet
 	client, err := cronet.NewNaiveClient(cronet.NaiveClientOptions{
 		ServerAddress: M.ParseSocksaddr(resolverPeer.String()),
 		ServerName:    host,
+		QUIC:          quic,
 		Username:      e.Username,
 		Password:      e.Secret,
 		Dialer:        socket,
@@ -131,7 +141,7 @@ func (e *routeExit) startNaive(peer netip.AddrPort, host, roots string) (*cronet
 	return client, nil
 }
 
-// One HTTP/2 pool per exit and validated IP. A reload retains unchanged
+// Independent HTTP/2 and HTTP/3 pools per exit. A reload retains unchanged
 // exits. Retired engines drain existing streams before releasing native state.
 type naivePool struct {
 	mu      sync.Mutex
@@ -141,13 +151,13 @@ type naivePool struct {
 }
 
 type naiveEngine struct {
-	client *cronet.NaiveClient
-	refs   int
-	idle   *time.Timer
+	retryAfter atomic.Int64
+	client     *cronet.NaiveClient
+	refs       int
+	idle       *time.Timer
 }
 
-func (e *routeExit) acquireNaive(peer netip.AddrPort, host string) (*naiveEngine, error) {
-	p := &e.naive
+func (p *naivePool) acquireNaive(e *routeExit, peer netip.AddrPort, host string, quic bool) (*naiveEngine, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.retired {
@@ -170,7 +180,7 @@ func (e *routeExit) acquireNaive(peer netip.AddrPort, host string) (*naiveEngine
 				return nil, noRoute
 			}
 		}
-		client, err := e.startNaive(peer, host, "")
+		client, err := e.startNaive(peer, host, "", quic)
 		if err != nil {
 			return nil, err
 		}
@@ -268,11 +278,91 @@ func (e *routeExit) connectNaive(ctx context.Context, addr, host, network, targe
 	if network == "udp" {
 		authority = uot.MagicAddress + ":0"
 	}
-	engine, err := e.acquireNaive(peer, host)
+	// Retry only before handing out a CONNECT stream. Never replay payloads
+	// or a UoT request, and keep both transports pinned to this same peer.
+	var stream net.Conn
+	var used uint32
+	switch e.Transport {
+	case "", "h2":
+		used = 2
+		stream, err = e.openNaiveStream(ctx, peer, host, authority, false)
+	case "h3":
+		used = 3
+		stream, err = e.openNaiveStream(ctx, peer, host, authority, true)
+	case "auto":
+		budget := 2 * time.Second
+		if end, ok := ctx.Deadline(); ok {
+			budget = min(budget, time.Until(end)/2)
+		}
+		attempt, cancel := context.WithTimeout(ctx, budget)
+		used = 3
+		stream, err = e.openNaiveStream(attempt, peer, host, authority, true)
+		cancel()
+		if err != nil && ctx.Err() == nil && allowH2Retry(err) {
+			used = 2
+			stream, err = e.openNaiveStream(ctx, peer, host, authority, false)
+		}
+	default:
+		return nil, noRoute
+	}
 	if err != nil {
 		return nil, err
 	}
-	release := func() { e.naive.release(peer, engine) }
+	if network == "udp" {
+		stream, err = e.openUOT(ctx, stream, target)
+		if err != nil {
+			return nil, err
+		}
+	}
+	e.lastTransport.Store(used)
+	return stream, nil
+}
+
+var errQUICCooldown = errors.New("QUIC temporarily unavailable")
+
+func allowH2Retry(err error) bool {
+	if errors.Is(err, errQUICCooldown) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	// CONNECT rejections, certificate failures and policy errors are final.
+	var native cronet.NetError
+	if !errors.As(err, &native) {
+		return false
+	}
+	switch native.Name() {
+	case "ERR_QUIC_PROTOCOL_ERROR", "ERR_QUIC_HANDSHAKE_FAILED", "ERR_QUIC_GOAWAY_REQUEST_CAN_BE_RETRIED",
+		"ERR_TIMED_OUT", "ERR_CONNECTION_TIMED_OUT", "ERR_CONNECTION_REFUSED", "ERR_CONNECTION_CLOSED",
+		"ERR_CONNECTION_RESET", "ERR_CONNECTION_FAILED", "ERR_ADDRESS_UNREACHABLE", "ERR_INTERNET_DISCONNECTED",
+		"ERR_NETWORK_CHANGED", "ERR_NETWORK_UNREACHABLE", "ERR_SOCKET_NOT_CONNECTED", "ERR_FAILED":
+		return true
+	}
+	return false
+}
+
+func (e *routeExit) openNaiveStream(ctx context.Context, peer netip.AddrPort, host, authority string, quic bool) (net.Conn, error) {
+	pool := &e.naive
+	if quic {
+		pool = &e.quic
+	}
+	engine, err := pool.acquireNaive(e, peer, host, quic)
+	if err != nil {
+		return nil, err
+	}
+	release := func() { pool.release(peer, engine) }
+	if quic && e.Transport == "auto" {
+		// Avoid a fresh UDP timeout on every connection to a blocked peer.
+		if engine.retryAfter.Load() > time.Now().UnixNano() {
+			release()
+			return nil, errQUICCooldown
+		}
+		defer func() {
+			if err == nil {
+				engine.retryAfter.Store(0)
+			} else if allowH2Retry(err) {
+				engine.retryAfter.Store(time.Now().Add(30 * time.Second).UnixNano())
+			}
+		}()
+	}
 	var conn net.Conn
 	if e.DisablePadding {
 		// The high-level Naive dialer always frames the first eight writes.
@@ -281,6 +371,9 @@ func (e *routeExit) connectNaive(ctx context.Context, addr, host, network, targe
 		headers := map[string]string{
 			"-connect-authority":  authority,
 			"proxy-authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte(e.Username+":"+e.Secret)),
+		}
+		if quic {
+			headers["-force-quic"] = "true"
 		}
 		err = raw.Start("CONNECT", "https://"+e.Endpoint, headers, 0, false)
 		if err == nil {
@@ -313,9 +406,6 @@ func (e *routeExit) connectNaive(ctx context.Context, addr, host, network, targe
 	stream := &naiveStream{Conn: conn, peer: peer, release: release}
 	if e.DisablePadding {
 		stream.release = func() {}
-	}
-	if network == "udp" {
-		return e.openUOT(ctx, stream, target)
 	}
 	return stream, nil
 }

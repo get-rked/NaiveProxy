@@ -17,6 +17,7 @@ import (
 )
 
 type outboundExit struct {
+	Transport string `json:"Transport,omitempty"`
 	AllowedIPs                                                   string `json:"AllowedIPs,omitempty"`
 	MTU                                                          int    `json:"MTU,omitempty"`
 	PersistentKeepalive                                          *int   `json:"PersistentKeepalive,omitempty"`
@@ -90,6 +91,9 @@ func (d *outboundDraft) merge(prev outboundDraft) error {
 		return badOutbound
 	}
 	for i, e := range d.Config.Exits {
+		if e.Transport != "" && (e.Type != "naive" || (e.Transport != "h2" && e.Transport != "h3" && e.Transport != "auto")) {
+			return badOutbound
+		}
 		if (e.UOT != 0 && e.UOT != 2) || (e.Type != "naive" && (e.UOT != 0 || e.TFO || e.DisablePadding)) {
 			return badOutbound
 		}

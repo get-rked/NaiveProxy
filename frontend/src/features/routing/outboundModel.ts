@@ -3,6 +3,7 @@ export type Exit = {
   Name: string;
   Type: string;
   Endpoint: string;
+  Transport?: "h2" | "h3" | "auto";
   UOT?: 2;
   TFO?: boolean;
   DisablePadding?: boolean;
@@ -49,13 +50,18 @@ export function parseProfile(raw: string, type: string): Exit {
   if (type === "naive") {
     const url = new URL(raw.trim());
     if (
-      url.protocol !== "naive+https:" ||
+      !["naive+https:", "naive+quic:"].includes(url.protocol) ||
       !url.username ||
       !url.password ||
       !url.hostname
     )
-      throw Error("Нужна ссылка naive+https с логином и паролем");
+      throw Error("Нужна ссылка naive+https или naive+quic с логином и паролем");
     const params = url.searchParams;
+    const quic = params.getAll("quic");
+    if (quic.length > 1 || (quic.length && !["0", "1"].includes(quic[0])) ||
+        (url.protocol === "naive+quic:" && quic[0] === "0"))
+      throw Error("Некорректный параметр quic в ссылке NaiveProxy");
+    const http3 = url.protocol === "naive+quic:" || quic[0] === "1";
     for (const [key, expected] of [["uot","2"],["padding","1"],["tfo","1"]]) {
       const values = params.getAll(key);
       if (values.length > 1 || (values.length && values[0] !== expected && !(key === "padding" && values[0] === "0")))
@@ -63,6 +69,7 @@ export function parseProfile(raw: string, type: string): Exit {
     }
     return {
       ...e,
+      ...(http3 ? { Transport: "h3" as const } : {}),
       ...(params.get("padding") === "0" ? { DisablePadding: true } : {}),
       ...(params.has("uot") ? {UOT: 2 as const} : {}),
       ...(params.has("tfo") ? {TFO:true} : {}),
@@ -221,7 +228,7 @@ export function exitNeedsApply(exit: Exit, saved: Exit[]) {
   const previous = saved.find((row) => row.Name === exit.Name);
   return (
     !previous ||
-    (Object.keys(exit) as (keyof Exit)[]).some(
+    (Object.keys({ ...previous, ...exit }) as (keyof Exit)[]).some(
       (field) => exit[field] !== previous[field],
     )
   );

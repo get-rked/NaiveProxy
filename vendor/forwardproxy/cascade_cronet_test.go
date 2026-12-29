@@ -22,11 +22,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/quic-go/quic-go/http3"
 	"github.com/sagernet/cronet-go"
 	M "github.com/sagernet/sing/common/metadata"
 )
 
 func testCascadeServer(t *testing.T, e *routeExit, handler http.Handler) netip.AddrPort {
+	t.Helper()
+	return cascadeTestPeer(t, e, handler, e.Transport == "h3" || e.Transport == "auto")
+}
+
+func cascadeTestPeer(t *testing.T, e *routeExit, handler http.Handler, serveH3 bool) netip.AddrPort {
 	t.Helper()
 	path := os.Getenv("CRONET_TEST_LIBRARY")
 	if path == "" {
@@ -76,22 +82,57 @@ func testCascadeServer(t *testing.T, e *routeExit, handler http.Handler) netip.A
 	peer := srv.Listener.Addr().(*net.TCPAddr).AddrPort()
 	e.Endpoint = net.JoinHostPort(leaf.DNSNames[0], strconv.Itoa(int(peer.Port())))
 	roots := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: root}))
-	client, err := e.startNaive(peer, leaf.DNSNames[0], roots)
-	if err != nil {
-		t.Fatal(err)
+	start := func(pool *naivePool, quic bool) {
+		client, err := e.startNaive(peer, leaf.DNSNames[0], roots, quic)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pool.clients = map[netip.AddrPort]*naiveEngine{peer: {client: client}}
+		t.Cleanup(pool.retire)
 	}
-	e.naive.clients = map[netip.AddrPort]*naiveEngine{peer: {client: client}}
-	t.Cleanup(e.naive.retire)
+	if e.Transport == "h3" || e.Transport == "auto" {
+		network := "udp4"
+		if peer.Addr().Is6() {
+			network = "udp6"
+		}
+		udp, err := net.ListenPacket(network, peer.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { udp.Close() })
+		if serveH3 {
+			h3 := &http3.Server{
+				Handler:   handler,
+				TLSConfig: &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{cert}, PrivateKey: leafKey}}},
+			}
+			go func() { _ = h3.Serve(udp) }()
+			t.Cleanup(func() { h3.Close() })
+		}
+		start(&e.quic, true)
+	}
+	if e.Transport != "h3" {
+		start(&e.naive, false)
+	}
 	return peer
 }
 
 func TestOutboundNaiveH2Cascade(t *testing.T) {
+	testNaiveEcho(t, "", 2)
+}
+
+func TestOutboundNaiveH3Cascade(t *testing.T) {
+	testNaiveEcho(t, "h3", 3)
+	testNaiveEcho(t, "auto", 3)
+}
+
+func testNaiveEcho(t *testing.T, mode string, proto int) {
+	t.Helper()
 	for _, padded := range []bool{true, false} {
-		t.Run("padding="+strconv.FormatBool(padded), func(t *testing.T) {
-			e := routeExit{exitSpec: exitSpec{Type: "naive", Username: "u", Secret: "p", DisablePadding: !padded}}
+		t.Run(mode+"/padding="+strconv.FormatBool(padded), func(t *testing.T) {
+			e := routeExit{exitSpec: exitSpec{Type: "naive", Username: "u", Secret: "p", Transport: mode, DisablePadding: !padded}}
 			var first atomic.Pointer[string]
 			peer := testCascadeServer(t, &e, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Host != "8.8.8.8:443" || r.Method != "CONNECT" || r.ProtoMajor != 2 ||
+				if r.Host != "8.8.8.8:443" || r.Method != "CONNECT" || r.ProtoMajor != proto ||
 					r.TLS.ServerName != "exit.example.org" || r.Header.Get("Proxy-Authorization") != "Basic dTpw" ||
 					(r.Header.Get("Padding") != "") != padded {
 					t.Error("wrong Chromium CONNECT, SNI, credentials or padding")
@@ -100,7 +141,7 @@ func TestOutboundNaiveH2Cascade(t *testing.T) {
 				}
 				addr := r.RemoteAddr
 				if !first.CompareAndSwap(nil, &addr) && *first.Load() != addr {
-					t.Error("streams did not share the HTTP/2 session")
+					t.Error("streams did not share the same session")
 				}
 				if padded {
 					w.Header().Set("Padding", "ok")
@@ -131,7 +172,11 @@ func TestOutboundNaiveH2Cascade(t *testing.T) {
 				t.Fatal(err)
 			}
 			second.Close()
+			if got := e.lastTransport.Load(); got != uint32(proto) {
+				t.Fatalf("transport %d, want %d", got, proto)
+			}
 			e.naive.retire()
+			e.quic.retire()
 			if _, err := dial(); err == nil {
 				t.Fatal("retired exit opened a new stream")
 			}
@@ -188,7 +233,7 @@ func TestCascadeRejectsUntrustedTLS(t *testing.T) {
 
 func TestCascadeSourceFamilyOff(t *testing.T) {
 	e := routeExit{exitSpec: exitSpec{Type: "naive", TFO: true}, source: sourcePolicy{v6: "off"}}
-	_, err := e.startNaive(netip.MustParseAddrPort("[2001:db8::1]:443"), "exit.example.org", "")
+	_, err := e.startNaive(netip.MustParseAddrPort("[2001:db8::1]:443"), "exit.example.org", "", false)
 	if err != noRoute {
 		t.Fatal("disabled IPv6 peer reached Cronet", err)
 	}
@@ -204,11 +249,17 @@ func TestCascadeErrorCode(t *testing.T) {
 }
 
 func TestCascadeIPv6OnlyPeer(t *testing.T) {
-	e := routeExit{exitSpec: exitSpec{Type: "naive", Username: "u", Secret: "p"}, source: sourcePolicy{v4: "off"}}
+	testIPv6Transport(t, "h2", 2)
+	testIPv6Transport(t, "h3", 3)
+}
+
+func testIPv6Transport(t *testing.T, mode string, proto int) {
+	t.Helper()
+	e := routeExit{exitSpec: exitSpec{Type: "naive", Username: "u", Secret: "p", Transport: mode}, source: sourcePolicy{v4: "off", v6: "::1"}}
 	peer := testCascadeServer(t, &e, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		from, err := netip.ParseAddrPort(r.RemoteAddr)
 		if err != nil || !from.Addr().Is6() || r.TLS.ServerName != "exit.example.org" ||
-			r.ProtoMajor != 2 || r.Host != "1.1.1.1:443" || r.Method != "CONNECT" {
+			r.ProtoMajor != proto || r.Host != "1.1.1.1:443" || r.Method != "CONNECT" {
 			t.Error("expected IPv6 socket, DNS SNI and IPv4 CONNECT")
 			w.WriteHeader(400)
 			return
@@ -230,5 +281,67 @@ func TestCascadeIPv6OnlyPeer(t *testing.T) {
 	defer c.Close()
 	if c.RemoteAddr().String() != peer.String() || !peer.Addr().Is6() {
 		t.Fatal("lost real IPv6 peer")
+	}
+}
+
+func TestCascadeBlockedQUIC(t *testing.T) {
+	// Bind UDP without answering and offer a working HTTPS listener on
+	// exactly the same host and port. Only auto is allowed to use that listener.
+	for _, mode := range []string{"auto", "h3"} {
+		t.Run(mode, func(t *testing.T) {
+			e := routeExit{exitSpec: exitSpec{Type: "naive", Transport: mode, Username: "u", Secret: "p"}}
+			var requests atomic.Int32
+			peer := cascadeTestPeer(t, &e, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				if r.ProtoMajor != 2 || r.TLS.ServerName != "exit.example.org" || mode != "auto" {
+					t.Error("unexpected HTTPS fallback")
+				}
+				w.Header().Set("Padding", "ok")
+				w.WriteHeader(200)
+				w.(http.Flusher).Flush()
+			}), false)
+			timeout := 5 * time.Second
+			if mode == "h3" {
+				timeout = 500 * time.Millisecond
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
+			defer cancel()
+			conn, err := e.connectNaive(ctx, peer.String(), "exit.example.org", "tcp", "1.1.1.1:443")
+			if conn != nil {
+				conn.Close()
+			}
+			if mode == "h3" {
+				if err == nil || requests.Load() != 0 || e.lastTransport.Load() != 0 {
+					t.Fatal("strict HTTP/3 silently switched transport")
+				}
+			} else if err != nil || requests.Load() != 1 || e.lastTransport.Load() != 2 {
+				t.Fatal("auto failed to fall back to HTTP/2", err)
+			}
+		})
+	}
+}
+
+func TestCascadeQUICGuards(t *testing.T) {
+	d := pinnedDialer{peer: netip.MustParseAddrPort("[2001:db8::1]:443"), quic: true}
+	for _, req := range [][2]string{{"tcp", d.peer.String()}, {"udp", "[2001:db8::1]:53"}, {"udp", "127.0.0.1:443"}, {"udp", "other.example:443"}} {
+		if _, err := d.DialContext(context.Background(), req[0], M.ParseSocksaddr(req[1])); err != noRoute {
+			t.Fatalf("pin bypass for %v", req)
+		}
+	}
+	for _, err := range []error{context.Canceled, noRoute, cronet.NetError(-202), &cascadeFailure{"cronet_auth", noRoute}} {
+		if allowH2Retry(err) {
+			t.Fatal("unexpected fallback", err)
+		}
+	}
+	spec := exitSpec{Type: "naive", Username: "u", Secret: "p", Endpoint: "exit.example.org:443"}
+	for _, mode := range []string{"", "h2", "h3", "auto", "invalid"} {
+		spec.Transport = mode
+		if spec.valid(&Handler{}) != (mode != "invalid") {
+			t.Fatal(mode)
+		}
+	}
+	spec.Type, spec.Transport = "https", "h3"
+	if spec.valid(&Handler{}) {
+		t.Fatal("QUIC on conventional HTTPS")
 	}
 }

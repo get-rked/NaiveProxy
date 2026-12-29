@@ -48,6 +48,12 @@ func (m *routeManager) command(req liveChange) any {
 				if p := e.status.Load(); p != nil {
 					s = *p
 				}
+				switch e.lastTransport.Load() {
+				case 2:
+					s.LastTransport = "h2"
+				case 3:
+					s.LastTransport = "h3"
+				}
 				s.Testing = testing
 				s.Sent = e.sent.Load()
 				s.Received = e.received.Load()

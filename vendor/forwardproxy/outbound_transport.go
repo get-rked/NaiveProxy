@@ -106,6 +106,9 @@ func (e exitSpec) permits(ip netip.Addr) bool {
 	return false
 }
 func (e exitSpec) valid(h *Handler) bool {
+	if e.Transport != "" && (e.Type != "naive" || (e.Transport != "h2" && e.Transport != "h3" && e.Transport != "auto")) {
+		return false
+	}
 	if (e.UOT != 0 && e.UOT != 2) || (e.Type != "naive" && (e.UOT != 0 || e.TFO || e.DisablePadding)) {
 		return false
 	}

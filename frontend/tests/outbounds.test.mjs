@@ -137,3 +137,19 @@ test("partial IPv6 and DoH failures do not look like full success",()=>{
  assert.match(exitProbeSummary({...row,IPv6:"2001:db8::1"},""),/DoH.*IPv6/);
  assert.equal(exitProbeSummary({IP:row.IP,IPv6:"2001:db8::1"},""),"Проверка пройдена");
 });
+
+test("Naive QUIC imports and transport changes require applying before a probe", () => {
+  const h3 = parseProfile("naive+quic://user:pass@[2001:db8::1]:8443?uot=2", "naive");
+  assert.equal(h3.Transport, "h3");
+  assert.equal(h3.Endpoint, "[2001:db8::1]:8443");
+  assert.equal(h3.UOT, 2);
+  const url = "naive+https://user:pass@example.org";
+  const old = parseProfile(url, "naive");
+  assert.equal(old.Transport, undefined);
+  const viaQUIC = parseProfile(url + "?quic=1", "naive");
+  assert.equal(viaQUIC.Transport, "h3");
+  assert.equal(exitNeedsApply(old, [viaQUIC]), true);
+  assert.equal(exitNeedsApply({ ...old, Transport: "auto" }, [old]), true);
+  assert.throws(() => parseProfile(url + "?quic=1&quic=0", "naive"));
+  assert.throws(() => parseProfile("naive+quic://u:p@host?quic=0", "naive"));
+});

@@ -153,3 +153,32 @@ func TestOutboundPasswordRequiresCurrentPeer(t *testing.T) {
 		}
 	}
 }
+
+func TestCascadeTransportMerge(t *testing.T) {
+	prev, _, err := readOutbound(filepath.Join(t.TempDir(), "outbounds.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev.Config.Exits = []outboundExit{{Name: "eu", Type: "naive", Endpoint: "exit.example.org:443", Username: "a", Secret: "pw"}}
+	for _, mode := range []string{"", "h2", "h3", "auto"} {
+		next := prev.redact()
+		next.Config.Exits[0].Transport = mode
+		if err := next.merge(prev); err != nil || next.Config.Exits[0].Secret != "pw" {
+			t.Fatal("changing transport lost credentials", mode, err)
+		}
+		raw, err := json.Marshal(next)
+		var restored outboundDraft
+		if err != nil || decodeOutbound(raw, &restored) != nil || restored.Config.Exits[0].Transport != mode {
+			t.Fatal("transport was not persisted", mode)
+		}
+	}
+	for _, pair := range [][2]string{{"naive", "unknown"}, {"https", "h3"}, {"socks5", "auto"}} {
+		next := prev.redact()
+		next.Config.Exits[0].Type = pair[0]
+		next.Config.Exits[0].Transport = pair[1]
+		next.Config.Exits[0].Secret = "new"
+		if next.merge(prev) == nil {
+			t.Fatal("unexpected transport accepted", pair)
+		}
+	}
+}

@@ -6,6 +6,7 @@ require (
 	// Local adaptation: align the module with the Caddy core version used by NaiveProxy.
 	github.com/caddyserver/caddy/v2 v2.11.4
 	github.com/miekg/dns v1.1.72
+	github.com/quic-go/quic-go v0.59.1
 	github.com/sagernet/cronet-go v0.0.0-20260831031307-45832ab07484
 	github.com/sagernet/sing v0.8.9
 	go.uber.org/zap v1.28.0
@@ -94,7 +95,6 @@ require (
 	github.com/prometheus/otlptranslator v1.0.0 // indirect
 	github.com/prometheus/procfs v0.20.1 // indirect
 	github.com/quic-go/qpack v0.6.0 // indirect
-	github.com/quic-go/quic-go v0.59.1 // indirect
 	github.com/rs/xid v1.6.0 // indirect
 	github.com/russross/blackfriday/v2 v2.1.0 // indirect
 	github.com/shopspring/decimal v1.4.0 // indirect
