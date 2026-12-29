@@ -13,15 +13,11 @@ import (
 
 // The first hop already applied ACL and pinned the destination. Each connected
 // UoT stream carries one destination, even for a multi-target inbound stream.
-func (e *routeExit) openUOT(ctx context.Context, transport net.Conn, target string) (net.Conn, error) {
+func (e *routeExit) openUOT(ctx context.Context, stream net.Conn, target string) (net.Conn, error) {
 	dst, err := netip.ParseAddrPort(target)
 	if err != nil || dst.Port() == 0 || dst.Addr().Zone() != "" || e.Type != "naive" || e.UOT != uot.Version {
-		transport.Close()
+		stream.Close()
 		return nil, noRoute
-	}
-	stream, err := e.openConnect(ctx, transport, uot.MagicAddress+":0")
-	if err != nil {
-		return nil, err
 	}
 	stop := context.AfterFunc(ctx, func() { stream.Close() })
 	packets, err := (&uot.Client{Version: uot.Version}).DialConn(stream, true, M.ParseSocksaddr(target))
@@ -47,7 +43,7 @@ func (c *cascadeUDP) Write(p []byte) (int, error) {
 	if len(p) > 65535 {
 		return 0, io.ErrShortBuffer
 	}
-	// HTTP/2 writes go through a pipe. Bound a stalled writer as well as the socket.
+	// Bound only this stream, never the shared Chromium connection.
 	timer := time.AfterFunc(10*time.Second, func() { c.Close() })
 	defer timer.Stop()
 	defer c.Conn.SetWriteDeadline(time.Time{})

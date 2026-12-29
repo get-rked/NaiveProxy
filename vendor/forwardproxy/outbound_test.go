@@ -20,7 +20,6 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/net/http2"
 	"golang.zx2c4.com/wireguard/conn/bindtest"
 	"golang.zx2c4.com/wireguard/device"
 )
@@ -138,46 +137,6 @@ func TestOutboundConcurrentReload(t *testing.T) {
 	}
 	old.close()
 }
-func TestOutboundNaiveH2Cascade(t *testing.T) {
-	a, b := net.Pipe()
-	defer b.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	timer := time.AfterFunc(6*time.Second, func() { a.Close(); b.Close() })
-	defer timer.Stop()
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Host != "8.8.8.8:443" || r.Method != "CONNECT" || r.Header.Get("Proxy-Authorization") != "Basic dTpw" || r.Header.Get("Padding") == "" {
-			w.WriteHeader(400)
-			return
-		}
-		w.Header().Set("Padding", "ok")
-		w.WriteHeader(200)
-		w.(http.Flusher).Flush()
-		x, y := net.Pipe()
-		defer x.Close()
-		defer y.Close()
-		go io.Copy(y, y)
-		dualStream(x, r.Body, w, true)
-	})
-	go (&http2.Server{}).ServeConn(b, &http2.ServeConnOpts{Handler: handler})
-	e := routeExit{exitSpec: exitSpec{Type: "naive", Username: "u", Secret: "p"}}
-	c, err := e.openConnect(ctx, a, "8.8.8.8:443")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer c.Close()
-	for i := 1; i < 13; i++ {
-		payload := bytes.Repeat([]byte{byte(i)}, i*121)
-		if _, err = c.Write(payload); err != nil {
-			t.Fatal(err)
-		}
-		buf := make([]byte, len(payload))
-		if _, err = io.ReadFull(c, buf); err != nil || !bytes.Equal(buf, payload) {
-			t.Fatal(i, err)
-		}
-	}
-}
-
 func TestOutboundWireGuardPair(t *testing.T) {
 	binds := bindtest.NewChannelBinds()
 	var spec [2]exitSpec

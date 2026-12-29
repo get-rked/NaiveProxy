@@ -82,6 +82,7 @@ type routeExit struct {
 	testing        atomic.Bool
 	status         atomic.Pointer[exitStatus]
 	tunnel         wireTunnel
+	naive          naivePool
 }
 type groupState struct {
 	routeGroup
@@ -246,7 +247,9 @@ func (t *routeTable) drain(next *routeTable) {
 	}
 	for name, e := range t.exits {
 		if next == nil || next.exits[name] != e {
-			if next != nil && e.isWarp() {
+			if e.Type == "naive" {
+				e.naive.retire()
+			} else if next != nil && e.isWarp() {
 				e.tunnel.stopForReplacement()
 			} else {
 				e.tunnel.retire()
