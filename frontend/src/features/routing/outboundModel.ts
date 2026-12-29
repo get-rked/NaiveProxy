@@ -142,6 +142,7 @@ export function probeFailure(
   endpoint: string,
   handshake?: number,
 ) {
+  if (code?.startsWith("cronet_ERR_")) return "Ошибка Chromium при подключении к следующему узлу · " + code.slice(7);
   const port = endpoint.split(":").pop();
   const messages: Record<string, string> = {
     allowed_ips:
@@ -159,6 +160,12 @@ export function probeFailure(
     tunnel_start:
       "Не удалось запустить WireGuard. Проверьте конфигурацию туннеля и доступность UDP-сокета на VPS.",
     peer_dns: "Не удалось определить IP узла. Проверьте Endpoint и DNS.",
+    cronet_auth: "Второй сервер отклонил авторизацию прокси (HTTP 407).",
+    cronet_ca: "Не удалось открыть хранилище сертификатов Ubuntu.",
+    cronet_library: "Не удалось загрузить библиотеку Cronet.",
+    cronet_init: "Не удалось запустить сетевой стек Chromium.",
+    cronet_connect: "Второй сервер отклонил CONNECT. Проверьте учётные данные и разрешённые порты.",
+    cronet_stream: "Не удалось открыть поток через Chromium.",
     peer_acl: "Доступ к узлу запрещён серверными правилами ACL.",
     tls: "Не удалось проверить TLS-сертификат Cloudflare.",
     read: "Ошибка чтения ответа Cloudflare.",

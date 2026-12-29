@@ -445,6 +445,8 @@ function Editor() {
                 if (error === "disabled") return "Отключён";
                 const label = error === "timeout" ? "Тайм-аут" :
                   error === "trace_eof" ? "Обрыв" : error === "tls" ? "Ошибка TLS" :
+                  error.startsWith("cronet_") ? error.slice(7) :
+                  error === "peer_dns" ? "DNS узла" : error === "peer_acl" ? "ACL узла" :
                   error.startsWith("http_") ? "HTTP " + error.slice(5) : "Нет ответа";
                 const detail = probeFailure(error, e.Endpoint);
                 return <Tooltip title={detail}><Typography.Text tabIndex={0} type="warning" aria-label={detail} underline>{label}</Typography.Text></Tooltip>;
