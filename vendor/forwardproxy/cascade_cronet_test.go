@@ -62,6 +62,13 @@ func testCascadeServer(t *testing.T, e *routeExit, handler http.Handler) netip.A
 		t.Fatal(err)
 	}
 	srv := httptest.NewUnstartedServer(handler)
+	if e.source.v4 == "off" {
+		srv.Listener.Close()
+		srv.Listener, err = net.Listen("tcp6", "[::1]:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	srv.EnableHTTP2 = true
 	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{cert}, PrivateKey: leafKey}}}
 	srv.StartTLS()
@@ -193,5 +200,35 @@ func TestCascadeErrorCode(t *testing.T) {
 	}
 	if got := cascadeErrorCode(&cascadeFailure{"cronet_library", os.ErrNotExist}); got != "cronet_library" {
 		t.Fatal(got)
+	}
+}
+
+func TestCascadeIPv6OnlyPeer(t *testing.T) {
+	e := routeExit{exitSpec: exitSpec{Type: "naive", Username: "u", Secret: "p"}, source: sourcePolicy{v4: "off"}}
+	peer := testCascadeServer(t, &e, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		from, err := netip.ParseAddrPort(r.RemoteAddr)
+		if err != nil || !from.Addr().Is6() || r.TLS.ServerName != "exit.example.org" ||
+			r.ProtoMajor != 2 || r.Host != "1.1.1.1:443" || r.Method != "CONNECT" {
+			t.Error("expected IPv6 socket, DNS SNI and IPv4 CONNECT")
+			w.WriteHeader(400)
+			return
+		}
+		w.Header().Set("Padding", "ok")
+		w.WriteHeader(200)
+		w.(http.Flusher).Flush()
+		select {
+		case <-r.Context().Done():
+		case <-time.After(5 * time.Second):
+		}
+	}))
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	c, err := e.connectNaive(ctx, peer.String(), "exit.example.org", "tcp", "1.1.1.1:443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if c.RemoteAddr().String() != peer.String() || !peer.Addr().Is6() {
+		t.Fatal("lost real IPv6 peer")
 	}
 }

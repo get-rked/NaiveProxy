@@ -53,11 +53,26 @@ type pinnedDialer struct {
 	dial *net.Dialer
 }
 
+// Chromium may suppress AAAA queries based on its own reachability probe.
+// For a DNS name pinned to IPv6, hand its private resolver a synthetic A
+// record. Only this engine's socket callback sees it. The OS always connects
+// to the ACL-approved IPv6 peer, and TLS still uses the original DNS name.
+func (d pinnedDialer) resolverPeer() netip.AddrPort {
+	if d.peer.Addr().Is6() {
+		return netip.AddrPortFrom(netip.MustParseAddr("192.0.2.1"), d.peer.Port())
+	}
+	return d.peer
+}
+
 func (d pinnedDialer) DialContext(ctx context.Context, network string, dst M.Socksaddr) (net.Conn, error) {
-	if network != "tcp" || dst.Fqdn != "" || dst.Addr.Unmap() != d.peer.Addr() || dst.Port != d.peer.Port() {
+	if network != "tcp" || dst.Fqdn != "" || (dst.Addr.Unmap() != d.peer.Addr() && dst.Addr.Unmap() != d.resolverPeer().Addr()) || dst.Port != d.peer.Port() {
 		return nil, noRoute
 	}
-	return d.dial.DialContext(ctx, "tcp", d.peer.String())
+	family := "tcp4"
+	if d.peer.Addr().Is6() {
+		family = "tcp6"
+	}
+	return d.dial.DialContext(ctx, family, d.peer.String())
 }
 
 func (pinnedDialer) ListenPacket(context.Context, M.Socksaddr) (net.PacketConn, error) {
@@ -89,12 +104,17 @@ func (e *routeExit) startNaive(peer netip.AddrPort, host, roots string) (*cronet
 		}
 		roots = string(pem)
 	}
+	socket := pinnedDialer{peer, d}
+	resolverPeer := peer
+	if net.ParseIP(host) == nil {
+		resolverPeer = socket.resolverPeer()
+	}
 	client, err := cronet.NewNaiveClient(cronet.NaiveClientOptions{
-		ServerAddress: M.ParseSocksaddr(peer.String()),
+		ServerAddress: M.ParseSocksaddr(resolverPeer.String()),
 		ServerName:    host,
 		Username:      e.Username,
 		Password:      e.Secret,
-		Dialer:        pinnedDialer{peer, d},
+		Dialer:        socket,
 		// Cronet synthesizes the SNI name's answer from ServerAddress.
 		// No other name should trigger an independent DNS lookup.
 		DNSResolver: func(_ context.Context, q *dns.Msg) *dns.Msg {

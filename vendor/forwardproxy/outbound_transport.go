@@ -205,6 +205,10 @@ func (e *routeExit) connectNetwork(ctx context.Context, h *Handler, network, tar
 		if h.hardenedIPDenied(a.IP) || a.Zone != "" {
 			continue
 		}
+		if e.Type == "naive" && ((a.IP.To4() != nil && e.source.v4 == "off") ||
+			(a.IP.To4() == nil && e.source.v6 == "off")) {
+			continue
+		}
 		addr := net.JoinHostPort(a.IP.String(), port)
 		switch e.Type {
 		case "warp", "warp-plus", "wireguard":
