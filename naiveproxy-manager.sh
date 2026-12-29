@@ -22,7 +22,7 @@ readonly APP_VERSION='1.0.0'
 readonly FORWARDPROXY_UPSTREAM_COMMIT='d62c80d3dd2c706b6b87579844d2397bddd18317'
 readonly FORWARDPROXY_DIR='vendor/forwardproxy'
 # Immutable repository snapshot containing the adapted, build-tested vendored module.
-readonly FORWARDPROXY_SOURCE_REF='38e9280fcf21892da4b8a20e59a8ac768da32067'
+readonly FORWARDPROXY_SOURCE_REF='5352fcc4ecf156e140e68501474507b043ab62a1'
 readonly NAIVE_CLIENT_RELEASE='v150.0.7871.63-1'
 
 # Default secure build: current patched Caddy with the pinned naïve plugin commit.
@@ -55,6 +55,7 @@ WEB_ROOT="${NAIVEPROXY_MANAGER_WEB_ROOT:-${INSTALL_ROOT}/www}"
 LOG_DIR="${NAIVEPROXY_MANAGER_LOG_DIR:-${INSTALL_ROOT}/logs}"
 OUTPUT_DIR="${NAIVEPROXY_MANAGER_OUTPUT_DIR:-${INSTALL_ROOT}/clients}"
 CADDY_BIN="${NAIVEPROXY_MANAGER_CADDY_BIN:-${INSTALL_ROOT}/bin/caddy}"
+CRONET_LIB="${CADDY_BIN}.cronet.so"
 SELF_INSTALL_PATH="${NAIVEPROXY_MANAGER_SELF_PATH:-${INSTALL_ROOT}/bin/naiveproxy-manager}"
 MANAGEMENT_COMMAND_PATH="${NAIVEPROXY_MANAGER_MANAGEMENT_PATH:-/usr/local/bin/naiveproxy-manager}"
 LEGACY_MANAGEMENT_COMMAND_PATH="${NAIVEPROXY_MANAGER_LEGACY_MANAGEMENT_PATH:-/usr/local/bin/get-naiveproxy}"
@@ -312,7 +313,7 @@ assert_runtime_paths() {
   local path
   for path in \
     "$INSTALL_ROOT" "$CONFIG_DIR" "$STATE_DIR" "$BACKUP_ROOT" "$WEB_ROOT" "$LOG_DIR" \
-    "$OUTPUT_DIR" "$CADDY_BIN" "$SELF_INSTALL_PATH" "$MANAGEMENT_COMMAND_PATH" "$SERVICE_FILE" \
+    "$OUTPUT_DIR" "$CADDY_BIN" "$CRONET_LIB" "$SELF_INSTALL_PATH" "$MANAGEMENT_COMMAND_PATH" "$SERVICE_FILE" \
     "$LOCK_FILE" "$RUNTIME_DIR" "$BUILD_ROOT" "$PANEL_STATE_DIR" "$PANEL_BIN" \
     "$PANEL_SERVICE_FILE" "$PANEL_STATUS_FILE" "$HISTORY_DIR" "$AUDIT_DIR"; do
     is_safe_absolute_path "$path" || die "Небезопасный служебный путь: ${path}"
@@ -479,7 +480,7 @@ is_valid_username() {
 
 is_valid_password() {
   # Keep the character class literal: Bash otherwise expands $() before matching.
-  local LC_ALL=C value=$1 pattern='^[A-Za-z0-9._~!$()*+,=@%/-]+$'
+  local LC_ALL=C value=$1 pattern='^[A-Za-z0-9._~!()*+$,=@%/-]+$'
   (( ${#value} >= 12 && ${#value} <= 128 )) || return 1
   [[ "$value" =~ $pattern ]]
 }
@@ -1625,7 +1626,8 @@ prepare_source_built_caddy() {
     export GOTMPDIR="${build_dir}/go-tmp"
     export CGO_ENABLED=0
     export GOMAXPROCS=1
-    export GOFLAGS='-p=1'
+    export GOFLAGS='-p=1 -tags=with_purego'
+    bash "${module_dir}/prepare-cronet.sh" "${build_dir}/caddy-candidate.cronet.so"
     xcaddy_build "$build_dir" "$xcaddy_bin" build "$CADDY_CORE_VERSION" \
       --output "${build_dir}/caddy-candidate" \
       --with "github.com/caddyserver/forwardproxy=${module_dir}" >&2
@@ -2184,7 +2186,7 @@ safe_remove_managed_target() {
   local target=$1
   local allowed=0 item
   for item in \
-    "$CONFIG_DIR" "$CADDY_BIN" "$SERVICE_FILE" "$WEB_ROOT" "$OUTPUT_DIR" \
+    "$CONFIG_DIR" "$CADDY_BIN" "$CRONET_LIB" "$SERVICE_FILE" "$WEB_ROOT" "$OUTPUT_DIR" \
     "$SELF_INSTALL_PATH" "$MANAGEMENT_COMMAND_PATH" "$CADDY_DATA_DIR" "$LOG_DIR" \
     "$PANEL_STATE_DIR" "$PANEL_BIN" "$PANEL_SERVICE_FILE" "$BRIDGE_BIN" "$BRIDGE_SERVICE_FILE" "$STATE_DIR" "$HISTORY_DIR" "$AUDIT_DIR"; do
     [[ "$target" == "$item" ]] && allowed=1
@@ -2315,6 +2317,7 @@ begin_transaction() {
 
   snapshot_target 'config' "$CONFIG_DIR"
   snapshot_target 'binary' "$CADDY_BIN"
+  snapshot_target 'cronet' "$CRONET_LIB"
   snapshot_target 'unit' "$SERVICE_FILE"
   snapshot_target 'web' "$WEB_ROOT"
   snapshot_target 'clients' "$OUTPUT_DIR"
@@ -2418,6 +2421,7 @@ rollback_transaction() {
   restore_target 'bridge-unit' "$BRIDGE_SERVICE_FILE" || failed=1
   restore_target 'config' "$CONFIG_DIR" || failed=1
   restore_target 'binary' "$CADDY_BIN" || failed=1
+  restore_target 'cronet' "$CRONET_LIB" || failed=1
   restore_target 'unit' "$SERVICE_FILE" || failed=1
   restore_target 'web' "$WEB_ROOT" || failed=1
   restore_target 'clients' "$OUTPUT_DIR" || failed=1
@@ -3107,7 +3111,7 @@ write_manifest() {
   local python_bin
   python_bin=$(find_python) || die 'Для manifest нужен Python 3.'
   "$python_bin" - "$target" "$APP_VERSION" "$CONFIG_DIR" \
-    "$CADDY_BIN" "$CADDY_CONFIG" "$SETTINGS_FILE" "$USERS_FILE" "${CONFIG_DIR}/egress.nft" \
+    "$CADDY_BIN" "$CRONET_LIB" "$CADDY_CONFIG" "$SETTINGS_FILE" "$USERS_FILE" "${CONFIG_DIR}/egress.nft" \
     "$SERVICE_FILE" "$SELF_INSTALL_PATH" "$MANAGED_CERT" "$MANAGED_KEY" \
     "$WEB_ROOT" "$OUTPUT_DIR" "$PANEL_BIN" "$PANEL_SERVICE_FILE" "$PANEL_STATUS_FILE" "$PANEL_STATE_DIR" <<'PY'
 import hashlib
@@ -3338,6 +3342,7 @@ apply_installation() {
   prepare_tls_assets
   replace_static_site
   if [[ "$candidate_binary" != "$CADDY_BIN" ]]; then
+    install_file_atomically "${candidate_binary}.cronet.so" "$CRONET_LIB" 0644 root root
     install_file_atomically "$candidate_binary" "$CADDY_BIN" 0755 root root
   fi
   install_candidate_panel "$PREPARED_PANEL_CANDIDATE"
@@ -3878,6 +3883,7 @@ PY
 }
 
 stage_installed_binary() {
+  [[ -s "$CRONET_LIB" && -f "$CRONET_LIB" && ! -L "$CRONET_LIB" ]] || return 1
   [[ -x "$CADDY_BIN" && ! -L "$CADDY_BIN" ]] || return 1
   caddy_has_forwardproxy "$CADDY_BIN" || return 1
   # A legacy usage JSON requires the new startup migration code. Do not reuse
@@ -4726,6 +4732,7 @@ uninstall_flow() {
   safe_remove_managed_target "$BRIDGE_SERVICE_FILE"
   safe_remove_managed_target "$CONFIG_DIR"
   safe_remove_managed_target "$CADDY_BIN"
+  safe_remove_managed_target "$CRONET_LIB"
   safe_remove_managed_target "$SERVICE_FILE"
   safe_remove_managed_target "$WEB_ROOT"
   safe_remove_managed_target "$OUTPUT_DIR"
@@ -4794,6 +4801,7 @@ rollback_previous_operation_flow() {
   systemctl stop "$BRIDGE_SERVICE_NAME" >/dev/null 2>&1 || true
   restore_target_from_backup "$backup" 'config' "$CONFIG_DIR"
   restore_target_from_backup "$backup" 'binary' "$CADDY_BIN"
+  restore_target_from_backup "$backup" 'cronet' "$CRONET_LIB"
   restore_target_from_backup "$backup" 'unit' "$SERVICE_FILE"
   restore_target_from_backup "$backup" 'web' "$WEB_ROOT"
   restore_target_from_backup "$backup" 'clients' "$OUTPUT_DIR"

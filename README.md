@@ -4,6 +4,26 @@
 
 - [Local GeoIP and ASN databases](docs/geoip.md) — setup of the offline GeoLite2 City/ASN databases and automatic updates.
 
+## Каскад NaiveProxy
+
+Для исходящего соединения типа `naive` от первого сервера до следующего узла используется [NaiveClient из cronet-go](https://github.com/SagerNet/cronet-go/tree/45832ab07484) с сетевым стеком Chromium. TLS, проверку сертификата и HTTP/2 выполняет Cronet. Входящий Caddy, обычный выход `https` и настройки приложений на телефоне сохраняют свои транспорты.
+
+- Укажите в адресе узла имя из его сертификата. Менеджер проверяет IP узла по ACL и привязывает к нему сокет. Имя остаётся для SNI и проверки сертификата.
+- Потоки одного выхода к одному IP делят сессию HTTP/2. При изменении параметров старые потоки завершаются на прежнем соединении. Неиспользуемые пулы освобождаются через две минуты.
+- UoT v2 передаёт UDP внутри каскада. При отключении padding используется CONNECT без обрамления через тот же Cronet. TCP Fast Open зависит от поддержки ядра.
+- Установщик для Linux amd64 и arm64 проверяет контрольную сумму модуля с нативной библиотекой и ставит её рядом с Caddy как `caddy.cronet.so`. При ручном переносе нужны оба файла. Если библиотека недоступна, выход Naive не переключается на Go TLS. Правила выбора других выходов в группах продолжают действовать.
+
+Для проверки модуля на Linux с glibc и установленным Go выполните из корня репозитория
+
+```bash
+cd vendor/forwardproxy
+tmp=$(mktemp -d)
+export CRONET_TEST_LIBRARY="$tmp/caddy.cronet.so"
+bash prepare-cronet.sh "$CRONET_TEST_LIBRARY"
+CGO_ENABLED=0 go test -tags=with_purego ./...
+go test -race -tags=with_purego ./...
+```
+
 ## CLI управления
 
 После установки `sudo naiveproxy-manager` открывает интерактивное меню. Те же действия доступны без TTY; полный список — `naiveproxy-manager --help`.
