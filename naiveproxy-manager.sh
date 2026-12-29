@@ -22,7 +22,7 @@ readonly APP_VERSION='1.0.0'
 readonly FORWARDPROXY_UPSTREAM_COMMIT='d62c80d3dd2c706b6b87579844d2397bddd18317'
 readonly FORWARDPROXY_DIR='vendor/forwardproxy'
 # Immutable repository snapshot containing the adapted, build-tested vendored module.
-readonly FORWARDPROXY_SOURCE_REF='5352fcc4ecf156e140e68501474507b043ab62a1'
+readonly FORWARDPROXY_SOURCE_REF='312650def8773807189887c58246a1d6742062e4'
 readonly NAIVE_CLIENT_RELEASE='v150.0.7871.63-1'
 
 # Default secure build: current patched Caddy with the pinned naïve plugin commit.
@@ -1626,7 +1626,9 @@ prepare_source_built_caddy() {
     export GOTMPDIR="${build_dir}/go-tmp"
     export CGO_ENABLED=0
     export GOMAXPROCS=1
-    export GOFLAGS='-p=1 -tags=with_purego'
+    export GOFLAGS='-p=1'
+    # xcaddy otherwise passes its own -tags, overriding tags in GOFLAGS.
+    export XCADDY_GO_BUILD_FLAGS="-ldflags '-w -s' -trimpath -tags=nobadger,nomysql,nopgx,with_purego"
     bash "${module_dir}/prepare-cronet.sh" "${build_dir}/caddy-candidate.cronet.so"
     xcaddy_build "$build_dir" "$xcaddy_bin" build "$CADDY_CORE_VERSION" \
       --output "${build_dir}/caddy-candidate" \
@@ -1655,6 +1657,8 @@ prepare_candidate_binary() {
   prepare_source_built_caddy "$build_dir"
   local candidate=$PREPARED_CANDIDATE
   [[ -x "$candidate" ]] || die 'Кандидат Caddy не создан.'
+  [[ -s "${candidate}.cronet.so" && ! -L "${candidate}.cronet.so" ]] ||
+    die 'Не удалось подготовить библиотеку Chromium для каскада NaiveProxy.'
   caddy_cli "$candidate" version >/dev/null
   caddy_has_forwardproxy "$candidate" ||
     die 'Собранный Caddy не содержит http.handlers.forward_proxy.'
