@@ -27,6 +27,7 @@ jobs:
           go mod tidy
           CGO_ENABLED=0 go test -tags=with_purego ./...
           go test -race -tags=with_purego ./...
+          go test -tags=with_purego -run "^$" -bench "CredentialLookup|ParallelAccounting|OutboundMatch" -benchmem -benchtime=100ms .
       - name: Build Caddy with vendored forwardproxy
         run: |
           go install github.com/caddyserver/xcaddy/cmd/xcaddy@v0.4.5
@@ -122,6 +123,7 @@ jobs:
             done
           )
           go test -race ./...
+          go test -run "^$" -bench "IncrementalExport|UserDirectory" -benchmem -benchtime=1x ./internal/clientconfig ./cmd/manager-bridge
           go build -o "$RUNNER_TEMP/naiveproxy-panel-pinned" .
           go build -o "$RUNNER_TEMP/naiveproxy-manager-bridge-pinned" ./cmd/manager-bridge
       - name: Validate generated sing-box profiles with official cores
