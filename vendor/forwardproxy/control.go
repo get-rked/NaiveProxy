@@ -229,6 +229,7 @@ func (s *accountingStore) updateCounters(c liveChange) error {
         delete(s.activeClients,c.Username)
         s.counters.Delete(c.Username)
     }
-    s.changed=true
+    s.invalidateUsageLocked(c.Username)
+    if c.NewUsername != "" { s.invalidateUsageLocked(c.NewUsername) }
     return nil
 }

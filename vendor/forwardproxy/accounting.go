@@ -10,7 +10,6 @@ import (
 	"net/http"
  "strings"
 	"os"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -447,7 +446,7 @@ func (s *accountingStore) session(username string, delta int64, remoteIP, userAg
 	trimHistory(&value)
  syncLastDeviceMetadata(&value)
  s.users[username] = value
- s.changed=true
+ s.invalidateUsageLocked(username)
  return nil
 }
 func (s *accountingStore) snapshot() map[string]accountUsage {
@@ -460,14 +459,9 @@ func (s *accountingStore) snapshot() map[string]accountUsage {
 func (s *accountingStore) persistLocked() error {
 	if s.path == "" { return nil }
 	for name, u := range s.users { s.users[name] = s.mergeTrafficLocked(name, u) }
-	tmp, err := os.CreateTemp(filepath.Dir(s.path), ".traffic-usage-*"); if err != nil { return err }
-	name := tmp.Name(); defer os.Remove(name)
-	if err := tmp.Chmod(0600); err != nil { tmp.Close(); return err }
-	if err := json.NewEncoder(tmp).Encode(accountUsageDocument{Users:s.users}); err != nil { tmp.Close(); return err }
-	if err := tmp.Sync(); err != nil { tmp.Close(); return err }
-	if err := tmp.Close(); err != nil { return err }
-	if err := os.Rename(name, s.path); err != nil { return err }
-		return nil
+	data, err := json.Marshal(accountUsageDocument{Users:s.users})
+	if err != nil { return err }
+	return publishUsage(s.path, append(data, '\n'))
 }
 
 type quotaTracker struct { key []byte; revoked chan struct{}; mu sync.Mutex; store *accountingStore; username string; policyPath string; limit int64; policyChecked time.Time; cachedPolicy accountPolicy; stop func(); stopOnce sync.Once }

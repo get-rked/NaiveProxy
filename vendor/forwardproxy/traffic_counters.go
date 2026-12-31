@@ -119,6 +119,6 @@ func (s *accountingStore) recordBytes(name string, reserved, n int64, direction 
 		c.down += n
 	}
 	c.activity = time.Now().UTC()
-	s.trafficDirty.Store(true)
+	if !s.trafficDirty.Load() { s.trafficDirty.Store(true) }
 	return nil
 }

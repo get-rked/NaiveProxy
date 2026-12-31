@@ -15,6 +15,8 @@ type geoJob struct { user, ip, agent string }
 type runtimeState struct {
     health healthGrant
     routes *routeManager
+    rows map[string]usageRow // owned by writer
+    metadataDirty map[string]bool // protected by mu
     changed bool // protected by accountingStore.mu
     writer sync.Mutex
     geoJobs chan geoJob
@@ -57,25 +59,6 @@ func trimHistory(v *accountUsage) bool {
     return true
 }
 
-// Serialize writers, but never perform JSON encoding, sync or rename under mu.
-func (s *accountingStore) flush() error {
-    s.writer.Lock()
-    defer s.writer.Unlock()
-    s.mu.Lock()
-    if !s.trafficDirty.Swap(false) && !s.changed { s.mu.Unlock(); return nil }
-    snap:=&accountingStore{path:s.path,users:make(map[string]accountUsage,len(s.users))}
-    for name,v:=range s.users { snap.users[name]=cloneUsage(s.mergeTrafficLocked(name, v)) }
-    s.changed=false
-    s.mu.Unlock()
-    err:=snap.persistLocked()
-    if err!=nil {
-        s.mu.Lock()
-        s.changed=true
-        s.mu.Unlock()
-    }
-    return err
-}
-
 func (s *accountingStore) enqueueGeo(user,ip,agent string) {
     if ip=="" { return }
     select {
@@ -101,7 +84,7 @@ func (s *accountingStore) enrich(job geoJob) {
         if info.ASOrganization!="" { d.ASOrganization=info.ASOrganization }
         syncLastDeviceMetadata(&v)
         s.users[job.user]=v
-        s.changed=true
+        s.invalidateUsageLocked(job.user)
         return
     }
 }

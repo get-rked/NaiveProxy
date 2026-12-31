@@ -298,22 +298,32 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 	if h.AuthCredentials != nil {
 		username, authErr = h.checkCredentials(r)
 	}
-	if authErr == nil && username != "" {
-		policy, policyErr := h.accounting.policy(h.PolicyFile, username)
-		if policyErr != nil { authErr = policyErr } else if h.accounting != nil {
-			if policy.TrafficLimitBytes > 0 && h.accounting.usedBytes(username) >= policy.TrafficLimitBytes { authErr = errTrafficLimitReached }
-			if authErr == nil {
+	if authErr == nil && username != "" && h.accounting != nil {
+		policy, err := h.accounting.policy(h.PolicyFile, username)
+		if err != nil {
+			authErr = err
+		} else {
+			tracker = &quotaTracker{store:h.accounting, username:username, policyPath:h.PolicyFile,
+				limit:policy.TrafficLimitBytes, policyChecked:time.Now(), cachedPolicy:policy}
+			// Register before opening a counter so an in-flight deletion cannot
+			// recreate an already retired account in the accounting directory.
+			if h.LiveUsers {
+				if !h.accounting.register(tracker, r.Header.Get("Proxy-Authorization")) {
+					return caddyhttp.Error(http.StatusProxyAuthRequired, errors.New("credentials revoked"))
+				}
+				defer h.accounting.unregister(tracker)
+			}
+			if policy.TrafficLimitBytes > 0 && h.accounting.usedBytes(username) >= policy.TrafficLimitBytes {
+				authErr = errTrafficLimitReached
+				tracker = nil
+			} else {
 				h.accounting.setPolicyLimit(username, policy.TrafficLimitBytes)
-				tracker = &quotaTracker{store:h.accounting, username:username, policyPath:h.PolicyFile, limit:policy.TrafficLimitBytes, policyChecked:time.Now(), cachedPolicy:policy}
-				if h.LiveUsers {
-                    if !h.accounting.register(tracker,r.Header.Get("Proxy-Authorization")) {
-                        return caddyhttp.Error(http.StatusProxyAuthRequired,errors.New("credentials revoked"))
-                    }
-                    defer h.accounting.unregister(tracker)
-                }
-                remoteIP:=clientIPFromRequest(r)
-   userAgent:=r.UserAgent()
-   if err := h.accounting.session(username,1,remoteIP,userAgent);err!=nil{authErr=err}else{defer h.accounting.session(username,-1,remoteIP,userAgent)}
+				remoteIP, agent := clientIPFromRequest(r), r.UserAgent()
+				if err := h.accounting.session(username, 1, remoteIP, agent); err != nil {
+					authErr = err
+				} else {
+					defer h.accounting.session(username, -1, remoteIP, agent)
+				}
 			}
 		}
 	}
