@@ -22,11 +22,11 @@ import (
 
 type routeUser struct{}
 type exitSpec struct {
-	Transport string `json:"Transport,omitempty"`
+	Transport                                                    string `json:"Transport,omitempty"`
 	AllowedIPs                                                   string `json:"AllowedIPs,omitempty"`
 	MTU                                                          int    `json:"MTU,omitempty"`
 	PersistentKeepalive                                          *int   `json:"PersistentKeepalive,omitempty"`
-	DisablePadding bool `json:"DisablePadding,omitempty"`
+	DisablePadding                                               bool   `json:"DisablePadding,omitempty"`
 	UOT                                                          uint8  `json:"UOT,omitempty"`
 	TFO                                                          bool   `json:"TFO,omitempty"`
 	Name, Type, Endpoint, Username, Secret, PublicKey, Addresses string
@@ -64,7 +64,7 @@ var services = map[string][]string{
 }
 
 type exitStatus struct {
-	LastTransport string `json:"LastTransport,omitempty"`
+	LastTransport           string `json:"LastTransport,omitempty"`
 	Error4, Error6          string
 	PeerIP, DNS4, DNS6      string
 	Error                   string
@@ -89,12 +89,12 @@ type routeExit struct {
 }
 type groupState struct {
 	routeGroup
-	seq atomic.Uint64
-	mu sync.Mutex
+	seq   atomic.Uint64
+	mu    sync.Mutex
 	order atomic.Pointer[[]string]
 }
 type routeTable struct {
-	index routeIndex
+	index   routeIndex
 	cfg     routeConfig
 	exits   map[string]*routeExit
 	groups  map[string]*groupState
@@ -277,10 +277,14 @@ func (t *routeTable) candidates(n string) []string {
 		return a[:1]
 	case "balance":
 		i := int((g.seq.Add(1) - 1) % uint64(len(a)))
-		if i == 0 { return a }
+		if i == 0 {
+			return a
+		}
 		return append(a[i:len(a):len(a)], a[:i]...)
 	case "urltest":
-		if order := g.order.Load(); order != nil { return *order }
+		if order := g.order.Load(); order != nil {
+			return *order
+		}
 		return t.rankGroup(g)
 	}
 	return a

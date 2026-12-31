@@ -94,11 +94,11 @@ type Handler struct {
 	// Access control list.
 	ACL []ACLRule `json:"acl,omitempty"`
 	// Managed installation security policy, independent of custom ACL order.
-	UOT bool `json:"uot_v2,omitempty"`
-	HardenedACL bool `json:"hardened_acl,omitempty"`
-	ACLPreset string `json:"acl_preset,omitempty"`
+	UOT            bool     `json:"uot_v2,omitempty"`
+	HardenedACL    bool     `json:"hardened_acl,omitempty"`
+	ACLPreset      string   `json:"acl_preset,omitempty"`
 	ProtectedHosts []string `json:"protected_hosts,omitempty"`
-	protectedIPs map[string]bool
+	protectedIPs   map[string]bool
 
 	// Ports to be allowed to connect to (if non-empty).
 	AllowedPorts []int `json:"allowed_ports,omitempty"`
@@ -113,12 +113,12 @@ type Handler struct {
 
 	// TODO: temporary/deprecated - we should try to reuse existing authentication modules instead!
 	AuthCredentials [][]byte `json:"auth_credentials,omitempty"` // slice with base64-encoded credentials
-	LiveUsers bool `json:"live_users,omitempty"`
- PolicyFile string `json:"policy_file,omitempty"`
-	UsageFile string `json:"usage_file,omitempty"`
-	accounting *accountingStore
-	lease *runtimeLease
-	released bool
+	LiveUsers       bool     `json:"live_users,omitempty"`
+	PolicyFile      string   `json:"policy_file,omitempty"`
+	UsageFile       string   `json:"usage_file,omitempty"`
+	accounting      *accountingStore
+	lease           *runtimeLease
+	released        bool
 }
 
 // CaddyModule returns the Caddy module information.
@@ -131,18 +131,24 @@ func (Handler) CaddyModule() caddy.ModuleInfo {
 
 // Provision ensures that h is set up properly before use.
 func (h *Handler) Cleanup() error {
-	if h.lease != nil { return h.releaseRuntime() }
+	if h.lease != nil {
+		return h.releaseRuntime()
+	}
 	if h.accounting != nil {
-        err:=h.accounting.close()
-        if m:=h.accounting.routes;m!=nil { if t:=m.current.Load();t!=nil{t.close()} }
-        return err
-    }
+		err := h.accounting.close()
+		if m := h.accounting.routes; m != nil {
+			if t := m.current.Load(); t != nil {
+				t.close()
+			}
+		}
+		return err
+	}
 	return nil
 }
 
 func (h *Handler) Provision(ctx caddy.Context) error {
 	h.logger = ctx.Logger(h)
-	socket:=os.Getenv("NAIVEPROXY_LIVE_SOCKET")
+	socket := os.Getenv("NAIVEPROXY_LIVE_SOCKET")
 	if h.LiveUsers && h.AuthCredentials == nil {
 		h.AuthCredentials = make([][]byte, 0)
 	}
@@ -177,7 +183,9 @@ func (h *Handler) Provision(ctx caddy.Context) error {
 		if h.Upstream != "" {
 			return errors.New("upstream is incompatible with mandatory hardened ACL")
 		}
-		if err := h.prepareProtectedDestinations(context.Background()); err != nil { return err }
+		if err := h.prepareProtectedDestinations(context.Background()); err != nil {
+			return err
+		}
 		// Do not permit a process environment proxy to bypass destination checks.
 		h.httpTransport.Proxy = nil
 	}
@@ -284,9 +292,9 @@ func (h *Handler) Provision(ctx caddy.Context) error {
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler) error {
-	healthToken:=r.Header.Get(healthHeader)
- r.Header.Del(healthHeader)
- // start by splitting the request host and port
+	healthToken := r.Header.Get(healthHeader)
+	r.Header.Del(healthHeader)
+	// start by splitting the request host and port
 	reqHost, _, err := net.SplitHostPort(r.Host)
 	if err != nil {
 		reqHost = r.Host // OK; probably just didn't have a port
@@ -303,8 +311,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 		if err != nil {
 			authErr = err
 		} else {
-			tracker = &quotaTracker{store:h.accounting, username:username, policyPath:h.PolicyFile,
-				limit:policy.TrafficLimitBytes, policyChecked:time.Now(), cachedPolicy:policy}
+			tracker = &quotaTracker{store: h.accounting, username: username, policyPath: h.PolicyFile,
+				limit: policy.TrafficLimitBytes, policyChecked: time.Now(), cachedPolicy: policy}
 			// Register before opening a counter so an in-flight deletion cannot
 			// recreate an already retired account in the accounting directory.
 			if h.LiveUsers {
@@ -356,7 +364,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 			fmt.Errorf("unsupported HTTP major version: %d", r.ProtoMajor))
 	}
 
-	ctx := context.WithValue(r.Context(),routeUser{},username)
+	ctx := context.WithValue(r.Context(), routeUser{}, username)
 	if !h.HideIP {
 		ctxHeader := make(http.Header)
 		for k, v := range r.Header {
@@ -380,12 +388,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 		if hostPort == "" {
 			hostPort = r.Host
 		}
-        if healthToken!="" {
-            if h.accounting==nil || !h.accounting.health.consume(r,hostPort,username,healthToken) {
-                return caddyhttp.Error(http.StatusForbidden,errors.New("invalid local health check"))
-            }
-            ctx=context.WithValue(ctx,directHealthKey{},true)
-        }
+		if healthToken != "" {
+			if h.accounting == nil || !h.accounting.health.consume(r, hostPort, username, healthToken) {
+				return caddyhttp.Error(http.StatusForbidden, errors.New("invalid local health check"))
+			}
+			ctx = context.WithValue(ctx, directHealthKey{}, true)
+		}
 
 		// HTTP CONNECT Fast Open: Directly responds with a 200 OK
 		// before attempting to connect to origin to reduce response latency.
@@ -452,7 +460,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 	r.RequestURI = ""
 
 	removeHopByHop(r.Header)
-	if tracker != nil && r.Body != nil { r.Body = accountingReadCloser{ReadCloser:r.Body, tracker:tracker, direction:"upload"} }
+	if tracker != nil && r.Body != nil {
+		r.Body = accountingReadCloser{ReadCloser: r.Body, tracker: tracker, direction: "upload"}
+	}
 
 	if !h.HideIP {
 		r.Header.Add("Forwarded", "for=\""+r.RemoteAddr+"\"")
@@ -481,13 +491,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 			}
 			r.Body, _ = r.GetBody()
 		}
-		transport:=h.httpTransport
-        if h.accounting!=nil && h.accounting.routes!=nil && h.accounting.routes.current.Load()!=nil {
-            // A pooled HTTP connection must never cross users or route revisions.
-            transport=transport.Clone()
-            transport.DisableKeepAlives=true
-        }
-        response, err = transport.RoundTrip(r.WithContext(ctx))
+		transport := h.httpTransport
+		if h.accounting != nil && h.accounting.routes != nil && h.accounting.routes.current.Load() != nil {
+			// A pooled HTTP connection must never cross users or route revisions.
+			transport = transport.Clone()
+			transport.DisableKeepAlives = true
+		}
+		response, err = transport.RoundTrip(r.WithContext(ctx))
 	} else {
 		// Upstream requests don't interact well with Transport: connections could always be
 		// reused, but Transport thinks they go to different Hosts, so it spawns tons of
@@ -523,7 +533,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 
 	if response != nil {
 		defer response.Body.Close()
-		if tracker != nil { response.Body = accountingReadCloser{ReadCloser:response.Body, tracker:tracker, direction:"download"} }
+		if tracker != nil {
+			response.Body = accountingReadCloser{ReadCloser: response.Body, tracker: tracker, direction: "download"}
+		}
 	}
 	if err != nil {
 		if _, ok := err.(caddyhttp.HandlerError); ok {
@@ -538,25 +550,30 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 
 func (h Handler) checkCredentials(r *http.Request) (string, error) {
 	pa := strings.Split(r.Header.Get("Proxy-Authorization"), " ")
-	if len(pa) != 2 { return "", errors.New("Proxy-Authorization is required! Expected format: <type> <credentials>") }
-	if strings.ToLower(pa[0]) != "basic" { return "", errors.New("auth type is not supported") }
-	credentials:=h.AuthCredentials
-    if h.LiveUsers {
-        h.accounting.authMu.RLock()
-        index := h.accounting.index
-        h.accounting.authMu.RUnlock()
-        name := credentialUser(pa[1])
-        if index.matches(name, []byte(pa[1])) {
-            r.Context().Value(caddy.ReplacerCtxKey).(*caddy.Replacer).Set("http.auth.user.id", name)
-            return name, nil
-        }
-        credentials = nil
-    }
-    for _, creds := range credentials {
+	if len(pa) != 2 {
+		return "", errors.New("Proxy-Authorization is required! Expected format: <type> <credentials>")
+	}
+	if strings.ToLower(pa[0]) != "basic" {
+		return "", errors.New("auth type is not supported")
+	}
+	credentials := h.AuthCredentials
+	if h.LiveUsers {
+		h.accounting.authMu.RLock()
+		index := h.accounting.index
+		h.accounting.authMu.RUnlock()
+		name := credentialUser(pa[1])
+		if index.matches(name, []byte(pa[1])) {
+			r.Context().Value(caddy.ReplacerCtxKey).(*caddy.Replacer).Set("http.auth.user.id", name)
+			return name, nil
+		}
+		credentials = nil
+	}
+	for _, creds := range credentials {
 		if subtle.ConstantTimeCompare(creds, []byte(pa[1])) == 1 {
 			buf := make([]byte, base64.StdEncoding.DecodedLen(len(creds)))
 			_, _ = base64.StdEncoding.Decode(buf, creds)
-			cred := string(buf); username := cred[:strings.IndexByte(cred, ':')]
+			cred := string(buf)
+			username := cred[:strings.IndexByte(cred, ':')]
 			repl := r.Context().Value(caddy.ReplacerCtxKey).(*caddy.Replacer)
 			repl.Set("http.auth.user.id", username)
 			return username, nil
@@ -565,11 +582,21 @@ func (h Handler) checkCredentials(r *http.Request) (string, error) {
 	repl := r.Context().Value(caddy.ReplacerCtxKey).(*caddy.Replacer)
 	buf := make([]byte, base64.StdEncoding.DecodedLen(len([]byte(pa[1]))))
 	n, err := base64.StdEncoding.Decode(buf, []byte(pa[1]))
-	if err != nil { repl.Set("http.auth.user.id", "invalidbase64:"+err.Error()); return "", err }
+	if err != nil {
+		repl.Set("http.auth.user.id", "invalidbase64:"+err.Error())
+		return "", err
+	}
 	if utf8.Valid(buf[:n]) {
-		cred := string(buf[:n]); i := strings.IndexByte(cred, ':')
-		if i >= 0 { repl.Set("http.auth.user.id", "invalid:"+cred[:i]) } else { repl.Set("http.auth.user.id", "invalidformat:"+cred) }
-	} else { repl.Set("http.auth.user.id", "invalid::") }
+		cred := string(buf[:n])
+		i := strings.IndexByte(cred, ':')
+		if i >= 0 {
+			repl.Set("http.auth.user.id", "invalid:"+cred[:i])
+		} else {
+			repl.Set("http.auth.user.id", "invalidformat:"+cred)
+		}
+	} else {
+		repl.Set("http.auth.user.id", "invalid::")
+	}
 	return "", errors.New("invalid credentials")
 }
 
@@ -644,28 +671,36 @@ match:
 
 	// This is net.Dial's default behavior: if the host resolves to multiple IP addresses,
 	// Dial will try each IP address in order until one succeeds
-    // Pin the selected exit across retries, including dual-stack DNS.
-    // A failed remote exit must not turn a second address into a direct dial.
-    var table *routeTable
-    if h.accounting!=nil && h.accounting.routes!=nil && ctx.Value(directHealthKey{})!=true {table=h.accounting.routes.current.Load()}
-    selected:=""
-    for _, ip := range IPs {
+	// Pin the selected exit across retries, including dual-stack DNS.
+	// A failed remote exit must not turn a second address into a direct dial.
+	var table *routeTable
+	if h.accounting != nil && h.accounting.routes != nil && ctx.Value(directHealthKey{}) != true {
+		table = h.accounting.routes.current.Load()
+	}
+	selected := ""
+	for _, ip := range IPs {
 		if !h.hostIsAllowed(host, ip) {
 			continue
 		}
 
-		address:=net.JoinHostPort(ip.String(),port)
-        if table!=nil {
-            user,_:=ctx.Value(routeUser{}).(string)
-            target:=table.choose(user,host,ip)
-            if target=="block"{return nil,caddyhttp.Error(http.StatusForbidden,noRoute)}
-            if selected!=""&&target!=selected{continue}
-            selected=target
-            conn,err=table.dialNetwork(ctx,network,target,address)
-            if err==nil{return conn,nil}
-            continue
-        }
-        conn, err = h.dialContext(ctx, network, address)
+		address := net.JoinHostPort(ip.String(), port)
+		if table != nil {
+			user, _ := ctx.Value(routeUser{}).(string)
+			target := table.choose(user, host, ip)
+			if target == "block" {
+				return nil, caddyhttp.Error(http.StatusForbidden, noRoute)
+			}
+			if selected != "" && target != selected {
+				continue
+			}
+			selected = target
+			conn, err = table.dialNetwork(ctx, network, target, address)
+			if err == nil {
+				return conn, nil
+			}
+			continue
+		}
+		conn, err = h.dialContext(ctx, network, address)
 		if err == nil {
 			return conn, nil
 		}
@@ -675,7 +710,9 @@ match:
 }
 
 func (h Handler) hostIsAllowed(hostname string, ip net.IP) bool {
-	if h.HardenedACL && (h.protectedHost(hostname) || h.hardenedIPDenied(ip)) { return false }
+	if h.HardenedACL && (h.protectedHost(hostname) || h.hardenedIPDenied(ip)) {
+		return false
+	}
 	for _, rule := range h.aclRules {
 		switch rule.tryMatch(ip, hostname) {
 		case aclDecisionDeny:
@@ -751,14 +788,22 @@ func serveHijack(w http.ResponseWriter, targetConn net.Conn, tracker *quotaTrack
 		if tracker != nil {
 			reserved, reserveErr := tracker.reserve(len(rbuf))
 			if reserveErr != nil || reserved != len(rbuf) {
-				if reserved > 0 { _ = tracker.commit(reserved, 0) }
+				if reserved > 0 {
+					_ = tracker.commit(reserved, 0)
+				}
 				_ = targetConn.Close()
 				return caddyhttp.Error(http.StatusForbidden, errTrafficLimitReached)
 			}
 			written, writeErr := targetConn.Write(rbuf)
-			if commitErr := tracker.commitDirection(reserved, written, "upload"); commitErr != nil { return commitErr }
-			if writeErr != nil { return writeErr }
-		} else if _, err := targetConn.Write(rbuf); err != nil { return err }
+			if commitErr := tracker.commitDirection(reserved, written, "upload"); commitErr != nil {
+				return commitErr
+			}
+			if writeErr != nil {
+				return writeErr
+			}
+		} else if _, err := targetConn.Write(rbuf); err != nil {
+			return err
+		}
 	}
 	err = brw.Flush()
 	if err != nil {
@@ -775,16 +820,30 @@ func dualStreamAccounted(target net.Conn, clientReader io.ReadCloser, clientWrit
 		tracker.stop = func() {
 			_ = originalTarget.Close()
 			_ = originalReader.Close()
-			if closer, ok := originalWriter.(io.Closer); ok { _ = closer.Close() }
+			if closer, ok := originalWriter.(io.Closer); ok {
+				_ = closer.Close()
+			}
 		}
-		if tracker.revoked!=nil {
-            done:=make(chan struct{})
-            defer close(done)
-            go func(){ select { case <-tracker.revoked: tracker.abort(); case <-done: } }()
-        }
-        target = accountingConn{Conn:target, tracker:tracker, direction:"download"}
-		if conn, ok := clientReader.(net.Conn); ok { clientReader = accountingReadCloser{ReadCloser:conn, tracker:tracker, direction:"upload"} } else { clientReader = accountingReadCloser{ReadCloser:clientReader, tracker:tracker, direction:"upload"} }
-		if conn, ok := clientWriter.(net.Conn); ok { clientWriter = accountingConn{Conn:conn, tracker:tracker} }
+		if tracker.revoked != nil {
+			done := make(chan struct{})
+			defer close(done)
+			go func() {
+				select {
+				case <-tracker.revoked:
+					tracker.abort()
+				case <-done:
+				}
+			}()
+		}
+		target = accountingConn{Conn: target, tracker: tracker, direction: "download"}
+		if conn, ok := clientReader.(net.Conn); ok {
+			clientReader = accountingReadCloser{ReadCloser: conn, tracker: tracker, direction: "upload"}
+		} else {
+			clientReader = accountingReadCloser{ReadCloser: clientReader, tracker: tracker, direction: "upload"}
+		}
+		if conn, ok := clientWriter.(net.Conn); ok {
+			clientWriter = accountingConn{Conn: conn, tracker: tracker}
+		}
 	}
 	return dualStream(target, clientReader, clientWriter, padding)
 }

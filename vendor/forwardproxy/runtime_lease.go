@@ -13,10 +13,10 @@ import (
 // must be exactly one control listener, counter writer and route manager
 // for the managed service across both generations.
 type runtimeLease struct {
-	socket string
-	config []byte
-	store  *accountingStore
-	refs   int
+	socket    string
+	config    []byte
+	store     *accountingStore
+	refs      int
 	protected map[string]bool
 }
 

@@ -10,11 +10,11 @@ import (
 // Metadata and membership use store.mu. Streams of an existing account
 // only take its own lock. Lock order for snapshots is store.mu -> counter.mu.
 type trafficCounter struct {
-	mu sync.Mutex
-	used, up, down int64
+	mu              sync.Mutex
+	used, up, down  int64
 	reserved, limit int64
-	known bool
-	activity time.Time
+	known           bool
+	activity        time.Time
 }
 
 func (s *accountingStore) counter(name string) *trafficCounter {
@@ -119,6 +119,8 @@ func (s *accountingStore) recordBytes(name string, reserved, n int64, direction 
 		c.down += n
 	}
 	c.activity = time.Now().UTC()
-	if !s.trafficDirty.Load() { s.trafficDirty.Store(true) }
+	if !s.trafficDirty.Load() {
+		s.trafficDirty.Store(true)
+	}
 	return nil
 }
