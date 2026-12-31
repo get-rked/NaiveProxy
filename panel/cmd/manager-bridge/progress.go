@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
+	"time"
 	"io"
 	"os"
 	"strings"
@@ -64,4 +66,23 @@ func (b bridge) mayInterrupt(encoded []byte) bool {
 		next.ListenPort!=nil && *next.ListenPort!=server.ListenPort ||
 		next.HTTP3!=nil && *next.HTTP3!=server.HTTP3 ||
 		next.UOT!=nil && *next.UOT!=server.UOT
+}
+
+// Synchronous writes have no operation record. Keep the high-frequency
+// read paths quiet and never log parameters or untrusted operation names.
+func logChangeDuration(w io.Writer,op string,ok bool,elapsed time.Duration) {
+	switch op {
+	case "users.update","users.subscription.rotate","panel-bans.unban",
+		"audit.policy.set","audit.clear","outbounds.update","routing.update",
+		"wgcf.start","outbounds.wireguard":
+	case "users.create","users.edit","users.delete","users.rename","users.rotate",
+		"users.reset-traffic","connection.update","decoy.update","acl.update",
+		"backups.create","backups.restore","backups.delete":
+		if ok { return } // Accepted jobs log completion in setOperationResult.
+	default:
+		return
+	}
+	status:="succeeded"
+	if !ok { status="failed" }
+	fmt.Fprintf(w,"manager operation=%s status=%s elapsed_ms=%d\n",op,status,elapsed.Milliseconds())
 }

@@ -87,8 +87,9 @@ func (b bridge) startBackup(_ request,operation,id string)response{
  b.operations.mu.Lock()
  if b.operations.active{b.operations.mu.Unlock();return response{Error:"another manager operation is running"}}
  for key,j:=range b.operations.jobs{if now.Sub(j.Created)>10*time.Minute&&j.Status!="accepted"&&j.Status!="running"{delete(b.operations.jobs,key)}}
+ b.operations.makeRoom()
  if len(b.operations.jobs)>=128{b.operations.mu.Unlock();return response{Error:"operation history is full"}}
- b.operations.active=true;b.operations.jobs[opID]=operationRecord{ID:opID,Status:"accepted",BackupID:id,Created:now};b.operations.mu.Unlock()
+ b.operations.active=true;b.operations.jobs[opID]=operationRecord{Operation:operation,ID:opID,Status:"accepted",BackupID:id,Created:now};b.operations.mu.Unlock()
  go b.runBackup(opID,operation,id)
  return response{OK:true,Data:map[string]string{"operation_id":opID,"status":"accepted","backup_id":id}}
 }

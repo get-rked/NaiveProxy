@@ -649,3 +649,27 @@ func TestUserPresenceFromTrafficSnapshot(t *testing.T) {
 		}
 	}
 }
+
+func TestOperationProgressAndTiming(t *testing.T) {
+	r := newOperationRegistry()
+	r.jobs["a"] = operationRecord{Status:"running"}
+	sink:=progressSink{reg:r,id:"a"}
+	_,_ = sink.Write([]byte("NP_PHA"))
+	_,_ = sink.Write([]byte("SE=export\nNP_PHASE=secret-value\nother output\n"))
+	if r.jobs["a"].Phase!="export" { t.Fatal("unexpected progress token") }
+	var out bytes.Buffer
+	logChangeDuration(&out,"users.list",true,time.Second)
+	logChangeDuration(&out,"users.edit",true,time.Second)
+	logChangeDuration(&out,"unexpected\\nsecret",false,time.Second)
+	logChangeDuration(&out,"users.update",true,38*time.Millisecond)
+	if out.String()!="manager operation=users.update status=succeeded elapsed_ms=38\n" {
+		t.Fatal("duplicate, invalid or missing command durations")
+	}
+	for i:=1;i<128;i++ {
+		r.jobs[fmt.Sprint(i)] = operationRecord{Status:"succeeded",Created:time.Unix(int64(i),0)}
+	}
+	r.makeRoom()
+	if _,old:=r.jobs["1"];old || len(r.jobs)!=127 || r.jobs["a"].Status!="running" {
+		t.Fatal("history did not retire only the oldest completed job")
+	}
+}

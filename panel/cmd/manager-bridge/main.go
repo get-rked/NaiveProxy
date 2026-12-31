@@ -73,6 +73,7 @@ type statusSnapshot struct {
 }
 
 type operationRecord struct {
+	Operation string
 	Phase string
 	Elapsed time.Duration
 	ID string
@@ -271,7 +272,7 @@ func (b bridge) startConnectionChange(req request) response {
 		return response{Error: "operation history is full; retry later"}
 	}
 	b.operations.active = true
-	b.operations.jobs[id] = operationRecord{ID: id, Status: "accepted", Created: now}
+	b.operations.jobs[id] = operationRecord{Operation:req.Operation, ID: id, Status: "accepted", Created: now}
 	b.operations.mu.Unlock()
 	go b.runConnectionChange(id, encoded)
 	return response{OK: true, Data: map[string]string{
@@ -404,7 +405,7 @@ func (b bridge) startUserChange(req request) response {
 		return response{Error: "operation history is full; retry later"}
 	}
 	b.operations.active = true
-	b.operations.jobs[id] = operationRecord{ID: id, Status: "accepted", Username: payload.Username, Created: now}
+	b.operations.jobs[id] = operationRecord{Operation:req.Operation, ID: id, Status: "accepted", Username: payload.Username, Created: now}
 	b.operations.mu.Unlock()
 
 	op := req.Operation
@@ -487,7 +488,7 @@ func (b bridge) setOperationResult(id, status, message string) {
 	job.Status = status
 	if status=="succeeded" || status=="failed" {
 		job.Elapsed = time.Since(job.Created)
-		fmt.Fprintf(os.Stderr,"manager operation %.12s %s elapsed_ms=%d\n",id,status,job.Elapsed.Milliseconds())
+		fmt.Fprintf(os.Stderr,"manager operation=%s id=%.12s status=%s elapsed_ms=%d\n",job.Operation,id,status,job.Elapsed.Milliseconds())
 	}
 	job.Error = message
 	b.operations.jobs[id] = job
@@ -874,7 +875,9 @@ func serveConnection(conn net.Conn, b bridge) {
 	if len(line)>maxMessageSize && req.Operation!="decoy.update" {
   _=json.NewEncoder(conn).Encode(response{Error:"invalid request"});return
  }
+ started:=time.Now()
  result:=b.handle(req)
+ logChangeDuration(os.Stderr,req.Operation,result.OK,time.Since(started))
  b.auditRequest(conn,req,result)
  _ = json.NewEncoder(conn).Encode(result)
 }
