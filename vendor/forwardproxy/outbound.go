@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -91,8 +90,11 @@ type routeExit struct {
 type groupState struct {
 	routeGroup
 	seq atomic.Uint64
+	mu sync.Mutex
+	order atomic.Pointer[[]string]
 }
 type routeTable struct {
+	index routeIndex
 	cfg     routeConfig
 	exits   map[string]*routeExit
 	groups  map[string]*groupState
@@ -208,6 +210,7 @@ func (m *routeManager) compile(raw []byte) (*routeTable, error) {
 			return nil, invalidRoute
 		}
 	}
+	t.buildIndex()
 	return t, nil
 }
 
@@ -263,76 +266,22 @@ func (t *routeTable) drain(next *routeTable) {
 	}
 }
 func domainMatches(h, d string) bool { return h == d || strings.HasSuffix(h, "."+d) }
-func (t *routeTable) choose(user, host string, ip net.IP) string {
-	host = canonicalACLHost(host)
-	addr, _ := netip.AddrFromSlice(ip)
-	forced := t.cfg.Users[user]
-	var country string
-	for _, r := range t.cfg.Rules {
-		if r.Disabled {
-			continue
-		}
-		k, v, _ := strings.Cut(r.Match, ":")
-		match := false
-		switch k {
-		case "domain":
-			match = domainMatches(host, v)
-		case "service":
-			for _, d := range services[v] {
-				if domainMatches(host, d) {
-					match = true
-					break
-				}
-			}
-		case "cidr":
-			match = r.prefix.Contains(addr.Unmap())
-		case "geo":
-			if country == "" {
-				var record struct {
-					Country struct {
-						Code string `maxminddb:"iso_code"`
-					} `maxminddb:"country"`
-				}
-				if t.country.Lookup(ip, &record) != nil || record.Country.Code == "" {
-					return "block"
-				}
-				country = strings.ToLower(record.Country.Code)
-			}
-			match = country == v
-		}
-		if match {
-			if forced != "" && r.Target != "block" {
-				continue
-			}
-			return r.Target
-		}
-	}
-	if forced != "" {
-		return forced
-	}
-	return t.cfg.Default
-}
 func (t *routeTable) candidates(n string) []string {
 	g := t.groups[n]
 	if g == nil {
 		return []string{n}
 	}
-	a := append([]string(nil), g.Members...)
+	a := g.Members
 	switch g.Mode {
 	case "manual":
 		return a[:1]
 	case "balance":
 		i := int((g.seq.Add(1) - 1) % uint64(len(a)))
-		return append(a[i:], a[:i]...)
+		if i == 0 { return a }
+		return append(a[i:len(a):len(a)], a[:i]...)
 	case "urltest":
-		cost := map[string]int64{}
-		for _, name := range a {
-			cost[name] = 1 << 62
-			if s := t.exits[name].status.Load(); s != nil && s.Online {
-				cost[name] = s.Latency
-			}
-		}
-		sort.SliceStable(a, func(i, j int) bool { return cost[a[i]] < cost[a[j]] })
+		if order := g.order.Load(); order != nil { return *order }
+		return t.rankGroup(g)
 	}
 	return a
 }

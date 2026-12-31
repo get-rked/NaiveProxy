@@ -31,6 +31,7 @@ type runtimeState struct {
     authMu sync.RWMutex
     blocked map[string]bool
     credentials [][]byte
+    index credentialIndex
     sessions map[*quotaTracker]struct{}
 }
 
@@ -61,11 +62,10 @@ func (s *accountingStore) flush() error {
     s.writer.Lock()
     defer s.writer.Unlock()
     s.mu.Lock()
-    if !s.changed { s.mu.Unlock(); return nil }
+    if !s.trafficDirty.Swap(false) && !s.changed { s.mu.Unlock(); return nil }
     snap:=&accountingStore{path:s.path,users:make(map[string]accountUsage,len(s.users))}
-    for name,v:=range s.users { snap.users[name]=cloneUsage(v) }
+    for name,v:=range s.users { snap.users[name]=cloneUsage(s.mergeTrafficLocked(name, v)) }
     s.changed=false
-    s.dirtyBytes=0
     s.mu.Unlock()
     err:=snap.persistLocked()
     if err!=nil {

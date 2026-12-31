@@ -193,6 +193,9 @@ func (t *routeTable) runProbe(parent context.Context, e *routeExit) {
 	}
 	s.Checked = start.Unix()
 	e.status.Store(&s)
+	for _, g := range t.groups {
+		if g.Mode == "urltest" { t.rankGroup(g) }
+	}
 }
 
 func combineTraces(v4, v6 exitStatus) exitStatus {

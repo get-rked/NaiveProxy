@@ -62,6 +62,7 @@ func (h *Handler) acquireRuntime(socket string) error {
 	s.reloadPolicies()
 	if h.LiveUsers {
 		s.credentials = h.AuthCredentials
+		s.index = indexCredentials(s.credentials)
 		s.sessions = make(map[*quotaTracker]struct{})
 	}
 	if shared {

@@ -2,6 +2,7 @@ package forwardproxy
 
 import (
     "crypto/subtle"
+    "encoding/base64"
     "encoding/json"
     "errors"
     "io"
@@ -48,16 +49,39 @@ func (s *accountingStore) serveControl() {
     }
 }
 
-func containsCredential(creds [][]byte, key []byte) bool {
-    for _,v:=range creds { if subtle.ConstantTimeCompare(v,key)==1 { return true } }
-    return false
+// Live credentials are immutable until the next complete table is published.
+// Never use a secret as a map key. Always compare the original encoded value.
+type credentialIndex map[string][]byte
+
+func credentialUser(token string) string {
+    raw, err := base64.StdEncoding.DecodeString(token)
+    if err != nil { return "" }
+    name, _, ok := strings.Cut(string(raw), ":")
+    if !ok { return "" }
+    return name
 }
 
-func (s *accountingStore) register(q *quotaTracker,header string) bool {
+func indexCredentials(creds [][]byte) credentialIndex {
+    index := make(credentialIndex, len(creds))
+    for _, key := range creds {
+        if user := credentialUser(string(key)); user != "" {
+            index[user] = key
+        }
+    }
+    return index
+}
+
+func (index credentialIndex) matches(user string, key []byte) bool {
+    expected := index[user]
+    return len(expected) != 0 && subtle.ConstantTimeCompare(expected, key) == 1
+}
+
+func (s *accountingStore) register(q *quotaTracker, header string) bool {
+    _, token, _ := strings.Cut(header, " ")
+    if q.username == "" { q.username = credentialUser(token) }
     s.authMu.Lock()
     defer s.authMu.Unlock()
-    _,token,_:=strings.Cut(header," ")
-    if s.blocked[q.username] || !containsCredential(s.credentials,[]byte(token)) { return false }
+    if s.blocked[q.username] || !s.index.matches(q.username, []byte(token)) { return false }
     q.key=[]byte(token)
     q.revoked=make(chan struct{})
     s.sessions[q]=struct{}{}
@@ -80,6 +104,7 @@ func (s *accountingStore) applyChange(c liveChange) error {
         names[u[0]]=true
         next=append(next,EncodeAuthCredentials(u[0],u[1]))
     }
+    index := indexCredentials(next)
     switch c.Operation {
     case "users.rename":
         if names[c.Username] || !names[c.NewUsername] { return invalid }
@@ -106,7 +131,7 @@ func (s *accountingStore) applyChange(c liveChange) error {
     s.authMu.Lock()
     if moving { s.blocked=map[string]bool{c.Username:true,c.NewUsername:true} }
     for q:=range s.sessions {
-        if !containsCredential(next,q.key) {
+        if !index.matches(q.username, q.key) {
             select { case <-q.revoked: default: close(q.revoked) }
         }
     }
@@ -126,7 +151,13 @@ func (s *accountingStore) applyChange(c liveChange) error {
             }
             s.authMu.RUnlock()
             s.mu.Lock()
-            ready:=!active && s.users[c.Username].ActiveSessions==0 && s.reserved[c.Username]==0
+            ready:=!active && s.users[c.Username].ActiveSessions==0
+            if v, ok := s.counters.Load(c.Username); ok {
+                counter := v.(*trafficCounter)
+                counter.mu.Lock()
+                ready = ready && counter.reserved == 0
+                counter.mu.Unlock()
+            }
             s.mu.Unlock()
             if ready { break }
             if time.Now().After(deadline) { return errors.New("sessions still draining") }
@@ -145,9 +176,10 @@ func (s *accountingStore) applyChange(c liveChange) error {
     }
     s.authMu.Lock()
     s.credentials=next
+    s.index=index
     // Also cover sessions registered during a password rotation.
     for q:=range s.sessions {
-        if !containsCredential(next,q.key) {
+        if !index.matches(q.username, q.key) {
             select { case <-q.revoked: default: close(q.revoked) }
         }
     }
@@ -178,7 +210,15 @@ func (s *accountingStore) updateCounters(c liveChange) error {
     s.mu.Lock()
     defer s.mu.Unlock()
     if c.Operation=="users.reset-traffic" {
-        v:=s.users[c.Username]
+        v:=s.mergeTrafficLocked(c.Username, s.users[c.Username])
+        if value, ok := s.counters.Load(c.Username); ok {
+            counter := value.(*trafficCounter)
+            counter.mu.Lock()
+            counter.used -= old.UsedBytes
+            counter.up -= old.UploadedBytes
+            counter.down -= old.DownloadedBytes
+            counter.mu.Unlock()
+        }
         v.UsedBytes-=old.UsedBytes
         v.UploadedBytes-=old.UploadedBytes
         v.DownloadedBytes-=old.DownloadedBytes
@@ -187,9 +227,7 @@ func (s *accountingStore) updateCounters(c liveChange) error {
         if c.Operation=="users.rename" { s.users[c.NewUsername]=old }
         delete(s.users,c.Username)
         delete(s.activeClients,c.Username)
-        delete(s.policyKnown,c.Username)
-        delete(s.policyLimits,c.Username)
-        delete(s.reserved,c.Username)
+        s.counters.Delete(c.Username)
     }
     s.changed=true
     return nil

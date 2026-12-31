@@ -301,8 +301,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 	if authErr == nil && username != "" {
 		policy, policyErr := h.accounting.policy(h.PolicyFile, username)
 		if policyErr != nil { authErr = policyErr } else if h.accounting != nil {
-			usage := h.accounting.usage(username)
-			if policy.TrafficLimitBytes > 0 && usage.UsedBytes >= policy.TrafficLimitBytes { authErr = errTrafficLimitReached }
+			if policy.TrafficLimitBytes > 0 && h.accounting.usedBytes(username) >= policy.TrafficLimitBytes { authErr = errTrafficLimitReached }
 			if authErr == nil {
 				h.accounting.setPolicyLimit(username, policy.TrafficLimitBytes)
 				tracker = &quotaTracker{store:h.accounting, username:username, policyPath:h.PolicyFile, limit:policy.TrafficLimitBytes, policyChecked:time.Now(), cachedPolicy:policy}
@@ -534,8 +533,14 @@ func (h Handler) checkCredentials(r *http.Request) (string, error) {
 	credentials:=h.AuthCredentials
     if h.LiveUsers {
         h.accounting.authMu.RLock()
-        credentials=h.accounting.credentials
+        index := h.accounting.index
         h.accounting.authMu.RUnlock()
+        name := credentialUser(pa[1])
+        if index.matches(name, []byte(pa[1])) {
+            r.Context().Value(caddy.ReplacerCtxKey).(*caddy.Replacer).Set("http.auth.user.id", name)
+            return name, nil
+        }
+        credentials = nil
     }
     for _, creds := range credentials {
 		if subtle.ConstantTimeCompare(creds, []byte(pa[1])) == 1 {

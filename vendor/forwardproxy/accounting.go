@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -185,7 +186,7 @@ func firstValidForwardedIP(value string) string {
 
 type accountingStore struct {
  runtimeState
- mu sync.Mutex; path string; geoIP *geoIPResolver; users map[string]accountUsage; activeClients map[string]map[string]int64; reserved map[string]int64; policyLimits map[string]int64; policyKnown map[string]bool; dirtyBytes int64; lastPersist time.Time; flushStop chan struct{}; flushDone chan struct{}; flushStartOnce sync.Once; flushCloseOnce sync.Once; flushErr error }
+ mu sync.Mutex; path string; geoIP *geoIPResolver; users map[string]accountUsage; activeClients map[string]map[string]int64; counters sync.Map; trafficDirty atomic.Bool; flushStop chan struct{}; flushDone chan struct{}; flushStartOnce sync.Once; flushCloseOnce sync.Once; flushErr error }
 
 func syncLastDeviceMetadata(usage *accountUsage) {
  if usage == nil || len(usage.ActiveDeviceDetails) == 0 { return }
@@ -216,7 +217,7 @@ func newAccountingStore(path string) (*accountingStore, error) {
 func openStore(path string, writable bool) (*accountingStore, error) {
 	geoIP, geoErr := openGeoIPResolver()
 	if geoErr != nil { return nil, fmt.Errorf("initialize GeoIP resolver: %w", geoErr) }
-	s := &accountingStore{path:path, geoIP:geoIP, users:make(map[string]accountUsage), activeClients:make(map[string]map[string]int64), reserved:make(map[string]int64), policyLimits:make(map[string]int64), policyKnown:make(map[string]bool), lastPersist:time.Now()}
+	s := &accountingStore{path:path, geoIP:geoIP, users:make(map[string]accountUsage), activeClients:make(map[string]map[string]int64)}
 	s.geoJobs = make(chan geoJob,512)
  if path == "" { return s, nil }
 	info, err := os.Lstat(path)
@@ -321,7 +322,7 @@ func (s *accountingStore) close() error {
 }
 
 func (s *accountingStore) usage(username string) accountUsage {
-	s.mu.Lock(); defer s.mu.Unlock(); return cloneUsage(s.users[username])
+	s.mu.Lock(); defer s.mu.Unlock(); return cloneUsage(s.mergeTrafficLocked(username, s.users[username]))
 }
 func parseClientDetails(userAgent string) (app, version, osName string) {
 	ua := strings.TrimSpace(userAgent)
@@ -449,66 +450,16 @@ func (s *accountingStore) session(username string, delta int64, remoteIP, userAg
  s.changed=true
  return nil
 }
-func (s *accountingStore) setPolicyLimit(username string, limit int64) {
-	s.mu.Lock()
-	s.policyLimits[username] = limit
-	s.policyKnown[username] = true
-	s.mu.Unlock()
-}
-
-func (s *accountingStore) reserve(username string, requested int, limit int64) (int, error) {
-	if requested <= 0 { return 0, nil }
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.policyKnown[username] { limit = s.policyLimits[username] } else { s.policyLimits[username] = limit; s.policyKnown[username] = true }
-	if limit > 0 {
-		used := s.users[username].UsedBytes
-		remaining := limit - used - s.reserved[username]
-		if remaining <= 0 { return 0, errTrafficLimitReached }
-		if int64(requested) > remaining { requested = int(remaining) }
-	}
-	s.reserved[username] += int64(requested)
-	return requested, nil
-}
-
-func (s *accountingStore) commit(username string, reserved, actual int) error { return s.commitDirection(username,reserved,actual,"") }
-func (s *accountingStore) commitDirection(username string,reserved,actual int,direction string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.reserved[username] -= int64(reserved)
-	if s.reserved[username] < 0 { s.reserved[username] = 0 }
-	if actual <= 0 { return nil }
-	value := s.users[username]
-	if value.UsedBytes > int64(^uint64(0)>>1)-int64(actual) { return errors.New("traffic counter overflow") }
-	value.LastActivity = time.Now().UTC()
-	value.UsedBytes += int64(actual)
-	if direction == "upload" { value.UploadedBytes += int64(actual) } else if direction == "download" { value.DownloadedBytes += int64(actual) }
-	s.users[username] = value
-	s.dirtyBytes += int64(actual)
-	s.changed=true
-	return nil
-}
-
-func (s *accountingStore) addBytes(username string, count int64) error {
-	if username == "" || count <= 0 { return nil }
-	s.mu.Lock(); defer s.mu.Unlock()
-	value := s.users[username]
-	if value.UsedBytes > int64(^uint64(0)>>1)-count { return errors.New("traffic counter overflow") }
-	value.LastActivity = time.Now().UTC()
-	value.UsedBytes += count; s.users[username] = value
-	s.dirtyBytes += count
-	s.changed=true
-	return nil
-}
 func (s *accountingStore) snapshot() map[string]accountUsage {
 	s.mu.Lock(); defer s.mu.Unlock()
 	result := make(map[string]accountUsage, len(s.users))
-	for username, value := range s.users { result[username] = cloneUsage(value) }
+	for username, value := range s.users { result[username] = cloneUsage(s.mergeTrafficLocked(username, value)) }
 	return result
 }
 // Only used during initialization and by a detached snapshot writer.
 func (s *accountingStore) persistLocked() error {
-	if s.path == "" { s.dirtyBytes = 0; s.lastPersist = time.Now(); return nil }
+	if s.path == "" { return nil }
+	for name, u := range s.users { s.users[name] = s.mergeTrafficLocked(name, u) }
 	tmp, err := os.CreateTemp(filepath.Dir(s.path), ".traffic-usage-*"); if err != nil { return err }
 	name := tmp.Name(); defer os.Remove(name)
 	if err := tmp.Chmod(0600); err != nil { tmp.Close(); return err }
@@ -516,9 +467,7 @@ func (s *accountingStore) persistLocked() error {
 	if err := tmp.Sync(); err != nil { tmp.Close(); return err }
 	if err := tmp.Close(); err != nil { return err }
 	if err := os.Rename(name, s.path); err != nil { return err }
-	s.dirtyBytes = 0
-	s.lastPersist = time.Now()
-	return nil
+		return nil
 }
 
 type quotaTracker struct { key []byte; revoked chan struct{}; mu sync.Mutex; store *accountingStore; username string; policyPath string; limit int64; policyChecked time.Time; cachedPolicy accountPolicy; stop func(); stopOnce sync.Once }
