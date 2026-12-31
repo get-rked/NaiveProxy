@@ -1328,6 +1328,28 @@ apply_firewall
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stdout.splitlines(), ["v2.11.4", "v2.11.4"])
 
+    def test_auto_parallelism_and_verified_tool_cache(self) -> None:
+        code = r"""
+export NAIVEPROXY_MANAGER_SOURCE_ONLY=1
+source "$1"
+[[ $(build_jobs 1000000 8) == 1 && $(build_jobs 2097152 8) == 2 ]]
+[[ $(build_jobs 4194304 8) == 4 && $(build_jobs 8388608 2) == 2 ]]
+CACHE_ROOT="$2/cache"
+mkdir "$CACHE_ROOT"
+calls=0
+download_file() { calls=$((calls+1)); printf hello >"$2"; }
+sha=$(printf hello | sha256sum | cut -d' ' -f1)
+verified_tool example "$2/first" "$sha"
+verified_tool example "$2/second" "$sha"
+[[ $calls == 1 ]]
+printf corrupt >"$CACHE_ROOT/$sha"
+verified_tool example "$2/third" "$sha"
+[[ $calls == 2 && $(cat "$2/third") == hello ]]
+"""
+        result = subprocess.run([str(BASH), "-c", code, "_", to_msys(SCRIPT), to_msys(self.temp)],
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_go_fetch_retries_only_transient_failures(self) -> None:
         tool = self.temp / "tool"
         calls = self.temp / "calls"
@@ -2004,7 +2026,11 @@ verify_manifest_drift
         self.assertIn('"$node_bin" "$npm_bin" test ||', panel_builder)
         self.assertLess(panel_builder.index('"$node_bin" "$npm_bin" test ||'),
                         panel_builder.index('"$node_bin" "$npm_bin" run build'))
-        self.assertIn('verify_download "$node_archive" "$node_sha"', panel_builder)
+        self.assertIn('verified_tool "https://nodejs.org/', panel_builder)
+        self.assertIn('"$node_archive" "$node_sha"', panel_builder)
+        helper = source.split("verified_tool() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn('verify_download "$file" "$digest"', helper)
+        self.assertIn('sha256sum "$cached"', helper)
         self.assertIn("Vite", panel_builder)
         self.assertIn('"$go_bin" test ./... -count=1 ||', panel_builder)
         self.assertLess(panel_builder.index('"$go_bin" test ./... -count=1 ||'),

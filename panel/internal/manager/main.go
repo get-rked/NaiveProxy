@@ -38,6 +38,13 @@ func dispatch(args []string) error {
 		if len(a) == 3 {
 			return panelStatus(a[0], a[1], a[2])
 		}
+	case "user-config":
+		if len(a) != 9 { return invalid }
+		base, err := currentBasePath(a[2])
+		if err != nil { return err }
+		a[2] = base
+		if err := panelStatus(a[0], a[1], a[8]); err != nil { return err }
+		return render(a[:8])
 	case "render":
 		return render(a)
 	case "legacy-clients":

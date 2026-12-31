@@ -1158,7 +1158,8 @@ try:
             old[dest] = None
         publish(dest, data, 0o644)
     run(client, "-t")
-    run("systemctl", "enable", "--now", unit)
+    if not running or run("systemctl", "is-enabled", "--quiet", unit, check=False).returncode:
+        run("systemctl", "enable", "--now", unit)
     for _ in range(30):
         if run(client, "ping", check=False).returncode == 0:
             break
@@ -1306,6 +1307,71 @@ cleanup_build_area() {
     { error 'Build root больше не принадлежит установщику; cleanup остановлен.'; return 1; }
   rm -rf --one-file-system -- "$BUILD_ROOT" || return 1
   BUILD_CLAIMED=0
+  trim_build_cache || warn 'Не удалось проверить размер кеша.'
+}
+
+# The build root is temporary. Keep verified downloads and compiler caches
+# separately, in a root-only directory outside backups and service data.
+build_cache_owned() {
+  local dir="${INSTALL_ROOT}/.build-cache"
+  [[ -d "$dir" && ! -L "$dir" && "$(stat -c '%u:%a' "$dir")" == 0:700 &&
+     -f "$dir/.owner" && ! -L "$dir/.owner" ]] && grep -Fxq "$APP_ID" "$dir/.owner"
+}
+
+clear_build_cache() {
+  if build_cache_owned; then
+    rm -rf --one-file-system -- "${INSTALL_ROOT}/.build-cache"
+  fi
+}
+
+trim_build_cache() {
+  local size free dir="${INSTALL_ROOT}/.build-cache"
+  build_cache_owned || return 0
+  size=$(du -skx "$dir" | awk '{print $1}') || return 1
+  free=$(df -Pk "$dir" | awk 'NR==2{print $4}') || return 1
+  if (( size > 2097152 || free < 4194304 )); then clear_build_cache; fi
+}
+
+prepare_build_cache() {
+  local dir="${INSTALL_ROOT}/.build-cache" part free
+  CACHE_ROOT=''
+  trim_build_cache || return 1
+  free=$(df -Pk "$INSTALL_ROOT" | awk 'NR==2{print $4}') || return 1
+  (( free >= 6291456 )) || return 0
+  if [[ ! -e "$dir" && ! -L "$dir" ]]; then
+    mkdir -m 0700 -- "$dir" || return 1
+    printf '%s\n' "$APP_ID" >"$dir/.owner" || return 1
+  fi
+  build_cache_owned || return 0
+  for part in npm gocache modules; do
+    [[ ! -L "$dir/$part" ]] || return 1
+    install -d -m 0700 -o root -g root -- "$dir/$part" || return 1
+  done
+  CACHE_ROOT=$dir
+}
+
+build_jobs() {
+  local ram=${1:-0} cores=${2:-1} jobs=1
+  if (( ram >= 8388608 )); then jobs=8
+  elif (( ram >= 4194304 )); then jobs=4
+  elif (( ram >= 2097152 )); then jobs=2
+  fi
+  if (( cores > 0 && cores < jobs )); then jobs=$cores; fi
+  printf '%s\n' "$jobs"
+}
+
+verified_tool() {
+  local url=$1 file=$2 digest=$3 cached="${CACHE_ROOT:-}/$3"
+  if [[ -n "${CACHE_ROOT:-}" && -f "$cached" && ! -L "$cached" ]] &&
+     [[ "$(sha256sum "$cached" | awk '{print $1}')" == "$digest" ]]; then
+    ln -- "$cached" "$file" || cp -- "$cached" "$file"
+    return
+  fi
+  download_file "$url" "$file" || return 1
+  verify_download "$file" "$digest" || return 1
+  if [[ -n "${CACHE_ROOT:-}" ]]; then
+    { rm -f -- "$cached" && ln -- "$file" "$cached"; } || warn 'Не удалось сохранить архив в кеше сборки.'
+  fi
 }
 
 ensure_build_root() {
@@ -1334,6 +1400,8 @@ ensure_build_root() {
     -name 'temporary-build.swap' -print0)
   find "$BUILD_ROOT" -mindepth 1 -maxdepth 1 ! -name '.owner' -exec rm -rf -- {} +
   BUILD_CLAIMED=1
+  BUILD_JOBS=$(build_jobs "$(awk '/MemAvailable:/{print $2}' /proc/meminfo)" "$(nproc)")
+  prepare_build_cache || die 'Не удалось подготовить безопасный каталог кеша.'
 }
 
 swap_file_is_active() {
@@ -1623,10 +1691,8 @@ prepare_source_built_caddy() {
   local xcaddy_url="https://github.com/caddyserver/xcaddy/releases/download/v${XCADDY_VERSION}/xcaddy_${XCADDY_VERSION}_linux_${go_arch}.tar.gz"
 
   info "Загружаю закреплённые Go ${GO_VERSION} и xcaddy ${XCADDY_VERSION}."
-  download_file "$go_url" "$go_archive"
-  verify_download "$go_archive" "$go_sha"
-  download_file "$xcaddy_url" "$xcaddy_archive"
-  verify_download "$xcaddy_archive" "$xcaddy_sha"
+  verified_tool "$go_url" "$go_archive" "$go_sha"
+  verified_tool "$xcaddy_url" "$xcaddy_archive" "$xcaddy_sha"
 
   install -d -m 0700 -- "${build_dir}/toolchain" "${build_dir}/xcaddy"
   tar -xzf "$go_archive" -C "${build_dir}/toolchain"
@@ -1666,11 +1732,12 @@ prepare_source_built_caddy() {
     export PATH="${GOROOT}/bin:${PATH}"
     export GOTOOLCHAIN=local
     export GOPATH="${build_dir}/gopath"
-    export GOCACHE="${build_dir}/gocache"
+    export GOCACHE="${CACHE_ROOT:-$build_dir}/gocache"
+    export GOMODCACHE="${CACHE_ROOT:-$build_dir}/modules"
     export GOTMPDIR="${build_dir}/go-tmp"
     export CGO_ENABLED=0
-    export GOMAXPROCS=1
-    export GOFLAGS='-p=1'
+    export GOMAXPROCS="$BUILD_JOBS"
+    export GOFLAGS="-p=$BUILD_JOBS"
     # xcaddy otherwise passes its own -tags, overriding tags in GOFLAGS.
     export XCADDY_GO_BUILD_FLAGS="-ldflags '-w -s' -trimpath -tags=nobadger,nomysql,nopgx,with_purego"
     bash "${module_dir}/prepare-cronet.sh" "${build_dir}/caddy-candidate.cronet.so"
@@ -1748,8 +1815,7 @@ prepare_panel_binary() {
     go_bin="${go_root}/bin/go"
   else
     go_archive="${build_dir}/go.tar.gz"
-    download_file "https://go.dev/dl/go${GO_VERSION}.linux-${go_arch}.tar.gz" "$go_archive"
-    verify_download "$go_archive" "$go_sha"
+    verified_tool "https://go.dev/dl/go${GO_VERSION}.linux-${go_arch}.tar.gz" "$go_archive" "$go_sha"
     install -d -m 0700 -- "${build_dir}/toolchain"
     tar -xzf "$go_archive" -C "${build_dir}/toolchain"
     rm -f -- "$go_archive"
@@ -1760,8 +1826,7 @@ prepare_panel_binary() {
 
   node_archive="${build_dir}/node.tar.xz"
   node_root="${build_dir}/toolchain/node"
-  download_file "https://nodejs.org/dist/v22.14.0/node-v22.14.0-linux-${node_arch}.tar.xz" "$node_archive"
-  verify_download "$node_archive" "$node_sha"
+  verified_tool "https://nodejs.org/dist/v22.14.0/node-v22.14.0-linux-${node_arch}.tar.xz" "$node_archive" "$node_sha"
   install -d -m 0700 -- "$node_root"
   tar -xJf "$node_archive" --strip-components=1 -C "$node_root"
   rm -f -- "$node_archive"
@@ -1795,10 +1860,11 @@ prepare_panel_binary() {
 
   # The compound command is an OR-list: Bash suppresses errexit inside it.
   # Each critical step must explicitly exit the subshell on failure.
+  if [[ -n "$CACHE_ROOT" ]]; then ln -s -- "$CACHE_ROOT/npm" "$build_dir/npm-cache"; fi
   info 'Устанавливаю зависимости frontend.'
   (
     cd "$frontend_dir" || { error 'Не удалось открыть исходники frontend.'; exit 1; }
-    env PATH="${node_root}/bin:${ORIGINAL_PATH}" npm_config_cache="${build_dir}/npm-cache" "$node_bin" "$npm_bin" install --no-audit --no-fund --no-progress ||
+    env PATH="${node_root}/bin:${ORIGINAL_PATH}" npm_config_cache="${build_dir}/npm-cache" "$node_bin" "$npm_bin" install --prefer-offline --no-audit --no-fund --no-progress ||
       { error 'Не удалось установить зависимости frontend.'; exit 1; }
     info 'Проверяю frontend: функциональные тесты (npm test).'
     env PATH="${node_root}/bin:${ORIGINAL_PATH}" npm_config_cache="${build_dir}/npm-cache" "$node_bin" "$npm_bin" test ||
@@ -1824,11 +1890,12 @@ prepare_panel_binary() {
     "PATH=${go_root}/bin:${ORIGINAL_PATH}"
     'GOTOOLCHAIN=local'
     "GOPATH=${build_dir}/gopath"
-    "GOCACHE=${build_dir}/gocache"
+    "GOCACHE=${CACHE_ROOT:-$build_dir}/gocache"
+    "GOMODCACHE=${CACHE_ROOT:-$build_dir}/modules"
     "GOTMPDIR=${build_dir}/go-tmp"
     'CGO_ENABLED=0'
-    'GOMAXPROCS=1'
-    'GOFLAGS=-p=1'
+    "GOMAXPROCS=$BUILD_JOBS"
+    "GOFLAGS=-p=$BUILD_JOBS"
   )
   (
     cd "$source_dir" || { error 'Не удалось открыть исходники backend.'; exit 1; }
@@ -2762,12 +2829,14 @@ install_candidate_config() {
   local plan_file=$1
   local users_file=$2
   local caddy_file=$3
-  local panel_status
-  panel_status=$(mktemp "${RUNTIME_DIR}/panel-status.XXXXXX")
+  local panel_status=${4:-}
+  if [[ -z "$panel_status" ]]; then
+    panel_status=$(mktemp "${RUNTIME_DIR}/panel-status.XXXXXX")
+    render_panel_status "$plan_file" "$users_file" "$panel_status"
+  fi
   if [[ "$plan_file" != "$SETTINGS_FILE" ]]; then install_file_atomically "$plan_file" "$SETTINGS_FILE" 0600 root root; fi
   if [[ "$users_file" != "$USERS_FILE" ]]; then install_file_atomically "$users_file" "$USERS_FILE" 0600 root root; fi
   install_file_atomically "$caddy_file" "$CADDY_CONFIG" 0640 root "$SERVICE_GROUP"
-  render_panel_status "$plan_file" "$users_file" "$panel_status"
   install_file_atomically "$panel_status" "$PANEL_STATUS_FILE" 0640 root "$PANEL_GROUP"
 }
 
@@ -2782,7 +2851,6 @@ install_candidate_service() {
   render_service_unit "$unit_temp" || return 1
   validate_service_unit "$unit_temp" || return 1
   install_file_atomically "$unit_temp" "$SERVICE_FILE" 0644 root root || return 1
-  systemctl daemon-reload
 }
 
 install_candidate_panel() {
@@ -2809,7 +2877,6 @@ install_candidate_panel_service() {
   render_panel_service_unit "$unit_temp"
   validate_panel_service_unit "$unit_temp"
   install_file_atomically "$unit_temp" "$PANEL_SERVICE_FILE" 0644 root root
-  systemctl daemon-reload
 }
 
 install_candidate_bridge_service() {
@@ -2818,7 +2885,6 @@ install_candidate_bridge_service() {
   render_bridge_service_unit "$unit_temp"
   validate_bridge_service_unit "$unit_temp"
   install_file_atomically "$unit_temp" "$BRIDGE_SERVICE_FILE" 0644 root root
-  systemctl daemon-reload
 }
 
 validate_panel_user_candidate() {
@@ -3006,7 +3072,7 @@ replace_client_bundle() {
     mv -T -- "$stage" "$OUTPUT_DIR"
   fi
   chmod 0700 "$OUTPUT_DIR"
-  find "$OUTPUT_DIR" -type f -exec chmod 0600 {} +
+  find "$OUTPUT_DIR" -type f ! -perm 0600 -exec chmod 0600 {} +
 }
 
 wait_for_service() {
@@ -3402,6 +3468,18 @@ prepare_plan_artifacts() {
   chmod 0600 "$PREPARED_PLAN_FILE" "$PREPARED_USERS_FILE" "$PREPARED_CADDY_FILE"
 }
 
+can_keep_caddy() {
+  local backup="$CURRENT_BACKUP/payload" pid
+  [[ "$1" == "$CADDY_BIN" && "$TLS_MODE" == acme && "$SERVICE_WAS_ACTIVE" == 1 ]] || return 1
+  cmp -s "$backup/unit" "$SERVICE_FILE" || return 1
+  cmp -s "$backup/config/Caddyfile" "$CADDY_CONFIG" || return 1
+  cmp -s "$backup/config/users.tsv" "$USERS_FILE" || return 1
+  cmp -s "$backup/config/egress.nft" "$CONFIG_DIR/egress.nft" || return 1
+  pid=$(systemctl show --property=MainPID --value "$SERVICE_NAME") || return 1
+  [[ "$pid" =~ ^[1-9][0-9]*$ && "/proc/$pid/exe" -ef "$CADDY_BIN" ]] || return 1
+  service_is_active
+}
+
 apply_installation() {
   local candidate_binary=$1
   local plan_file=$2
@@ -3435,18 +3513,24 @@ apply_installation() {
   install_candidate_panel_service
   install_candidate_bridge_service
   install_candidate_service || { error 'Установка защиты Caddy не завершена.'; return 1; }
+  systemctl --no-reload enable "$BRIDGE_SERVICE_NAME" >/dev/null
+  systemctl --no-reload enable "$PANEL_SERVICE_NAME" >/dev/null
+  systemctl --no-reload enable "$SERVICE_NAME" >/dev/null
+  systemctl daemon-reload
   validate_live_candidate
   apply_firewall
   install_self_copy
 
-  systemctl enable "$BRIDGE_SERVICE_NAME" >/dev/null
   systemctl restart "$BRIDGE_SERVICE_NAME"
   systemctl is-active --quiet "$BRIDGE_SERVICE_NAME" || die 'Manager bridge не запустился.'
-  systemctl enable "$PANEL_SERVICE_NAME" >/dev/null
   systemctl restart "$PANEL_SERVICE_NAME"
   maybe_fail 'panel_started'
-  systemctl enable "$SERVICE_NAME" >/dev/null
-  systemctl restart "$SERVICE_NAME"
+  if can_keep_caddy "$candidate_binary"; then
+    /usr/sbin/nft -f "$CONFIG_DIR/egress.nft" || die 'Не удалось применить защиту исходящих подключений.'
+    info 'Настройки и бинарный файл Caddy не изменились. Сохраняю текущие соединения.'
+  else
+    systemctl restart "$SERVICE_NAME"
+  fi
   /usr/sbin/nft list table inet naiveproxy_egress >/dev/null ||
     { error 'Защита исходящих соединений Caddy не активна.'; return 1; }
   maybe_fail 'service_started'
@@ -4591,12 +4675,14 @@ apply_panel_user_state() {
   if [[ ! -x "$CADDY_BIN" || -L "$CADDY_BIN" ]] || ! caddy_has_forwardproxy "$CADDY_BIN"; then
     die 'Установленный Caddy не прошёл проверку.'
   fi
-  PANEL_BASEPATH=$(manager_local basepath "$CADDY_CONFIG")
-  local -a artifacts=()
-  local candidate
-  candidate=$(mktemp "${RUNTIME_DIR}/Caddyfile.XXXXXX")
-  render_caddyfile "$SETTINGS_FILE" "$4" "$PANEL_BASEPATH" >"$candidate"
-  artifacts=("$SETTINGS_FILE" "$4" "$candidate")
+  local candidate panel_status
+  if [[ "$1" != users.edit ]]; then
+    candidate=$(mktemp "${RUNTIME_DIR}/Caddyfile.XXXXXX")
+    panel_status=$(mktemp "${RUNTIME_DIR}/panel-status.XXXXXX")
+    manager_local user-config "$SETTINGS_FILE" "$4" "$CADDY_CONFIG" "$USER_POLICY_FILE" "$USER_USAGE_FILE" \
+      "$CONFIG_DIR/decoys" "$PANEL_DECOY_DOMAIN" "$PANEL_DECOY_STAGE_FILE" "$panel_status" >"$candidate" ||
+      die 'Не удалось подготовить конфигурацию пользователя.'
+  fi
   begin_panel_user_transaction
   assert_sensitive_file_security "$USER_POLICY_FILE" users-policy.json
   local routes=''
@@ -4605,11 +4691,11 @@ apply_panel_user_state() {
       die 'Не удалось подготовить ограничения или маршрут пользователя.'
   fi
   if [[ "$1" != users.edit ]]; then
-    install_candidate_config "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
+    install_candidate_config "$SETTINGS_FILE" "$4" "$candidate" "$panel_status"
     maybe_fail 'config_committed'
     validate_panel_user_candidate
     manager_phase export
-    replace_client_bundle "${artifacts[0]}" "${artifacts[1]}" incremental
+    replace_client_bundle "$SETTINGS_FILE" "$4" incremental
     maybe_fail 'client_bundle_written'
     install_panel_user_manifest
   fi
@@ -4816,6 +4902,7 @@ cleanup_managed_garbage() {
     ensure_build_root
     cleanup_build_area
   fi
+  clear_build_cache
   cleanup_runtime_dir
   # Only aged, known atomic-write remnants; never touch live databases or auth records.
   if [[ -d "$PANEL_AUTH_DIR/geo-cache" && ! -L "$PANEL_AUTH_DIR" && ! -L "$PANEL_AUTH_DIR/geo-cache" ]]; then
@@ -4886,6 +4973,7 @@ uninstall_flow() {
   remove_panel_fail2ban
   remove_legacy_management_link
   rm -f -- /run/lock/naiveproxy-manager-bridge-operations.json
+  clear_build_cache
   safe_remove_managed_target "$STATE_DIR"
   safe_remove_managed_target "$HISTORY_DIR"
   safe_remove_managed_target "$AUDIT_DIR"

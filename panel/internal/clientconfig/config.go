@@ -5,6 +5,7 @@ package clientconfig
 import (
 	"naiveproxy-panel/internal/accounts"
 
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -139,6 +140,11 @@ func renderFrom(planPath, usersPath, dir string, report bool, cache exportCache)
 	}
 	summary := []string{"NaiveProxy Server Manager", fmt.Sprintf("Server: %s:%d", server.Domain, server.Port),
 		"Recommended native client: " + plan.Upstream.Release, "Keep this file private.", ""}
+	// Bump this version when native or sing-box output semantics change.
+	settings, err := json.Marshal(server)
+	if err != nil { return err }
+	generator := fmt.Sprintf("v1-%x", sha256.Sum256(settings))
+	compatible := cache.compatible(generator)
 	index := 0
 	for _, record := range users {
 		u, pw := record[0], record[1]
@@ -146,11 +152,13 @@ func renderFrom(planPath, usersPath, dir string, report bool, cache exportCache)
 		p := Profile{Server: server.Domain, Port: server.Port, Username: u, Password: pw, UOT: server.UOT, TFO: server.TFO, Options: server.Options}
 		naive, shadow := p.links()
 		base := fmt.Sprintf("%03d-%s", index, u)
+		sameUser := false
 		for kind, link := range map[string]string{"naive": naive, "shadowrocket": shadow} {
 			prefix := filepath.Join(dir, kind+"-"+base)
 			uri := []byte(link+"\n")
 			old := cache.prefix(kind, u)
 			if cache.link(old+".uri", prefix+".uri", uri) {
+				if kind == "naive" { sameUser = true }
 				if cache.link(old+".png", prefix+".png", nil) {
 					continue
 				}
@@ -177,17 +185,20 @@ func renderFrom(planPath, usersPath, dir string, report bool, cache exportCache)
 				version = "h3"
 				summary = append(summary, "QUIC/H3: quic://"+proxy)
 			}
-			profiles := map[string]any{
-				"native":   p.Native(quic),
-				"sing-box": map[string]any{"outbounds": []any{p.Outbound("naive-"+version, quic)}},
-			}
-			for kind, profile := range profiles {
-				data, e := json.MarshalIndent(profile, "", "  ")
-				if e != nil {
-					return e
-				}
+			for _, kind := range []string{"native","sing-box"} {
 				suffix := "-"+version+".json"
 				target := filepath.Join(dir, kind+"-"+base+suffix)
+				if compatible && sameUser && cache.link(cache.prefix(kind, u)+suffix, target, nil) {
+					continue
+				}
+				var profile any
+				if kind == "native" {
+					profile = p.Native(quic)
+				} else {
+					profile = map[string]any{"outbounds": []any{p.Outbound("naive-"+version, quic)}}
+				}
+				data, e := json.MarshalIndent(profile, "", "  ")
+				if e != nil { return e }
 				data = append(data, '\n')
 				if cache.link(cache.prefix(kind, u)+suffix, target, data) {
 					continue
@@ -211,5 +222,5 @@ func renderFrom(planPath, usersPath, dir string, report bool, cache exportCache)
 	if !report {
 		return nil
 	}
-	return finishExport(raw, dir, index)
+	return finishExport(raw, dir, index, generator, cache.verified)
 }

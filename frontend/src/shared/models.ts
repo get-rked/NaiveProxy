@@ -90,7 +90,7 @@ export type UserMutation =
   | { action: "edit"; payload: { username:string; new_username?:string; password?:string; outbound?:string } & UserPolicy }
   | { action: "rotate"; payload: { username: string; password: string } }
   | { action: "delete"; payload: { username: string } }
-  | { action: "update"; payload: { username: string } & UserPolicy }
+  | { action: "update"; payload: { username: string } & Partial<UserPolicy> }
   | { action: "reset-traffic"; payload: { username: string } }
   | { action: "rename"; payload: { username: string; new_username: string; password?: string } };
 export type ConnectionUpdate = { listen_port:number; domain: string; http3: boolean; uot: boolean; tfo: boolean; client:ClientOptions };

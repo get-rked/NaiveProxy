@@ -4,22 +4,22 @@ import {ThemeControl} from "./PanelTheme";
 import BrandLogo from "./BrandLogo";
 import {MenuOutlined,CloseOutlined,AppstoreOutlined,TeamOutlined,GlobalOutlined,DatabaseOutlined,LogoutOutlined,ToolOutlined,LockOutlined,SafetyCertificateOutlined,HistoryOutlined,CloudDownloadOutlined,BellOutlined,SettingOutlined,DesktopOutlined} from "@ant-design/icons";
 import type {Bundle,Conn,Status,UserMutation,ConnectionUpdate,AccountUpdate,ConnectionDiagnostics,PanelUser} from "../shared/models";
-import OverviewPage from "../features/overview/OverviewPage";
-import ConnectionsPage from "../features/connections/ConnectionsPage";
-import SettingsPage from "../features/settings/SettingsPage";
-import UsersPage from "../features/users/UsersPage";
-import BackupsPage from "../features/backups/BackupsPage";
-import DiagnosticsPage from "../features/diagnostics/DiagnosticsPage";
-import DecoySitesPage from "../features/connections/DecoySitesPage";
-import ACLPage from "../features/connections/ACLPage";
-import RoutingPage from "../features/routing/ServerRouting";
-import SecurityPage from "../features/security/SecurityPage";
-import AuditPage from "../features/audit/AuditPage";
-import UpdatesPage from "../features/updates/UpdatesPage";
-import NotificationsPage from "../features/notifications/NotificationsPage";
 import {$} from "../shared/api";
 import {navigation,navigationPage,expandActiveParent,initialOpenKeys} from "./navigation";
 import type {MenuProps} from "antd";
+const OverviewPage = React.lazy(() => import("../features/overview/OverviewPage"));
+const ConnectionsPage = React.lazy(() => import("../features/connections/ConnectionsPage"));
+const SettingsPage = React.lazy(() => import("../features/settings/SettingsPage"));
+const UsersPage = React.lazy(() => import("../features/users/UsersPage"));
+const BackupsPage = React.lazy(() => import("../features/backups/BackupsPage"));
+const DiagnosticsPage = React.lazy(() => import("../features/diagnostics/DiagnosticsPage"));
+const DecoySitesPage = React.lazy(() => import("../features/connections/DecoySitesPage"));
+const ACLPage = React.lazy(() => import("../features/connections/ACLPage"));
+const RoutingPage = React.lazy(() => import("../features/routing/ServerRouting"));
+const SecurityPage = React.lazy(() => import("../features/security/SecurityPage"));
+const AuditPage = React.lazy(() => import("../features/audit/AuditPage"));
+const UpdatesPage = React.lazy(() => import("../features/updates/UpdatesPage"));
+const NotificationsPage = React.lazy(() => import("../features/notifications/NotificationsPage"));
 const {Header,Sider,Content}=Layout;
 type Props={status?:Status;users:PanelUser[];connections:Conn[];loading:boolean;diagnostic?:ConnectionDiagnostics;holder:React.ReactNode;onRefresh:()=>void;onMutateUser:(mutation:UserMutation,progress?:(label:string)=>void)=>Promise<void>;onLoadUserLinks:(username:string)=>Promise<Bundle>;onLoadUserSubscription:(username:string)=>Promise<string>;onCheckTLS:()=>void;onUpdateConnection:(values:ConnectionUpdate,progress:(label:string)=>void)=>Promise<boolean>;onSaveAccount:(values:AccountUpdate)=>Promise<void>;onLogout:()=>void};
 const menuIcons:Record<string,React.ReactNode>={
@@ -47,7 +47,7 @@ export default function AppShell(props:Props){
  useEffect(()=>{refreshNotices();const timer=window.setInterval(refreshNotices,30000);return()=>window.clearInterval(timer)},[]);
  const current=navigationPage(active).label;
  return <>
- {props.holder}<Layout className="shell">{narrow&&!collapsed&&<button className="atlas-nav-mask" aria-label="Закрыть боковое меню" onClick={()=>setCollapsed(true)}/>}<Sider className="panel-sider" theme="dark" width={242} breakpoint="lg" collapsedWidth={0} collapsed={collapsed} onBreakpoint={broken=>{setNarrow(broken);setCollapsed(broken)}} trigger={null}><div className="brand"><BrandLogo/></div>{narrow&&<Button className="atlas-nav-close" type="text" aria-label="Закрыть боковое меню" icon={<CloseOutlined/>} onClick={()=>setCollapsed(true)}/>}<div className="workspace-label">РАБОЧЕЕ ПРОСТРАНСТВО</div><Menu className="panel-navigation" theme="dark" mode="inline" inlineIndent={18} selectedKeys={[active]} openKeys={openKeys} onOpenChange={setOpenKeys} items={menuItems} onClick={({key})=>{setActive(key);location.hash=key;if(narrow)setCollapsed(true)}}/><div className="sider-bottom"><Tag color="success">API подключено</Tag><span>Администрирование</span></div></Sider><Layout><Header className="topbar"><div className="topbar-breadcrumb"><Button type="text" aria-label="Переключить боковое меню" aria-expanded={!collapsed} icon={<MenuOutlined/>} onClick={()=>setCollapsed(v=>!v)}/><span className="breadcrumb-prefix">Панель управления /</span><Typography.Text strong>{current}</Typography.Text></div><Space wrap className="topbar-actions"><ThemeControl/><Badge count={unread} size="small"><Button aria-label="Уведомления" icon={<BellOutlined/>} onClick={()=>{setActive("notifications");location.hash="notifications"}}/></Badge><Button icon={<LogoutOutlined/>} onClick={props.onLogout}>Выйти</Button></Space></Header><Content className="content">
+ {props.holder}<Layout className="shell">{narrow&&!collapsed&&<button className="atlas-nav-mask" aria-label="Закрыть боковое меню" onClick={()=>setCollapsed(true)}/>}<Sider className="panel-sider" theme="dark" width={242} breakpoint="lg" collapsedWidth={0} collapsed={collapsed} onBreakpoint={broken=>{setNarrow(broken);setCollapsed(broken)}} trigger={null}><div className="brand"><BrandLogo/></div>{narrow&&<Button className="atlas-nav-close" type="text" aria-label="Закрыть боковое меню" icon={<CloseOutlined/>} onClick={()=>setCollapsed(true)}/>}<div className="workspace-label">РАБОЧЕЕ ПРОСТРАНСТВО</div><Menu className="panel-navigation" theme="dark" mode="inline" inlineIndent={18} selectedKeys={[active]} openKeys={openKeys} onOpenChange={setOpenKeys} items={menuItems} onClick={({key})=>{setActive(key);location.hash=key;if(narrow)setCollapsed(true)}}/><div className="sider-bottom"><Tag color="success">API подключено</Tag><span>Администрирование</span></div></Sider><Layout><Header className="topbar"><div className="topbar-breadcrumb"><Button type="text" aria-label="Переключить боковое меню" aria-expanded={!collapsed} icon={<MenuOutlined/>} onClick={()=>setCollapsed(v=>!v)}/><span className="breadcrumb-prefix">Панель управления /</span><Typography.Text strong>{current}</Typography.Text></div><Space wrap className="topbar-actions"><ThemeControl/><Badge count={unread} size="small"><Button aria-label="Уведомления" icon={<BellOutlined/>} onClick={()=>{setActive("notifications");location.hash="notifications"}}/></Badge><Button icon={<LogoutOutlined/>} onClick={props.onLogout}>Выйти</Button></Space></Header><Content className="content"><React.Suspense fallback={<div role="status">Загрузка…</div>}>
  {active==="overview"&&<OverviewPage status={props.status} users={props.users.map(user=>user.username)} connections={props.connections} onRefresh={props.onRefresh}/>}
  {active==="users"&&<UsersPage users={props.users} loading={props.loading} onMutate={props.onMutateUser} onLoadLinks={props.onLoadUserLinks} onLoadSubscription={props.onLoadUserSubscription}/>}
  {active==="connections"&&<ConnectionsPage status={props.status} connections={props.connections} diagnostic={props.diagnostic} onCheckTLS={props.onCheckTLS} onUpdateConnection={props.onUpdateConnection}/>}
@@ -61,5 +61,5 @@ export default function AppShell(props:Props){
  {active==="updates"&&<UpdatesPage/>}
  {active==="notifications"&&<NotificationsPage onRead={refreshNotices}/>}
  {active==="settings"&&<SettingsPage onSave={props.onSaveAccount}/>}
- </Content></Layout></Layout></>;
+ </React.Suspense></Content></Layout></Layout></>;
 }

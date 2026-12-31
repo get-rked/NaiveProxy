@@ -1,3 +1,4 @@
+import {applyActivity,watchActivity} from "../features/users/activity";
 import {useCallback,useEffect,useState,useRef} from "react";
 import {message,Modal} from "antd";
 import {$,post} from "../shared/api";
@@ -15,7 +16,7 @@ export function usePanelController(){
  const userRequest=useRef(0),pending=useRef(false),mutating=useRef(false);
  const reloadUsers=useCallback(async()=>{
   const id=++userRequest.current;
-  const {users=[]}=await $<UsersResponse>("api/users");
+  const {users=[]}=await $<UsersResponse>("api/users/activity");
   if(id!==userRequest.current)return;
   setUsers(users);
   setStatus(old=>old?{...old,user_count:users.length,users_configured:users.length>0}:old);
@@ -25,7 +26,7 @@ export function usePanelController(){
   setLoading(true);
   try{
    const [nextStatus,userResult,connectionResult]=await Promise.all([
-    $<Status>("api/status"),$<UsersResponse>("api/users"),$<ConnectionsResponse>("api/connections")
+    $<Status>("api/status"),$<UsersResponse>("api/users/activity"),$<ConnectionsResponse>("api/connections")
    ]);
    setStatus(nextStatus);
    if(id===userRequest.current)setUsers(userResult.users||[]);
@@ -50,13 +51,31 @@ export function usePanelController(){
    pending.current=true;
    void reloadUsers().catch(()=>{}).finally(()=>{pending.current=false});
   };
-  const timer=window.setInterval(poll,5000);
-  document.addEventListener("visibilitychange",poll);
-  window.addEventListener("hashchange",poll);
+  let stop=()=>{};
+  const bind=()=>{
+   stop();
+   if(document.hidden)return;
+   if(location.hash==="#users"){
+    let rows:PanelUser[]=[];
+    stop=watchActivity(delta=>{
+     rows=applyActivity(rows,delta);
+     if(mutating.current)return;
+     ++userRequest.current;
+     setUsers(rows);
+     setStatus(old=>old?{...old,user_count:rows.length,users_configured:rows.length>0}:old);
+    },poll);
+   }else if(["#overview","#security",""].includes(location.hash)){
+    const timer=window.setInterval(poll,30000);
+    stop=()=>window.clearInterval(timer);
+   }
+  };
+  bind();
+  document.addEventListener("visibilitychange",bind);
+  window.addEventListener("hashchange",bind);
   return ()=>{
-   window.clearInterval(timer);
-   document.removeEventListener("visibilitychange",poll);
-   window.removeEventListener("hashchange",poll);
+   stop();
+   document.removeEventListener("visibilitychange",bind);
+   window.removeEventListener("hashchange",bind);
   };
  },[reloadUsers]);
 

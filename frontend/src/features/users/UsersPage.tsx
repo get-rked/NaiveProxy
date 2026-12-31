@@ -1,8 +1,9 @@
 import {currentProxyPassword} from "./userDirectory";
-import {UserExit} from "../routing/ServerRouting";
+import {UserExit} from "./UserExit";
+import {$} from "../../shared/api";
 import React,{useEffect,useRef,useState} from "react";
 import {singBoxProfileLinks,commonSubscriptionLink} from "./subscriptionLinks";
-import QRCode from "qrcode";
+const makeQR = async (value:string, width:number) => (await import("qrcode")).default.toDataURL(value,{width,margin:4,errorCorrectionLevel:"M"});
 import {Button,Card,Collapse,DatePicker,Divider,Form,Input,InputNumber,Modal,Popconfirm,Select,Space,Table,Tag,Typography,message,Tooltip,Popover,Progress,Switch,Segmented} from "antd";
 import {CopyOutlined,PlusOutlined,LinkOutlined,EditOutlined,DeleteOutlined,ReloadOutlined,InfoCircleOutlined,UserOutlined,TeamOutlined,SearchOutlined,MobileOutlined,CheckCircleOutlined,ClockCircleOutlined} from "@ant-design/icons";
 import dayjs,{Dayjs} from "dayjs";
@@ -61,7 +62,17 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks,onLoadSubs
  const linkRequest=useRef(0);
  const [query,setQuery]=useState(""),[filter,setFilter]=useState<UserFilter>("all"),[tablePage,setTablePage]=useState(1);
  const [saving,setSaving]=useState(false),[phase,setPhase]=useState("");
- const summary=summarizeUsers(users),visibleUsers=filterUsers(users,query,filter);
+ const summary=React.useMemo(()=>summarizeUsers(users),[users]);
+ const visibleUsers=React.useMemo(()=>filterUsers(users,query,filter),[users,query,filter]);
+ useEffect(()=>{
+  if(!deviceUser)return;
+  const name=deviceUser.username;
+  const controller=new AbortController();
+  $<Pick<PanelUser,"active_device_details">>("api/users/"+encodeURIComponent(name)+"/devices",{signal:controller.signal})
+   .then(details=>{if(!controller.signal.aborted)setDeviceUser(old=>old?.username===name?{...old,...details}:old)})
+   .catch(()=>{if(!controller.signal.aborted)message.warning("Не удалось обновить сведения об устройствах")});
+  return ()=>controller.abort();
+ },[deviceUser?.username]);
  const [userForm]=Form.useForm(),[editForm]=Form.useForm();
  async function createUser(v:UserFormValues){
   if(saving)return;
@@ -74,7 +85,11 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks,onLoadSubs
   }catch{}finally{setSaving(false)}
  }
  async function updatePolicy(user:PanelUser,patch:Partial<UserPolicy>,username=user.username){
-  await onMutate({action:"update",payload:{username,...policyFor(user,patch)}});
+  const changes:Partial<UserPolicy>={};
+  if(patch.disabled!==undefined && patch.disabled!==user.disabled)changes.disabled=patch.disabled;
+  if(patch.expires_at!==undefined && patch.expires_at!==(user.expires_at||""))changes.expires_at=patch.expires_at;
+  if(patch.traffic_limit_bytes!==undefined && patch.traffic_limit_bytes!==user.traffic_limit_bytes)changes.traffic_limit_bytes=patch.traffic_limit_bytes;
+  if(Object.keys(changes).length)await onMutate({action:"update",payload:{username,...changes}});
  }
  const editRequest=useRef(0),savedPassword=useRef("");
  const [passwordLoading,loadPassword]=useState(false),[passwordError,passwordFailed]=useState(false);
@@ -87,7 +102,7 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks,onLoadSubs
   editForm.setFieldsValue({username:r.username,password:"",expires:r.expires_at?dayjs(r.expires_at):null,limit:bytesToGigabytes(r.traffic_limit_bytes||0)});
   try{
    editForm.setFields([{name:"limit",touched:false},{name:"expires",touched:false}]);
-   const links=await onLoadLinks(r.username);
+   const links=await $<Pick<Bundle,"naive_link">>("api/users/"+encodeURIComponent(r.username)+"/edit");
    if(editRequest.current!==request)return;
    savedPassword.current=currentProxyPassword(links.naive_link,r.username);
    editForm.setFieldValue("password",savedPassword.current);
@@ -138,14 +153,14 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks,onLoadSubs
  useEffect(()=>{
   let active=true;setSubscriptionQR("");
   if(selectedSubscription){
-   QRCode.toDataURL(selectedSubscription,{width:320,margin:4,errorCorrectionLevel:"M"}).then(value=>{if(active)setSubscriptionQR(value)}).catch(()=>{if(active)setSubscriptionQR("")});
+   makeQR(selectedSubscription,320).then(value=>{if(active)setSubscriptionQR(value)}).catch(()=>{if(active)setSubscriptionQR("")});
   }
   return()=>{active=false};
  },[selectedSubscription]);
  useEffect(()=>{
   let active=true;setSingBoxQR("");
   if(singBoxImportURL){
-   QRCode.toDataURL(singBoxImportURL,{width:320,margin:4,errorCorrectionLevel:"M"}).then(value=>{if(active)setSingBoxQR(value)}).catch(()=>{if(active)setSingBoxQR("")});
+   makeQR(singBoxImportURL,320).then(value=>{if(active)setSingBoxQR(value)}).catch(()=>{if(active)setSingBoxQR("")});
   }
   return()=>{active=false};
  },[singBoxImportURL]);

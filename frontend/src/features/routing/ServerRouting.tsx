@@ -77,27 +77,6 @@ const modes = [
   { value: "balance", label: "По очереди" },
   { value: "urltest", label: "По задержке" },
 ];
-// Both dialogs edit a draft. Only the authenticated user mutation commits it.
-export function UserExit({ user }: { user?: string }) {
-  const [draft,set] = useState<Draft>();
-  const [failed,fail] = useState(false);
-  useEffect(()=>{
-    let active=true;
-    set(undefined);
-    fail(false);
-    $<Snapshot>(url).then(r=>{if(active)set(r.draft)})
-      .catch(()=>{if(active)fail(true)});
-    return ()=>{ active=false };
-  },[user]);
-  if(!draft) return <Typography.Text type="secondary">
-    {failed ? "Маршруты недоступны. Существующий маршрут останется без изменений." : "Загрузка маршрутов…"}
-  </Typography.Text>;
-  const c=draft.Config;
-  const current=user && Object.hasOwn(c.Users,user) ? c.Users[user] : "";
-  return <Form.Item label="Исходящее подключение" name="outbound" preserve={false} initialValue={current}>
-    <Select options={[{value:"",label:"По правилам сервера"},...options(targets(c))]} />
-  </Form.Item>;
-}
 export default function ServerRouting() {
   const [tab, select] = useState("client");
   return (

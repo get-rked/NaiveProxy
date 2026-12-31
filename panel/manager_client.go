@@ -28,6 +28,10 @@ var allowedManagerOperations = map[string]bool{
 	"panel-bans.unban": true,
 	"outbounds.password": true,
 	"users.list": true,
+	"users.activity": true,
+	"users.devices": true,
+	"users.targets": true,
+	"users.edit-link": true,
 	"users.clients": true,
 	"users.subscription": true,
 	"subscription.get": true,
@@ -99,7 +103,7 @@ func (c *managerClient) call(ctx context.Context, operation string, payload any,
  payloadLimit:=managerMessageLimit/2
  if operation=="decoy.get"||operation=="decoy.update" {limit=managerDecoyMessageLimit;payloadLimit=decoyRequestLimit-1024}
  if operation=="outbounds.update"||operation=="outbounds.get"||operation=="routing.preview"||operation=="routing.update"||operation=="routing.get"{limit=512<<10;payloadLimit=96<<10}
- if operation=="users.list" {limit=64*1024*1024}
+ if operation=="users.list" || operation=="users.activity" || operation=="users.devices" {limit=64*1024*1024}
  if operation=="audit.list" {limit=4*1024*1024}
  if operation=="audit.export" {limit=40*1024*1024}
  var raw json.RawMessage

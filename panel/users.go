@@ -170,13 +170,23 @@ func (s *server) mutateUser(w http.ResponseWriter, r *http.Request, operation st
 	if operation == "users.delete" && (expiry != "" || limit != 0 || disabled) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error":"delete accepts only a username"}); return
 	}
+	if operation == "users.update" {
+		patch := map[string]any{"username": input.Username}
+		if input.Disabled != nil { patch["disabled"] = disabled }
+		if input.TrafficLimitBytes != nil { patch["traffic_limit_bytes"] = limit }
+		if input.ExpiresAt != nil { patch["expires_at"] = expiry }
+		if len(patch) == 1 { writeJSON(w, http.StatusBadRequest, map[string]string{"error":"empty policy change"}); return }
+		var result acceptedOperation
+		if err := (panelServices{manager:s.manager}).call(r.Context(),operation,patch,&result); err != nil {
+			writeJSON(w,http.StatusServiceUnavailable,map[string]string{"error":"user policy unavailable"})
+			return
+		}
+		writeJSON(w,http.StatusOK,result)
+		return
+	}
 	result, err := (panelServices{manager: s.manager}).MutateUser(r.Context(), operation, input.Username, input.Password, expiry, limit, disabled, userEditFields{input.NewUsername,input.Outbound})
 	if err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "user change could not be started"})
-		return
-	}
-	if operation == "users.update" {
-		writeJSON(w, http.StatusOK, map[string]string{"status":"updated", "username":input.Username})
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]string{

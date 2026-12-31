@@ -121,7 +121,28 @@ func (b bridge) handle(req request) response {
 			return response{Error: "operation does not accept a payload"}
 		}
 		return response{OK: true, Data: map[string]string{"status": "available"}}
-	case "users.list":
+	case "users.devices", "users.targets":
+		var q struct { Username string }
+		if decodeOutbound(req.Payload, &q) != nil || (q.Username != "" && !usernamePattern.MatchString(q.Username)) { return response{Error:"invalid account"} }
+		if req.Operation == "users.targets" {
+			d, _, err := readOutbound(filepath.Join(filepath.Dir(b.policyFile), "outbounds.json"))
+			if err != nil { return response{Error:"routes unavailable"} }
+			names := []string{"direct","block"}
+			for _, e := range d.Config.Exits { names = append(names, e.Name) }
+			for _, g := range d.Config.Groups { names = append(names, g.Name) }
+			return response{OK:true, Data:map[string]any{"names":names,"current":d.Config.Users[q.Username]}}
+		}
+		snap, err := b.readSnapshot()
+		if err == nil {
+			for _, name := range snap.Usernames {
+				if name != q.Username { continue }
+				rows, err := b.userDetails([]string{name})
+				if err != nil { break }
+				return response{OK:true, Data:map[string]any{"active_device_details":rows[name].ActiveDeviceDetails}}
+			}
+		}
+		return response{Error:"device data unavailable"}
+	case "users.list", "users.activity":
 		if len(req.Payload) != 0 && string(req.Payload) != "null" {
 			return response{Error: "operation does not accept a payload"}
 		}
@@ -129,10 +150,10 @@ func (b bridge) handle(req request) response {
 		if err != nil {
 			return response{Error: "user metadata is unavailable"}
 		}
-		details, err := b.userDetails(snapshot.Usernames)
+		details, err := b.directory(snapshot.Usernames, req.Operation == "users.activity")
 		if err != nil { return response{Error: "user metadata is unavailable"} }
 		return response{OK: true, Data: map[string]any{"users": snapshot.Usernames, "details": details}}
-	case "users.clients":
+	case "users.clients", "users.edit-link":
 		return b.userClientBundle(req)
 	case "users.subscription", "users.subscription.rotate":
         subscriptionMutex.Lock();defer subscriptionMutex.Unlock()
@@ -629,27 +650,28 @@ func (b bridge) userClientBundle(req request) response {
 	if err != nil {
 		return response{Error: "client exports are unavailable"}
 	}
-	nameFor := func(kind, extension string) (string, string, bool) {
-		pattern := regexp.MustCompile("^" + regexp.QuoteMeta(kind) + "-([0-9]{3})-" + regexp.QuoteMeta(payload.Username) + "\\." + regexp.QuoteMeta(extension) + "$")
-		found, foundIndex := "", ""
-		for _, entry := range entries {
-			match := pattern.FindStringSubmatch(entry.Name())
-			if match == nil {
-				continue
-			}
-			if found != "" {
-				return "", "", false
-			}
-			found, foundIndex = entry.Name(), match[1]
+	// One directory walk, with exact username matching and duplicate rejection.
+	var index string
+	files := map[string]string{}
+	for _, entry := range entries {
+		name := entry.Name()
+		kind, tail, found := strings.Cut(name, "-")
+		if !found || (kind != "naive" && kind != "shadowrocket") { continue }
+		if len(tail) < 5 || tail[3] != '-' { continue }
+		ext := filepath.Ext(tail)
+		if (ext != ".uri" && ext != ".png") || strings.TrimSuffix(tail[4:], ext) != payload.Username { continue }
+		if req.Operation == "users.edit-link" && kind+ext != "naive.uri" { continue }
+		if strings.Trim(tail[:3], "0123456789") != "" { continue }
+		if files[kind+ext] != "" || index != "" && index != tail[:3] {
+			return response{Error:"ambiguous client export"}
 		}
-		return found, foundIndex, found != ""
+		index = tail[:3]
+		files[kind+ext] = name
 	}
-	naiveURI, uriIndex, ok1 := nameFor("naive", "uri")
-	shadowURI, shadowIndex, ok2 := nameFor("shadowrocket", "uri")
-	naivePNG, naiveQRIndex, ok3 := nameFor("naive", "png")
-	shadowPNG, shadowQRIndex, ok4 := nameFor("shadowrocket", "png")
-	if !ok1 || !ok2 || !ok3 || !ok4 || uriIndex != shadowIndex || uriIndex != naiveQRIndex || uriIndex != shadowQRIndex {
-		return response{Error: "client exports were not found for this user"}
+	naiveURI, shadowURI := files["naive.uri"], files["shadowrocket.uri"]
+	naivePNG, shadowPNG := files["naive.png"], files["shadowrocket.png"]
+	if naiveURI == "" || req.Operation != "users.edit-link" && len(files) != 4 {
+		return response{Error:"client exports were not found for this user"}
 	}
 	readArtifact := func(name string, maxSize int64) ([]byte, error) {
 		fd, err := syscall.Openat(dirFD, name, syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0)
@@ -673,6 +695,13 @@ func (b bridge) userClientBundle(req request) response {
 		return io.ReadAll(io.LimitReader(file, maxSize+1))
 	}
 	naiveLink, err1 := readArtifact(naiveURI, 4096)
+	if req.Operation == "users.edit-link" {
+		link := strings.TrimSpace(string(naiveLink))
+		if err1 != nil || !strings.HasPrefix(link, "naive+https://") {
+			return response{Error:"client export unavailable"}
+		}
+		return response{OK:true, Data:map[string]string{"naive_link":link}}
+	}
 	shadowLink, err2 := readArtifact(shadowURI, 4096)
 	naiveImage, err3 := readArtifact(naivePNG, 8192)
 	shadowImage, err4 := readArtifact(shadowPNG, 8192)
@@ -1169,11 +1198,24 @@ func readJSONFile(path string, limit int64, output any) error {
 }
 
 func (b bridge) userDetails(usernames []string) (map[string]userDetails, error) {
+	return b.directory(usernames, false)
+}
+
+func (b bridge) directory(usernames []string, compact bool) (map[string]userDetails, error) {
 	policies := accountPolicyDocument{Users:map[string]accountPolicy{}}
 	usage := accountUsageDocument{Users:map[string]accountUsage{}}
 	if b.policyFile != "" { if _, err := os.Lstat(b.policyFile); err != nil { return nil, err } }
 	if err := readJSONFile(b.policyFile, 1<<20, &policies); err != nil { return nil, err }
-	if err := readJSONFile(b.usageFile, 0, &usage); err != nil { return nil, err }
+	if compact {
+		// Skip device array decoding in the frequently refreshed directory.
+		type summary accountUsage
+		var data struct { Users map[string]struct {
+			summary
+			Skip json.RawMessage `json:"active_device_details"`
+		} `json:"users"` }
+		if err := readJSONFile(b.usageFile, 0, &data); err != nil { return nil, err }
+		for name, row := range data.Users { usage.Users[name] = accountUsage(row.summary) }
+	} else if err := readJSONFile(b.usageFile, 0, &usage); err != nil { return nil, err }
 	now := time.Now()
 	result := make(map[string]userDetails, len(usernames))
 	for _, username := range usernames {
@@ -1204,18 +1246,7 @@ func (b bridge) readUserPolicy(username string) (accountPolicy, bool, error) {
 	return policy, ok, nil
 }
 
-func (b bridge) applyUserPolicy(username, operation string, policy accountPolicy) error {
-	if b.policyFile == "" { return errors.New("user policy storage is not configured") }
-	doc := accountPolicyDocument{Users:map[string]accountPolicy{}}
-	if err := readJSONFile(b.policyFile, 1<<20, &doc); err != nil { return err }
-	if doc.Users == nil { doc.Users = map[string]accountPolicy{} }
-	switch operation {
-	case "users.delete": delete(doc.Users, username)
-	case "users.update": doc.Users[username] = policy
-	case "users.create": if policy.ExpiresAt != "" || policy.TrafficLimitBytes != 0 || policy.Disabled { doc.Users[username] = policy } else { delete(doc.Users, username) }
-	case "users.rotate": // Password rotation must preserve existing policy.
-	default: return errors.New("unsupported user policy operation")
-	}
+func (b bridge) writePolicies(doc accountPolicyDocument) error {
 	info, err := os.Stat(b.policyFile); if err != nil { return err }
 	stat, ok := info.Sys().(*syscall.Stat_t); if !ok { return errors.New("cannot inspect user policy ownership") }
 	tmp, err := os.CreateTemp(filepath.Dir(b.policyFile), ".users-policy-*"); if err != nil { return err }
@@ -1258,12 +1289,16 @@ func (b bridge) updateUserPolicy(req request) response {
 	if !found { return response{Error:"user was not found"} }
 	// Merge omitted fields under the existing operation lock. Both CLI and
 	// web requests use the same policy store.
-	policy, _, err := b.readUserPolicy(payload.Username)
-	if err != nil { return response{Error:"user policy could not be read"} }
+	var doc accountPolicyDocument
+	if b.policyFile == "" || readJSONFile(b.policyFile, 1<<20, &doc) != nil || doc.Users == nil {
+		return response{Error:"user policy could not be read"}
+	}
+	policy := doc.Users[payload.Username]
 	if payload.ExpiresAt != nil { policy.ExpiresAt = *payload.ExpiresAt }
 	if payload.TrafficLimitBytes != nil { policy.TrafficLimitBytes = *payload.TrafficLimitBytes }
 	if payload.Disabled != nil { policy.Disabled = *payload.Disabled }
-	if err := b.applyUserPolicy(payload.Username, "users.update", policy); err != nil {
+	doc.Users[payload.Username] = policy
+	if err := b.writePolicies(doc); err != nil {
 		return response{Error:"user policy could not be saved"}
 	}
 	return response{OK:true, Data:map[string]string{"status":"updated", "username":payload.Username}}

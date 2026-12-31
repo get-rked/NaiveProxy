@@ -1,0 +1,123 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"time"
+)
+
+func (s *server) editLink(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	name := r.PathValue("username")
+	var result struct { Link string `json:"naive_link"` }
+	if !panelUsernamePattern.MatchString(name) || (panelServices{manager:s.manager}).call(
+		r.Context(), "users.edit-link", map[string]string{"username":name}, &result) != nil {
+		http.NotFound(w, r)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (s *server) deviceDetails(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	name := r.PathValue("username")
+	if !panelUsernamePattern.MatchString(name) {
+		http.NotFound(w, r)
+		return
+	}
+	var result struct { Devices []panelActiveDeviceDetails `json:"active_device_details"` }
+	if (panelServices{manager:s.manager}).call(r.Context(), "users.devices", map[string]string{"username":name}, &result) != nil {
+		http.NotFound(w, r)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (s *server) activityList(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	users, err := (panelServices{manager:s.manager}).directory(r.Context(), "users.activity")
+	if err != nil {
+		http.Error(w, "user directory unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"users":users})
+}
+
+type activityDelta struct {
+	Users []panelUser `json:"users"`
+	Removed []string `json:"removed"`
+	Full bool `json:"full"`
+}
+
+func diffActivity(prev map[string]string, rows []panelUser) (activityDelta, map[string]string) {
+	next := make(map[string]string, len(rows))
+	delta := activityDelta{Full:prev == nil, Users:[]panelUser{}, Removed:[]string{}}
+	for _, row := range rows {
+		data, _ := json.Marshal(row)
+		next[row.Username] = string(data)
+		if prev[row.Username] != next[row.Username] {
+			delta.Users = append(delta.Users, row)
+		}
+	}
+	for name := range prev {
+		if _, ok := next[name]; !ok { delta.Removed = append(delta.Removed, name) }
+	}
+	return delta, next
+}
+
+// Keep each stream below the server write deadline. No credentials, device
+// histories or connection parameters are ever placed on the event stream.
+var activityStreams = make(chan struct{}, 8)
+
+func (s *server) activityEvents(w http.ResponseWriter, r *http.Request) {
+	select {
+	case activityStreams <- struct{}{}:
+		defer func(){ <-activityStreams }()
+	default:
+		http.Error(w, "busy", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type","text/event-stream")
+	w.Header().Set("Cache-Control","no-store")
+	w.Header().Set("X-Accel-Buffering","no")
+	rc := http.NewResponseController(w)
+	tick := time.NewTicker(5*time.Second)
+	defer tick.Stop()
+	done := time.NewTimer(36*time.Second)
+	defer done.Stop()
+	var prev map[string]string
+	for {
+		rows, err := (panelServices{manager:s.manager}).directory(r.Context(), "users.activity")
+		if err != nil { return }
+		if _,_,ok := s.auth.session(r); !ok { return }
+		delta, next := diffActivity(prev, rows)
+		prev = next
+		if delta.Full || len(delta.Users)+len(delta.Removed) > 0 {
+			data, err := json.Marshal(delta)
+			if err != nil { return }
+			if _,err = w.Write(append(append([]byte("data: "), data...), '\n','\n')); err != nil { return }
+		} else if _, err = w.Write([]byte(": alive\n\n")); err != nil { return }
+		if rc.Flush() != nil { return }
+		select {
+		case <-r.Context().Done(): return
+		case <-done.C:
+			_, _ = w.Write([]byte("event: renew\ndata: {}\n\n"))
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+func (s *server) userTargets(w http.ResponseWriter, r *http.Request) {
+	name := r.URL.Query().Get("username")
+	var result struct {
+		Names []string `json:"names"`
+		Current string `json:"current"`
+	}
+	if name != "" && !panelUsernamePattern.MatchString(name) || (panelServices{manager:s.manager}).call(
+		r.Context(),"users.targets",map[string]string{"username":name},&result) != nil {
+		http.Error(w,"routes unavailable",http.StatusServiceUnavailable)
+		return
+	}
+	writeJSON(w,http.StatusOK,result)
+}

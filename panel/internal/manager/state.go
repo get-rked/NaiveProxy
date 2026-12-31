@@ -14,16 +14,21 @@ import (
 )
 
 func basePath(path string) error {
+	base, err := currentBasePath(path)
+	if err == nil { fmt.Println(base) }
+	return err
+}
+
+func currentBasePath(path string) (string, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return err
+		return "", err
 	}
 	matches := regexp.MustCompile(`(?m)^\s*handle_path "/([A-Za-z0-9_-]{32,64})/\*" \{\s*$`).FindAllSubmatch(raw, 2)
 	if len(matches) != 1 {
-		return invalid
+		return "", invalid
 	}
-	fmt.Println(string(matches[0][1]))
-	return nil
+	return string(matches[0][1]), nil
 }
 
 // Preserve unrelated settings (including extensions from a newer release).

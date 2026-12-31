@@ -78,6 +78,10 @@ type panelUser struct {
 }
 
 func (s panelServices) ListUsers(ctx context.Context) ([]panelUser, error) {
+	return s.directory(ctx, "users.list")
+}
+
+func (s panelServices) directory(ctx context.Context, operation string) ([]panelUser, error) {
 	var result struct {
 		Users []string `json:"users"`
 		Details map[string]struct {
@@ -102,7 +106,7 @@ func (s panelServices) ListUsers(ctx context.Context) ([]panelUser, error) {
 			Online bool `json:"online"`
 		} `json:"details"`
 	}
-	if err := s.call(ctx, "users.list", nil, &result); err != nil { return nil, err }
+	if err := s.call(ctx, operation, nil, &result); err != nil { return nil, err }
 	users := make([]panelUser, 0, len(result.Users))
 	for _, username := range result.Users {
 		d := result.Details[username]
