@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"io"
 	"os"
 	"strings"
@@ -49,4 +50,18 @@ func (s *progressSink) Write(data []byte) (int,error) {
 		}
 	}
 	return len(data),nil
+}
+
+func (b bridge) mayInterrupt(encoded []byte) bool {
+	var req request
+	var next connectionChangePayload
+	if json.Unmarshal(encoded,&req)!=nil || req.Operation!="connection.update" ||
+		json.Unmarshal(req.Payload,&next)!=nil { return true }
+	current,err:=b.readSnapshot()
+	if err!=nil { return true }
+	server:=current.Server
+	return next.Domain!=server.Domain ||
+		next.ListenPort!=nil && *next.ListenPort!=server.ListenPort ||
+		next.HTTP3!=nil && *next.HTTP3!=server.HTTP3 ||
+		next.UOT!=nil && *next.UOT!=server.UOT
 }

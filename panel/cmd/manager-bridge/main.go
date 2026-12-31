@@ -281,7 +281,9 @@ func (b bridge) startConnectionChange(req request) response {
 }
 
 func (b bridge) runConnectionChange(id string, encoded []byte) {
-	if b.startDelay > 0 {
+	// Only settings that may interrupt this HTTP response need a short
+	// acknowledgement window. User RPCs and client profiles start now.
+	if b.startDelay>0 && b.mayInterrupt(encoded) {
 		time.Sleep(b.startDelay)
 	}
 	b.updateOperation(id, "running")

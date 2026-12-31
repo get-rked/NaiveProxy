@@ -215,29 +215,31 @@ ReadWritePaths={root}/data/caddy
                 # Caddy process, including failure after route/policy writes.
                 run("bash", "-c", 'export NAIVEPROXY_MANAGER_SOURCE_ONLY=1; source "$1"; render_panel_status "$SETTINGS_FILE" "$USERS_FILE" "$PANEL_STATUS_FILE"; chmod 0700 "$OUTPUT_DIR"; write_manifest "$MANIFEST_FILE"; chmod 0600 "$MANIFEST_FILE"', "_", str(SCRIPT), env=env)
                 routes = root / "config/outbounds.json"
-                routes.write_text('{"Default":"direct","Exits":[],"Groups":[],"Rules":[],"Users":{}}')
+                routes.write_text('{"Default":"direct","Exits":[{"Name":"hop","Type":"naive","Endpoint":"exit.example.org:443","Username":"test","Secret":"local-fixture","Transport":"h3"}],"Groups":[],"Rules":[],"Users":{}}')
                 run("chgrp", "naiveproxy", str(routes))
                 routes.chmod(0o640)
                 def change(op, payload, fail=False, point=None):
                     args = dict(env)
                     if point:
                         args["NAIVEPROXY_MANAGER_FAILPOINT"] = point
+                    started=time.monotonic()
                     res = subprocess.run(["bash", str(SCRIPT), "--internal-panel-user-change"],
                         input=json.dumps({"operation": "users."+op, "payload": payload}), text=True,
                         capture_output=True, env=args, timeout=60)
+                    print(f"Live users.{op} ({'rollback/reject' if fail else 'commit'}) {(time.monotonic()-started)*1000:.0f} ms",flush=True)
                     assert (res.returncode != 0) == fail, res.stderr
                     assert mainpid() == pid, "User operation restarted Caddy"
                     assert not (root/"data/transaction.json").exists(), res.stderr
                     if not fail:
                         assert json.loads(res.stdout)["ok"]
-                bob = dict(username="bob", password="TestPassword12345", outbound="block", traffic_limit_bytes=128000)
+                bob = dict(username="bob", password="TestPassword12345", outbound="hop", traffic_limit_bytes=128000)
                 baseline = [p.read_bytes() for p in (users,config,policy,routes)]
                 change("create", bob, True, "user_options_written")
                 assert [p.read_bytes() for p in (users,config,policy,routes)] == baseline
                 change("create", dict(bob,outbound="missing"), True)
                 assert [p.read_bytes() for p in (users,config,policy,routes)] == baseline
                 change("create", bob)
-                assert json.loads(routes.read_text())["Users"]["bob"]=="block"
+                assert json.loads(routes.read_text())["Users"]["bob"]=="hop"
                 assert json.loads(policy.read_text())["users"]["bob"]["traffic_limit_bytes"]==128000
                 before = policy.read_bytes()
                 change("create", dict(bob,traffic_limit_bytes=0), True)
@@ -250,7 +252,7 @@ ReadWritePaths={root}/data/caddy
                 change("delete",dict(username="bob2"))
                 assert not list((root/"clients").glob("*bob*"))
                 assert users.read_bytes()==before_users and qr.stat().st_ino == inode
-                assert not list((root/"backups").glob("panel-users-transaction-*/status"))
+                assert not list((root/"backups").glob("panel-users-transaction-*"))
                 print("Verified live create, edit, duplicate, rollback, QR reuse and delete with unchanged PID.")
                 # Return the same two TLS sites to the default port via the real
                 # connection plan, retaining their certificate and users.

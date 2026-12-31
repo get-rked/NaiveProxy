@@ -22,7 +22,7 @@ readonly APP_VERSION='1.0.0'
 readonly FORWARDPROXY_UPSTREAM_COMMIT='d62c80d3dd2c706b6b87579844d2397bddd18317'
 readonly FORWARDPROXY_DIR='vendor/forwardproxy'
 # Immutable repository snapshot containing the adapted, build-tested vendored module.
-readonly FORWARDPROXY_SOURCE_REF='4e9e7491daa79df341d725b2299df5bb0709ed59'
+readonly FORWARDPROXY_SOURCE_REF='25c0bf6d0da07fcb47a1a12d48466a3760a9db24'
 readonly NAIVE_CLIENT_RELEASE='v150.0.7871.63-1'
 
 # Default secure build: current patched Caddy with the pinned naïve plugin commit.
@@ -2307,6 +2307,9 @@ rollback_panel_user_transaction() {
   fi
   TRANSACTION_ARMED=0
   TRANSACTION_SCOPE='full'
+  if [[ "$CURRENT_BACKUP" == "${BACKUP_ROOT}/panel-users-transaction-"* && ! -L "$CURRENT_BACKUP" ]]; then
+    rm -rf --one-file-system -- "$CURRENT_BACKUP" || warn 'Не удалось удалить снимок после отката.'
+  fi
   warn 'Изменение пользователей полностью отменено.'
 }
 
@@ -4499,7 +4502,7 @@ run_panel_user_health_checks() {
   wait_for_panel_public_route
   verify_h2_alpn
   verify_listeners
-  if [[ "${1:-}" != preflight ]]; then verify_proxy_connect_if_supported; fi
+  verify_proxy_connect_if_supported
 }
 
 live_user_change() {
@@ -4523,6 +4526,12 @@ apply_panel_user_state() {
   render_caddyfile "$SETTINGS_FILE" "$4" "$PANEL_BASEPATH" >"$candidate"
   artifacts=("$SETTINGS_FILE" "$4" "$candidate")
   begin_panel_user_transaction
+  assert_sensitive_file_security "$USER_POLICY_FILE" users-policy.json
+  local routes=''
+  if [[ "$1" == users.create ]]; then
+    routes=$(manager_local apply-user-options "$4.options" "$USER_POLICY_FILE" "$CONFIG_DIR/outbounds.json") ||
+      die 'Не удалось подготовить ограничения или маршрут пользователя.'
+  fi
   if [[ "$1" != users.edit ]]; then
     install_candidate_config "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
     maybe_fail 'config_committed'
@@ -4534,11 +4543,11 @@ apply_panel_user_state() {
   fi
   manager_phase check
   run_panel_user_health_checks preflight
-  assert_sensitive_file_security "$USER_POLICY_FILE" users-policy.json
-  local routes
   manager_phase apply
-  routes=$(manager_local apply-user-options "$4.options" "$USER_POLICY_FILE" "$CONFIG_DIR/outbounds.json") ||
-    die 'Не удалось применить ограничения или маршрут пользователя.'
+  if [[ "$1" != users.create ]]; then
+    routes=$(manager_local apply-user-options "$4.options" "$USER_POLICY_FILE" "$CONFIG_DIR/outbounds.json") ||
+      die 'Не удалось применить ограничения или маршрут пользователя.'
+  fi
   maybe_fail 'user_options_written'
   live_user_change "$1" "$2" "$3" "$routes" || die 'Не удалось применить изменения пользователей.'
   if [[ -f "$4.options.retired" ]]; then
