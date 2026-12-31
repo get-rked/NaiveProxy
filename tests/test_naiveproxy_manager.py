@@ -1201,6 +1201,15 @@ apply_firewall
             (path / "present.list").write_text("config\n")
             if name != "transaction-20261205T010101Z-abcdef":
                 (path / "status").write_text("committed\n")
+        old = root / "panel-users-transaction-20261202T010101Z-abcdef"
+        old.mkdir(mode=0o700)
+        (old/"payload").mkdir(mode=0o700)
+        files = ["panel-users","panel-user-policy","panel-settings","panel-caddyfile"]
+        (old/"service.state").write_text("service_active=1\n")
+        (old/"status").write_text("committed\n")
+        (old/"present.list").write_text("\n".join(files)+"\n")
+        for item in files:
+            (old/"payload"/item).write_text("snapshot")
         marker = self.temp / "transaction.json"
         code = (
             f"export NAIVEPROXY_MANAGER_SOURCE_ONLY=1; source {to_msys(SCRIPT)!r}; "
@@ -1208,6 +1217,7 @@ apply_firewall
             f"CURRENT_BACKUP={to_msys(root / names[-1])!r}; LOCK_ACQUIRED=1; "
             'touch "$TRANSACTION_FILE"; '
             'if prune_completed_update_snapshots; then exit 10; fi; '
+            f"test -d {to_msys(old)!r} || exit 11; "
             'rm "$TRANSACTION_FILE"; prune_completed_update_snapshots "$CURRENT_BACKUP"; '
             'prune_completed_update_snapshots'
         )

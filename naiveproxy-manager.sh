@@ -2504,7 +2504,8 @@ commit_transaction() {
 }
 
 # Keep the current completed rollback snapshot plus one previous full snapshot.
-# Never touch manual archives, incomplete transactions, or other backup types.
+# Remove only completed temporary user snapshots with their known payload layout.
+# Never touch manual archives, incomplete transactions, or unknown backup types.
 prune_completed_update_snapshots() {
   (( LOCK_ACQUIRED == 1 )) || return 1
   [[ ! -e "$TRANSACTION_FILE" && ! -L "$TRANSACTION_FILE" ]] || return 1
@@ -2513,6 +2514,26 @@ prune_completed_update_snapshots() {
   [[ "$(stat -c '%u:%a' -- "$BACKUP_ROOT")" == "$(id -u):700" ]] || return 1
   local path name kept=0 current=${1:-} keep=2
   if [[ -n "$current" ]]; then keep=1; fi
+  # Older versions kept completed panel snapshots indefinitely. Require
+  # all transaction markers and known payloads, and never follow a link.
+  local item valid
+  for path in "$BACKUP_ROOT"/panel-users-transaction-*; do
+    name=${path##*/}
+    [[ "$name" =~ ^panel-users-transaction-[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9]{6}$ &&
+       "$path" != "$current" && -d "$path" && ! -L "$path" &&
+       -f "$path/status" && ! -L "$path/status" &&
+       -f "$path/present.list" && ! -L "$path/present.list" &&
+       -f "$path/service.state" && ! -L "$path/service.state" &&
+       -d "$path/payload" && ! -L "$path/payload" ]] || continue
+    [[ "$(stat -c '%u:%a' -- "$path")" == "$(id -u):700" &&
+       "$(cat -- "$path/status")" == committed ]] || continue
+    valid=1
+    for item in panel-users panel-user-policy panel-settings panel-caddyfile; do
+      if [[ ! -f "$path/payload/$item" || -L "$path/payload/$item" ]] ||
+         ! grep -Fxq -- "$item" "$path/present.list"; then valid=0; break; fi
+    done
+    if (( valid )); then rm -rf --one-file-system -- "$path" || return 1; fi
+  done
   local -a snapshots=()
   mapfile -d '' -t snapshots < <(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -name 'transaction-*' -print0 | sort -zr)
   for path in "${snapshots[@]}"; do

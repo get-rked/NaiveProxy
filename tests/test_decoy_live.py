@@ -4,6 +4,7 @@ Run only on a disposable Linux CI runner as root; owns its own temporary
 installation and systemd service. Never run on an installed NaiveProxy host.
 """
 import json
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -21,6 +22,32 @@ BASE = "a" * 40
 
 def run(*args, **kwargs):
     return subprocess.run(args, check=True, text=True, **kwargs)
+
+
+def check_large_export(root,plan):
+    # Exercise the actual binary at the supported maximum. No wall-clock
+    # threshold: filesystem and CPU speeds differ between runners.
+    tmp = root/"load-test"
+    tmp.mkdir(mode=0o700)
+    before, after = tmp/"before", tmp/"after"
+    for folder in (before,after):
+        folder.mkdir(mode=0o700)
+    accounts = tmp/"accounts"
+    manifest = tmp/"manifest"
+    accounts.write_text("".join(f"user{i:03d}\tFixturePassword{i:03d}\n" for i in range(1,500)))
+    cmd = (str(root/"bin/naiveproxy-manager-bridge"),"--local","clients",str(plan),str(accounts))
+    start=time.monotonic()
+    run(*cmd,str(before))
+    full=time.monotonic()-start
+    manifest.write_text(json.dumps({"resources":{str(p):{"sha256":hashlib.sha256(p.read_bytes()).hexdigest()} for p in before.iterdir()}}))
+    with accounts.open("a") as f:
+        f.write("user500\tFixturePassword500\n")
+    start=time.monotonic()
+    run(*cmd,str(after),str(before),str(manifest))
+    elapsed=time.monotonic()-start
+    assert len(list(after.glob("*.png")))==1000
+    assert sum((after/p.name).samefile(p) for p in before.glob("*.png"))==998
+    print(f"Client export only: full 499 users {full*1000:.0f} ms, incremental 500th {elapsed*1000:.0f} ms, reused 998 of 1000 QR files.",flush=True)
 
 
 def main():
@@ -270,6 +297,7 @@ ReadWritePaths={root}/data/caddy
                 assert not run("ss", "-Hltn", "sport = :8443", capture_output=True).stdout.strip()
                 assert run("ss", "-Hlun", "sport = :443", capture_output=True).stdout.strip()
                 print("Verified HTTPS migration from 8443 to 443 on both names and UDP/443 for HTTP/3.")
+                check_large_export(root,updated)
             finally:
                 subprocess.run(["systemctl", "stop", SERVICE], check=False)
                 subprocess.run(["nft", "delete", "table", "inet", "naiveproxy_egress"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

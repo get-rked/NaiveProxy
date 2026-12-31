@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -20,9 +19,9 @@ func artifact(t *testing.T, dir, name, data string) string {
 	return p
 }
 func TestRenderBundleAndExistingOutput(t *testing.T) {
-	if _, err := exec.LookPath("qrencode"); err != nil {
-		t.Fatal("qrencode is required for the full export")
-	}
+	// The production binary renders both QR files in process, even on a
+	// fresh host without any command line generators installed.
+	t.Setenv("PATH", t.TempDir())
 	tmp := t.TempDir()
 	plan := artifact(t, tmp, "plan.json", `{"manager_version":"1.0","server":{"domain":"proxy.example.com","listen_port":443,"http3":true},"tls":{"mode":"acme"},"decoy":{"mode":"static"},"privacy":{"probe_mode":"secret_domain"},"egress":{"acl_mode":"hardened"}}`)
 	users := artifact(t, tmp, "users.tsv", "alice\tValidPassword12\n")
