@@ -10,9 +10,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/skip2/go-qrcode"
 	"net/url"
 	"os"
-	"github.com/skip2/go-qrcode"
 	"path/filepath"
 	"strings"
 )
@@ -142,7 +142,9 @@ func renderFrom(planPath, usersPath, dir string, report bool, cache exportCache)
 		"Recommended native client: " + plan.Upstream.Release, "Keep this file private.", ""}
 	// Bump this version when native or sing-box output semantics change.
 	settings, err := json.Marshal(server)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	generator := fmt.Sprintf("v1-%x", sha256.Sum256(settings))
 	compatible := cache.compatible(generator)
 	index := 0
@@ -155,10 +157,12 @@ func renderFrom(planPath, usersPath, dir string, report bool, cache exportCache)
 		sameUser := false
 		for kind, link := range map[string]string{"naive": naive, "shadowrocket": shadow} {
 			prefix := filepath.Join(dir, kind+"-"+base)
-			uri := []byte(link+"\n")
+			uri := []byte(link + "\n")
 			old := cache.prefix(kind, u)
 			if cache.link(old+".uri", prefix+".uri", uri) {
-				if kind == "naive" { sameUser = true }
+				if kind == "naive" {
+					sameUser = true
+				}
 				if cache.link(old+".png", prefix+".png", nil) {
 					continue
 				}
@@ -185,8 +189,8 @@ func renderFrom(planPath, usersPath, dir string, report bool, cache exportCache)
 				version = "h3"
 				summary = append(summary, "QUIC/H3: quic://"+proxy)
 			}
-			for _, kind := range []string{"native","sing-box"} {
-				suffix := "-"+version+".json"
+			for _, kind := range []string{"native", "sing-box"} {
+				suffix := "-" + version + ".json"
 				target := filepath.Join(dir, kind+"-"+base+suffix)
 				if compatible && sameUser && cache.link(cache.prefix(kind, u)+suffix, target, nil) {
 					continue
@@ -198,7 +202,9 @@ func renderFrom(planPath, usersPath, dir string, report bool, cache exportCache)
 					profile = map[string]any{"outbounds": []any{p.Outbound("naive-"+version, quic)}}
 				}
 				data, e := json.MarshalIndent(profile, "", "  ")
-				if e != nil { return e }
+				if e != nil {
+					return e
+				}
 				data = append(data, '\n')
 				if cache.link(cache.prefix(kind, u)+suffix, target, data) {
 					continue

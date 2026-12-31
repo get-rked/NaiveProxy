@@ -1,10 +1,17 @@
 import type { PanelUser } from "../../shared/models";
 
-export type ActivityDelta = { full: boolean; users: PanelUser[]; removed: string[] };
+export type ActivityDelta = {
+  full: boolean;
+  users: PanelUser[];
+  removed: string[];
+};
 
-export function applyActivity(prev: PanelUser[], event: ActivityDelta): PanelUser[] {
+export function applyActivity(
+  prev: PanelUser[],
+  event: ActivityDelta,
+): PanelUser[] {
   if (event.full) return event.users;
-  const rows = new Map(prev.map(row => [row.username, row]));
+  const rows = new Map(prev.map((row) => [row.username, row]));
   for (const name of event.removed) rows.delete(name);
   for (const user of event.users) rows.set(user.username, user);
   return Array.from(rows.values());
@@ -37,24 +44,34 @@ export function watchActivity(
       const current = new EventSource("api/events");
       stream = current;
       timer = window.setTimeout(fallback, 10000);
-      current.onmessage = event => {
+      current.onmessage = (event) => {
         if (stream !== current) return;
         try {
           const delta: ActivityDelta = JSON.parse(event.data);
-          if (!Array.isArray(delta.users) || !Array.isArray(delta.removed)) return fallback();
+          if (!Array.isArray(delta.users) || !Array.isArray(delta.removed))
+            return fallback();
           window.clearTimeout(timer);
           timer = window.setTimeout(fallback, 45000);
           update(delta);
-        } catch { fallback(); }
+        } catch {
+          fallback();
+        }
       };
       current.addEventListener("renew", () => {
         if (stream !== current) return;
         close();
         timer = window.setTimeout(start, 250);
       });
-      current.onerror = () => { if (stream === current) fallback(); };
-    } catch { fallback(); }
+      current.onerror = () => {
+        if (stream === current) fallback();
+      };
+    } catch {
+      fallback();
+    }
   }
   start();
-  return () => { stopped = true; close(); };
+  return () => {
+    stopped = true;
+    close();
+  };
 }

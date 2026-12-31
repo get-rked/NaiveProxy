@@ -180,11 +180,11 @@ func settings(op string, a []string) error {
 }
 
 type change struct {
-	Revision string
+	Revision                         string
 	Operation, Username, NewUsername string
 	Users                            [][]string
-	Policy *userPolicy
-	Outbound *string
+	Policy                           *userPolicy
+	Outbound                         *string
 }
 
 func userRequest(r io.Reader) (change, string, error) {
@@ -199,28 +199,40 @@ func userRequest(r io.Reader) (change, string, error) {
 		return change{}, "", invalid
 	}
 	c := change{Operation: op, Username: name, NewUsername: newName}
-	if op=="users.create" || op=="users.edit" {
-		if err := c.parseOptions(p); err != nil { return change{}, "", err }
+	if op == "users.create" || op == "users.edit" {
+		if err := c.parseOptions(p); err != nil {
+			return change{}, "", err
+		}
 	}
 	switch op {
 	case "users.edit":
 		if raw, present := p["policy_revision"]; present {
 			revision, ok := raw.(string)
-			if !ok || len(revision)>128 || revision=="" { return change{}, "", invalid }
+			if !ok || len(revision) > 128 || revision == "" {
+				return change{}, "", invalid
+			}
 			c.Revision = revision
-			delete(p,"policy_revision")
+			delete(p, "policy_revision")
 		}
 		if newName != "" {
-			if !login.MatchString(newName) || newName==name { return change{}, "", invalid }
+			if !login.MatchString(newName) || newName == name {
+				return change{}, "", invalid
+			}
 			c.Operation = "users.rename"
 			delete(p, "new_username")
 		}
 		if _, ok := p["password"]; ok {
-			if !password.MatchString(pw) { return change{}, "", invalid }
-			if c.Operation=="users.edit" { c.Operation="users.rotate" }
+			if !password.MatchString(pw) {
+				return change{}, "", invalid
+			}
+			if c.Operation == "users.edit" {
+				c.Operation = "users.rotate"
+			}
 			delete(p, "password")
 		}
-		if len(p)!=1 || c.Policy==nil { return change{}, "", invalid }
+		if len(p) != 1 || c.Policy == nil {
+			return change{}, "", invalid
+		}
 	case "users.create", "users.rotate":
 		if len(p) != 2 || !password.MatchString(pw) {
 			return change{}, "", invalid
@@ -379,12 +391,14 @@ func live(a []string) error {
 		return err
 	}
 	op := a[2]
-	if op=="users.edit" { op="sync" }
+	if op == "users.edit" {
+		op = "sync"
+	}
 	wire := struct {
 		Operation, Username, NewUsername string
-		Users [][]string
-		ReloadRoutes bool
-	}{op, a[3], a[4], users, len(a)==6 && a[5]=="routes"}
+		Users                            [][]string
+		ReloadRoutes                     bool
+	}{op, a[3], a[4], users, len(a) == 6 && a[5] == "routes"}
 	if err = json.NewEncoder(conn).Encode(wire); err != nil {
 		return err
 	}

@@ -55,14 +55,6 @@ jobs:
           ! grep -Fq 'CADDY_ARCHIVE_URL' naiveproxy-manager.sh
           test -f vendor/forwardproxy/LICENSE
           grep -Fq 'Apache License' vendor/forwardproxy/LICENSE
-      - name: Review formatting changes
-        run: |
-          files=(vendor/forwardproxy/accounting.go vendor/forwardproxy/control.go vendor/forwardproxy/forwardproxy.go vendor/forwardproxy/outbound.go vendor/forwardproxy/outbound_control.go vendor/forwardproxy/performance_test.go vendor/forwardproxy/route_index.go vendor/forwardproxy/runtime.go vendor/forwardproxy/runtime_lease.go vendor/forwardproxy/traffic_counters.go vendor/forwardproxy/usage_snapshot.go vendor/forwardproxy/usage_snapshot_test.go)
-          gofmt -w vendor/forwardproxy/accounting.go vendor/forwardproxy/control.go vendor/forwardproxy/forwardproxy.go vendor/forwardproxy/outbound.go vendor/forwardproxy/outbound_control.go vendor/forwardproxy/performance_test.go vendor/forwardproxy/route_index.go vendor/forwardproxy/runtime.go vendor/forwardproxy/runtime_lease.go vendor/forwardproxy/traffic_counters.go vendor/forwardproxy/usage_snapshot.go vendor/forwardproxy/usage_snapshot_test.go
-          echo "BEGIN FORMAT REVIEW"
-          git diff --no-color --unified=2 -- "${files[@]}"
-          echo "END FORMAT REVIEW"
-          git restore -- "${files[@]}"
 
   test:
     runs-on: ubuntu-24.04
@@ -132,7 +124,7 @@ jobs:
             done
           )
           go test -race ./...
-          go test -run "^$" -bench "IncrementalExport|UserDirectory" -benchmem -benchtime=1x ./internal/clientconfig ./cmd/manager-bridge
+          go test -run "^$" -bench "IncrementalExport|UserDirectory" -benchmem -benchtime=3x ./internal/clientconfig ./cmd/manager-bridge
           go build -o "$RUNNER_TEMP/naiveproxy-panel-pinned" .
           go build -o "$RUNNER_TEMP/naiveproxy-manager-bridge-pinned" ./cmd/manager-bridge
       - name: Validate generated sing-box profiles with official cores
@@ -177,13 +169,3 @@ jobs:
           systemd-analyze verify "$unit"
       - name: ShellCheck
         run: shellcheck -x naiveproxy-manager.sh
-
-      - name: Review formatting changes
-        run: |
-          files=(frontend/src/app/AppShell.tsx frontend/src/app/usePanelController.ts frontend/src/features/routing/ServerRouting.tsx frontend/src/features/users/UserExit.tsx frontend/src/features/users/UsersPage.tsx frontend/src/features/users/activity.ts frontend/src/shared/models.ts frontend/tests/activity.test.mjs panel/activity.go panel/activity_test.go panel/cmd/manager-bridge/activity_test.go panel/cmd/manager-bridge/main.go panel/internal/accounts/revision.go panel/internal/clientconfig/benchmark_test.go panel/internal/clientconfig/config.go panel/internal/clientconfig/export.go panel/internal/clientconfig/incremental.go panel/internal/manager/main.go panel/internal/manager/manifest.go panel/internal/manager/manifest_test.go panel/internal/manager/mutations.go panel/internal/manager/state.go panel/internal/manager/user_options.go panel/internal/manager/user_options_test.go panel/manager_client.go panel/routes.go panel/services.go panel/users.go)
-          gofmt -w panel/activity.go panel/activity_test.go panel/cmd/manager-bridge/activity_test.go panel/cmd/manager-bridge/main.go panel/internal/accounts/revision.go panel/internal/clientconfig/benchmark_test.go panel/internal/clientconfig/config.go panel/internal/clientconfig/export.go panel/internal/clientconfig/incremental.go panel/internal/manager/main.go panel/internal/manager/manifest.go panel/internal/manager/manifest_test.go panel/internal/manager/mutations.go panel/internal/manager/state.go panel/internal/manager/user_options.go panel/internal/manager/user_options_test.go panel/manager_client.go panel/routes.go panel/services.go panel/users.go
-          npx --yes prettier@3.5.3 --write frontend/src/app/AppShell.tsx frontend/src/app/usePanelController.ts frontend/src/features/routing/ServerRouting.tsx frontend/src/features/users/UserExit.tsx frontend/src/features/users/UsersPage.tsx frontend/src/features/users/activity.ts frontend/src/shared/models.ts frontend/tests/activity.test.mjs
-          echo "BEGIN FORMAT REVIEW"
-          git diff --no-color --unified=2 -- "${files[@]}"
-          echo "END FORMAT REVIEW"
-          git restore -- "${files[@]}"

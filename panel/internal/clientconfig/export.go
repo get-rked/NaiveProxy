@@ -90,7 +90,7 @@ func finishExport(raw []byte, dir string, count int, generator string, verified 
 	if err := json.Unmarshal(raw, &plan); err != nil {
 		return err
 	}
-	report := map[string]any{"profile_generator":generator, "manager_version": plan.Version, "schema_version": 1, "server": plan.Server, "tls_mode": plan.TLS.Mode, "decoy_mode": plan.Decoy.Mode, "privacy": plan.Privacy, "egress": map[string]any{"target_ports_mode": plan.Egress.Ports, "acl_mode": plan.Egress.ACL, "upstream_configured": plan.Egress.Upstream != ""}, "user_count": count, "upstream_versions": plan.Versions}
+	report := map[string]any{"profile_generator": generator, "manager_version": plan.Version, "schema_version": 1, "server": plan.Server, "tls_mode": plan.TLS.Mode, "decoy_mode": plan.Decoy.Mode, "privacy": plan.Privacy, "egress": map[string]any{"target_ports_mode": plan.Egress.Ports, "acl_mode": plan.Egress.ACL, "upstream_configured": plan.Egress.Upstream != ""}, "user_count": count, "upstream_versions": plan.Versions}
 	data, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
 		return err

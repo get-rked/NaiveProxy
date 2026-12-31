@@ -15,7 +15,9 @@ import (
 
 func basePath(path string) error {
 	base, err := currentBasePath(path)
-	if err == nil { fmt.Println(base) }
+	if err == nil {
+		fmt.Println(base)
+	}
 	return err
 }
 

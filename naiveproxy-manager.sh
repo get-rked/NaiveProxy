@@ -22,7 +22,7 @@ readonly APP_VERSION='1.0.0'
 readonly FORWARDPROXY_UPSTREAM_COMMIT='d62c80d3dd2c706b6b87579844d2397bddd18317'
 readonly FORWARDPROXY_DIR='vendor/forwardproxy'
 # Immutable repository snapshot containing the adapted, build-tested vendored module.
-readonly FORWARDPROXY_SOURCE_REF='54bdee4658b40143fa1d50af32bf1a7f24a9f2f4'
+readonly FORWARDPROXY_SOURCE_REF='2d3e9204387e925519ed7d8eca59d7d706380ae7'
 readonly NAIVE_CLIENT_RELEASE='v150.0.7871.63-1'
 
 # Default secure build: current patched Caddy with the pinned naïve plugin commit.
@@ -3486,6 +3486,34 @@ prepare_plan_artifacts() {
   chmod 0600 "$PREPARED_PLAN_FILE" "$PREPARED_USERS_FILE" "$PREPARED_CADDY_FILE"
 }
 
+# The installed file can have a new inode after an atomic replacement.
+# Compare the actual running image as well as the pre-update systemd unit.
+can_keep_manager_service() {
+  local backup="$CURRENT_BACKUP/payload" name unit binary pid label=$1
+  case "$label" in
+    panel)
+      [[ "$PANEL_SERVICE_WAS_ACTIVE" == 1 ]] || return 1
+      cmp -s "$backup/panel-state/auth/panel-auth.json" "$PANEL_AUTH_FILE" || return 1
+      cmp -s "$backup/config/admin-recovery.pub.pem" "$ADMIN_RECOVERY_PUBLIC_KEY" || return 1
+      name=$PANEL_SERVICE_NAME
+      unit=$PANEL_SERVICE_FILE
+      binary=$PANEL_BIN
+      ;;
+    bridge)
+      [[ "$BRIDGE_SERVICE_WAS_ACTIVE" == 1 && -S "$BRIDGE_SOCKET_PATH" ]] || return 1
+      name=$BRIDGE_SERVICE_NAME
+      unit=$BRIDGE_SERVICE_FILE
+      binary=$BRIDGE_BIN
+      ;;
+    *) return 1 ;;
+  esac
+  cmp -s "$backup/$label-unit" "$unit" || return 1
+  pid=$(systemctl show --property=MainPID --value "$name") || return 1
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
+  cmp -s "/proc/$pid/exe" "$binary" || return 1
+  systemctl is-active --quiet "$name"
+}
+
 can_keep_caddy() {
   local backup="$CURRENT_BACKUP/payload" pid
   [[ "$1" == "$CADDY_BIN" && "$TLS_MODE" == acme && "$SERVICE_WAS_ACTIVE" == 1 ]] || return 1
@@ -3539,9 +3567,13 @@ apply_installation() {
   apply_firewall
   install_self_copy
 
-  systemctl restart "$BRIDGE_SERVICE_NAME"
+  if ! can_keep_manager_service bridge; then
+    systemctl restart "$BRIDGE_SERVICE_NAME"
+  fi
   systemctl is-active --quiet "$BRIDGE_SERVICE_NAME" || die 'Manager bridge не запустился.'
-  systemctl restart "$PANEL_SERVICE_NAME"
+  if ! can_keep_manager_service panel; then
+    systemctl restart "$PANEL_SERVICE_NAME"
+  fi
   maybe_fail 'panel_started'
   if can_keep_caddy "$candidate_binary"; then
     /usr/sbin/nft -f "$CONFIG_DIR/egress.nft" || die 'Не удалось применить защиту исходящих подключений.'

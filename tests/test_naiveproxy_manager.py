@@ -6,6 +6,7 @@ import os
 import re
 from pathlib import Path
 import shutil
+import socket
 import socketserver
 import threading
 import subprocess
@@ -1327,6 +1328,66 @@ apply_firewall
         result = subprocess.run([str(BASH), "-lc", code], capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stdout.splitlines(), ["v2.11.4", "v2.11.4"])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "uses /proc/PID/exe")
+    def test_skip_restart_only_for_unchanged_live_services(self) -> None:
+        sock = self.temp / "panel.sock"
+        code = r"""
+export NAIVEPROXY_MANAGER_SOURCE_ONLY=1
+source "$1"
+CURRENT_BACKUP="$2/backup"
+old="$CURRENT_BACKUP/payload"
+CONFIG_DIR="$2/config"
+SERVICE_FILE="$2/unit"
+PANEL_SERVICE_FILE="$2/panel-unit"
+BRIDGE_SERVICE_FILE="$2/bridge-unit"
+BRIDGE_SOCKET_PATH="$2/panel.sock"
+CADDY_CONFIG="$CONFIG_DIR/Caddyfile"
+USERS_FILE="$CONFIG_DIR/users.tsv"
+ADMIN_RECOVERY_PUBLIC_KEY="$CONFIG_DIR/admin-recovery.pub.pem"
+PANEL_AUTH_FILE="$2/panel-state/auth/panel-auth.json"
+mkdir -p "$CONFIG_DIR" "$2/panel-state/auth" "$old"
+for file in "$SERVICE_FILE" "$PANEL_SERVICE_FILE" "$BRIDGE_SERVICE_FILE" "$CADDY_CONFIG" "$USERS_FILE" "$CONFIG_DIR/egress.nft" "$ADMIN_RECOVERY_PUBLIC_KEY" "$PANEL_AUTH_FILE"; do
+  printf initial >"$file"
+done
+cp -a "$2/"{unit,panel-unit,bridge-unit,config,panel-state} "$old/"
+CADDY_BIN=$(readlink "/proc/$$/exe")
+PANEL_BIN="$CADDY_BIN"
+BRIDGE_BIN="$CADDY_BIN"
+SERVICE_WAS_ACTIVE=1
+PANEL_SERVICE_WAS_ACTIVE=1
+BRIDGE_SERVICE_WAS_ACTIVE=1
+test_pid=$$
+systemctl() {
+  case "$1" in
+    show) echo "$test_pid" ;;
+    is-active) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+can_keep_caddy "$CADDY_BIN" || exit 10
+can_keep_manager_service panel || exit 11
+can_keep_manager_service bridge || exit 12
+for file in "$SERVICE_FILE" "$CADDY_CONFIG" "$USERS_FILE" "$CONFIG_DIR/egress.nft"; do
+  printf changed >"$file"
+  if can_keep_caddy "$CADDY_BIN"; then exit 13; fi
+  printf initial >"$file"
+done
+if TLS_MODE=existing can_keep_caddy "$CADDY_BIN"; then exit 14; fi
+if can_keep_caddy /bin/false; then exit 15; fi
+if SERVICE_WAS_ACTIVE=0 can_keep_caddy "$CADDY_BIN"; then exit 16; fi
+if PANEL_BIN=/bin/false can_keep_manager_service panel; then exit 17; fi
+if BRIDGE_SOCKET_PATH="$2/missing" can_keep_manager_service bridge; then exit 18; fi
+printf changed >"$PANEL_AUTH_FILE"
+if can_keep_manager_service panel; then exit 19; fi
+test_pid=0
+if can_keep_caddy "$CADDY_BIN" || can_keep_manager_service bridge; then exit 20; fi
+"""
+        with socket.socket(socket.AF_UNIX) as listener:
+            listener.bind(str(sock))
+            result = subprocess.run([str(BASH), "-c", code, "_", to_msys(SCRIPT), to_msys(self.temp)],
+                                    capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_auto_parallelism_and_verified_tool_cache(self) -> None:
         code = r"""

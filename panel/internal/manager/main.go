@@ -43,11 +43,17 @@ func dispatch(args []string) error {
 			return panelStatus(a[0], a[1], a[2])
 		}
 	case "user-config":
-		if len(a) != 9 { return invalid }
+		if len(a) != 9 {
+			return invalid
+		}
 		base, err := currentBasePath(a[2])
-		if err != nil { return err }
+		if err != nil {
+			return err
+		}
 		a[2] = base
-		if err := panelStatus(a[0], a[1], a[8]); err != nil { return err }
+		if err := panelStatus(a[0], a[1], a[8]); err != nil {
+			return err
+		}
 		return render(a[:8])
 	case "render":
 		return render(a)
@@ -95,13 +101,17 @@ func dispatch(args []string) error {
 		if err = c.stage(a[0], a[1], pw); err != nil {
 			return err
 		}
-		if c.Operation!="users.reset-traffic" {
-			if err = c.saveOptions(a[1]+".options"); err!=nil { return err }
+		if c.Operation != "users.reset-traffic" {
+			if err = c.saveOptions(a[1] + ".options"); err != nil {
+				return err
+			}
 		}
 		fmt.Printf("%s\n%s\n%s\n", c.Operation, c.Username, c.NewUsername)
 		return nil
 	case "apply-user-options":
-		if len(a)==3 { return applyUserOptions(a[0],a[1],a[2]) }
+		if len(a) == 3 {
+			return applyUserOptions(a[0], a[1], a[2])
+		}
 	case "move-outbound":
 		if len(a) == 3 {
 			return moveUserKey(a[0], "Users", a[1], a[2])
