@@ -281,22 +281,58 @@ ReadWritePaths={root}/data/caddy
                 assert users.read_bytes()==before_users and qr.stat().st_ino == inode
                 assert not list((root/"backups").glob("panel-users-transaction-*"))
                 print("Verified live create, edit, duplicate, rollback, QR reuse and delete with unchanged PID.")
-                # Return the same two TLS sites to the default port via the real
-                # connection plan, retaining their certificate and users.
+                # Model a process acquiring the port immediately after
+                # preflight. The rejected reload must preserve both listeners
+                # and the old Caddy PID, including after the manager rollback.
                 updated = root / "new-settings"
-                run(str(root / "bin/naiveproxy-manager-bridge"), "--local", "connection-plan",
-                    str(settings), str(updated), *DOMAINS, "true", "", "false", "true", "", "443")
-                with config.open("w") as f:
-                    run("bash", str(SCRIPT), "--internal-render-config", str(updated), str(users), BASE, env=env, stdout=f)
+                def render_port(number,destination):
+                    run(str(root / "bin/naiveproxy-manager-bridge"), "--local", "connection-plan",
+                        str(settings), str(updated), *DOMAINS, "true", "", "false", "true", "", str(number))
+                    with destination.open("w") as f:
+                        run("bash", str(SCRIPT), "--internal-render-config", str(updated), str(users), BASE, env=env, stdout=f)
+                previous_config = config.read_bytes()
+                candidate = root / "busy-port-candidate"
+                with socket.socket() as busy:
+                    busy.bind(("0.0.0.0",0))
+                    busy.listen()
+                    render_port(busy.getsockname()[1],candidate)
+                    run("bash","-ec", """
+export NAIVEPROXY_MANAGER_SOURCE_ONLY=1
+source "$1"
+noninteractive_guard
+begin_panel_user_transaction connection
+install_file_atomically "$2" "$CADDY_CONFIG" 0640 root "$SERVICE_GROUP"
+: >"$CURRENT_BACKUP/restart-caddy"
+if apply_caddy_config; then exit 21; fi
+[[ "$CONNECTION_ERROR_STAGE" == 70 && ! -e "$CURRENT_BACKUP/restart-caddy" ]]
+rollback_panel_user_transaction
+""","_",str(SCRIPT),str(candidate),env=env,timeout=60)
+                assert previous_config==config.read_bytes() and mainpid()==pid
+                assert fetch(DOMAINS[0])==third
+                print("Verified rollback without a restart after a port conflict.")
+                # Prefer 443. Shared runners can already have a service bound
+                # there, so reserve an alternative with both TCP and UDP free.
+                port=None
+                for candidate_port in (443,9443,10443,11443,12443):
+                    try:
+                        with socket.socket() as tcp, socket.socket(type=socket.SOCK_DGRAM) as udp:
+                            tcp.bind(("0.0.0.0",candidate_port))
+                            udp.bind(("0.0.0.0",candidate_port))
+                            port=candidate_port
+                            break
+                    except OSError:
+                        continue
+                assert port is not None, "No available HTTPS+QUIC port"
+                render_port(port,config)
                 run(str(binary), "reload", "--address", "unix//run/naiveproxy-live/admin.sock", "--config", str(config), "--adapter", "caddyfile")
                 assert mainpid()==pid
                 for name in DOMAINS:
                     run("curl", "--noproxy", "*", "-fsS", "--cacert", str(cert), "--retry", "5",
-                        "--retry-connrefused", "--max-time", "5", "--resolve", f"{name}:443:127.0.0.1",
-                        f"https://{name}/", stdout=subprocess.DEVNULL)
+                        "--retry-connrefused", "--max-time", "5", "--resolve", f"{name}:{port}:127.0.0.1",
+                        f"https://{name}:{port}/", stdout=subprocess.DEVNULL)
                 assert not run("ss", "-Hltn", "sport = :8443", capture_output=True).stdout.strip()
-                assert run("ss", "-Hlun", "sport = :443", capture_output=True).stdout.strip()
-                print("Verified HTTPS migration from 8443 to 443 on both names and UDP/443 for HTTP/3.")
+                assert run("ss", "-Hlun", f"sport = :{port}", capture_output=True).stdout.strip()
+                print(f"Verified HTTPS migration from 8443 to {port} on both names and UDP/{port} for HTTP/3.")
                 check_large_export(root,updated)
             finally:
                 subprocess.run(["systemctl", "stop", SERVICE], check=False)

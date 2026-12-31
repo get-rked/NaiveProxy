@@ -4100,11 +4100,21 @@ manager_phase() {
 # incompatible policies before replacing the running server. Older installs
 # with admin disabled still support the normal systemd restart.
 apply_caddy_config() {
-  local socket=/run/naiveproxy-live/admin.sock
+  local socket=/run/naiveproxy-live/admin.sock result
   if [[ -S "$socket" && ! -L "$socket" && "$(stat -c '%a:%U' "$socket")" == "600:$SERVICE_USER" ]]; then
     manager_phase reload
-    if caddy_cli timeout 45 "$CADDY_BIN" reload --address "unix/$socket" --config "$CADDY_CONFIG" --adapter caddyfile >/dev/null 2>&1; then
+    if result=$(caddy_cli timeout 45 "$CADDY_BIN" reload --address "unix/$socket" --config "$CADDY_CONFIG" --adapter caddyfile 2>&1); then
       return 0
+    fi
+    # A rejected load leaves the old server active. A blind restart would
+    # take it down, especially if a port was taken after our preflight.
+    # Never forward the raw Caddy error, which may contain configuration.
+    if [[ -f "$CURRENT_BACKUP/connection" && "$result" != *"live policy or credentials changed; restart required"* &&
+          ( "$result" == *"HTTP 400:"* || "$result" == *"address already in use"* ) ]]; then
+      rm -f -- "$CURRENT_BACKUP/restart-caddy" || return 1
+      if [[ "$result" == *"address already in use"* ]]; then CONNECTION_ERROR_STAGE=70; fi
+      error 'Caddy отклонил изменение. Сохраняю работающую конфигурацию.'
+      return 1
     fi
     warn 'Горячее применение Caddy недоступно. Перезапускаю службу.'
   fi
