@@ -1328,6 +1328,39 @@ apply_firewall
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stdout.splitlines(), ["v2.11.4", "v2.11.4"])
 
+    def test_go_fetch_retries_only_transient_failures(self) -> None:
+        tool = self.temp / "tool"
+        calls = self.temp / "calls"
+        tool.write_text(
+            "#!/bin/bash\n"
+            'echo "$GODEBUG $GOPROXY" >> "$1/calls"\n'
+            'if [[ $2 == timeout ]]; then exec sleep 4; fi\n'
+            'if [[ $2 == recover && $GODEBUG == *http2client=0 ]]; then exit 0; fi\n'
+            'echo "stream error: stream ID 171; INTERNAL_ERROR" >&2\n'
+            'if [[ $2 == checksum ]]; then echo "checksum mismatch" >&2; fi\n'
+            'exit 19\n',
+            encoding="utf-8",
+        )
+        tool.chmod(0o700)
+        for mode, status, count in (("recover", 0, 2), ("network", 19, 2),
+                                    ("checksum", 19, 1), ("timeout", 124, 1)):
+            with self.subTest(mode=mode):
+                calls.write_text("", encoding="utf-8")
+                limit = "0.2s" if mode == "timeout" else "3s"
+                code = (
+                    "export NAIVEPROXY_MANAGER_SOURCE_ONLY=1; "
+                    f"source {to_msys(SCRIPT)!r}; "
+                    "export GODEBUG=netdns=go GOPROXY=https://private.invalid; "
+                    "sleep() { :; }; "
+                    f"run_go_fetch {to_msys(self.temp)!r} test {limit} "
+                    f"{to_msys(tool)!r} {to_msys(self.temp)!r} {mode}"
+                )
+                result = subprocess.run([str(BASH), "-c", code], capture_output=True, text=True, timeout=8)
+                self.assertEqual(result.returncode, status, result.stderr)
+                expected = ["netdns=go https://private.invalid", "netdns=go,http2client=0 https://private.invalid"]
+                self.assertEqual(calls.read_text(encoding="utf-8").splitlines(), expected[:count])
+                self.assertFalse(list(self.temp.glob("go-fetch.*")))
+
     def test_xcaddy_build_passes_private_environment_to_child(self) -> None:
         build = self.temp / "build"
         build.mkdir()

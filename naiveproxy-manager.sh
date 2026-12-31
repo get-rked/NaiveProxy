@@ -1542,6 +1542,47 @@ resolve_forwardproxy_module() {
   info "Исходный модуль forwardproxy подготовлен из закреплённого снимка репозитория."
 }
 
+# Bound the whole subprocess tree, including git and nested go commands.
+# Keep the same module cache and checksum verification on both attempts.
+run_go_fetch() {
+  local dir=$1 label=$2 limit=$3
+  shift 3
+  local log attempt rc debug
+  local -a codes
+  log=$(mktemp "$dir/go-fetch.XXXXXX") || return 1
+  debug=${GODEBUG:-}
+  for attempt in 1 2; do
+    info "$label — попытка $attempt из 2, лимит $limit." >&2
+    # Only stderr goes through tee. Preserve stdout and the tool's exit code.
+    {
+      # shellcheck disable=SC2069
+      if timeout --kill-after=15s "$limit" env "GODEBUG=$debug" GIT_TERMINAL_PROMPT=0 "$@" 2>&1 1>&3 | tee "$log" >&2; then
+        rm -f -- "$log"
+        return 0
+      else
+        codes=("${PIPESTATUS[@]}")
+      fi
+    } 3>&1
+    rc=${codes[0]}
+    if (( codes[1] != 0 )); then rc=1; break; fi
+    if (( rc == 124 || rc == 137 )); then
+      error "$label превысил лимит времени или процесс был завершён."
+      break
+    fi
+    if (( attempt == 2 || rc >= 128 )) ||
+       grep -Eiq 'checksum mismatch|SECURITY ERROR|^--- FAIL|x509:|invalid go.sum' "$log" ||
+       ! grep -Eiq 'stream error: stream ID|HTTP_2|unexpected EOF|: EOF$|connection reset by peer|TLS handshake timeout|i/o timeout|temporary failure in name resolution|502 Bad Gateway|503 Service Unavailable|504 Gateway Timeout' "$log"; then
+      break
+    fi
+    debug="${debug:+$debug,}http2client=0"
+    warn 'Сетевая ошибка загрузки Go. Через 3 секунды повторю через HTTP/1.1 с сохранением кеша.'
+    sleep 3 || break
+  done
+  rm -f -- "$log"
+  error "$label завершился с кодом $rc. Автоматических повторов больше не будет."
+  return "$rc"
+}
+
 # xcaddy runs the newly built Caddy binary itself to print its version.
 # The transient update service can lack HOME, and the managed Caddy data
 # directory may not exist during a fresh installation. Give the build and
@@ -1551,7 +1592,7 @@ xcaddy_build() {
   shift
   local build_home="${build_dir}/build-home"
   install -d -m 0700 -- "$build_home" || return 1
-  env -u NAIVEPROXY_LIVE_SOCKET "HOME=$build_home" "XDG_DATA_HOME=$build_home" \
+  run_go_fetch "$build_dir" "Сборка Caddy" 15m env -u NAIVEPROXY_LIVE_SOCKET "HOME=$build_home" "XDG_DATA_HOME=$build_home" \
     "XDG_CONFIG_HOME=$build_home" "$@"
 }
 
@@ -1791,7 +1832,7 @@ prepare_panel_binary() {
   )
   (
     cd "$source_dir" || { error 'Не удалось открыть исходники backend.'; exit 1; }
-    env "${go_env[@]}" "$go_bin" mod tidy ||
+    run_go_fetch "$build_dir" "Загрузка зависимостей панели" 3m env "${go_env[@]}" "$go_bin" mod tidy ||
       { error 'Не удалось подготовить зависимости backend.'; exit 1; }
     info 'Проверяю backend и manager bridge: Go-тесты всех пакетов без кеша результатов.'
     env "${go_env[@]}" "$go_bin" test ./... -count=1 ||
