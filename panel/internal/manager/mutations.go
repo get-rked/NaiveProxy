@@ -180,6 +180,7 @@ func settings(op string, a []string) error {
 }
 
 type change struct {
+	Revision string
 	Operation, Username, NewUsername string
 	Users                            [][]string
 	Policy *userPolicy
@@ -203,6 +204,12 @@ func userRequest(r io.Reader) (change, string, error) {
 	}
 	switch op {
 	case "users.edit":
+		if raw, present := p["policy_revision"]; present {
+			revision, ok := raw.(string)
+			if !ok || len(revision)>128 || revision=="" { return change{}, "", invalid }
+			c.Revision = revision
+			delete(p,"policy_revision")
+		}
 		if newName != "" {
 			if !login.MatchString(newName) || newName==name { return change{}, "", invalid }
 			c.Operation = "users.rename"

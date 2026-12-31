@@ -34,3 +34,16 @@ func TestAtomicUserOptions(t *testing.T) {
 		if _,_,err=userRequest(strings.NewReader(bad));err==nil { t.Fatal("invalid options accepted") }
 	}
 }
+
+func TestStaleEditCannotOverwritePolicy(t *testing.T) {
+	policy:=fixture(t,"policy",`{"users":{"alice":{"disabled":true}}}`)
+	routes:=fixture(t,"routes",`{"Users":{}}`)
+	dst:=fixture(t,"options","")
+	c,_,err:=userRequest(strings.NewReader(`{"operation":"users.edit","payload":{"username":"alice","policy_revision":"0:false:","disabled":false}}`))
+	if err!=nil { t.Fatal(err) }
+	if err=c.saveOptions(dst);err!=nil { t.Fatal(err) }
+	if applyUserOptions(dst,policy,routes)==nil { t.Fatal("stale policy accepted") }
+	c.Revision="0:true:"
+	if err=c.saveOptions(dst);err!=nil { t.Fatal(err) }
+	if err=applyUserOptions(dst,policy,routes);err!=nil { t.Fatal(err) }
+}

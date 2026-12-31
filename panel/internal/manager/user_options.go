@@ -2,6 +2,7 @@ package manager
 
 import (
 	"encoding/json"
+	"naiveproxy-panel/internal/accounts"
 	"errors"
 	"fmt"
 	"os"
@@ -102,6 +103,13 @@ func applyUserOptions(sidecar, policyPath, routePath string) error {
 	if err!=nil { return err }
 	var policies map[string]json.RawMessage
 	if json.Unmarshal(doc["users"],&policies)!=nil || policies==nil { return invalid }
+	if c.Revision != "" {
+		var current userPolicy
+		if raw,exists := policies[c.Username]; exists && json.Unmarshal(raw, &current)!=nil { return invalid }
+		if c.Revision != accounts.PolicyRevision(current.ExpiresAt,current.Traffic,current.Disabled) {
+			return errors.New("user policy changed while editing")
+		}
+	}
 	old, next := c.Username,c.Username
 	moving := c.Operation=="users.rename" || c.Operation=="users.delete"
 	if moving {

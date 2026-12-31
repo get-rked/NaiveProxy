@@ -223,6 +223,7 @@ func (b bridge) handle(req request) response {
 }
 
 type userChangePayload struct {
+	Revision string `json:"policy_revision,omitempty"`
 	Outbound *string `json:"outbound,omitempty"`
 	Username string `json:"username"`
 	NewUsername string `json:"new_username,omitempty"`
@@ -1267,6 +1268,7 @@ func (b bridge) updateUserPolicy(req request) response {
 	b.operations.mu.Unlock()
 	defer func(){ b.operations.mu.Lock(); b.operations.active = false; b.operations.mu.Unlock() }()
 	var payload struct {
+		Revision string `json:"policy_revision,omitempty"`
 		Username string `json:"username"`
 		ExpiresAt *string `json:"expires_at"`
 		TrafficLimitBytes *int64 `json:"traffic_limit_bytes"`
@@ -1294,6 +1296,9 @@ func (b bridge) updateUserPolicy(req request) response {
 		return response{Error:"user policy could not be read"}
 	}
 	policy := doc.Users[payload.Username]
+	if payload.Revision!="" && payload.Revision!=accounts.PolicyRevision(policy.ExpiresAt,policy.TrafficLimitBytes,policy.Disabled) {
+		return response{Error:"users.stale"}
+	}
 	if payload.ExpiresAt != nil { policy.ExpiresAt = *payload.ExpiresAt }
 	if payload.TrafficLimitBytes != nil { policy.TrafficLimitBytes = *payload.TrafficLimitBytes }
 	if payload.Disabled != nil { policy.Disabled = *payload.Disabled }

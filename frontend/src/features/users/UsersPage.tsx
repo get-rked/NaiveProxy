@@ -89,7 +89,7 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks,onLoadSubs
   if(patch.disabled!==undefined && patch.disabled!==user.disabled)changes.disabled=patch.disabled;
   if(patch.expires_at!==undefined && patch.expires_at!==(user.expires_at||""))changes.expires_at=patch.expires_at;
   if(patch.traffic_limit_bytes!==undefined && patch.traffic_limit_bytes!==user.traffic_limit_bytes)changes.traffic_limit_bytes=patch.traffic_limit_bytes;
-  if(Object.keys(changes).length)await onMutate({action:"update",payload:{username,...changes}});
+  if(Object.keys(changes).length)await onMutate({action:"update",payload:{username,policy_revision:user.policy_revision,...changes}});
  }
  const editRequest=useRef(0),savedPassword=useRef("");
  const [passwordLoading,loadPassword]=useState(false),[passwordError,passwordFailed]=useState(false);
@@ -122,7 +122,7 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks,onLoadSubs
    traffic_limit_bytes:editForm.isFieldTouched("limit")?gigabytesToBytes(v.limit):editUser.traffic_limit_bytes
   });
   if(new_username||password!==undefined||changedRoute){
-   await onMutate({action:"edit",payload:{...policy,username:oldUsername,new_username,password,outbound:changedRoute?v.outbound:undefined}},setPhase);
+   await onMutate({action:"edit",payload:{...policy,policy_revision:editUser.policy_revision,username:oldUsername,new_username,password,outbound:changedRoute?v.outbound:undefined}},setPhase);
   }else if(policy.expires_at!==(editUser.expires_at||"") || policy.traffic_limit_bytes!==editUser.traffic_limit_bytes){
    await updatePolicy(editUser,policy);
   }

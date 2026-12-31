@@ -3,6 +3,7 @@ package main
 import (
  "encoding/json"
  "naiveproxy-panel/internal/clientconfig"
+	"naiveproxy-panel/internal/accounts"
 	"context"
 	"errors"
 	"time"
@@ -55,6 +56,7 @@ type panelActiveDeviceDetails struct {
  LastSeen time.Time `json:"last_seen"`
 }
 type panelUser struct {
+	Revision string `json:"policy_revision,omitempty"`
 	Username string `json:"username"`
 	ExpiresAt string `json:"expires_at,omitempty"`
 	TrafficLimitBytes int64 `json:"traffic_limit_bytes"`
@@ -110,7 +112,7 @@ func (s panelServices) directory(ctx context.Context, operation string) ([]panel
 	users := make([]panelUser, 0, len(result.Users))
 	for _, username := range result.Users {
 		d := result.Details[username]
-		users = append(users, panelUser{Username:username, ExpiresAt:d.ExpiresAt, TrafficLimitBytes:d.TrafficLimitBytes, UsedBytes:d.UsedBytes, UploadedBytes:d.UploadedBytes, DownloadedBytes:d.DownloadedBytes, LastRemoteIP:d.LastRemoteIP, LastUserAgent:d.LastUserAgent, LastCountryCode:d.LastCountryCode, LastCountry:d.LastCountry, LastRegion:d.LastRegion, LastCity:d.LastCity, LastASN:d.LastASN, LastASOrganization:d.LastASOrganization, ActiveDevices:d.ActiveDevices, ActiveDeviceDetails:d.ActiveDeviceDetails, Disabled:d.Disabled, ActiveSessions:d.ActiveSessions, LastSeen:d.LastSeen, Online:d.Online})
+		users = append(users, panelUser{Revision:accounts.PolicyRevision(d.ExpiresAt,d.TrafficLimitBytes,d.Disabled),Username:username, ExpiresAt:d.ExpiresAt, TrafficLimitBytes:d.TrafficLimitBytes, UsedBytes:d.UsedBytes, UploadedBytes:d.UploadedBytes, DownloadedBytes:d.DownloadedBytes, LastRemoteIP:d.LastRemoteIP, LastUserAgent:d.LastUserAgent, LastCountryCode:d.LastCountryCode, LastCountry:d.LastCountry, LastRegion:d.LastRegion, LastCity:d.LastCity, LastASN:d.LastASN, LastASOrganization:d.LastASOrganization, ActiveDevices:d.ActiveDevices, ActiveDeviceDetails:d.ActiveDeviceDetails, Disabled:d.Disabled, ActiveSessions:d.ActiveSessions, LastSeen:d.LastSeen, Online:d.Online})
 	}
 	return users, nil
 }
@@ -154,6 +156,7 @@ func (s panelServices) UserClients(ctx context.Context, username string) (userCl
 }
 
 type userEditFields struct {
+	Revision string
 	NewUsername string
 	Outbound *string
 }
@@ -161,6 +164,7 @@ type userEditFields struct {
 func (s panelServices) MutateUser(ctx context.Context, operation, username string, password *string, expiresAt string, trafficLimit int64, disabled bool, extra ...userEditFields) (acceptedOperation, error) {
 	payload := map[string]any{"username": username}
 	if len(extra)>0 && (operation=="users.create" || operation=="users.edit") {
+		if extra[0].Revision!="" { payload["policy_revision"]=extra[0].Revision }
 		if extra[0].Outbound!=nil { payload["outbound"]=*extra[0].Outbound }
 		if extra[0].NewUsername!="" { payload["new_username"]=extra[0].NewUsername }
 	}

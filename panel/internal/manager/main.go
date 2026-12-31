@@ -28,6 +28,10 @@ func dispatch(args []string) error {
 	}
 	op, a := args[0], args[1:]
 	switch op {
+	case "write-manifest":
+		return writeManagedManifest(a)
+	case "verify-manifest":
+		return verifyManagedManifest(a)
 	case "basepath":
 		if len(a) == 1 {
 			return basePath(a[0])

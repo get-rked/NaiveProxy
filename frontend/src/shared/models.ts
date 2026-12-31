@@ -63,6 +63,7 @@ export type ActiveDeviceDetails = {
   last_seen: string;
 };
 export type PanelUser = {
+  policy_revision?: string;
   username: string;
   expires_at?: string;
   traffic_limit_bytes: number;
@@ -87,10 +88,10 @@ export type PanelUser = {
 export type UserPolicy = { expires_at: string; traffic_limit_bytes: number; disabled: boolean };
 export type UserMutation =
   | { action: "create"; payload: { username: string; password: string; outbound?:string } & UserPolicy }
-  | { action: "edit"; payload: { username:string; new_username?:string; password?:string; outbound?:string } & UserPolicy }
+  | { action: "edit"; payload: { policy_revision?:string; username:string; new_username?:string; password?:string; outbound?:string } & UserPolicy }
   | { action: "rotate"; payload: { username: string; password: string } }
   | { action: "delete"; payload: { username: string } }
-  | { action: "update"; payload: { username: string } & Partial<UserPolicy> }
+  | { action: "update"; payload: { username: string; policy_revision?:string } & Partial<UserPolicy> }
   | { action: "reset-traffic"; payload: { username: string } }
   | { action: "rename"; payload: { username: string; new_username: string; password?: string } };
 export type ConnectionUpdate = { listen_port:number; domain: string; http3: boolean; uot: boolean; tfo: boolean; client:ClientOptions };
