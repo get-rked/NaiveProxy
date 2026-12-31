@@ -94,7 +94,12 @@ func (s *accountingStore) applyChange(c liveChange) error {
     s.policyMu.RLock()
     policyErr:=s.policyErr
     s.policyMu.RUnlock()
-    if policyErr!=nil { return policyErr }
+    // A missing policy already denies every authentication via policy().
+    // Do not prevent credential revocation or counter maintenance during
+    // such an outage. New access and route changes must fail closed.
+    if policyErr!=nil && (c.Operation=="users.create" || c.ReloadRoutes || c.Operation=="sync") {
+        return policyErr
+    }
     // Quiesce only the affected account. The new name must not authenticate
     // with an empty quota while the old streams finish their accounting.
     moving:=c.Operation=="users.rename" || c.Operation=="users.delete"
@@ -128,7 +133,10 @@ func (s *accountingStore) applyChange(c liveChange) error {
             time.Sleep(10*time.Millisecond)
         }
     }
-    if c.ReloadRoutes && s.routes==nil { return invalid }
+    if c.ReloadRoutes {
+        if s.routes==nil { return invalid }
+        if st,err:=os.Lstat(s.routes.path);err!=nil || !st.Mode().IsRegular() { return invalid }
+    }
     if s.routes!=nil && (moving || c.Operation=="sync" || c.ReloadRoutes) {
         if err:=s.routes.reload();err!=nil{return err}
     }
