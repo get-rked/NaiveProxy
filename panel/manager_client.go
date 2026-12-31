@@ -43,6 +43,7 @@ var allowedManagerOperations = map[string]bool{
  "decoy.update": true,
 	"connection.update": true,
 	"users.create": true,
+	"users.edit": true,
 	"users.delete": true,
 	"users.rotate": true,
  "users.rename": true,

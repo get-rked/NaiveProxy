@@ -229,7 +229,7 @@ func render(a []string) error {
 	if s.HTTP3 {
 		protocols += " h3"
 	}
-	line("{\n    order forward_proxy first\n    admin off\n    servers {\n        protocols %s\n    }", protocols)
+	line("{\n    order forward_proxy first\n    admin unix//run/naiveproxy-live/admin.sock|0600\n    grace_period 20s\n    servers {\n        protocols %s\n    }", protocols)
 	if s.Port != 443 {
 		line("    https_port %d", s.Port)
 	}

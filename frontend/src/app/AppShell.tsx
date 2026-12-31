@@ -21,7 +21,7 @@ import {$} from "../shared/api";
 import {navigation,navigationPage,expandActiveParent,initialOpenKeys} from "./navigation";
 import type {MenuProps} from "antd";
 const {Header,Sider,Content}=Layout;
-type Props={status?:Status;users:PanelUser[];connections:Conn[];loading:boolean;diagnostic?:ConnectionDiagnostics;holder:React.ReactNode;onRefresh:()=>void;onMutateUser:(mutation:UserMutation)=>Promise<void>;onLoadUserLinks:(username:string)=>Promise<Bundle>;onLoadUserSubscription:(username:string)=>Promise<string>;onCheckTLS:()=>void;onUpdateConnection:(values:ConnectionUpdate)=>void;onSaveAccount:(values:AccountUpdate)=>Promise<void>;onLogout:()=>void};
+type Props={status?:Status;users:PanelUser[];connections:Conn[];loading:boolean;diagnostic?:ConnectionDiagnostics;holder:React.ReactNode;onRefresh:()=>void;onMutateUser:(mutation:UserMutation,progress?:(label:string)=>void)=>Promise<void>;onLoadUserLinks:(username:string)=>Promise<Bundle>;onLoadUserSubscription:(username:string)=>Promise<string>;onCheckTLS:()=>void;onUpdateConnection:(values:ConnectionUpdate,progress:(label:string)=>void)=>Promise<boolean>;onSaveAccount:(values:AccountUpdate)=>Promise<void>;onLogout:()=>void};
 const menuIcons:Record<string,React.ReactNode>={
  overview:<AppstoreOutlined/>,users:<TeamOutlined/>,
  "domain-group":<GlobalOutlined/>,acl:<LockOutlined/>,routing:<GlobalOutlined/>,
@@ -43,7 +43,7 @@ export default function AppShell(props:Props){
  const [narrow,setNarrow]=useState(()=>window.matchMedia("(max-width: 991px)").matches);
  useEffect(()=>{if(!narrow||collapsed)return;const close=(e:KeyboardEvent)=>{if(e.key==="Escape")setCollapsed(true)};window.addEventListener("keydown",close);return()=>window.removeEventListener("keydown",close)},[narrow,collapsed]);
  const noticeRequest=useRef(0);
- const refreshNotices=()=>{const id=++noticeRequest.current;void $<{items:{read:boolean;active:boolean}[]}>("api/notifications").then(v=>{if(id===noticeRequest.current)setUnread(v.items.filter(i=>!i.read&&i.active).length)}).catch(()=>undefined)};
+ const refreshNotices=()=>{if(document.hidden)return;const id=++noticeRequest.current;void $<{items:{read:boolean;active:boolean}[]}>("api/notifications").then(v=>{if(id===noticeRequest.current)setUnread(v.items.filter(i=>!i.read&&i.active).length)}).catch(()=>undefined)};
  useEffect(()=>{refreshNotices();const timer=window.setInterval(refreshNotices,30000);return()=>window.clearInterval(timer)},[]);
  const current=navigationPage(active).label;
  return <>

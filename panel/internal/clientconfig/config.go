@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"os/exec"
+	"github.com/skip2/go-qrcode"
 	"path/filepath"
 	"strings"
 )
@@ -97,6 +97,10 @@ func Render(planPath, usersPath, dir string) error {
 }
 
 func render(planPath, usersPath, dir string, report bool) error {
+	return renderFrom(planPath, usersPath, dir, report, exportCache{})
+}
+
+func renderFrom(planPath, usersPath, dir string, report bool, cache exportCache) error {
 	var plan struct {
 		Server struct {
 			Domain  string
@@ -144,12 +148,16 @@ func render(planPath, usersPath, dir string, report bool) error {
 		base := fmt.Sprintf("%03d-%s", index, u)
 		for kind, link := range map[string]string{"naive": naive, "shadowrocket": shadow} {
 			prefix := filepath.Join(dir, kind+"-"+base)
-			if err = write(prefix+".uri", []byte(link+"\n")); err != nil {
+			uri := []byte(link+"\n")
+			old := cache.prefix(kind, u)
+			if cache.link(old+".uri", prefix+".uri", uri) {
+				if cache.link(old+".png", prefix+".png", nil) {
+					continue
+				}
+			} else if err = write(prefix+".uri", uri); err != nil {
 				return err
 			}
-			cmd := exec.Command("qrencode", "-t", "PNG", "-o", "-")
-			cmd.Stdin = strings.NewReader(link)
-			png, e := cmd.Output()
+			png, e := qrcode.Encode(link, qrcode.Medium, -6)
 			if e != nil {
 				return e
 			}
@@ -178,7 +186,13 @@ func render(planPath, usersPath, dir string, report bool) error {
 				if e != nil {
 					return e
 				}
-				if err = write(filepath.Join(dir, kind+"-"+base+"-"+version+".json"), append(data, '\n')); err != nil {
+				suffix := "-"+version+".json"
+				target := filepath.Join(dir, kind+"-"+base+suffix)
+				data = append(data, '\n')
+				if cache.link(cache.prefix(kind, u)+suffix, target, data) {
+					continue
+				}
+				if err = write(target, data); err != nil {
 					return err
 				}
 			}

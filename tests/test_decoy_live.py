@@ -48,6 +48,7 @@ def main():
             root.chmod(0o755)
             for name in ("config", "config/tls", "bin", "data", "data/caddy", "www", "clients", "panel-data", "backups"):
                 (root / name).mkdir(parents=True, exist_ok=True)
+            run("groupadd", "-f", "--system", "naiveproxy-panel")
             run("chown", "naiveproxy:naiveproxy", str(root / "data/caddy"))
             run("chgrp", "naiveproxy", str(root / "config"))
             (root / "config").chmod(0o711)
@@ -101,6 +102,9 @@ Description=NaiveProxy disposable Decoy integration test
 [Service]
 User=naiveproxy
 Group=naiveproxy
+RuntimeDirectory=naiveproxy-live
+RuntimeDirectoryMode=0700
+Environment=NAIVEPROXY_LIVE_SOCKET=/run/naiveproxy-live/users.sock
 Type=notify
 Environment=HOME={root}/data/caddy
 Environment=XDG_DATA_HOME={root}/data/caddy
@@ -173,7 +177,13 @@ ReadWritePaths={root}/data/caddy
                 second = "<!doctype html><h1>Другой сайт</h1>\n"
                 assert fetch(DOMAINS[0]) == "<h1>fallback</h1>"
                 assert_isolated(DOMAINS[0])
+                def mainpid():
+                    return run("systemctl", "show", "-p", "MainPID", "--value", SERVICE, capture_output=True).stdout
+                initial_pid = mainpid()
+                admin = Path("/run/naiveproxy-live/admin.sock")
+                assert admin.is_socket() and admin.stat().st_mode & 0o777 == 0o600
                 publish(DOMAINS[0], first)
+                assert mainpid() == initial_pid, "Failed hot reload, systemd fallback used"
                 assert fetch(DOMAINS[0]) == first
                 assert_isolated(DOMAINS[0])
                 assert fetch(DOMAINS[1]) == "<h1>fallback</h1>"
@@ -201,6 +211,47 @@ ReadWritePaths={root}/data/caddy
                 assert not stale.exists()
                 assert not (root / "data/transaction.json").exists()
                 print("Verified first publication, both domains, update without restart, and unchanged users/settings.")
+                # Exercise the actual privileged user command against the live
+                # Caddy process, including failure after route/policy writes.
+                run("bash", "-c", 'export NAIVEPROXY_MANAGER_SOURCE_ONLY=1; source "$1"; render_panel_status "$SETTINGS_FILE" "$USERS_FILE" "$PANEL_STATUS_FILE"; chmod 0700 "$OUTPUT_DIR"; write_manifest "$MANIFEST_FILE"; chmod 0600 "$MANIFEST_FILE"', "_", str(SCRIPT), env=env)
+                routes = root / "config/outbounds.json"
+                routes.write_text('{"Default":"direct","Exits":[],"Groups":[],"Rules":[],"Users":{}}')
+                run("chgrp", "naiveproxy", str(routes))
+                routes.chmod(0o640)
+                def change(op, payload, fail=False, point=None):
+                    args = dict(env)
+                    if point:
+                        args["NAIVEPROXY_MANAGER_FAILPOINT"] = point
+                    res = subprocess.run(["bash", str(SCRIPT), "--internal-panel-user-change"],
+                        input=json.dumps({"operation": "users."+op, "payload": payload}), text=True,
+                        capture_output=True, env=args, timeout=60)
+                    assert (res.returncode != 0) == fail, res.stderr
+                    assert mainpid() == pid, "User operation restarted Caddy"
+                    assert not (root/"data/transaction.json").exists(), res.stderr
+                    if not fail:
+                        assert json.loads(res.stdout)["ok"]
+                bob = dict(username="bob", password="TestPassword12345", outbound="block", traffic_limit_bytes=128000)
+                baseline = [p.read_bytes() for p in (users,config,policy,routes)]
+                change("create", bob, True, "user_options_written")
+                assert [p.read_bytes() for p in (users,config,policy,routes)] == baseline
+                change("create", dict(bob,outbound="missing"), True)
+                assert [p.read_bytes() for p in (users,config,policy,routes)] == baseline
+                change("create", bob)
+                assert json.loads(routes.read_text())["Users"]["bob"]=="block"
+                assert json.loads(policy.read_text())["users"]["bob"]["traffic_limit_bytes"]==128000
+                before = policy.read_bytes()
+                change("create", dict(bob,traffic_limit_bytes=0), True)
+                assert policy.read_bytes()==before
+                qr = root/"clients/naive-001-alice.png"
+                inode = qr.stat().st_ino
+                change("edit",dict(bob,new_username="bob2",outbound="direct"))
+                assert json.loads(routes.read_text())["Users"]=={"bob2":"direct"}
+                assert qr.stat().st_ino == inode
+                change("delete",dict(username="bob2"))
+                assert not list((root/"clients").glob("*bob*"))
+                assert users.read_bytes()==before_users and qr.stat().st_ino == inode
+                assert not list((root/"backups").glob("panel-users-transaction-*/status"))
+                print("Verified live create, edit, duplicate, rollback, QR reuse and delete with unchanged PID.")
                 # Return the same two TLS sites to the default port via the real
                 # connection plan, retaining their certificate and users.
                 updated = root / "new-settings"
@@ -208,7 +259,8 @@ ReadWritePaths={root}/data/caddy
                     str(settings), str(updated), *DOMAINS, "true", "", "false", "true", "", "443")
                 with config.open("w") as f:
                     run("bash", str(SCRIPT), "--internal-render-config", str(updated), str(users), BASE, env=env, stdout=f)
-                run("systemctl", "restart", SERVICE)
+                run(str(binary), "reload", "--address", "unix//run/naiveproxy-live/admin.sock", "--config", str(config), "--adapter", "caddyfile")
+                assert mainpid()==pid
                 for name in DOMAINS:
                     run("curl", "--noproxy", "*", "-fsS", "--cacert", str(cert), "--retry", "5",
                         "--retry-connrefused", "--max-time", "5", "--resolve", f"{name}:443:127.0.0.1",

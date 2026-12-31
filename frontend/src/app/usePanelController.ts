@@ -1,4 +1,4 @@
-import {useCallback,useEffect,useState} from "react";
+import {useCallback,useEffect,useState,useRef} from "react";
 import {message,Modal} from "antd";
 import {$,post} from "../shared/api";
 import {waitForOperation} from "../shared/operations";
@@ -12,42 +12,70 @@ export function usePanelController(){
  const [diagnostic,setDiagnostic]=useState<ConnectionDiagnostics>();
  const [toast,holder]=message.useMessage();
 
+ const userRequest=useRef(0),pending=useRef(false),mutating=useRef(false);
+ const reloadUsers=useCallback(async()=>{
+  const id=++userRequest.current;
+  const {users=[]}=await $<UsersResponse>("api/users");
+  if(id!==userRequest.current)return;
+  setUsers(users);
+  setStatus(old=>old?{...old,user_count:users.length,users_configured:users.length>0}:old);
+ },[]);
  const refresh=useCallback(async()=>{
+  const id=++userRequest.current;
   setLoading(true);
   try{
    const [nextStatus,userResult,connectionResult]=await Promise.all([
     $<Status>("api/status"),$<UsersResponse>("api/users"),$<ConnectionsResponse>("api/connections")
    ]);
    setStatus(nextStatus);
-   setUsers(userResult.users||[]);
+   if(id===userRequest.current)setUsers(userResult.users||[]);
    setConnections(connectionResult.connections||[]);
   }catch(error){
    toast.error(error instanceof Error?error.message:"Не удалось обновить данные");
   }finally{setLoading(false)}
  },[toast]);
 
- useEffect(()=>{void refresh()},[refresh]);
  useEffect(()=>{
-  const timer=window.setInterval(()=>{
-   $<UsersResponse>("api/users").then(result=>setUsers(result.users||[])).catch(()=>undefined);
-  },5000);
-  return ()=>window.clearInterval(timer);
- },[]);
+  const url=new URL(location.href);
+  const op=url.searchParams.get("pending_connection");
+  if(op && /^[0-9a-f]{64}$/.test(op)){
+   url.searchParams.delete("pending_connection");
+   history.replaceState(null,"",url);
+   void waitForOperation(op).then(()=>toast.success("Подключение обновлено"),()=>toast.warning("Не удалось подтвердить смену порта. Проверьте прежний адрес и журнал операций.")).finally(refresh);
+  }else void refresh();
+ },[refresh,toast]);
+ useEffect(()=>{
+  const poll=()=>{
+   if(document.hidden||pending.current||mutating.current||!["#users","#overview","#security",""].includes(location.hash))return;
+   pending.current=true;
+   void reloadUsers().catch(()=>{}).finally(()=>{pending.current=false});
+  };
+  const timer=window.setInterval(poll,5000);
+  document.addEventListener("visibilitychange",poll);
+  window.addEventListener("hashchange",poll);
+  return ()=>{
+   window.clearInterval(timer);
+   document.removeEventListener("visibilitychange",poll);
+   window.removeEventListener("hashchange",poll);
+  };
+ },[reloadUsers]);
 
- const mutateUser=useCallback(async({action,payload}:UserMutation)=>{
+ const mutateUser=useCallback(async({action,payload}:UserMutation,progress?:(label:string)=>void)=>{
+  if(mutating.current){toast.warning("Дождитесь завершения операции");throw new Error("busy")}
+  mutating.current=true;
+  ++userRequest.current;
   try{
    if(action==="update"){
     await post("api/users/update",payload);
-    toast.success("Настройки пользователя сохранены");
-    await refresh();
-    return;
+   }else{
+    const accepted=await post<AcceptedOperation,UserMutation["payload"]>("api/users/"+action,payload);
+    await waitForOperation(accepted.operation_id,undefined,progress);
    }
-   const accepted=await post<AcceptedOperation,UserMutation["payload"]>("api/users/"+action,payload);
-   await waitForOperation(accepted.operation_id);
    toast.success("Изменения применены");
-   await refresh();
+   void reloadUsers().catch(()=>toast.warning("Обновите список пользователей"));
   }catch(error){toast.error(error instanceof Error?error.message:"Операция не выполнена");throw error}
- },[refresh,toast]);
+  finally{mutating.current=false}
+ },[reloadUsers,toast]);
 
  const loadUserLinks=useCallback(async(username:string):Promise<Bundle>=>{
   return await $("api/users/"+encodeURIComponent(username)+"/clients");
@@ -63,29 +91,36 @@ export function usePanelController(){
   catch(error){toast.error(error instanceof Error?error.message:"Проверка не выполнена")}
  },[toast]);
 
- const updateConnection=useCallback(async(values:ConnectionUpdate)=>{
+ const updateConnection=useCallback(async(values:ConnectionUpdate,progress:(label:string)=>void)=>{
   try{
+   const changedPort=values.listen_port!==(status?.listen_port||connections[0]?.port||443);
    const accepted=await post<AcceptedOperation,ConnectionUpdate>("api/connection/update",values);
-   if (values.listen_port !== (status?.listen_port || connections[0]?.port || 443)) {
-    const next = new URL(window.location.href);
-    next.port = String(values.listen_port);
-    let disconnected = false;
-    await waitForOperation(accepted.operation_id, () => { disconnected = true; });
+   let disconnected=false;
+   await waitForOperation(accepted.operation_id,changedPort?()=>{disconnected=true}:undefined,progress);
+   if(changedPort){
+    const next=new URL(window.location.href);
+    next.port=String(values.listen_port);
+    if(disconnected)next.searchParams.set("pending_connection",accepted.operation_id);
     Modal.info({
-     title: disconnected ? "Старый порт перестал отвечать" : "Порт изменён",
-     content: "Новый адрес панели — " + next.origin + ". После перехода проверьте подключение и замените ссылки подписок. Если новый адрес недоступен, проверьте прежний адрес и журнал Manager Bridge.",
-     okText: "Открыть панель",
-     closable: true,
-     onOk: () => window.location.assign(next.href),
+     title:disconnected?"Результат смены порта ещё не подтверждён":"Порт изменён",
+     content:(disconnected?"Старый порт перестал отвечать. Проверьте операцию по адресу ":"Новый адрес панели — ")+next.origin+". Если адрес недоступен, проверьте прежний адрес и журнал Manager Bridge.",
+     okText:"Открыть панель",closable:true,
+     onOk:()=>window.location.assign(next.href),
     });
-    return;
+    return !disconnected;
    }
-   await waitForOperation(accepted.operation_id);
    toast.success("Подключение обновлено");
-   await refresh();
-   await checkTLS();
-  }catch(error){toast.error(error instanceof Error?error.message:"Ошибка изменения подключения")}
- },[refresh,checkTLS,toast,status,connections]);
+   setStatus(old=>old?{...old,...values}:old);
+   if(values.http3!==status?.http3 || values.domain!==status?.domain){
+    void $<ConnectionsResponse>("api/connections").then(r=>setConnections(r.connections||[])).catch(()=>toast.warning("Обновите список подключений"));
+    void checkTLS();
+   }
+   return true;
+  }catch(error){
+   toast.error(error instanceof Error?error.message:"Ошибка изменения подключения");
+   return false;
+  }
+ },[checkTLS,toast,status,connections]);
 
  const saveAccount=useCallback(async(values:AccountUpdate)=>{
   try{

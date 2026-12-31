@@ -23,6 +23,8 @@ type acceptedOperation struct {
 }
 
 type operationSnapshot struct {
+	Phase string `json:"phase,omitempty"`
+	Elapsed string `json:"elapsed_ms,omitempty"`
 	OperationID string `json:"operation_id"`
 	Status      string `json:"status"`
 	Username    string `json:"username,omitempty"`
@@ -147,9 +149,23 @@ func (s panelServices) UserClients(ctx context.Context, username string) (userCl
 	return result, nil
 }
 
-func (s panelServices) MutateUser(ctx context.Context, operation, username string, password *string, expiresAt string, trafficLimit int64, disabled bool) (acceptedOperation, error) {
+type userEditFields struct {
+	NewUsername string
+	Outbound *string
+}
+
+func (s panelServices) MutateUser(ctx context.Context, operation, username string, password *string, expiresAt string, trafficLimit int64, disabled bool, extra ...userEditFields) (acceptedOperation, error) {
 	payload := map[string]any{"username": username}
+	if len(extra)>0 && (operation=="users.create" || operation=="users.edit") {
+		if extra[0].Outbound!=nil { payload["outbound"]=*extra[0].Outbound }
+		if extra[0].NewUsername!="" { payload["new_username"]=extra[0].NewUsername }
+	}
 	switch operation {
+	case "users.edit":
+		if password!=nil { payload["password"]=*password }
+		payload["expires_at"]=expiresAt
+		payload["traffic_limit_bytes"]=trafficLimit
+		payload["disabled"]=disabled
 	case "users.create", "users.rotate":
 		if password == nil { return acceptedOperation{}, errors.New("password is required") }
 		payload["password"] = *password

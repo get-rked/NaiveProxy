@@ -86,7 +86,8 @@ export type PanelUser = {
 };
 export type UserPolicy = { expires_at: string; traffic_limit_bytes: number; disabled: boolean };
 export type UserMutation =
-  | { action: "create"; payload: { username: string; password: string } & UserPolicy }
+  | { action: "create"; payload: { username: string; password: string; outbound?:string } & UserPolicy }
+  | { action: "edit"; payload: { username:string; new_username?:string; password?:string; outbound?:string } & UserPolicy }
   | { action: "rotate"; payload: { username: string; password: string } }
   | { action: "delete"; payload: { username: string } }
   | { action: "update"; payload: { username: string } & UserPolicy }

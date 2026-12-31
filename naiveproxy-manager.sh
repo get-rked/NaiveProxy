@@ -22,7 +22,7 @@ readonly APP_VERSION='1.0.0'
 readonly FORWARDPROXY_UPSTREAM_COMMIT='d62c80d3dd2c706b6b87579844d2397bddd18317'
 readonly FORWARDPROXY_DIR='vendor/forwardproxy'
 # Immutable repository snapshot containing the adapted, build-tested vendored module.
-readonly FORWARDPROXY_SOURCE_REF='20aa4c503d06fd2f33816ee63c5bdfac9e927720'
+readonly FORWARDPROXY_SOURCE_REF='4e9e7491daa79df341d725b2299df5bb0709ed59'
 readonly NAIVE_CLIENT_RELEASE='v150.0.7871.63-1'
 
 # Default secure build: current patched Caddy with the pinned naïve plugin commit.
@@ -42,7 +42,6 @@ readonly BRIDGE_SERVICE_NAME='naiveproxy-manager-bridge.service'
 readonly PANEL_USER='naiveproxy-panel'
 readonly PANEL_GROUP='naiveproxy-panel'
 readonly PANEL_PORT='8787'
-# Immutable panel source snapshot; advance this ref when publishing panel changes.
 # Track the active development branch so panel updates do not require manually advancing a pinned commit.
 readonly PANEL_SOURCE_REF='refs/heads/feature/panel-architecture-migration'
 readonly UPDATE_SOURCE_SCHEMA=1
@@ -967,7 +966,11 @@ render_caddyfile() {
 
 stage_client_bundle() {
   [[ -d "$3" && ! -L "$3" ]] || die 'Небезопасный staging-каталог клиентов.'
-  manager_local clients "$1" "$2" "$3" || return 1
+  if [[ "${4:-}" == incremental ]]; then
+    manager_local clients "$1" "$2" "$3" "$OUTPUT_DIR" "$MANIFEST_FILE" || return 1
+  else
+    manager_local clients "$1" "$2" "$3" || return 1
+  fi
   chmod 0700 "$3"
 }
 
@@ -1212,7 +1215,7 @@ install_dependencies() {
   export DEBIAN_FRONTEND=noninteractive
   apt-get -o DPkg::Lock::Timeout=300 update
   apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends \
-    ca-certificates curl dnsutils fail2ban python3-systemd git iproute2 nftables openssl python3 qrencode tar xz-utils util-linux
+    ca-certificates curl dnsutils fail2ban python3-systemd git iproute2 nftables openssl python3 tar xz-utils util-linux
   maybe_fail 'dependencies'
 }
 
@@ -1353,7 +1356,7 @@ cleanup_all() {
   cleanup_build_area || failed=1
   (( had_errexit == 0 )) || set -e
   (( failed == 0 )) || error 'Не все временные ресурсы удалось очистить; проверьте runtime/build dir и swap.'
-  if (( failed != 0 && original_status == 0 )); then
+  if (( failed != 0 && original_status == 0 && TRANSACTION_COMMITTED == 0 )); then
     exit 1
   fi
   exit "$original_status"
@@ -2050,7 +2053,7 @@ Environment=XDG_CONFIG_HOME=${CADDY_DATA_DIR}
 ExecStartPre=+/usr/sbin/nft -f ${CONFIG_DIR}/egress.nft
 ExecStart=${CADDY_BIN} run --environ --config ${CADDY_CONFIG} --adapter caddyfile
 ExecStopPost=-+/usr/sbin/nft delete table inet naiveproxy_egress
-TimeoutStopSec=90s
+TimeoutStopSec=35s
 KillMode=control-group
 LimitNOFILE=1048576
 PrivateTmp=true
@@ -2151,7 +2154,7 @@ PrivateTmp=true
 PrivateDevices=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=${INSTALL_ROOT} ${CONFIG_DIR} ${STATE_DIR} ${BACKUP_ROOT} ${OUTPUT_DIR} ${PANEL_STATE_DIR} /run/lock /etc/systemd/system
+ReadWritePaths=${INSTALL_ROOT} ${CONFIG_DIR} ${STATE_DIR} ${BACKUP_ROOT} ${PANEL_STATE_DIR} /run/lock /etc/systemd/system
 InaccessiblePaths=/etc/shadow /etc/gshadow /etc/ssh
 NoNewPrivileges=true
 ProtectKernelTunables=true
@@ -2231,7 +2234,15 @@ begin_panel_user_transaction() {
   fi
   snapshot_target 'panel-caddyfile' "$CADDY_CONFIG"
   snapshot_target 'panel-status' "$PANEL_STATUS_FILE"
-  snapshot_target 'panel-clients' "$OUTPUT_DIR"
+  # Published exports are immutable. Link the old tree until commit so
+  # restoring it is independent of the lifetime of the replacement.
+  if [[ -d "$OUTPUT_DIR" && ! -L "$OUTPUT_DIR" ]] &&
+     cp -al -- "$OUTPUT_DIR" "$CURRENT_BACKUP/payload/panel-clients" 2>/dev/null; then
+    printf '%s\n' panel-clients >>"$CURRENT_BACKUP/present.list"
+  else
+    rm -rf --one-file-system -- "$CURRENT_BACKUP/payload/panel-clients"
+    snapshot_target 'panel-clients' "$OUTPUT_DIR"
+  fi
   snapshot_target 'panel-manifest' "$MANIFEST_FILE"
   local marker_tmp
   marker_tmp=$(mktemp "${STATE_DIR}/.transaction.XXXXXX")
@@ -2262,6 +2273,7 @@ rollback_panel_user_transaction() {
   (( TRANSACTION_ARMED == 1 && TRANSACTION_COMMITTED == 0 )) || return 0
   (( ROLLBACK_IN_PROGRESS == 0 )) || return 0
   ROLLBACK_IN_PROGRESS=1
+  manager_phase rollback
   warn 'Восстанавливаю файлы предыдущей конфигурации панели.'
   set +e
   local failed=0
@@ -2271,9 +2283,7 @@ rollback_panel_user_transaction() {
   else
     restore_panel_user_target 'panel-users' "$USERS_FILE" || failed=1
     restore_panel_user_target 'panel-user-policy' "$USER_POLICY_FILE" || failed=1
-    if grep -Fxq panel-outbounds "${CURRENT_BACKUP}/present.list"; then
-      restore_panel_user_target 'panel-outbounds' "${CONFIG_DIR}/outbounds.json" || failed=1
-    fi
+    restore_panel_user_target 'panel-outbounds' "${CONFIG_DIR}/outbounds.json" || failed=1
   fi
   restore_panel_user_target 'panel-caddyfile' "$CADDY_CONFIG" || failed=1
   restore_panel_user_target 'panel-status' "$PANEL_STATUS_FILE" || failed=1
@@ -2283,7 +2293,7 @@ rollback_panel_user_transaction() {
     if [[ -f "${CURRENT_BACKUP}/restart-caddy" ]]; then
       systemctl restart "$SERVICE_NAME" || failed=1
     elif [[ ! -f "${CURRENT_BACKUP}/connection" ]]; then
-      live_user_change sync || failed=1
+      live_user_change sync || systemctl restart "$SERVICE_NAME" || failed=1
     fi
   fi
   if (( failed == 0 )); then
@@ -2662,7 +2672,7 @@ replace_static_site() {
     safe_remove_managed_target "$WEB_ROOT"
     return 0
   fi
-  local parent stage old
+  local parent stage
   parent=$(dirname "$WEB_ROOT")
   install -d -m 0755 -- "$parent"
   stage=$(mktemp -d "${parent}/.naiveproxy-web.new.XXXXXX")
@@ -2916,16 +2926,19 @@ replace_client_bundle() {
   fi
   stage=$(mktemp -d "${parent}/.$(basename "$OUTPUT_DIR").new.XXXXXX")
   chmod 0700 "$stage"
-  stage_client_bundle "$plan_file" "$users_file" "$stage"
-  old="${OUTPUT_DIR}.old.$$"
+  if ! stage_client_bundle "$plan_file" "$users_file" "$stage" "${3:-}"; then
+    rm -rf --one-file-system -- "$stage"
+    die 'Не удалось подготовить клиентские профили.'
+  fi
   if [[ -e "$OUTPUT_DIR" || -L "$OUTPUT_DIR" ]]; then
     [[ -d "$OUTPUT_DIR" && ! -L "$OUTPUT_DIR" ]] || die 'Текущий каталог клиентов имеет небезопасный тип.'
-    [[ ! -e "$old" && ! -L "$old" ]] || die 'Конфликт временного каталога клиентов.'
-    mv -T -- "$OUTPUT_DIR" "$old"
-  fi
-  mv -T -- "$stage" "$OUTPUT_DIR"
-  if [[ -e "$old" || -L "$old" ]]; then
-    rm -rf --one-file-system -- "$old"
+    if ! manager_local exchange-clients "$stage" "$OUTPUT_DIR"; then
+      rm -rf --one-file-system -- "$stage"
+      die 'Не удалось атомарно заменить клиентские профили.'
+    fi
+    rm -rf --one-file-system -- "$stage"
+  else
+    mv -T -- "$stage" "$OUTPUT_DIR"
   fi
   chmod 0700 "$OUTPUT_DIR"
   find "$OUTPUT_DIR" -type f -exec chmod 0600 {} +
@@ -4055,7 +4068,28 @@ validate_connection_dns() {
     die "AAAA-записи нового домена должны совпадать с адресами действующего домена ${previous_domain}."
   success "DNS нового домена ${DOMAIN} совпадает с текущим серверным адресом."
 }
+manager_phase() {
+  printf 'NP_PHASE=%s\n' "$1" >&2
+}
+
+# The socket lives in the service's 0700 RuntimeDirectory. Caddy rejects
+# incompatible policies before replacing the running server. Older installs
+# with admin disabled still support the normal systemd restart.
+apply_caddy_config() {
+  local socket=/run/naiveproxy-live/admin.sock
+  if [[ -S "$socket" && ! -L "$socket" && "$(stat -c '%a:%U' "$socket")" == "600:$SERVICE_USER" ]]; then
+    manager_phase reload
+    if caddy_cli timeout 45 "$CADDY_BIN" reload --address "unix/$socket" --config "$CADDY_CONFIG" --adapter caddyfile >/dev/null 2>&1; then
+      return 0
+    fi
+    warn 'Горячее применение Caddy недоступно. Перезапускаю службу.'
+  fi
+  manager_phase restart
+  systemctl restart "$SERVICE_NAME"
+}
+
 apply_panel_connection_state() {
+  manager_phase validate
   validate_settings
   if [[ "${PREVIOUS_LISTEN_PORT:-$LISTEN_PORT}" != "$LISTEN_PORT" ]]; then
     CONNECTION_ERROR_STAGE=70
@@ -4085,9 +4119,13 @@ apply_panel_connection_state() {
   local candidate plan
   candidate=$(mktemp "${RUNTIME_DIR}/Caddyfile.XXXXXX")
   plan=$(mktemp "${RUNTIME_DIR}/plan.XXXXXX")
+  manager_phase prepare
   manager_local connection-plan "$SETTINGS_FILE" "$plan" "$DOMAIN" "$PROBE_SECRET" "$HTTP3_ENABLED" "$PROTECTED_SERVER_IPS" "$UOT_ENABLED" "$TFO_ENABLED" "${PANEL_CONNECTION_REQUEST_FIELDS[4]:-}" "$LISTEN_PORT"
   render_caddyfile "$plan" "$USERS_FILE" "$PANEL_BASEPATH" >"$candidate"
   if [[ "$CLI_DOMAIN_CHANGE" != 1 ]]; then
+    if cmp -s -- "$plan" "$SETTINGS_FILE" && cmp -s -- "$candidate" "$CADDY_CONFIG"; then
+      return 0
+    fi
     local restart=0 status
     if ! cmp -s -- "$candidate" "$CADDY_CONFIG"; then
       caddy_cli "$CADDY_BIN" adapt --config "$candidate" --adapter caddyfile >/dev/null
@@ -4099,20 +4137,25 @@ apply_panel_connection_state() {
     begin_panel_user_transaction connection
     install_file_atomically "$plan" "$SETTINGS_FILE" 0600 root root
     install_file_atomically "$status" "$PANEL_STATUS_FILE" 0640 root "$PANEL_GROUP"
+    # Prepare exports before changing the listener, reducing the time a
+    # port migration can leave the browser without an operation endpoint.
+    CONNECTION_ERROR_STAGE=67
+    manager_phase export
+    replace_client_bundle "$plan" "$USERS_FILE" incremental
     if (( restart )); then
       CONNECTION_ERROR_STAGE=65
       install_file_atomically "$candidate" "$CADDY_CONFIG" 0640 root "$SERVICE_GROUP"
       : >"${CURRENT_BACKUP}/restart-caddy"
-      systemctl restart "$SERVICE_NAME"
+      apply_caddy_config
       CONNECTION_ERROR_STAGE=66
+      manager_phase check
       run_panel_user_health_checks
     fi
-    CONNECTION_ERROR_STAGE=67
-    replace_client_bundle "$plan" "$USERS_FILE"
     CONNECTION_ERROR_STAGE=68
     install_panel_user_manifest
     if [[ "$PREVIOUS_HTTP3" != "$HTTP3_ENABLED" || "$PREVIOUS_LISTEN_PORT" != "$LISTEN_PORT" ]]; then
       CONNECTION_ERROR_STAGE=69
+      manager_phase firewall
       apply_firewall
     fi
     commit_transaction
@@ -4266,13 +4309,13 @@ apply_panel_decoy_state() {
   install -d -m 0750 -o root -g "$SERVICE_GROUP" -- "$decoy_root" "$decoy_dir"
   install_file_atomically "$PANEL_DECOY_STAGE_FILE" "${decoy_dir}/index.html" 0640 root "$SERVICE_GROUP"
   # Replacing an already published page is atomic and does not restart Caddy.
-  # A first publication or changed route does require a restart.
+  # Reload only when adding or changing the route.
   DECOY_ERROR_STAGE=44
   if ! cmp -s -- "$candidate" "$CADDY_CONFIG"; then
     install_file_atomically "$candidate" "$CADDY_CONFIG" 0640 root "$SERVICE_GROUP"
     validate_panel_user_candidate
     maybe_fail 'config_committed'
-    systemctl restart "$SERVICE_NAME"
+    apply_caddy_config
   fi
   service_is_active || die 'Служба Caddy не запущена.'
   DECOY_ERROR_STAGE=45
@@ -4446,6 +4489,12 @@ panel_connection_change_command() {
 
 run_panel_user_health_checks() {
   info 'Проверяю Caddy, маршрут панели, HTTP/2 и доступность прокси.'
+  # User operations don't touch listeners or TLS. The authenticated live
+  # RPC checks the actual serving PID; retain full checks on server changes.
+  if [[ "${1:-}" == preflight ]]; then
+    service_is_active || die 'Служба Caddy не запущена.'
+    return 0
+  fi
   wait_for_service
   wait_for_panel_public_route
   verify_h2_alpn
@@ -4457,10 +4506,11 @@ live_user_change() {
   local pid
   pid=$(systemctl show --property=MainPID --value "$SERVICE_NAME") || return 1
   [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
-  manager_local live "$USERS_FILE" "$pid" "$1" "${2:-}" "${3:-}"
+  manager_local live "$USERS_FILE" "$pid" "$1" "${2:-}" "${3:-}" "${4:-}"
 }
 
 apply_panel_user_state() {
+  manager_phase prepare
   verify_panel_user_drift >/dev/null 2>&1 ||
     die 'Обнаружено внешнее изменение файлов пользователей; операция панели остановлена.'
   if [[ ! -x "$CADDY_BIN" || -L "$CADDY_BIN" ]] || ! caddy_has_forwardproxy "$CADDY_BIN"; then
@@ -4472,23 +4522,32 @@ apply_panel_user_state() {
   candidate=$(mktemp "${RUNTIME_DIR}/Caddyfile.XXXXXX")
   render_caddyfile "$SETTINGS_FILE" "$4" "$PANEL_BASEPATH" >"$candidate"
   artifacts=("$SETTINGS_FILE" "$4" "$candidate")
-  if (( TRANSACTION_ARMED != 1 )); then begin_panel_user_transaction; fi
-  install_candidate_config "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
-  maybe_fail 'config_committed'
-  validate_panel_user_candidate
-  replace_client_bundle "${artifacts[0]}" "${artifacts[1]}"
-  maybe_fail 'client_bundle_written'
-  install_panel_user_manifest
-  run_panel_user_health_checks preflight
-  if [[ "$1" == users.rename || "$1" == users.delete ]]; then
-    manager_local move-outbound "${CONFIG_DIR}/outbounds.json" "$2" "$3"
+  begin_panel_user_transaction
+  if [[ "$1" != users.edit ]]; then
+    install_candidate_config "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
+    maybe_fail 'config_committed'
+    validate_panel_user_candidate
+    manager_phase export
+    replace_client_bundle "${artifacts[0]}" "${artifacts[1]}" incremental
+    maybe_fail 'client_bundle_written'
+    install_panel_user_manifest
   fi
-  live_user_change "$1" "$2" "$3" || die 'Не удалось применить изменения пользователей.'
-  rm -f -- "$TRANSACTION_FILE"
-  printf '%s\n' 'committed' >"${CURRENT_BACKUP}/status"
-  TRANSACTION_COMMITTED=1
-  TRANSACTION_ARMED=0
+  manager_phase check
+  run_panel_user_health_checks preflight
+  assert_sensitive_file_security "$USER_POLICY_FILE" users-policy.json
+  local routes
+  manager_phase apply
+  routes=$(manager_local apply-user-options "$4.options" "$USER_POLICY_FILE" "$CONFIG_DIR/outbounds.json") ||
+    die 'Не удалось применить ограничения или маршрут пользователя.'
+  maybe_fail 'user_options_written'
+  live_user_change "$1" "$2" "$3" "$routes" || die 'Не удалось применить изменения пользователей.'
+  if [[ -f "$4.options.retired" ]]; then
+    install_file_atomically "$4.options.retired" "$USER_POLICY_FILE" 0640 root "$SERVICE_GROUP" ||
+      warn 'Старая запись ограничений осталась заблокированной.'
+  fi
+  commit_transaction
   TRANSACTION_SCOPE='full'
+  rm -rf --one-file-system -- "$CURRENT_BACKUP" || warn 'Не удалось удалить завершённый снимок пользователя.'
 }
 
 validate_panel_user_change_request() {
@@ -4500,6 +4559,7 @@ panel_user_reset_traffic() {
 }
 
 panel_user_change_command() {
+  manager_phase validate
   noninteractive_guard
   load_settings
   assert_sensitive_file_security "$USERS_FILE" users.tsv
@@ -4514,14 +4574,9 @@ panel_user_change_command() {
   if [[ "$operation" == users.reset-traffic ]]; then
     panel_user_reset_traffic "$username"
   else
-    if [[ "$operation" == users.rename ]]; then
-      begin_panel_user_transaction
-      assert_sensitive_file_security "$USER_POLICY_FILE" users-policy.json
-      manager_local rename-policy "$USER_POLICY_FILE" "$username" "$new_username"
-    fi
     apply_panel_user_state "$operation" "$username" "$new_username" "$staged" >/dev/null
   fi
-  rm -f -- "$staged"
+  rm -f -- "$staged" "$staged.options" "$staged.options.retired" || warn 'Не удалось очистить временные файлы.'
   printf '{"ok":true,"username":"%s"}\n' "$username"
 }
 

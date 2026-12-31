@@ -73,6 +73,8 @@ type statusSnapshot struct {
 }
 
 type operationRecord struct {
+	Phase string
+	Elapsed time.Duration
 	ID string
 	Status string
 	Username string
@@ -174,7 +176,7 @@ func (b bridge) handle(req request) response {
 		return response{OK: true, Data: map[string]any{"rules": rules, "preset": preset}}
 	case "acl.update":
 		return b.startConnectionChange(req)
-	case "users.create", "users.delete", "users.rotate", "users.rename", "users.reset-traffic":
+	case "users.create", "users.edit", "users.delete", "users.rotate", "users.rename", "users.reset-traffic":
 		return b.startUserChange(req)
 	case "users.update":
 		return b.updateUserPolicy(req)
@@ -199,6 +201,7 @@ func (b bridge) handle(req request) response {
 }
 
 type userChangePayload struct {
+	Outbound *string `json:"outbound,omitempty"`
 	Username string `json:"username"`
 	NewUsername string `json:"new_username,omitempty"`
 	Password *string `json:"password,omitempty"`
@@ -262,6 +265,7 @@ func (b bridge) startConnectionChange(req request) response {
 			delete(b.operations.jobs, key)
 		}
 	}
+	b.operations.makeRoom()
 	if len(b.operations.jobs) >= 128 {
 		b.operations.mu.Unlock()
 		return response{Error: "operation history is full; retry later"}
@@ -309,7 +313,7 @@ func (b bridge) runConnectionChange(id string, encoded []byte) {
 	}
 	command.WaitDelay = 90 * time.Second
 	command.Stdin = bytes.NewReader(encoded)
-	command.Stderr = os.Stderr // Preserve the manager diagnostic in the bridge service journal.
+	command.Stderr = b.progressWriter(id)
 	output, err := command.Output()
 	succeeded := err == nil && ctx.Err() == nil
 	if succeeded {
@@ -344,7 +348,16 @@ func (b bridge) startUserChange(req request) response {
 	if !usernamePattern.MatchString(payload.Username) {
 		return response{Error: "invalid username"}
 	}
+	if payload.Outbound!=nil && ((req.Operation!="users.create" && req.Operation!="users.edit") ||
+		(*payload.Outbound!="" && !regexp.MustCompile("^[A-Za-z0-9_-]{1,48}$").MatchString(*payload.Outbound))) {
+		return response{Error:"invalid outbound"}
+	}
 	switch req.Operation {
+	case "users.edit":
+		if payload.Password!=nil && !passwordPattern.MatchString(*payload.Password) ||
+			payload.NewUsername!="" && (!usernamePattern.MatchString(payload.NewUsername) || payload.NewUsername==payload.Username) ||
+			payload.TrafficLimitBytes<0 { return response{Error:"invalid user edit"} }
+		if payload.ExpiresAt!="" { if _,err:=time.Parse(time.RFC3339,payload.ExpiresAt);err!=nil { return response{Error:"invalid expiry"} } }
 	case "users.delete", "users.reset-traffic":
 		if payload.Password != nil || payload.NewUsername != "" || payload.ExpiresAt != "" || payload.TrafficLimitBytes != 0 || payload.Disabled { return response{Error:"operation accepts only a username"} }
 	case "users.create", "users.rotate":
@@ -358,10 +371,8 @@ func (b bridge) startUserChange(req request) response {
 	if err := validateManagerCommand(b.managerCommand); err != nil {
 		return response{Error: "user management is unavailable"}
 	}
-	managerPayload := map[string]string{"username":payload.Username}
-	if payload.Password != nil { managerPayload["password"] = *payload.Password }
-	if req.Operation == "users.rename" { managerPayload["new_username"] = payload.NewUsername }
-	managerRaw, err := json.Marshal(managerPayload)
+	// Policy and route are written under the manager flock, after validation.
+	managerRaw, err := json.Marshal(payload)
 	if err != nil { return response{Error:"invalid user change request"} }
 	managerRequest := request{Operation:req.Operation, Payload:managerRaw}
 	encoded, err := json.Marshal(managerRequest)
@@ -385,6 +396,7 @@ func (b bridge) startUserChange(req request) response {
 			delete(b.operations.jobs, key)
 		}
 	}
+	b.operations.makeRoom()
 	if len(b.operations.jobs) >= 128 {
 		b.operations.mu.Unlock()
 		return response{Error: "operation history is full; retry later"}
@@ -393,7 +405,9 @@ func (b bridge) startUserChange(req request) response {
 	b.operations.jobs[id] = operationRecord{ID: id, Status: "accepted", Username: payload.Username, Created: now}
 	b.operations.mu.Unlock()
 
-	go b.runUserChange(id, payload.Username, req.Operation, accountPolicy{ExpiresAt:payload.ExpiresAt, TrafficLimitBytes:payload.TrafficLimitBytes, Disabled:payload.Disabled}, encoded)
+	op := req.Operation
+	if op=="users.edit" && payload.NewUsername!="" { op="users.rename" }
+	go b.runUserChange(id, payload.Username, op, encoded)
 	return response{OK: true, Data: map[string]string{
 		"operation_id": id,
 		"status": "accepted",
@@ -401,16 +415,8 @@ func (b bridge) startUserChange(req request) response {
 	}}
 }
 
-func (b bridge) runUserChange(id, username, operation string, policy accountPolicy, encoded []byte) {
-	if b.startDelay > 0 { time.Sleep(b.startDelay) }
+func (b bridge) runUserChange(id, username, operation string, encoded []byte) {
 	b.updateOperation(id, "running")
-	previousPolicy, hadPreviousPolicy, policyErr := b.readUserPolicy(username)
-	if policyErr != nil { b.updateOperationFailure(id, "user policy file could not be read"); return }
-	if operation == "users.create" {
-		if err := b.applyUserPolicy(username, operation, policy); err != nil { b.updateOperationFailure(id, "user policy file could not be updated"); return }
-	} else if operation == "users.delete" {
-		if err := b.applyUserPolicy(username, "users.update", accountPolicy{Disabled:true}); err != nil { b.updateOperationFailure(id, "user policy file could not be updated"); return }
-	}
 	timeout := b.commandTimeout
 	if timeout <= 0 {
 		timeout = managerCommandTimeout
@@ -431,7 +437,7 @@ func (b bridge) runUserChange(id, username, operation string, policy accountPoli
 	}
 	command.WaitDelay = 90 * time.Second
 	command.Stdin = bytes.NewReader(encoded)
-	command.Stderr = os.Stderr // Preserve manager diagnostics in the bridge service journal.
+	command.Stderr = b.progressWriter(id)
 	output, err := command.Output()
 	succeeded := err == nil && ctx.Err() == nil
 	if succeeded {
@@ -443,12 +449,6 @@ func (b bridge) runUserChange(id, username, operation string, policy accountPoli
 		resultDecoder.DisallowUnknownFields()
 		succeeded = resultDecoder.Decode(&result) == nil &&
 			resultDecoder.Decode(new(any)) == io.EOF && result.OK && result.Username == username
-	}
-	if succeeded && operation == "users.delete" {
-		if err := b.applyUserPolicy(username, operation, policy); err != nil { succeeded = false }
-	}
-	if !succeeded && (operation == "users.create" || operation == "users.delete") {
-		if hadPreviousPolicy { _ = b.applyUserPolicy(username, "users.update", previousPolicy) } else { _ = b.applyUserPolicy(username, "users.delete", accountPolicy{}) }
 	}
 	if succeeded {
         if operation=="users.create"||operation=="users.delete"||operation=="users.rename"{subscriptionMutex.Lock();b.invalidateSubscription(username);subscriptionMutex.Unlock()}
@@ -483,6 +483,10 @@ func (b bridge) setOperationResult(id, status, message string) {
 		return
 	}
 	job.Status = status
+	if status=="succeeded" || status=="failed" {
+		job.Elapsed = time.Since(job.Created)
+		fmt.Fprintf(os.Stderr,"manager operation %.12s %s elapsed_ms=%d\n",id,status,job.Elapsed.Milliseconds())
+	}
 	job.Error = message
 	b.operations.jobs[id] = job
 	if status == "succeeded" || status == "failed" {
@@ -513,6 +517,8 @@ func (b bridge) operationStatus(req request) response {
 	return response{OK: true, Data: map[string]string{
 		"operation_id": job.ID,
 		"status": job.Status,
+		"phase": job.Phase,
+		"elapsed_ms": strconv.FormatInt(job.Elapsed.Milliseconds(),10),
 		"username": job.Username,
 		"backup_id": job.BackupID,
 		"error": job.Error,
@@ -977,7 +983,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "manager command is unavailable or unsafe")
 		os.Exit(1)
 	}
-	bridge := bridge{auditDir:*auditDir,statusFile: *statusFile, clientsDir: *clientsDir, subscriptionFile: *subscriptionFile, managerCommand: *managerCommand, operations: newOperationRegistry(), startDelay: 2 * time.Second, backupRoot: *backupRoot, installRoot: *installRoot, lockFile: *lockFile, operationFile: *operationFile, policyFile:*policyFile, usageFile:*usageFile}
+	bridge := bridge{auditDir:*auditDir,statusFile: *statusFile, clientsDir: *clientsDir, subscriptionFile: *subscriptionFile, managerCommand: *managerCommand, operations: newOperationRegistry(), startDelay: 200 * time.Millisecond, backupRoot: *backupRoot, installRoot: *installRoot, lockFile: *lockFile, operationFile: *operationFile, policyFile:*policyFile, usageFile:*usageFile}
  go func(){ticker:=time.NewTicker(time.Minute);defer ticker.Stop();for{if err:=bridge.maintainAudit();err!=nil{fmt.Fprintln(os.Stderr,"audit maintenance:",err)};<-ticker.C}}()
  signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
@@ -1235,6 +1241,11 @@ func (b bridge) updateUserPolicy(req request) response {
 		return response{Error:"invalid user policy"}
 	}
 	if payload.ExpiresAt != nil && *payload.ExpiresAt != "" { if _, err := time.Parse(time.RFC3339, *payload.ExpiresAt); err != nil { return response{Error:"invalid user expiry"} } }
+	if b.lockFile!="" {
+		unlock,err:=acquireManagerLock(b.lockFile)
+		if err!=nil {return response{Error:"manager is busy"}}
+		defer unlock()
+	}
 	snapshot, err := b.readSnapshot()
 	if err != nil { return response{Error:"user list is unavailable"} }
 	found := false

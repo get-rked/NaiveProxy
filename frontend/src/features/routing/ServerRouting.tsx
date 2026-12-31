@@ -77,73 +77,26 @@ const modes = [
   { value: "balance", label: "По очереди" },
   { value: "urltest", label: "По задержке" },
 ];
-export async function assignNewUserExit(user: string, value: string) {
-  const { draft } = await $<Snapshot>(url);
-  if (!targets(draft.Config).includes(value)) throw Error("Маршрут недоступен");
-  await post<Draft>(url, {
-    ...draft,
-    Config: assign(draft.Config, user, value),
-  });
-}
-
+// Both dialogs edit a draft. Only the authenticated user mutation commits it.
 export function UserExit({ user }: { user?: string }) {
-  const [draft, set] = useState<Draft>(),
-    [busy, wait] = useState(false);
-  useEffect(() => {
-    let active = true;
+  const [draft,set] = useState<Draft>();
+  const [failed,fail] = useState(false);
+  useEffect(()=>{
+    let active=true;
     set(undefined);
-    $<Snapshot>(url)
-      .then((r) => {
-        if (active) set(r.draft);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [user]);
-  if (!draft)
-    return (
-      <Typography.Text type="secondary">
-        Настройки маршрута недоступны
-      </Typography.Text>
-    );
-  const c = draft.Config;
-  const choices = [
-    { value: "", label: "По правилам сервера" },
-    ...options(targets(c)),
-  ];
-  const label = "Исходящее подключение";
-  if (user === undefined)
-    return (
-      <Form.Item label={label} name="outbound" initialValue="">
-        <Select options={choices} />
-      </Form.Item>
-    );
-  return (
-    <Form.Item label={label}>
-      <Select
-        disabled={busy}
-        value={Object.hasOwn(c.Users, user) ? c.Users[user] : ""}
-        options={choices}
-        onChange={async (value) => {
-          wait(true);
-          try {
-            set(
-              await post<Draft>(url, {
-                ...draft,
-                Config: assign(c, user, value),
-              }),
-            );
-            message.success("Маршрут сохранён");
-          } catch (e) {
-            message.error(String(e));
-          } finally {
-            wait(false);
-          }
-        }}
-      />
-    </Form.Item>
-  );
+    fail(false);
+    $<Snapshot>(url).then(r=>{if(active)set(r.draft)})
+      .catch(()=>{if(active)fail(true)});
+    return ()=>{ active=false };
+  },[user]);
+  if(!draft) return <Typography.Text type="secondary">
+    {failed ? "Маршруты недоступны. Существующий маршрут останется без изменений." : "Загрузка маршрутов…"}
+  </Typography.Text>;
+  const c=draft.Config;
+  const current=user && Object.hasOwn(c.Users,user) ? c.Users[user] : "";
+  return <Form.Item label="Исходящее подключение" name="outbound" preserve={false} initialValue={current}>
+    <Select options={[{value:"",label:"По правилам сервера"},...options(targets(c))]} />
+  </Form.Item>;
 }
 export default function ServerRouting() {
   const [tab, select] = useState("client");

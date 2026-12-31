@@ -112,9 +112,15 @@ func (s *server) updateUser(w http.ResponseWriter, r *http.Request) {
 	s.mutateUser(w, r, "users.update", false)
 }
 
+func (s *server) editUser(w http.ResponseWriter,r *http.Request) {
+	s.mutateUser(w,r,"users.edit",false)
+}
+
 func (s *server) mutateUser(w http.ResponseWriter, r *http.Request, operation string, passwordRequired bool) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	var input struct {
+		Outbound *string `json:"outbound,omitempty"`
+		NewUsername string `json:"new_username,omitempty"`
 		Username string `json:"username"`
 		Password *string `json:"password,omitempty"`
 		ExpiresAt string `json:"expires_at,omitempty"`
@@ -135,7 +141,13 @@ func (s *server) mutateUser(w http.ResponseWriter, r *http.Request, operation st
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid password"})
 		return
 	}
-	if !passwordRequired && input.Password != nil {
+	if (input.Outbound!=nil && operation!="users.create" && operation!="users.edit") ||
+		(input.NewUsername!="" && (operation!="users.edit" || !panelUsernamePattern.MatchString(input.NewUsername) || input.NewUsername==input.Username)) ||
+		(operation=="users.edit" && input.Password!=nil && !panelPasswordPattern.MatchString(*input.Password)) {
+		writeJSON(w,http.StatusBadRequest,map[string]string{"error":"invalid user change"})
+		return
+	}
+	if !passwordRequired && input.Password != nil && operation!="users.edit" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "password is not accepted for this operation"})
 		return
 	}
@@ -148,7 +160,7 @@ func (s *server) mutateUser(w http.ResponseWriter, r *http.Request, operation st
 	if operation == "users.delete" && (input.ExpiresAt != "" || input.TrafficLimitBytes != 0 || input.Disabled) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error":"delete accepts only a username"}); return
 	}
-	result, err := (panelServices{manager: s.manager}).MutateUser(r.Context(), operation, input.Username, input.Password, input.ExpiresAt, input.TrafficLimitBytes, input.Disabled)
+	result, err := (panelServices{manager: s.manager}).MutateUser(r.Context(), operation, input.Username, input.Password, input.ExpiresAt, input.TrafficLimitBytes, input.Disabled, userEditFields{input.NewUsername,input.Outbound})
 	if err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "user change could not be started"})
 		return

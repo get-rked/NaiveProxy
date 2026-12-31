@@ -415,7 +415,8 @@ apply_firewall
         self.assertNotIn("protocols h1 h2 h3", config)
         self.assertIn(":443, proxy.example.com, probe.example.com {", config)
         self.assertNotIn(":443, proxy.example.com {", config)
-        self.assertIn("admin off", config)
+        self.assertIn("admin unix//run/naiveproxy-live/admin.sock|0600", config)
+        self.assertIn("grace_period 20s", config)
         self.assertNotIn("admin 127.0.0.1", config)
         self.assertEqual(config.count("basic_auth "), 2)
         self.assertIn('basic_auth "alice" "Abcdefghijk1_234"', config)
@@ -1781,7 +1782,7 @@ apply_firewall
         self.assertIn("TimeoutStopSec=90s", unit)
         self.assertIn("KillMode=control-group", unit)
         caddy_unit = source.split("render_service_unit() {", 1)[1].split("\n}", 1)[0]
-        self.assertIn("TimeoutStopSec=90s", caddy_unit)
+        self.assertIn("TimeoutStopSec=35s", caddy_unit)
         self.assertIn("KillMode=control-group", caddy_unit)
         self.assertIn("-manager-command ${SELF_INSTALL_PATH}", unit)
         self.assertIn("-clients-dir ${OUTPUT_DIR}", unit)

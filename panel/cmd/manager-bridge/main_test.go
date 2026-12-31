@@ -151,7 +151,7 @@ func TestBridgeRunsOnlyValidatedUserMutationThroughFixedCommand(t *testing.T) {
 	if runtime.GOOS == "windows" { t.Skip("Unix process permissions required") }
 	command := filepath.Join(t.TempDir(), "manager-command")
 	script := `#!/bin/sh
-cat >/dev/null
+cat >"$0.input"
 echo '{"ok":true,"username":"alice"}'
 `
 	if err := os.WriteFile(command, []byte(script), 0700); err != nil { t.Fatal(err) }
@@ -183,10 +183,14 @@ echo '{"ok":true,"username":"alice"}'
 	var status map[string]string
 	if err := json.Unmarshal(statusData, &status); err != nil { t.Fatal(err) }
 	if status["status"] != "succeeded" { t.Fatalf("user operation did not succeed: %+v", status) }
-	policy, exists, err := b.readUserPolicy("alice")
-	if err != nil || !exists || policy.TrafficLimitBytes != 1024 || policy.ExpiresAt != "2030-01-01T00:00:00Z" {
-		t.Fatalf("user policy was not persisted: %+v, exists=%v, err=%v", policy, exists, err)
+	raw,err:=os.ReadFile(command+".input")
+	var forwarded request
+	var payload userChangePayload
+	if err!=nil || json.Unmarshal(raw,&forwarded)!=nil || json.Unmarshal(forwarded.Payload,&payload)!=nil ||
+		payload.TrafficLimitBytes!=1024 || payload.ExpiresAt!="2030-01-01T00:00:00Z" {
+		t.Fatal("policy missing from transaction")
 	}
+	if _,exists,err:=b.readUserPolicy("alice");err!=nil || exists { t.Fatal("bridge mutated policy outside transaction") }
 	if err := validateManagerCommand(command); err != nil { t.Fatalf("safe manager command rejected: %v", err) }
 }
 

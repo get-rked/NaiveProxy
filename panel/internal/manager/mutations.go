@@ -50,7 +50,7 @@ func object(d *json.Decoder, nested bool) (map[string]any, error) {
 		}
 		switch value.(type) {
 		case json.Number:
-			if k != "listen_port" || nested {
+			if (k != "listen_port" && k != "traffic_limit_bytes") || nested {
 				return nil, invalid
 			}
 		case string, bool, map[string]any:
@@ -182,6 +182,8 @@ func settings(op string, a []string) error {
 type change struct {
 	Operation, Username, NewUsername string
 	Users                            [][]string
+	Policy *userPolicy
+	Outbound *string
 }
 
 func userRequest(r io.Reader) (change, string, error) {
@@ -195,7 +197,23 @@ func userRequest(r io.Reader) (change, string, error) {
 	if !login.MatchString(name) {
 		return change{}, "", invalid
 	}
+	c := change{Operation: op, Username: name, NewUsername: newName}
+	if op=="users.create" || op=="users.edit" {
+		if err := c.parseOptions(p); err != nil { return change{}, "", err }
+	}
 	switch op {
+	case "users.edit":
+		if newName != "" {
+			if !login.MatchString(newName) || newName==name { return change{}, "", invalid }
+			c.Operation = "users.rename"
+			delete(p, "new_username")
+		}
+		if _, ok := p["password"]; ok {
+			if !password.MatchString(pw) { return change{}, "", invalid }
+			if c.Operation=="users.edit" { c.Operation="users.rotate" }
+			delete(p, "password")
+		}
+		if len(p)!=1 || c.Policy==nil { return change{}, "", invalid }
 	case "users.create", "users.rotate":
 		if len(p) != 2 || !password.MatchString(pw) {
 			return change{}, "", invalid
@@ -211,7 +229,7 @@ func userRequest(r io.Reader) (change, string, error) {
 	default:
 		return change{}, "", invalid
 	}
-	return change{Operation: op, Username: name, NewUsername: newName}, pw, nil
+	return c, pw, nil
 }
 func (c *change) stage(src, dst, pw string) error {
 	users, err := accounts.Read(src)
@@ -246,6 +264,8 @@ func (c *change) stage(src, dst, pw string) error {
 			if pw != "" {
 				users[idx][1] = pw
 			}
+		case "users.edit":
+			// Only routing or policy changed. The credentials remain identical.
 		case "users.reset-traffic":
 			return nil
 		default:
@@ -324,7 +344,7 @@ func moveUserKey(path, field, old, next string) error {
 	return os.Rename(f.Name(), path)
 }
 func live(a []string) error {
-	if len(a) != 5 {
+	if len(a) != 5 && len(a) != 6 {
 		return invalid
 	}
 	pid, err := strconv.Atoi(a[1])
@@ -351,7 +371,14 @@ func live(a []string) error {
 	if err = conn.SetDeadline(time.Now().Add(16 * time.Second)); err != nil {
 		return err
 	}
-	if err = json.NewEncoder(conn).Encode(change{a[2], a[3], a[4], users}); err != nil {
+	op := a[2]
+	if op=="users.edit" { op="sync" }
+	wire := struct {
+		Operation, Username, NewUsername string
+		Users [][]string
+		ReloadRoutes bool
+	}{op, a[3], a[4], users, len(a)==6 && a[5]=="routes"}
+	if err = json.NewEncoder(conn).Encode(wire); err != nil {
 		return err
 	}
 	var ok bool

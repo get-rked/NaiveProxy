@@ -1,5 +1,5 @@
 import {currentProxyPassword} from "./userDirectory";
-import {UserExit,assignNewUserExit} from "../routing/ServerRouting";
+import {UserExit} from "../routing/ServerRouting";
 import React,{useEffect,useRef,useState} from "react";
 import {singBoxProfileLinks,commonSubscriptionLink} from "./subscriptionLinks";
 import QRCode from "qrcode";
@@ -9,7 +9,7 @@ import dayjs,{Dayjs} from "dayjs";
 import type {Bundle,PanelUser,UserMutation,UserPolicy} from "../../shared/models";
 import {filterUsers,summarizeUsers,type UserFilter} from "./userDirectory";
 
-type Props={users:PanelUser[];loading:boolean;onMutate:(mutation:UserMutation)=>Promise<void>;onLoadLinks:(username:string)=>Promise<Bundle>;onLoadSubscription:(username:string)=>Promise<string>};
+type Props={users:PanelUser[];loading:boolean;onMutate:(mutation:UserMutation,progress?:(label:string)=>void)=>Promise<void>;onLoadLinks:(username:string)=>Promise<Bundle>;onLoadSubscription:(username:string)=>Promise<string>};
 type UserFormValues={outbound?:string;username:string;password:string;expires?:Dayjs|null;limit?:number};
 const GIGABYTE=1024**3;
 const generatePassword=()=>{
@@ -60,25 +60,17 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks,onLoadSubs
  const [singBoxJSON,setSingBoxJSON]=useState("");
  const linkRequest=useRef(0);
  const [query,setQuery]=useState(""),[filter,setFilter]=useState<UserFilter>("all"),[tablePage,setTablePage]=useState(1);
- const [saving,setSaving]=useState(false);
+ const [saving,setSaving]=useState(false),[phase,setPhase]=useState("");
  const summary=summarizeUsers(users),visibleUsers=filterUsers(users,query,filter);
  const [userForm]=Form.useForm(),[editForm]=Form.useForm();
  async function createUser(v:UserFormValues){
   if(saving)return;
-  setSaving(true);
+  setPhase("Сохранение…");setSaving(true);
   try{
    const username=v.username.trim();
    const policy={username,expires_at:v.expires?.toISOString()||"",traffic_limit_bytes:gigabytesToBytes(v.limit)};
-   await onMutate({action:"create",payload:{...policy,password:v.password,disabled:!!v.outbound}});
+   await onMutate({action:"create",payload:{...policy,password:v.password,disabled:false,outbound:v.outbound}},setPhase);
    setCreateOpen(false);userForm.resetFields();
-   if(v.outbound){
-    try{
-     await assignNewUserExit(username,v.outbound);
-     await onMutate({action:"update",payload:{...policy,disabled:false}});
-    }catch{
-     message.error("Пользователь создан. Проверьте исходящее подключение и статус пользователя перед включением.",8);
-    }
-   }
   }catch{}finally{setSaving(false)}
  }
  async function updatePolicy(user:PanelUser,patch:Partial<UserPolicy>,username=user.username){
@@ -94,6 +86,7 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks,onLoadSubs
   savedPassword.current="";loadPassword(true);passwordFailed(false);setEditUser(r);
   editForm.setFieldsValue({username:r.username,password:"",expires:r.expires_at?dayjs(r.expires_at):null,limit:bytesToGigabytes(r.traffic_limit_bytes||0)});
   try{
+   editForm.setFields([{name:"limit",touched:false},{name:"expires",touched:false}]);
    const links=await onLoadLinks(r.username);
    if(editRequest.current!==request)return;
    savedPassword.current=currentProxyPassword(links.naive_link,r.username);
@@ -101,15 +94,23 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks,onLoadSubs
   }catch{if(editRequest.current===request)passwordFailed(true)}
   finally{if(editRequest.current===request)loadPassword(false)}
  }
- async function editUserSubmit(v:{username:string;password?:string;expires?:Dayjs|null;limit?:number}){
+ async function editUserSubmit(v:{outbound?:string;username:string;password?:string;expires?:Dayjs|null;limit?:number}){
   if(!editUser||saving||passwordLoading)return;
   const password=v.password!==savedPassword.current?v.password:undefined;
-  setSaving(true);
+  setPhase("Сохранение…");setSaving(true);
   try{
   const oldUsername=editUser.username,newUsername=v.username.trim();
-  if(newUsername!==oldUsername){await onMutate({action:"rename",payload:{username:oldUsername,new_username:newUsername,...(password?{password}:{})}});}
-  else if(password){await onMutate({action:"rotate",payload:{username:oldUsername,password}});}
-  await updatePolicy(editUser,{expires_at:v.expires?.toISOString()||"",traffic_limit_bytes:gigabytesToBytes(v.limit)},newUsername);
+  const new_username=newUsername!==oldUsername?newUsername:undefined;
+  const changedRoute=editForm.isFieldTouched("outbound");
+  const policy=policyFor(editUser,{
+   expires_at:editForm.isFieldTouched("expires")?(v.expires?.toISOString()||""):editUser.expires_at,
+   traffic_limit_bytes:editForm.isFieldTouched("limit")?gigabytesToBytes(v.limit):editUser.traffic_limit_bytes
+  });
+  if(new_username||password!==undefined||changedRoute){
+   await onMutate({action:"edit",payload:{...policy,username:oldUsername,new_username,password,outbound:changedRoute?v.outbound:undefined}},setPhase);
+  }else if(policy.expires_at!==(editUser.expires_at||"") || policy.traffic_limit_bytes!==editUser.traffic_limit_bytes){
+   await updatePolicy(editUser,policy);
+  }
   closeEdit();
   }catch{}finally{setSaving(false)}
  }
@@ -162,9 +163,9 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks,onLoadSubs
     <div><span>IP клиента</span><b>{r.last_remote_ip||"Не определён"}</b></div>
     <div><span>Клиентское приложение</span><b>{r.last_user_agent||"Нет данных"}</b></div>
    </div>}><Tooltip title="Информация о пользователе"><Button aria-label="Информация о пользователе" type="text" size="small" icon={<InfoCircleOutlined/>}/></Tooltip></Popover>
-   <Popconfirm title={"Сбросить счётчик трафика пользователя "+r.username+"?"} description="Отправленный и полученный трафик будут обнулены." onConfirm={()=>void onMutate({action:"reset-traffic",payload:{username:r.username}})}><Tooltip title="Сбросить трафик"><Button aria-label="Сбросить трафик" type="text" size="small" icon={<ReloadOutlined/>}/></Tooltip></Popconfirm>
+   <Popconfirm title={"Сбросить счётчик трафика пользователя "+r.username+"?"} description="Отправленный и полученный трафик будут обнулены." onConfirm={()=>onMutate({action:"reset-traffic",payload:{username:r.username}})}><Tooltip title="Сбросить трафик"><Button aria-label="Сбросить трафик" type="text" size="small" icon={<ReloadOutlined/>}/></Tooltip></Popconfirm>
    <Tooltip title="Изменить"><Button aria-label="Изменить" type="text" size="small" icon={<EditOutlined/>} onClick={()=>void startEdit(r)}/></Tooltip>
-   <Popconfirm title={"Удалить пользователя "+r.username+"?"} onConfirm={()=>void onMutate({action:"delete",payload:{username:r.username}})}><Tooltip title="Удалить"><Button aria-label="Удалить пользователя" type="text" danger size="small" icon={<DeleteOutlined/>}/></Tooltip></Popconfirm>
+   <Popconfirm title={"Удалить пользователя "+r.username+"?"} onConfirm={()=>onMutate({action:"delete",payload:{username:r.username}})}><Tooltip title="Удалить"><Button aria-label="Удалить пользователя" type="text" danger size="small" icon={<DeleteOutlined/>}/></Tooltip></Popconfirm>
   </Space>},
   {title:"Включён",key:"enabled",width:84,align:"center" as const,render:(_:unknown,r:PanelUser)=><Switch aria-label={"Включён: "+r.username} size="small" checked={!r.disabled} onChange={checked=>void updatePolicy(r,{disabled:!checked})}/>},
   {title:"В сети",key:"online",width:92,align:"center" as const,render:(_:unknown,r:PanelUser)=><Tag className={r.online?"user-online-tag":"user-offline-tag"}><span className="atlas-status-dot"/>{r.online?"В сети":"Не в сети"}</Tag>},
@@ -187,7 +188,7 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks,onLoadSubs
    <div className="atlas-table-toolbar"><div><strong>Список пользователей</strong><small>Показано {visibleUsers.length} из {users.length}</small></div><div className="atlas-table-filters"><Segmented<UserFilter> aria-label="Фильтр пользователей" value={filter} onChange={v=>{setFilter(v);setTablePage(1)}} options={[{label:"Все",value:"all"},{label:"В сети",value:"online"},{label:"Не в сети",value:"offline"},{label:"Отключены",value:"disabled"}]}/><Input aria-label="Поиск по логину" prefix={<SearchOutlined/>} placeholder="Поиск по логину" allowClear value={query} onChange={e=>{setQuery(e.target.value);setTablePage(1)}}/></div></div>
    <Table className="users-table" rowKey="username" loading={loading} dataSource={visibleUsers} pagination={{current:Math.min(tablePage,Math.max(1,Math.ceil(visibleUsers.length/10))),pageSize:10,onChange:setTablePage,showSizeChanger:false,showTotal:total=>"Всего: "+total}} columns={[columns[3],columns[1],columns[2],...columns.slice(4),columns[0]]} scroll={{x:1280}} locale={{emptyText:users.length?"Нет пользователей по выбранным условиям":"Пользователей пока нет"}}/>
   </Card>
-  <Modal centered forceRender className="atlas-user-modal" width={560} closable={!saving} title={<div className="atlas-dialog-title"><span className="atlas-tile-icon"><PlusOutlined/></span><div>Новый пользователь<small>Создание учётной записи</small></div></div>} open={createOpen} onCancel={()=>{if(!saving){setCreateOpen(false);userForm.resetFields()}}} maskClosable={!saving} keyboard={!saving} footer={<div className="atlas-dialog-footer"><Button disabled={saving} onClick={()=>{setCreateOpen(false);userForm.resetFields()}}>Отмена</Button><Button type="primary" loading={saving} onClick={()=>userForm.submit()}>Создать пользователя</Button></div>}>
+  <Modal centered forceRender className="atlas-user-modal" width={560} closable={!saving} title={<div className="atlas-dialog-title"><span className="atlas-tile-icon"><PlusOutlined/></span><div>Новый пользователь<small>Создание учётной записи</small></div></div>} open={createOpen} onCancel={()=>{if(!saving){setCreateOpen(false);userForm.resetFields()}}} maskClosable={!saving} keyboard={!saving} footer={<div className="atlas-dialog-footer"><Button disabled={saving} onClick={()=>{setCreateOpen(false);userForm.resetFields()}}>Отмена</Button><Button type="primary" loading={saving} onClick={()=>userForm.submit()}>{saving?phase:"Создать пользователя"}</Button></div>}>
    <Form form={userForm} layout="vertical" onFinish={createUser} disabled={saving} className="atlas-form"><div className="atlas-form-section"><h3><UserOutlined/> Учётные данные</h3><p>Логин и пароль для подключения к прокси.</p>
     <Form.Item name="username" label="Логин" rules={[{required:true,pattern:/^[A-Za-z0-9._-]{1,64}$/}]}><Input/></Form.Item>
     <Form.Item label="Пароль" required><Space.Compact style={{width:"100%"}}><Form.Item name="password" noStyle rules={[{required:true,min:12,max:128}]}><Input aria-label="Пароль" autoComplete="new-password"/></Form.Item><Button aria-label="Сгенерировать пароль" title="Сгенерировать случайный пароль" icon={<ReloadOutlined/>} onClick={()=>userForm.setFieldsValue({password:generatePassword()})}/></Space.Compact></Form.Item>
@@ -196,7 +197,7 @@ export default function UsersPage({users,loading,onMutate,onLoadLinks,onLoadSubs
     <Form.Item name="limit" label="Лимит трафика, ГБ" initialValue={0} extra="0 — без ограничения; 1 ГБ = 1024 МБ"><InputNumber min={0} step={0.1} precision={2} style={{width:"100%"}}/></Form.Item>
    </div></Form>
   </Modal>
-  <Modal centered forceRender className="atlas-user-modal" width={560} closable={!saving} title={<div className="atlas-dialog-title"><span className="atlas-tile-icon"><EditOutlined/></span><div>Изменить пользователя<small>{editUser?.username}</small></div></div>} open={!!editUser} onCancel={()=>{if(!saving){closeEdit()}}} maskClosable={!saving} keyboard={!saving} footer={<div className="atlas-dialog-footer"><Button disabled={saving} onClick={()=>{closeEdit()}}>Отмена</Button><Button type="primary" loading={saving} disabled={passwordLoading} onClick={()=>editForm.submit()}>Сохранить изменения</Button></div>}>
+  <Modal centered forceRender className="atlas-user-modal" width={560} closable={!saving} title={<div className="atlas-dialog-title"><span className="atlas-tile-icon"><EditOutlined/></span><div>Изменить пользователя<small>{editUser?.username}</small></div></div>} open={!!editUser} onCancel={()=>{if(!saving){closeEdit()}}} maskClosable={!saving} keyboard={!saving} footer={<div className="atlas-dialog-footer"><Button disabled={saving} onClick={()=>{closeEdit()}}>Отмена</Button><Button type="primary" loading={saving} disabled={passwordLoading} onClick={()=>editForm.submit()}>{saving?phase:"Сохранить изменения"}</Button></div>}>
    <Form form={editForm} layout="vertical" onFinish={editUserSubmit} disabled={saving||passwordLoading} className="atlas-form"><div className="atlas-form-section"><h3><UserOutlined/> Учётные данные</h3><p>{passwordLoading?"Загрузка пароля…":passwordError?"Не удалось загрузить текущий пароль. Пустое поле оставит его без изменений.":"Новый пароль начнёт действовать после сохранения."}</p>
     <Form.Item name="username" label="Логин" rules={[{required:true,pattern:/^[A-Za-z0-9._-]{1,64}$/}]}><Input/></Form.Item>
     <Form.Item label="Пароль"><Space.Compact style={{width:"100%"}}><Form.Item name="password" noStyle rules={[{required:!passwordError,min:12,max:128}]}><Input aria-label="Пароль" autoComplete="new-password"/></Form.Item><Button disabled={passwordLoading||saving} aria-label="Сгенерировать пароль" title="Сгенерировать случайный пароль" icon={<ReloadOutlined/>} onClick={()=>editForm.setFieldsValue({password:generatePassword()})}/></Space.Compact></Form.Item>
