@@ -69,3 +69,25 @@ func BenchmarkUserDirectory(b *testing.B) {
 		})
 	}
 }
+
+func TestCompactDirectoryPreservesLegacyUsage(t *testing.T) {
+	b := bridge{usageFile: filepath.Join(t.TempDir(), "usage")}
+	const raw = `{"users":{"alice":{"UsedBytes":99,"used_bytes":0,"UploadedBytes":45,"DownloadedBytes":54,"LastRemoteIP":"192.0.2.1","ActiveDeviceDetails":[{"RemoteIP":"192.0.2.1"}]},"bob":{"UsedBytes":12}}}`
+	if err := os.WriteFile(b.usageFile, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	names := []string{"alice", "bob"}
+	rows, err := b.directory(names, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := rows["alice"]
+	if a.UsedBytes != 0 || a.UploadedBytes != 45 || a.DownloadedBytes != 54 || a.LastRemoteIP != "192.0.2.1" ||
+		len(a.ActiveDeviceDetails) != 0 || rows["bob"].UsedBytes != 12 {
+		t.Fatal(rows)
+	}
+	full, err := b.directory(names, false)
+	if err != nil || len(full["alice"].ActiveDeviceDetails) != 1 {
+		t.Fatal(full, err)
+	}
+}

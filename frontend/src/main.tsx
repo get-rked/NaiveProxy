@@ -1,16 +1,52 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import {PanelTheme} from "./app/PanelTheme";
+import { PanelTheme } from "./app/PanelTheme";
 import "antd/dist/reset.css";
 import "./style.css";
-import Login from "./features/auth/Login";
-import AppShell from "./app/AppShell";
-import {usePanelController} from "./app/usePanelController";
-function App(){
- const panel=usePanelController();
- return <AppShell status={panel.status} users={panel.users} connections={panel.connections} loading={panel.loading} diagnostic={panel.diagnostic} holder={panel.holder} onRefresh={panel.refresh} onMutateUser={panel.mutateUser} onLoadUserLinks={panel.loadUserLinks} onLoadUserSubscription={panel.loadUserSubscription} onCheckTLS={()=>void panel.checkTLS()} onUpdateConnection={panel.updateConnection} onSaveAccount={panel.saveAccount} onLogout={()=>void panel.logout()}/>;
+
+const login = location.pathname.endsWith("/login");
+if (!login && !location.pathname.endsWith("/")) {
+  history.replaceState(
+    null,
+    "",
+    location.pathname + "/" + location.search + location.hash,
+  );
 }
-if(!location.pathname.endsWith("/")&&!location.pathname.endsWith("/login")){history.replaceState(null,"",location.pathname+"/"+location.search+location.hash);}
-const nonce=document.querySelector<HTMLMetaElement>('meta[name="csp-nonce"]')?.content||"";
-const page=location.pathname.endsWith("/login")?<Login/>:<App/>;
-ReactDOM.createRoot(document.getElementById("root")!).render(<PanelTheme nonce={nonce}>{page}</PanelTheme>);
+
+// Only download the controller, navigation and dashboard after sign-in.
+const Page = login
+  ? React.lazy(() => import("./features/auth/Login"))
+  : React.lazy(() => import("./app/PanelApp"));
+
+// Open tabs can still reference old hashed chunks after an upgrade.
+// Offer a manual reload so an unreachable server cannot cause a reload loop.
+class PageBoundary extends React.Component<React.PropsWithChildren> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <main className="content" role="alert">
+        <p>Не удалось открыть страницу. Проверьте соединение и обновите панель.</p>
+        <button type="button" onClick={() => location.reload()}>
+          Обновить страницу
+        </button>
+      </main>
+    );
+  }
+}
+
+const nonce =
+  document.querySelector<HTMLMetaElement>('meta[name="csp-nonce"]')?.content ||
+  "";
+ReactDOM.createRoot(document.getElementById("root")!).render(
+  <PageBoundary>
+    <PanelTheme nonce={nonce}>
+      <React.Suspense fallback={<div role="status">Загрузка…</div>}>
+        <Page />
+      </React.Suspense>
+    </PanelTheme>
+  </PageBoundary>,
+);

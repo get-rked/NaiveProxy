@@ -2071,7 +2071,7 @@ verify_manifest_drift
             routes,
         )
         self.assertIn('(panelServices{manager: s.manager}).UpdateConnection', handler)
-        self.assertIn('"connection.update": true', client)
+        self.assertRegex(client, r'(?m)^\s*"connection\.update":\s*true,\s*$')
         self.assertIn('case "connection.update":', bridge)
         self.assertIn('b.runConnectionChange(id, encoded)', bridge)
 

@@ -1371,43 +1371,61 @@ type accountUsageDocument struct {
 	Users map[string]accountUsage `json:"users"`
 }
 
+// Keep legacy and current field precedence identical for both API views.
+// The compact decoder validates the surrounding JSON without copying device arrays.
+type omittedDevices struct{}
+
+func (*omittedDevices) UnmarshalJSON([]byte) error { return nil }
+
+type usageRecord[D any] struct {
+	Used              *int64     `json:"used_bytes"`
+	OldUsed           *int64     `json:"UsedBytes"`
+	Uploaded          *int64     `json:"uploaded_bytes"`
+	OldUploaded       *int64     `json:"UploadedBytes"`
+	Downloaded        *int64     `json:"downloaded_bytes"`
+	OldDownloaded     *int64     `json:"DownloadedBytes"`
+	Sessions          *int64     `json:"active_sessions"`
+	OldSessions       *int64     `json:"ActiveSessions"`
+	Devices           *int64     `json:"active_devices"`
+	OldDevices        *int64     `json:"ActiveDevices"`
+	DeviceDetails     D          `json:"active_device_details"`
+	OldDeviceDetails  D          `json:"ActiveDeviceDetails"`
+	Activity          time.Time  `json:"last_activity"`
+	Seen              *time.Time `json:"last_seen"`
+	OldSeen           *time.Time `json:"LastSeen"`
+	RemoteIP          *string    `json:"last_remote_ip"`
+	OldRemoteIP       *string    `json:"LastRemoteIP"`
+	UserAgent         *string    `json:"last_user_agent"`
+	OldUserAgent      *string    `json:"LastUserAgent"`
+	CountryCode       *string    `json:"last_country_code"`
+	OldCountryCode    *string    `json:"LastCountryCode"`
+	Country           *string    `json:"last_country"`
+	OldCountry        *string    `json:"LastCountry"`
+	Region            *string    `json:"last_region"`
+	OldRegion         *string    `json:"LastRegion"`
+	City              *string    `json:"last_city"`
+	OldCity           *string    `json:"LastCity"`
+	ASN               *uint      `json:"last_asn"`
+	OldASN            *uint      `json:"LastASN"`
+	ASOrganization    *string    `json:"last_as_organization"`
+	OldASOrganization *string    `json:"LastASOrganization"`
+}
+
 func (u *accountUsage) UnmarshalJSON(data []byte) error {
-	var v struct {
-		Used              *int64                `json:"used_bytes"`
-		OldUsed           *int64                `json:"UsedBytes"`
-		Uploaded          *int64                `json:"uploaded_bytes"`
-		OldUploaded       *int64                `json:"UploadedBytes"`
-		Downloaded        *int64                `json:"downloaded_bytes"`
-		OldDownloaded     *int64                `json:"DownloadedBytes"`
-		Sessions          *int64                `json:"active_sessions"`
-		OldSessions       *int64                `json:"ActiveSessions"`
-		Devices           *int64                `json:"active_devices"`
-		OldDevices        *int64                `json:"ActiveDevices"`
-		DeviceDetails     []activeDeviceDetails `json:"active_device_details"`
-		OldDeviceDetails  []activeDeviceDetails `json:"ActiveDeviceDetails"`
-		Activity          time.Time             `json:"last_activity"`
-		Seen              *time.Time            `json:"last_seen"`
-		OldSeen           *time.Time            `json:"LastSeen"`
-		RemoteIP          *string               `json:"last_remote_ip"`
-		OldRemoteIP       *string               `json:"LastRemoteIP"`
-		UserAgent         *string               `json:"last_user_agent"`
-		OldUserAgent      *string               `json:"LastUserAgent"`
-		CountryCode       *string               `json:"last_country_code"`
-		OldCountryCode    *string               `json:"LastCountryCode"`
-		Country           *string               `json:"last_country"`
-		OldCountry        *string               `json:"LastCountry"`
-		Region            *string               `json:"last_region"`
-		OldRegion         *string               `json:"LastRegion"`
-		City              *string               `json:"last_city"`
-		OldCity           *string               `json:"LastCity"`
-		ASN               *uint                 `json:"last_asn"`
-		OldASN            *uint                 `json:"LastASN"`
-		ASOrganization    *string               `json:"last_as_organization"`
-		OldASOrganization *string               `json:"LastASOrganization"`
-	}
+	var v usageRecord[[]activeDeviceDetails]
 	if err := json.Unmarshal(data, &v); err != nil {
 		return err
 	}
+	*u = v.summary()
+	u.ActiveDeviceDetails = v.DeviceDetails
+	if u.ActiveDeviceDetails == nil {
+		u.ActiveDeviceDetails = v.OldDeviceDetails
+	}
+	return nil
+}
+
+func (v *usageRecord[D]) summary() accountUsage {
+	var u accountUsage
 	chooseInt := func(a, b *int64) int64 {
 		if a != nil {
 			return *a
@@ -1440,10 +1458,6 @@ func (u *accountUsage) UnmarshalJSON(data []byte) error {
 	u.DownloadedBytes = chooseInt(v.Downloaded, v.OldDownloaded)
 	u.ActiveSessions = chooseInt(v.Sessions, v.OldSessions)
 	u.ActiveDevices = chooseInt(v.Devices, v.OldDevices)
-	u.ActiveDeviceDetails = v.DeviceDetails
-	if u.ActiveDeviceDetails == nil {
-		u.ActiveDeviceDetails = v.OldDeviceDetails
-	}
 	u.LastSeen = chooseTime(v.Seen, v.OldSeen)
 	u.LastActivity = v.Activity
 	u.LastRemoteIP = chooseString(v.RemoteIP, v.OldRemoteIP)
@@ -1458,7 +1472,7 @@ func (u *accountUsage) UnmarshalJSON(data []byte) error {
 		u.LastASN = *v.OldASN
 	}
 	u.LastASOrganization = chooseString(v.ASOrganization, v.OldASOrganization)
-	return nil
+	return u
 }
 
 type userDetails struct {
@@ -1535,18 +1549,14 @@ func (b bridge) directory(usernames []string, compact bool) (map[string]userDeta
 	}
 	if compact {
 		// Skip device array decoding in the frequently refreshed directory.
-		type summary accountUsage
 		var data struct {
-			Users map[string]struct {
-				summary
-				Skip json.RawMessage `json:"active_device_details"`
-			} `json:"users"`
+			Users map[string]usageRecord[omittedDevices] `json:"users"`
 		}
 		if err := readJSONFile(b.usageFile, 0, &data); err != nil {
 			return nil, err
 		}
 		for name, row := range data.Users {
-			usage.Users[name] = accountUsage(row.summary)
+			usage.Users[name] = row.summary()
 		}
 	} else if err := readJSONFile(b.usageFile, 0, &usage); err != nil {
 		return nil, err
