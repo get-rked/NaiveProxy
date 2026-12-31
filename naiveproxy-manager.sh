@@ -22,7 +22,7 @@ readonly APP_VERSION='1.0.0'
 readonly FORWARDPROXY_UPSTREAM_COMMIT='d62c80d3dd2c706b6b87579844d2397bddd18317'
 readonly FORWARDPROXY_DIR='vendor/forwardproxy'
 # Immutable repository snapshot containing the adapted, build-tested vendored module.
-readonly FORWARDPROXY_SOURCE_REF='8ccbfd84bd0013a2c0da44a25483969b6b4c8963'
+readonly FORWARDPROXY_SOURCE_REF='54bdee4658b40143fa1d50af32bf1a7f24a9f2f4'
 readonly NAIVE_CLIENT_RELEASE='v150.0.7871.63-1'
 
 # Default secure build: current patched Caddy with the pinned naïve plugin commit.
@@ -3254,8 +3254,22 @@ run_local_health_checks() {
   maybe_fail 'local_health'
 }
 
+use_manifest_manager() {
+  [[ -n "$PREPARED_BRIDGE_CANDIDATE" ]] ||
+    [[ -x "$BRIDGE_BIN" && ! -L "$BRIDGE_BIN" && "${BASH_SOURCE[0]}" -ef "$SELF_INSTALL_PATH" ]]
+}
+
 write_manifest() {
   local target=$1
+  # Fresh installs and managed transactions have a matching local bridge.
+  # Retain the bootstrap verifier for recovery before a bridge is installed.
+  if use_manifest_manager; then
+    manager_local write-manifest "$target" "$APP_VERSION" "$CONFIG_DIR" \
+    "$CADDY_BIN" "$CRONET_LIB" "$CADDY_CONFIG" "$SETTINGS_FILE" "$USERS_FILE" "${CONFIG_DIR}/egress.nft" \
+    "$SERVICE_FILE" "$SELF_INSTALL_PATH" "$MANAGED_CERT" "$MANAGED_KEY" \
+    "$WEB_ROOT" "$OUTPUT_DIR" "$PANEL_BIN" "$PANEL_SERVICE_FILE" "$PANEL_STATUS_FILE" "$PANEL_STATE_DIR"
+    return
+  fi
   local python_bin
   python_bin=$(find_python) || die 'Для manifest нужен Python 3.'
   "$python_bin" - "$target" "$APP_VERSION" "$CONFIG_DIR" \
@@ -3333,6 +3347,10 @@ install_panel_user_manifest() {
 
 verify_manifest_drift() {
   [[ -f "$MANIFEST_FILE" && ! -L "$MANIFEST_FILE" ]] || return 0
+  if use_manifest_manager; then
+    manager_local verify-manifest "$MANIFEST_FILE" "$CONFIG_DIR" "${1:-}"
+    return
+  fi
   local python_bin
   python_bin=$(find_python) || die 'Для проверки drift нужен Python 3.'
   "$python_bin" - "$MANIFEST_FILE" "$CONFIG_DIR" "${1:-}" <<'PY'
