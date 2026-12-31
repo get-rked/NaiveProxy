@@ -117,6 +117,8 @@ type Handler struct {
  PolicyFile string `json:"policy_file,omitempty"`
 	UsageFile string `json:"usage_file,omitempty"`
 	accounting *accountingStore
+	lease *runtimeLease
+	released bool
 }
 
 // CaddyModule returns the Caddy module information.
@@ -129,6 +131,7 @@ func (Handler) CaddyModule() caddy.ModuleInfo {
 
 // Provision ensures that h is set up properly before use.
 func (h *Handler) Cleanup() error {
+	if h.lease != nil { return h.releaseRuntime() }
 	if h.accounting != nil {
         err:=h.accounting.close()
         if m:=h.accounting.routes;m!=nil { if t:=m.current.Load();t!=nil{t.close()} }
@@ -140,16 +143,9 @@ func (h *Handler) Cleanup() error {
 func (h *Handler) Provision(ctx caddy.Context) error {
 	h.logger = ctx.Logger(h)
 	socket:=os.Getenv("NAIVEPROXY_LIVE_SOCKET")
-    store, err := openStore(h.UsageFile, !h.LiveUsers || socket!="")
-	if err != nil { return fmt.Errorf("load user traffic accounting: %w", err) }
-	h.accounting = store
-    store.policyPath=h.PolicyFile
-    store.reloadPolicies()
-    if h.LiveUsers {
-        if h.AuthCredentials==nil { h.AuthCredentials=make([][]byte,0) }
-        store.credentials=h.AuthCredentials
-        store.sessions=make(map[*quotaTracker]struct{})
-    }
+	if h.LiveUsers && h.AuthCredentials == nil {
+		h.AuthCredentials = make([][]byte, 0)
+	}
 
 	if h.DialTimeout <= 0 {
 		h.DialTimeout = caddy.Duration(30 * time.Second)
@@ -284,12 +280,7 @@ func (h *Handler) Provision(ctx caddy.Context) error {
 		}
 	}
 
-	if h.LiveUsers && socket!="" {
-        if h.HardenedACL { if err:=h.openRoutes();err!=nil { return err } }
-        if err:=store.listenControl(socket);err!=nil { return err }
-    }
-    store.startFlushLoop()
-	return nil
+	return h.acquireRuntime(socket)
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler) error {

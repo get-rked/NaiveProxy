@@ -15,6 +15,7 @@ import (
 // this local endpoint; "caddy validate" must never touch a live socket.
 type liveChange struct {
     Config json.RawMessage
+    ReloadRoutes bool
     Operation string
     Username string
     NewUsername string
@@ -90,6 +91,10 @@ func (s *accountingStore) applyChange(c liveChange) error {
     default: return invalid
     }
     s.reloadPolicies()
+    s.policyMu.RLock()
+    policyErr:=s.policyErr
+    s.policyMu.RUnlock()
+    if policyErr!=nil { return policyErr }
     // Quiesce only the affected account. The new name must not authenticate
     // with an empty quota while the old streams finish their accounting.
     moving:=c.Operation=="users.rename" || c.Operation=="users.delete"
@@ -123,7 +128,8 @@ func (s *accountingStore) applyChange(c liveChange) error {
             time.Sleep(10*time.Millisecond)
         }
     }
-    if s.routes!=nil && (moving || c.Operation=="sync") {
+    if c.ReloadRoutes && s.routes==nil { return invalid }
+    if s.routes!=nil && (moving || c.Operation=="sync" || c.ReloadRoutes) {
         if err:=s.routes.reload();err!=nil{return err}
     }
     if moving || c.Operation=="users.reset-traffic" {
