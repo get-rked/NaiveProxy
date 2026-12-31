@@ -102,6 +102,7 @@ jobs:
           diff -qr --exclude=dist panel "$source_dir"
           cd "$frontend_dir"
           npm install --no-audit --no-fund --no-progress
+          npm test
           npm run build
           test -s "$source_dir/web/dist/index.html"
           find "$source_dir/web/dist/assets" -maxdepth 1 -type f \( -name '*.js' -o -name '*.css' \) -size +0c | grep -q .
