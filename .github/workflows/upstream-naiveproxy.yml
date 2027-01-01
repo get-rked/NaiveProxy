@@ -111,6 +111,8 @@ jobs:
           for asset in "$source_dir"/web/dist/assets/*.js; do node --check "$asset"; done
           cd "$source_dir"
           go mod tidy
+          diff -u "$GITHUB_WORKSPACE/panel/go.mod" go.mod || true
+          diff -u "$GITHUB_WORKSPACE/panel/go.sum" go.sum || true
           # Reproduce the installer environment: restrictive permissions
           # and a deep Go temp directory, not just the runner's default /tmp.
           (

@@ -45,7 +45,7 @@ func (a *authManager) securityInfo(w http.ResponseWriter,r *http.Request){
  sessions:=[]map[string]any{};now:=time.Now()
  for id,s:=range a.sessions{if now.After(s.Expires){delete(a.sessions,id);continue};sessions=append(sessions,map[string]any{"id":sessionPublicID(id),"current":id==current,"ip":s.IP,"agent":s.Agent,"created_at":s.Created,"expires_at":s.Expires})}
  blocked:=[]map[string]any{};for ip,v:=range a.attempts{if now.Before(v.BlockedUntil){blocked=append(blocked,map[string]any{"ip":ip,"until":v.BlockedUntil})}}
- writeJSON(w,200,map[string]any{"totp_enabled":a.file.TOTPSecret!="","sessions":sessions,"blocked":blocked})
+ writeJSON(w,200,map[string]any{"totp_enabled":a.file.TOTPSecret!="","passkeys":len(ownerKeys(a.file).Credentials),"sessions":sessions,"blocked":blocked})
 }
 func strictSecurityJSON(w http.ResponseWriter,r *http.Request,out any)bool{
  r.Body=http.MaxBytesReader(w,r.Body,4096);d:=json.NewDecoder(r.Body);d.DisallowUnknownFields()

@@ -52,7 +52,11 @@ func (s *server) startAutomation(){
  go func(){
   ticker:=time.NewTicker(time.Minute)
   defer ticker.Stop()
-  for now:=range ticker.C {s.automationTick(now.UTC())}
+  for now:=range ticker.C {
+   s.automationTick(now.UTC())
+   ctx,cancel:=context.WithTimeout(context.Background(),12*time.Second)
+   s.deliverPush(ctx);cancel()
+  }
  }()
 }
 
@@ -69,6 +73,8 @@ func (s *server) prepareAutomation()bool{
   "CREATE TABLE IF NOT EXISTS last_exit (name TEXT PRIMARY KEY,member TEXT,at INTEGER)",
   "CREATE TABLE IF NOT EXISTS traffic_series (at INTEGER,kind TEXT,name TEXT,up INTEGER,down INTEGER,PRIMARY KEY(at,kind,name))",
   "CREATE INDEX IF NOT EXISTS series_account ON traffic_series(kind,name,at)",
+  "CREATE TABLE IF NOT EXISTS push_keys (id INTEGER PRIMARY KEY,private TEXT,public TEXT)",
+  "CREATE TABLE IF NOT EXISTS push_clients (endpoint TEXT PRIMARY KEY,data TEXT,sent INTEGER)",
   "CREATE TABLE IF NOT EXISTS delivered (key TEXT PRIMARY KEY,at INTEGER)",
  } { if _,err:=db.Exec(stmt);err!=nil{return false} }
  s.auth.sessionLifetime=func()time.Duration{

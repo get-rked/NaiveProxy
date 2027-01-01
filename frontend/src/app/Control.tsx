@@ -1,3 +1,5 @@
+import Devices from "./Devices";
+import TeamAdmin from "./Team";
 import Series from "./Series";
 import Constraints from "./Constraints";
 import Transfer from "./Transfer";
@@ -171,6 +173,8 @@ export default function Control({users,refresh}:{users:PanelUser[];refresh:()=>v
     <Button htmlType="submit" loading={busy}>Выпустить 8 резервных кодов</Button>
    </Form>},
    {key:"batch",label:"Массовые операции",children:bulk},
+   {key:"devices",label:"Ключи и Push",children:<Devices/>},
+   {key:"staff",label:"Администраторы",children:<TeamAdmin/>},
    {key:"constraints",label:"Ограничения",children:<Constraints users={users} refresh={refresh}/>},
    {key:"transfer",label:"Перенос пользователей",children:<Transfer users={users} refresh={refresh} exits={exits}/>},
    {key:"route",label:"Проверка маршрута",children:route},

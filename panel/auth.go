@@ -32,6 +32,8 @@ const (
 )
 
 type authFile struct {
+ Keys string `json:"passkeys,omitempty"`
+ Team string `json:"team,omitempty"`
 	Username string `json:"username"`
 	Salt string `json:"salt"`
 	Hash string `json:"hash"`
@@ -49,6 +51,7 @@ type initialCredentials struct {
 }
 
 type panelSession struct {
+ Role,Member string
 	CSRF string
 	Expires time.Time
  Created time.Time
@@ -66,6 +69,7 @@ type loginAttempt struct {
 }
 
 type authManager struct {
+ challenges map[string]passkeyAttempt
 	path string
 	mu sync.Mutex
 	file authFile
@@ -227,13 +231,19 @@ func (a *authManager) login(w http.ResponseWriter,r *http.Request) {
 	a.mu.Lock()
 	record := a.file
 	a.mu.Unlock()
-	usernameOK:=subtle.ConstantTimeCompare([]byte(input.Username),[]byte(record.Username))==1
+	primary:=record
+ var role string
+ if staff,ok:=primary.staff()[input.Username];ok && input.Username!=primary.Username&&(staff.Role=="operator"||staff.Role=="viewer")&&staff.Secret!=""{
+  role=staff.Role
+  record=authFile{Username:input.Username,Salt:staff.Salt,Hash:staff.Hash,TOTPSecret:staff.Secret,TOTPLastStep:staff.Last,BasePath:primary.BasePath}
+ }
+ usernameOK:=subtle.ConstantTimeCompare([]byte(input.Username),[]byte(record.Username))==1
 	passwordOK:=passwordMatchesRecord(record, input.Password)
 	if !usernameOK || !passwordOK { panelLoginFailure(ip); http.Error(w,"invalid credentials",http.StatusUnauthorized); return }
 	id,err:=randomToken(32); if err!=nil { http.Error(w,"session unavailable",http.StatusInternalServerError); return }
 	csrf,err:=randomToken(24); if err!=nil { http.Error(w,"session unavailable",http.StatusInternalServerError); return }
 	a.mu.Lock()
-	if a.file != record {
+	if a.file != primary {
 		a.mu.Unlock()
 		http.Error(w, "invalid credentials", http.StatusUnauthorized)
 		return
@@ -242,19 +252,33 @@ func (a *authManager) login(w http.ResponseWriter,r *http.Request) {
   step,ok:=verifyTOTP(record.TOTPSecret,input.Code,time.Now(),record.TOTPLastStep)
   if !ok && !record.consumeRecovery(input.Code) {a.mu.Unlock();panelLoginFailure(ip);http.Error(w,"invalid or missing TOTP code",http.StatusUnauthorized);return}
   if ok {record.TOTPLastStep=step}
+  if role!=""{
+   members:=primary.staff()
+   staff:=members[input.Username]
+   staff.Last=step
+   members[input.Username]=staff
+   primary.setStaff(members)
+   record=primary
+  }
   if err:=writeAuthFile(a.path,record);err!=nil{a.mu.Unlock();http.Error(w,"authentication storage unavailable",http.StatusServiceUnavailable);return}
   a.file=record
  }
+ a.issueSession(w,r,ip,id,csrf,role,input.Username,record.BasePath)
+}
+
+// The caller holds a.mu after checking the authentication record.
+// Release it before writing to a client.
+func(a *authManager)issueSession(w http.ResponseWriter,r *http.Request,ip,id,csrf,role,username,path string){
  now:=time.Now()
  for key,v:=range a.sessions {if now.After(v.Expires){delete(a.sessions,key)}}
  if len(a.sessions)>=128 {a.mu.Unlock();http.Error(w,"too many sessions",http.StatusTooManyRequests);return}
  lifetime:=12*time.Hour
  if a.sessionLifetime!=nil {lifetime=a.sessionLifetime()}
- a.sessions[id]=panelSession{CSRF:csrf,Expires:now.Add(lifetime),Created:now,IP:ip,Agent:boundedText(r.UserAgent(),256)}
+ a.sessions[id]=panelSession{Role:role,Member:username,CSRF:csrf,Expires:now.Add(lifetime),Created:now,IP:ip,Agent:boundedText(r.UserAgent(),256)}
 	delete(a.attempts,ip)
 	a.mu.Unlock()
-	http.SetCookie(w,&http.Cookie{Name:authCookieName,Value:id,Path:"/"+record.BasePath+"/",HttpOnly:true,Secure:true,SameSite:http.SameSiteStrictMode,Expires:now.Add(lifetime),MaxAge:int(lifetime/time.Second)})
-	writeJSON(w,http.StatusOK,map[string]string{"csrf_token":csrf,"username":record.Username})
+	http.SetCookie(w,&http.Cookie{Name:authCookieName,Value:id,Path:"/"+path+"/",HttpOnly:true,Secure:true,SameSite:http.SameSiteStrictMode,Expires:now.Add(lifetime),MaxAge:int(lifetime/time.Second)})
+	writeJSON(w,http.StatusOK,map[string]string{"csrf_token":csrf,"username":username})
  if a.onLogin!=nil{a.onLogin()}
 }
 
@@ -269,7 +293,8 @@ func (a *authManager) session(r *http.Request) (string,panelSession,bool) {
 
 func (a *authManager) require(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request) {
-		_,_,ok:=a.session(r); if !ok { http.Error(w,"authentication required",http.StatusUnauthorized); return }
+		_,session,ok:=a.session(r); if !ok { http.Error(w,"authentication required",http.StatusUnauthorized); return }
+  if !roleAllows(session.Role,r.Method,r.URL.Path){http.Error(w,"forbidden",403);return}
 		next.ServeHTTP(w,r)
 	})
 }
@@ -294,9 +319,11 @@ func (a *authManager) logout(w http.ResponseWriter,r *http.Request) {
 // The existing combined route remains compatible with older installed frontends.
 // Each new route accepts exactly its own fields and preserves the other credential.
 func (a *authManager) accountInfo(w http.ResponseWriter,r *http.Request) {
+ _,session,_:=a.session(r)
  a.mu.Lock();username:=a.file.Username;a.mu.Unlock()
+ if session.Role!=""{username=session.Member}
  w.Header().Set("Cache-Control","no-store")
- writeJSON(w,http.StatusOK,map[string]string{"username":username})
+ writeJSON(w,http.StatusOK,map[string]string{"username":username,"role":session.Role})
 }
 
 func (a *authManager) changeCredentials(w http.ResponseWriter,r *http.Request) {
@@ -341,12 +368,13 @@ func (a *authManager) saveCredentials(w http.ResponseWriter,r *http.Request,curr
   // A wrong confirmation password is not an expired session.
   http.Error(w,"Текущий пароль указан неверно.",http.StatusBadRequest);return
  }
- if username!=nil{record.Username=*username}
+ if username!=nil{if _,taken:=record.staff()[*username];taken{http.Error(w,"Имя занято",409);return};record.Username=*username}
  if newPassword!=nil{
   salt:=make([]byte,16)
   if _,err:=rand.Read(salt);err!=nil{http.Error(w,"cannot update credentials",http.StatusInternalServerError);return}
   hash:=argon2.IDKey([]byte(*newPassword),salt,authIterations,authMemoryKiB,authParallelism,authKeyLength)
   record.Salt=base64.RawStdEncoding.EncodeToString(salt)
+  record.Keys=""
   record.Hash=base64.RawStdEncoding.EncodeToString(hash)
   if err:=setAdminRecovery(&record,*newPassword);err!=nil{http.Error(w,"cannot save credentials",http.StatusInternalServerError);return}
  }
@@ -377,9 +405,11 @@ func updateAdminCredentials(path, username, password string) error {
 	salt := make([]byte, 16)
 	if _, err := rand.Read(salt); err != nil { return err }
 	hash := argon2.IDKey([]byte(password), salt, authIterations, authMemoryKiB, authParallelism, authKeyLength)
-	record.Username = username
+	if _,taken:=record.staff()[username];taken{return errors.New("administrator name is already in use")}
+ record.Username = username
 	record.Salt = base64.RawStdEncoding.EncodeToString(salt)
-	record.Hash = base64.RawStdEncoding.EncodeToString(hash)
+	record.Keys=""
+ record.Hash = base64.RawStdEncoding.EncodeToString(hash)
  if err:=setAdminRecovery(&record,password);err!=nil{return err}
 	return writeAuthFile(path, record)
 }

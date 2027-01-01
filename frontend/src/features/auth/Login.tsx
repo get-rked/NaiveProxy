@@ -1,3 +1,4 @@
+import {useKey} from "../../shared/passkey";
 import React,{useState} from "react";
 import {Alert,Button,Card,Form,Typography} from "antd";
 import {LockOutlined,UserOutlined,KeyOutlined,EyeOutlined,EyeInvisibleOutlined} from "@ant-design/icons";
@@ -50,6 +51,7 @@ function Login() {
    </Form.Item>
    {error && <Alert role="alert" type="error" showIcon message={error}/>}
    <Button type="primary" htmlType="submit" block loading={busy} icon={<LockOutlined/>}>{busy?"Выполняется вход…":"Войти"}</Button>
+   {window.PublicKeyCredential&&<Button block disabled={busy} style={{marginTop:10}} onClick={()=>{setBusy(true);setError("");void useKey(false).catch(()=>setError("Ключ недоступен или вход отменён. Введите логин и пароль.")).finally(()=>setBusy(false))}}>Войти с ключом доступа</Button>}
   </Form>
  </form>
  </Card></div></div>}
