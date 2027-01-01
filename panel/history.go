@@ -110,8 +110,7 @@ func(s *server) auditHTTP(next http.Handler)http.Handler{
   status:="ok";if a.code>=400{status="error"}else if a.code==202{status="accepted"}
   if route=="/api/login"&&status=="ok"{
    ip:=boundedText(clientIP(r),64)
-   var known int
-   if s.history.db.QueryRow("SELECT EXISTS(SELECT 1 FROM audit WHERE action='/api/login' AND status='ok' AND target=?)",ip).Scan(&known)==nil&&known==0{
+   if s.history.newLoginIP(ip){
     s.history.notice("admin-ip:"+ip,"Вход с нового IP","IP: "+ip,"warning")
    }
   }
@@ -218,4 +217,13 @@ func(s *server)clearNotifications(w http.ResponseWriter,r *http.Request){
  if input==nil{http.Error(w,"invalid request",400);return}
  if err:=s.history.clearNotices(r.Context());err!=nil{log.Printf("clear notifications: %v",err);http.Error(w,"cannot clear notifications",503);return}
  writeJSON(w,200,map[string]string{"status":"ok"})
+}
+
+// The first successful login establishes a baseline. Failures never count
+// as previously trusted addresses. Retention matches the audit log.
+func(h *historyStore) newLoginIP(ip string)bool{
+ var previous,known int
+ err:=h.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM audit WHERE source='panel' AND action='/api/login' AND status='ok'),
+ EXISTS(SELECT 1 FROM audit WHERE source='panel' AND action='/api/login' AND status='ok' AND target=?)`,ip).Scan(&previous,&known)
+ return err==nil&&previous!=0&&known==0
 }

@@ -94,3 +94,30 @@ func TestUsageRollup(t *testing.T){
  var remaining int
  if err:=h.db.QueryRow("SELECT (SELECT count(*) FROM load_samples)+(SELECT count(*) FROM load_rollups)").Scan(&remaining);err!=nil||remaining!=0{t.Fatal(remaining,err)}
 }
+
+func TestNewLoginIPBaseline(t *testing.T){
+ h,err:=openHistory(filepath.Join(t.TempDir(),"history.sqlite"))
+ if err!=nil{t.Fatal(err)}
+ defer h.db.Close()
+ if h.newLoginIP("192.0.2.1"){t.Fatal("first login must establish a baseline")}
+ for _,record:=range []auditEntry{{time.Now().Unix(),"panel","/api/login","192.0.2.1","ok"},{time.Now().Unix(),"panel","/api/login","192.0.2.2","error"}} {
+  if err:=h.appendPanelAudit(record);err!=nil{t.Fatal(err)}
+ }
+ if h.newLoginIP("192.0.2.1")||!h.newLoginIP("192.0.2.2"){t.Fatal("unexpected IP history")}
+}
+
+func TestStreamFramesSharedAndResynchronized(t *testing.T){
+ c:=activityCache{rows:[]panelUser{{Username:"alice"}},revision:1}
+ first,id,err:=c.frame(0)
+ second,_,_:=c.frame(0)
+ if err!=nil||len(first)==0||&first[0]!=&second[0]||!strings.Contains(string(first),`"full":true`){t.Fatal("full frame not shared")}
+ c.revision++
+ idle,_,_:=c.frame(id)
+ if !strings.HasPrefix(string(idle),": alive"){t.Fatal("unchanged frame")}
+ c.rows=[]panelUser{{Username:"bob"}}
+ c.revision++
+ delta,_,_:=c.frame(2)
+ if !strings.Contains(string(delta),`"removed":["alice"]`){t.Fatal(string(delta))}
+ full,_,_:=c.frame(1)
+ if !strings.Contains(string(full),`"full":true`)||!strings.Contains(string(full),"bob"){t.Fatal(string(full))}
+}

@@ -87,6 +87,10 @@ type activityCache struct {
 	mu sync.Mutex
 	rows []panelUser
 	until time.Time
+	revision uint64
+	frameRevision uint64
+	previous map[string]string
+	full,delta []byte
 }
 
 // A single snapshot per polling interval, even with multiple open tabs.
@@ -99,9 +103,40 @@ func (s *server) streamUsers(ctx context.Context) ([]panelUser,error) {
 	rows,err := (panelServices{manager:s.manager}).directory(ctx,"users.activity")
 	if err == nil {
 		c.rows = rows
+		c.revision++
 		c.until = time.Now().Add(4500*time.Millisecond)
 	}
 	return rows,err
+}
+
+// Build the full and incremental frames once per revision. Slow readers
+// never block other streams and receive a complete snapshot after a gap.
+func (c *activityCache) frame(last uint64) ([]byte,uint64,error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	keepalive:=[]byte(": alive\n\n")
+	if last==c.revision{return keepalive,last,nil}
+	if c.frameRevision!=c.revision{
+		delta,next:=diffActivity(c.previous,c.rows)
+		encode:=func(v activityDelta)([]byte,error){
+			buf,err:=json.Marshal(v)
+			if err!=nil{return nil,err}
+			return append(append([]byte("data: "),buf...), '\n','\n'),nil
+		}
+		full,err:=encode(activityDelta{Full:true,Users:append([]panelUser{},c.rows...),Removed:[]string{}})
+		if err!=nil{return nil,last,err}
+		diff:=full
+		if c.frameRevision+1==c.revision && !delta.Full{
+			diff=keepalive
+			if len(delta.Users)+len(delta.Removed)>0{
+				diff,err=encode(delta)
+				if err!=nil{return nil,last,err}
+			}
+		}
+		c.full,c.delta,c.previous,c.frameRevision=full,diff,next,c.revision
+	}
+	if last!=0 && last+1==c.revision{return c.delta,c.revision,nil}
+	return c.full,c.revision,nil
 }
 
 var activityStreams = make(chan struct{}, 8)
@@ -122,28 +157,19 @@ func (s *server) activityEvents(w http.ResponseWriter, r *http.Request) {
 	defer tick.Stop()
 	done := time.NewTimer(36 * time.Second)
 	defer done.Stop()
-	var prev map[string]string
+	var last uint64
 	for {
-		rows, err := s.streamUsers(r.Context())
+		_, err := s.streamUsers(r.Context())
 		if err != nil {
 			return
 		}
 		if _, _, ok := s.auth.session(r); !ok {
 			return
 		}
-		delta, next := diffActivity(prev, rows)
-		prev = next
-		if delta.Full || len(delta.Users)+len(delta.Removed) > 0 {
-			data, err := json.Marshal(delta)
-			if err != nil {
-				return
-			}
-			if _, err = w.Write(append(append([]byte("data: "), data...), '\n', '\n')); err != nil {
-				return
-			}
-		} else if _, err = w.Write([]byte(": alive\n\n")); err != nil {
-			return
-		}
+		data,revision,err:=s.activity.frame(last)
+		if err!=nil{return}
+		last=revision
+		if _,err=w.Write(data);err!=nil{return}
 		if rc.Flush() != nil {
 			return
 		}
