@@ -78,6 +78,10 @@ func (s *server) initFleet()error{
 
 func (s *server) fleetAPI(w http.ResponseWriter,r *http.Request){
  w.Header().Set("Cache-Control","no-store")
+ writeJSON(w,200,s.fleetSnapshot(r.Context()))
+}
+
+func(s *server)fleetSnapshot(ctx context.Context)[]fleetEntry{
  entries:=make([]fleetEntry,len(s.fleet.config.Peers)+1)
  var group sync.WaitGroup
  for i,p:=range s.fleet.config.Peers {
@@ -86,7 +90,7 @@ func (s *server) fleetAPI(w http.ResponseWriter,r *http.Request){
    defer group.Done()
    entry:=&entries[i+1];entry.Name=p.Name
    start:=time.Now()
-   req,err:=http.NewRequestWithContext(r.Context(),"GET","https://"+p.Address+"/v1/status",nil)
+   req,err:=http.NewRequestWithContext(ctx,"GET","https://"+p.Address+"/v1/status",nil)
    if err!=nil{return}
    res,err:=s.fleet.client.Do(req);if err!=nil{return};defer res.Body.Close()
    var v fleetEntry
@@ -94,6 +98,6 @@ func (s *server) fleetAPI(w http.ResponseWriter,r *http.Request){
    v.Name=p.Name;v.Latency=time.Since(start).Milliseconds();*entry=v
   }()
  }
- entries[0]=s.localEntry(r.Context());group.Wait()
- writeJSON(w,200,entries)
+ entries[0]=s.localEntry(ctx);group.Wait()
+ return entries
 }

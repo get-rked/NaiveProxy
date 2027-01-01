@@ -43,9 +43,9 @@ function Login() {
      <button type="button" aria-label={visible?"Скрыть пароль":"Показать пароль"} aria-pressed={visible} onClick={()=>setVisible(v=>!v)}>{visible?<EyeInvisibleOutlined/>:<EyeOutlined/>}</button>
     </div>
    </Form.Item>
-   <Form.Item label="Код TOTP (если включён)" htmlFor="code">
+   <Form.Item label="Код TOTP или резервный код" htmlFor="code">
     <div className="login-field"><KeyOutlined/>
-     <input id="code" name="code" type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6}/>
+     <input id="code" name="code" type="text" autoComplete="one-time-code" maxLength={32}/>
     </div>
    </Form.Item>
    {error && <Alert role="alert" type="error" showIcon message={error}/>}

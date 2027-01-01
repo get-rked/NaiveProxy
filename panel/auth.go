@@ -37,6 +37,7 @@ type authFile struct {
 	Hash string `json:"hash"`
 	BasePath string `json:"base_path"`
  RecoveryCiphertext string `json:"recovery_ciphertext,omitempty"`
+ RecoveryCodes string `json:"recovery_codes,omitempty"`
  TOTPSecret string `json:"totp_secret,omitempty"`
  TOTPLastStep int64 `json:"totp_last_step,omitempty"`
 }
@@ -239,8 +240,8 @@ func (a *authManager) login(w http.ResponseWriter,r *http.Request) {
 	}
 	if record.TOTPSecret!="" {
   step,ok:=verifyTOTP(record.TOTPSecret,input.Code,time.Now(),record.TOTPLastStep)
-  if !ok {a.mu.Unlock();panelLoginFailure(ip);http.Error(w,"invalid or missing TOTP code",http.StatusUnauthorized);return}
-  record.TOTPLastStep=step
+  if !ok && !record.consumeRecovery(input.Code) {a.mu.Unlock();panelLoginFailure(ip);http.Error(w,"invalid or missing TOTP code",http.StatusUnauthorized);return}
+  if ok {record.TOTPLastStep=step}
   if err:=writeAuthFile(a.path,record);err!=nil{a.mu.Unlock();http.Error(w,"authentication storage unavailable",http.StatusServiceUnavailable);return}
   a.file=record
  }

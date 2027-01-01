@@ -107,10 +107,11 @@ func main() {
  go s.geo.run(context.Background())
  go s.runMetricsSampler(context.Background())
  s.history,err=openHistory(*historyFile)
- if err!=nil {fmt.Fprintln(os.Stderr,"history store unavailable:",err)} else {defer s.history.db.Close();go s.runEventMaintenance(context.Background());s.startAutomation()}
+ if err!=nil {fmt.Fprintln(os.Stderr,"history store unavailable:",err)} else {defer s.history.db.Close()}
  auth.onLogin=s.requestEntryUpdateCheck
 	if err:=s.initFleet();err!=nil{fmt.Fprintln(os.Stderr,"fleet disabled:",err)}
-	httpServer := &http.Server{
+	if s.history!=nil {go s.runEventMaintenance(context.Background());s.startAutomation()}
+ httpServer := &http.Server{
 		Addr: *listen, Handler: s.routes(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 10 * time.Second,

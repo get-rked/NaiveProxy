@@ -6,6 +6,7 @@ import (
  "encoding/json"
  "fmt"
  "net/http"
+ "io"
  "net/url"
  "regexp"
  "strings"
@@ -54,6 +55,7 @@ func (s *server) prepareAutomation()bool{
   "CREATE TABLE IF NOT EXISTS auto_jobs (name TEXT PRIMARY KEY,stamp TEXT,op TEXT,at INTEGER)",
   "CREATE TABLE IF NOT EXISTS auto_copies (id TEXT PRIMARY KEY,at INTEGER)",
   "CREATE TABLE IF NOT EXISTS load_samples (at INTEGER PRIMARY KEY,users INTEGER,online INTEGER,up INTEGER,down INTEGER)",
+  "CREATE TABLE IF NOT EXISTS load_rollups (span INTEGER,at INTEGER,users INTEGER,online INTEGER,up INTEGER,down INTEGER,PRIMARY KEY(span,at))",
   "CREATE TABLE IF NOT EXISTS delivered (key TEXT PRIMARY KEY,at INTEGER)",
  } { if _,err:=db.Exec(stmt);err!=nil{return false} }
  s.auth.sessionLifetime=func()time.Duration{
@@ -78,7 +80,7 @@ func (s *server) automationAPI(w http.ResponseWriter,r *http.Request){
  if r.Method=="POST"{
   var next automationConfig
   dec:=json.NewDecoder(http.MaxBytesReader(w,r.Body,32768));dec.DisallowUnknownFields()
-  if dec.Decode(&next)!=nil {http.Error(w,"Некорректные данные",400);return}
+  if dec.Decode(&next)!=nil || dec.Decode(new(any))!=io.EOF {http.Error(w,"Некорректные данные",400);return}
   if next.Token==""&&next.Telegram{
    if next.Chat!=c.Chat {http.Error(w,"Повторно укажите токен при изменении чата",400);return}
    next.Token=c.Token
@@ -102,7 +104,12 @@ func (s *server) automationAPI(w http.ResponseWriter,r *http.Request){
  }
  c.Token=""
  samples:=[][5]int64{}
- rows,err:=db.QueryContext(r.Context(),"SELECT at,users,online,up,down FROM load_samples ORDER BY at DESC LIMIT 288")
+ query:="SELECT at,users,online,up,down FROM load_samples ORDER BY at DESC LIMIT 1440"
+ switch r.URL.Query().Get("span") {
+ case "hour":query="SELECT at,users,online,up,down FROM load_rollups WHERE span=3600 ORDER BY at DESC LIMIT 168"
+ case "day":query="SELECT at,users,online,up,down FROM load_rollups WHERE span=86400 ORDER BY at DESC LIMIT 90"
+ }
+ rows,err:=db.QueryContext(r.Context(),query)
  if err==nil{
   defer rows.Close()
   for rows.Next(){var v [5]int64;if rows.Scan(&v[0],&v[1],&v[2],&v[3],&v[4])==nil{samples=append(samples,v)}}
@@ -122,7 +129,8 @@ func cycleStamp(cycle string,now time.Time) string{
 func (s *server) automationTick(now time.Time){
  c,ok:=s.loadAutomation();if !ok{return}
  db:=s.history.db
- db.Exec("DELETE FROM load_samples WHERE at<?",now.Unix()-7*86400)
+ db.Exec("DELETE FROM load_samples WHERE at<=?",now.Unix()/60*60-86400)
+ db.Exec("DELETE FROM load_rollups WHERE (span=3600 AND at<=?) OR (span=86400 AND at<=?)",now.Unix()/3600*3600-7*86400,now.Unix()/86400*86400-90*86400)
  db.Exec("DELETE FROM delivered WHERE at<?",now.Unix()-90*86400)
  db.Exec("DELETE FROM auto_jobs WHERE name LIKE 'reset/%' AND at<?",now.Unix()-90*86400)
  ctx,cancel:=context.WithTimeout(context.Background(),45*time.Second);defer cancel()
@@ -143,7 +151,7 @@ func (s *server) automationTick(now time.Time){
  }
  if c.Metrics {
   for _,u:=range users {if u.Online{online++};up+=u.UploadedBytes;down+=u.DownloadedBytes}
-  db.Exec("INSERT OR REPLACE INTO load_samples VALUES(?,?,?,?,?)",now.Unix()/300*300,len(users),online,up,down)
+  s.saveLoad(now.Unix(),int64(len(users)),online,up,down)
  }
 }
 
@@ -215,14 +223,29 @@ func(s *server) pruneCopies(ctx context.Context,keep int)bool{
 
 func(s *server) sendNotice(ctx context.Context,c automationConfig){
  db:=s.history.db
- var key,title string
+ var key,title,level string
  var at int64
- if db.QueryRow("SELECT n.key,n.title,n.at FROM notices n LEFT JOIN delivered d ON d.key=n.key WHERE n.active=1 AND n.at>coalesce(d.at,0) AND n.at>? ORDER BY n.at LIMIT 1",time.Now().Unix()-86400).Scan(&key,&title,&at)!=nil{return}
- body:=url.Values{"chat_id":{c.Chat},"text":{"NaiveProxy Manager · "+title}}
+ if db.QueryRow("SELECT n.key,n.title,n.at,n.level FROM notices n LEFT JOIN delivered d ON d.key=n.key WHERE n.active=1 AND n.at>coalesce(d.at,0) AND n.at>? ORDER BY (n.level='error') DESC,n.at LIMIT 1",time.Now().Unix()-86400).Scan(&key,&title,&at,&level)!=nil{return}
+ body:=url.Values{"chat_id":{c.Chat},"text":{"NaiveProxy Manager · "+level+" · "+title}}
  req,err:=http.NewRequestWithContext(ctx,"POST","https://api.telegram.org/bot"+c.Token+"/sendMessage",strings.NewReader(body.Encode()))
  if err!=nil{return}
  req.Header.Set("Content-Type","application/x-www-form-urlencoded")
  client:=http.Client{Timeout:6*time.Second,CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}
  res,err:=client.Do(req);if err!=nil{return};defer res.Body.Close()
  if res.StatusCode==200 {db.Exec("INSERT OR REPLACE INTO delivered VALUES(?,?)",key,at)}
+}
+
+
+// Only numeric fields and fixed time buckets. At most 1440+168+90 rows.
+func(s *server) saveLoad(at,users,online,up,down int64){
+ tx,err:=s.history.db.Begin()
+ if err!=nil{return}
+ defer tx.Rollback()
+ if _,err=tx.Exec("INSERT OR REPLACE INTO load_samples VALUES(?,?,?,?,?)",at/60*60,users,online,up,down);err!=nil{return}
+ for _,span:=range []int64{3600,86400}{
+  _,err=tx.Exec(`INSERT INTO load_rollups VALUES(?,?,?,?,?,?) ON CONFLICT(span,at) DO UPDATE SET
+   users=excluded.users,online=max(online,excluded.online),up=excluded.up,down=excluded.down`,span,at/span*span,users,online,up,down)
+  if err!=nil{return}
+ }
+ tx.Commit()
 }

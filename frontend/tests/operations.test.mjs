@@ -43,3 +43,9 @@ test("only a sustained loss of contact calls the port handoff",async()=>{
 test("a different operation cannot confirm a save",async()=>{
  await assert.rejects(clock([{operation_id:"other",status:"succeeded"}]).run("job"),/другую операцию/);
 });
+test("access must be acknowledged before a guarded change succeeds",async()=>{
+ const {run}=clock([{status:"running",phase:"confirm"},{status:"succeeded"}]);
+ let called=0;
+ await run("job",undefined,undefined,async()=>{called++;return false});
+ assert.equal(called,1);
+});

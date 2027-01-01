@@ -1227,6 +1227,44 @@ apply_firewall
             "transaction-20261205T010101Z-abcdef",
             "panel-users-transaction-20261201T010101Z-abcdef", "a" * 32]))
 
+    @unittest.skipUnless(shutil.which("openssl") and sys.platform.startswith("linux"), "uses OpenSSL and GNU utilities")
+    def test_signed_bundle_is_checked_even_in_conditional(self):
+        # Isolated staging paths. Only the key owner check is stubbed for non-root CI.
+        manager = self.temp / "installer.sh"
+        manager.write_text(SCRIPT.read_text().replace("/etc/naiveproxy-release.pem", str(self.temp / "pub.pem"))
+                           .replace("/var/cache/naiveproxy-releases", str(self.temp / "releases")))
+        code = r"""
+export NAIVEPROXY_MANAGER_SOURCE_ONLY=1
+source "$1"
+cd "$2"
+BUILD_ROOT="$2/build"
+mkdir "$BUILD_ROOT"
+stat(){ if [[ "$1" == -c && "$2" == %u ]]; then echo 0; else command stat "$@"; fi; }
+openssl genrsa -out private.pem 2048 2>/dev/null
+openssl rsa -in private.pem -pubout -out pub.pem 2>/dev/null
+export NAIVEPROXY_MANAGER_PINNED_RELEASE=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+commit=$NAIVEPROXY_MANAGER_PINNED_RELEASE
+arch=$(uname -m)
+mkdir -p "releases/$commit-$arch"
+cd "releases/$commit-$arch"
+cp "$1" naiveproxy-manager.sh
+printf '%s %s\n' "$commit" "$arch" >release
+touch caddy-candidate caddy-candidate.cronet.so naiveproxy-panel naiveproxy-manager-bridge
+sha256sum release naiveproxy-manager.sh caddy-candidate caddy-candidate.cronet.so naiveproxy-panel naiveproxy-manager-bridge >SHA256SUMS
+openssl dgst -sha256 -sign "$2/private.pem" -out SHA256SUMS.sig SHA256SUMS
+stage_offline_release || exit 10
+[[ -x "$OFFLINE_DIR/naiveproxy-panel" && "$OFFLINE_COMMIT" == "$commit" ]] || exit 11
+OFFLINE_DIR=''
+printf bad >>naiveproxy-panel
+if stage_offline_release; then exit 12; fi
+: >naiveproxy-panel
+printf bad >SHA256SUMS.sig
+if stage_offline_release; then exit 13; fi
+"""
+        result = subprocess.run([str(BASH), "-c", code, "_", str(manager), str(self.temp)],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_build_cache_cleanup_precedes_installation(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
         builder = source.split("prepare_panel_binary() {", 1)[1].split("\n}", 1)[0]

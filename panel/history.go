@@ -108,6 +108,13 @@ func(s *server) auditHTTP(next http.Handler)http.Handler{
   a:=&auditWriter{ResponseWriter:w};next.ServeHTTP(a,r)
   route:=strings.TrimPrefix(r.Pattern,"POST ");if !strings.HasPrefix(route,"/api/")||strings.ContainsAny(route,"{}")||len(route)>100{return}
   status:="ok";if a.code>=400{status="error"}else if a.code==202{status="accepted"}
+  if route=="/api/login"&&status=="ok"{
+   ip:=boundedText(clientIP(r),64)
+   var known int
+   if s.history.db.QueryRow("SELECT EXISTS(SELECT 1 FROM audit WHERE action='/api/login' AND status='ok' AND target=?)",ip).Scan(&known)==nil&&known==0{
+    s.history.notice("admin-ip:"+ip,"Вход с нового IP","IP: "+ip,"warning")
+   }
+  }
   if route=="/api/login"&&status=="error"{s.history.notice("login:"+clientIP(r),"Неудачная авторизация","IP: "+boundedText(clientIP(r),64),"warning")}
   if err:=s.history.appendPanelAudit(auditEntry{time.Now().Unix(),"panel",route,boundedText(clientIP(r),64),status});err!=nil{log.Printf("audit insert/maintenance: %v",err)}
  })
@@ -148,13 +155,28 @@ func(h *historyStore)clearNotices(ctx context.Context)error{
 }
 func(s *server)refreshUserNotices(users []panelUser){
  active:=map[string]bool{};now:=time.Now();for _,u:=range users{
-  key:="quota:"+u.Username;if u.TrafficLimitBytes>0&&float64(u.UsedBytes)/float64(u.TrafficLimitBytes)>=.8{active[key]=true;s.history.notice(key,"Лимит трафика",u.Username+": использовано не менее 80%","warning")}
+  key:="quota:"+u.Username;if u.TrafficLimitBytes>0{
+   ratio:=float64(u.UsedBytes)/float64(u.TrafficLimitBytes)
+   if ratio>=.8 {
+    level,threshold:="warning","80%"
+    if ratio>=1 {key+=":100";threshold="100%";level="error"} else if ratio>=.9 {key+=":90";threshold="90%"}
+    active[key]=true
+    s.history.notice(key,"Лимит трафика · "+threshold,u.Username+": использовано не менее "+threshold,level)
+   }
+  }
   key="expiry:"+u.Username;if t,e:=time.Parse(time.RFC3339,u.ExpiresAt);e==nil&&t.Before(now.Add(72*time.Hour)){active[key]=true;level:="warning";detail:=u.Username+": срок истекает в течение 3 дней";if t.Before(now){level="error";detail=u.Username+": срок истёк"};s.history.notice(key,"Срок действия",detail,level)}
  }
  rows,e:=s.history.db.Query("SELECT key FROM notices WHERE active=1 AND (key LIKE 'quota:%' OR key LIKE 'expiry:%') UNION SELECT key FROM notice_dismissals WHERE key LIKE 'quota:%' OR key LIKE 'expiry:%'");if e!=nil{return};var stale []string;for rows.Next(){var k string;if rows.Scan(&k)==nil&&!active[k]{stale=append(stale,k)}};rows.Close();for _,k:=range stale{s.history.resolve(k)}
 }
 func(s *server)refreshHealthNotices(ctx context.Context){
  c,cancel:=context.WithTimeout(ctx,30*time.Second);defer cancel()
+ if len(s.fleet.config.Peers)>0{
+  for i,node:=range s.fleetSnapshot(c){
+   if i==0||c.Err()!=nil{continue}
+   key:="peer:"+boundedText(node.Name,64)
+   if !node.Reachable{s.history.notice(key,"Сервер недоступен",boundedText(node.Name,64),"error")}else{s.history.resolve(key)}
+  }
+ }
  s.metrics.mu.Lock();m:=s.metrics.latest;s.metrics.mu.Unlock()
  if !m.SampledAt.IsZero(){if metricPercent(m.DiskUsed,m.DiskTotal)>=90{s.history.notice("disk:high","Диск заполнен","Занято не менее 90% диска","warning")}else{s.history.resolve("disk:high")}}
  for _,unit:=range []string{"naiveproxy-caddy.service","naiveproxy-manager-bridge.service"}{key:="service:"+unit;state:=systemdUnitState(c,unit);if state!="active"{s.history.notice(key,"Служба недоступна",unit+": "+state,"error")}else{s.history.resolve(key)}}

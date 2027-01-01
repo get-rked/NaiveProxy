@@ -72,7 +72,7 @@ export function usePanelController() {
       history.replaceState(null, "", url);
       void (async () => {
         await $("api/users/activity");
-        for (let i=0;i<20;i++) {
+        for (let i=0;i<120;i++) {
           try { await post("api/connection/confirm",{id:op}); break; }
           catch { await new Promise(resolve=>setTimeout(resolve,750)); }
         }
@@ -212,9 +212,9 @@ export function usePanelController() {
           (status?.listen_port || connections[0]?.port || 443);
         const accepted = await post<AcceptedOperation, ConnectionUpdate & { confirm_port:boolean }>(
           "api/connection/update",
-          { ...values, confirm_port: !!changedPort },
+          { ...values, confirm_port: true },
         );
-        let disconnected = false;
+        let disconnected = false,confirmed = false;
         await waitForOperation(
           accepted.operation_id,
           changedPort
@@ -223,6 +223,14 @@ export function usePanelController() {
               }
             : undefined,
           progress,
+          async () => {
+            if (changedPort) {
+              disconnected = true;
+              return true;
+            }
+            if(!confirmed){await post("api/connection/confirm", {id:accepted.operation_id});confirmed=true;}
+            return false;
+          },
         );
         if (changedPort) {
           const next = new URL(window.location.href);
@@ -235,7 +243,7 @@ export function usePanelController() {
               : "Порт изменён",
             content:
               (disconnected
-                ? "Старый порт перестал отвечать. Проверьте операцию по адресу "
+                ? "Для подтверждения откройте панель по адресу "
                 : "Новый адрес панели — ") +
               next.origin +
               ". Откройте панель в течение 120 секунд. Без подтверждения доступа сервер вернёт прежний порт.",

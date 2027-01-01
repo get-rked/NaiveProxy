@@ -17,7 +17,7 @@ const labels: Record<string,string> = {
 };
 const transientStatusCodes = new Set([502,503,504]);
 
-export async function waitForOperation(operationID:string,onDisconnect?:()=>void,progress?:(label:string)=>void):Promise<void>{
+export async function waitForOperation(operationID:string,onDisconnect?:()=>void,progress?:(label:string)=>void,confirmAccess?:()=>Promise<boolean>):Promise<void>{
   const deadline=Date.now()+450000;
   let delay=200,unreachableSince=0;
   while(Date.now()<deadline){
@@ -41,6 +41,10 @@ export async function waitForOperation(operationID:string,onDisconnect?:()=>void
     if(snapshot.operation_id!==operationID)throw new Error("Сервер вернул другую операцию");
     if(snapshot.status==="succeeded")return;
     if(snapshot.status==="failed")throw new Error(snapshot.error||"Операция завершилась с ошибкой");
+    if(snapshot.phase==="confirm" && confirmAccess){
+      progress?.("Подтверждение доступа к панели…");
+      if(await confirmAccess())return;
+    }
     progress?.(labels[snapshot.phase||""]||"Применение изменений…");
   }
   throw new Error("Сервер не подтвердил результат. Проверьте состояние операции перед повтором.");

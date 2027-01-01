@@ -73,7 +73,7 @@ func (a *authManager) enableTOTP(w http.ResponseWriter,r *http.Request){
  if !ok||a.file.TOTPSecret!=""||session.PendingTOTP==""||time.Now().After(session.PendingUntil){http.Error(w,"TOTP setup expired",409);return}
  if session.PendingTries>=5{session.PendingTOTP="";a.sessions[id]=session;http.Error(w,"TOTP setup expired",429);return}
  step,ok:=verifyTOTP(session.PendingTOTP,in.Code,time.Now(),0);if !ok{session.PendingTries++;a.sessions[id]=session;http.Error(w,"invalid code",400);return}
- next:=a.file;next.TOTPSecret=session.PendingTOTP;next.TOTPLastStep=step
+ next:=a.file;next.RecoveryCodes="";next.TOTPSecret=session.PendingTOTP;next.TOTPLastStep=step
  if err:=writeAuthFile(a.path,next);err!=nil{http.Error(w,"cannot save TOTP",500);return}
  a.file=next;session.PendingTOTP="";session.PendingUntil=time.Time{};session.PendingTries=0;a.sessions=map[string]panelSession{id:session}
  writeJSON(w,200,map[string]bool{"totp_enabled":true})
@@ -87,8 +87,11 @@ func (a *authManager) disableTOTP(w http.ResponseWriter,r *http.Request){
  session,ok:=a.sessions[id];if !ok{http.Error(w,"session expired",401);return}
  if a.file.TOTPSecret==""{writeJSON(w,200,map[string]bool{"totp_enabled":false});return}
  if !passwordMatchesRecord(a.file,in.Password){http.Error(w,"invalid credentials",403);return}
- if _,ok:=verifyTOTP(a.file.TOTPSecret,in.Code,time.Now(),a.file.TOTPLastStep);!ok{http.Error(w,"invalid credentials",403);return}
- next:=a.file;next.TOTPSecret="";next.TOTPLastStep=0
+ if _,ok:=verifyTOTP(a.file.TOTPSecret,in.Code,time.Now(),a.file.TOTPLastStep);!ok{
+  check:=a.file
+  if !check.consumeRecovery(in.Code){http.Error(w,"invalid credentials",403);return}
+ }
+ next:=a.file;next.TOTPSecret="";next.TOTPLastStep=0;next.RecoveryCodes=""
  if err:=writeAuthFile(a.path,next);err!=nil{http.Error(w,"cannot save TOTP",500);return}
  a.file=next;a.sessions=map[string]panelSession{id:session};writeJSON(w,200,map[string]bool{"totp_enabled":false})
 }
@@ -102,7 +105,7 @@ func resetTOTPFile(path string)error{
  if os.Geteuid()!=0{return fmt.Errorf("TOTP recovery requires root")}
  data,err:=os.ReadFile(path);if err!=nil{return err};var record authFile
  if err=json.Unmarshal(data,&record);err!=nil{return err}
- record.TOTPSecret="";record.TOTPLastStep=0;return writeAuthFile(path,record)
+ record.TOTPSecret="";record.TOTPLastStep=0;record.RecoveryCodes="";return writeAuthFile(path,record)
 }
 func(s *server) rotateSubscription(w http.ResponseWriter,r *http.Request){
  var in struct{Username string `json:"username"`};if !strictSecurityJSON(w,r,&in){return}
@@ -110,4 +113,64 @@ func(s *server) rotateSubscription(w http.ResponseWriter,r *http.Request){
  var result userSubscriptionResponse
  if err:=s.manager.call(r.Context(),"users.subscription.rotate",map[string]string{"username":in.Username},&result);err!=nil{http.Error(w,"subscription rotation failed",503);return}
  writeJSON(w,200,map[string]string{"status":"rotated"})
+}
+
+// Recovery codes are independent 128-bit random values. Persist only digests
+// and replace the entire set on rotation. authFile must remain comparable.
+func recoveryDigest(code string) string {
+ sum:=sha256.Sum256([]byte("naiveproxy-panel/recovery/v1/"+code))
+ return hex.EncodeToString(sum[:])
+}
+
+func newRecoverySet()(string,[]string,error){
+ var digests,codes []string
+ for i:=0;i<8;i++{
+  var raw [16]byte
+  if _,err:=rand.Read(raw[:]);err!=nil{return "",nil,err}
+  code:=hex.EncodeToString(raw[:])
+  codes=append(codes,code)
+  digests=append(digests,recoveryDigest(code))
+ }
+ return strings.Join(digests,","),codes,nil
+}
+
+func (record *authFile) consumeRecovery(code string)bool{
+ if len(code)!=32 || record.TOTPSecret=="" || record.RecoveryCodes=="" {return false}
+ want:=recoveryDigest(code)
+ parts:=strings.Split(record.RecoveryCodes,",")
+ found:=-1
+ for i,digest:=range parts{
+  if subtle.ConstantTimeCompare([]byte(want),[]byte(digest))==1{found=i}
+ }
+ if found<0{return false}
+ record.RecoveryCodes=strings.Join(append(parts[:found],parts[found+1:]...),",")
+ return true
+}
+
+func (a *authManager) recoveryCodes(w http.ResponseWriter,r *http.Request){
+ w.Header().Set("Cache-Control","no-store")
+ var in struct{Password,Code string}
+ if !strictSecurityJSON(w,r,&in){return}
+ if !a.allowLogin(clientIP(r))||!a.acquireHashSlot(){http.Error(w,"too many attempts",429);return}
+ defer a.releaseHashSlot()
+ id,_,ok:=a.session(r)
+ if !ok{http.Error(w,"session expired",401);return}
+ a.mu.Lock()
+ next:=a.file
+ a.mu.Unlock()
+ if next.TOTPSecret==""||!passwordMatchesRecord(next,in.Password){http.Error(w,"invalid credentials",403);return}
+ step,ok:=verifyTOTP(next.TOTPSecret,in.Code,time.Now(),next.TOTPLastStep)
+ if !ok{http.Error(w,"invalid TOTP",403);return}
+ digests,codes,err:=newRecoverySet()
+ if err!=nil{http.Error(w,"randomness unavailable",500);return}
+ a.mu.Lock()
+ defer a.mu.Unlock()
+ session,ok:=a.sessions[id]
+ if !ok||time.Now().After(session.Expires)||next!=a.file{http.Error(w,"session expired",401);return}
+ next.TOTPLastStep=step
+ next.RecoveryCodes=digests
+ if writeAuthFile(a.path,next)!=nil{http.Error(w,"storage unavailable",503);return}
+ a.file=next
+ a.sessions=map[string]panelSession{id:session}
+ writeJSON(w,200,map[string]any{"codes":codes})
 }

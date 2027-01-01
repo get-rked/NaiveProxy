@@ -62,3 +62,35 @@ func TestStreamSnapshotCache(t *testing.T){
  s.activity.until=time.Time{}
  if _,err:=s.streamUsers(context.Background());err==nil{t.Fatal("expired cache used without bridge")}
 }
+
+func TestOneTimeRecovery(t *testing.T){
+ hashes,codes,err:=newRecoverySet()
+ if err!=nil||len(codes)!=8{t.Fatal("generation")}
+ record:=authFile{TOTPSecret:"enabled",RecoveryCodes:hashes,TOTPLastStep:42}
+ if record.consumeRecovery("123456")||record.RecoveryCodes!=hashes{t.Fatal("bad token accepted")}
+ for _,code:=range codes{
+  if len(code)!=32||strings.Contains(hashes,code)||!record.consumeRecovery(code)||record.consumeRecovery(code){t.Fatal("single use")}
+ }
+ if record.RecoveryCodes!=""||record.TOTPLastStep!=42{t.Fatal("unexpected state")}
+}
+
+func TestUsageRollup(t *testing.T){
+ h,err:=openHistory(filepath.Join(t.TempDir(),"usage.sqlite"))
+ if err!=nil{t.Fatal(err)}
+ defer h.db.Close()
+ s:=&server{history:h,auth:&authManager{}}
+ if !s.prepareAutomation(){t.Fatal("schema")}
+ s.saveLoad(86400,10,7,100,200)
+ s.saveLoad(86460,9,5,50,80)
+ s.saveLoad(90000,9,4,60,90)
+ for span,n:=range map[string]int{"minute":3,"hour":2,"day":1}{
+  w:=httptest.NewRecorder()
+  s.automationAPI(w,httptest.NewRequest("GET","/api/automation?span="+span,nil))
+  var response struct{Samples [][5]int64}
+  if json.Unmarshal(w.Body.Bytes(),&response)!=nil||len(response.Samples)!=n{t.Fatal(span,w.Code,w.Body.String())}
+  if span=="day"&&response.Samples[0]!=[5]int64{86400,9,7,60,90}{t.Fatal(response.Samples)}
+ }
+ s.automationTick(time.Unix(100*86400,0))
+ var remaining int
+ if err:=h.db.QueryRow("SELECT (SELECT count(*) FROM load_samples)+(SELECT count(*) FROM load_rollups)").Scan(&remaining);err!=nil||remaining!=0{t.Fatal(remaining,err)}
+}

@@ -22,7 +22,7 @@ readonly APP_VERSION='1.0.0'
 readonly FORWARDPROXY_UPSTREAM_COMMIT='d62c80d3dd2c706b6b87579844d2397bddd18317'
 readonly FORWARDPROXY_DIR='vendor/forwardproxy'
 # Immutable repository snapshot containing the adapted, build-tested vendored module.
-readonly FORWARDPROXY_SOURCE_REF='2c80e11557a20b7dc9ae8608a534fc862776f041'
+readonly FORWARDPROXY_SOURCE_REF='665303503c2da741560f1aadb03fb956bf5bcb92'
 readonly NAIVE_CLIENT_RELEASE='v150.0.7871.63-1'
 
 # Default secure build: current patched Caddy with the pinned naïve plugin commit.
@@ -1765,7 +1765,7 @@ stage_offline_release() {
   local key=/etc/naiveproxy-release.pem root=/var/cache/naiveproxy-releases
   local ref commit arch src file stage
   [[ -z "$OFFLINE_DIR" && -d "$root" && -f "$key" ]] || return 0
-  [[ ! -L "$key" && "$(stat -c '%u' "$key")" == 0 && -z "$(find "$key" -perm /022 -print)" ]] || die 'Неверные права ключа выпуска.'
+  [[ ! -L "$key" && "$(stat -c '%u' "$key")" == 0 && -z "$(find "$key" -perm /022 -print)" ]] || { die 'Неверные права ключа выпуска.'; return 1; }
   ref=${NAIVEPROXY_MANAGER_PINNED_RELEASE:-$PANEL_SOURCE_REF}
   if [[ "$ref" =~ ^[0-9a-f]{40}$ ]]; then commit=$ref
   else
@@ -1776,15 +1776,18 @@ stage_offline_release() {
   arch=$(uname -m)
   src="$root/$commit-$arch"
   [[ -d "$src" ]] || return 0
-  stage=$(mktemp -d "$BUILD_ROOT/offline.XXXXXX")
+  stage=$(mktemp -d "$BUILD_ROOT/offline.XXXXXX") || return 1
   for file in SHA256SUMS SHA256SUMS.sig release naiveproxy-manager.sh caddy-candidate caddy-candidate.cronet.so naiveproxy-panel naiveproxy-manager-bridge; do
-    [[ -f "$src/$file" && ! -L "$src/$file" ]] || die 'Неполный комплект обновления.'
-    install -m 0600 -- "$src/$file" "$stage/$file" || die 'Не удалось подготовить комплект обновления.'
+    [[ -f "$src/$file" && ! -L "$src/$file" ]] || { die 'Неполный комплект обновления.'; return 1; }
+    install -m 0600 -- "$src/$file" "$stage/$file" || { die 'Не удалось подготовить комплект обновления.'; return 1; }
   done
-  openssl dgst -sha256 -verify "$key" -signature "$stage/SHA256SUMS.sig" "$stage/SHA256SUMS" >/dev/null || die 'Подпись комплекта отклонена.'
-  (cd "$stage" && sha256sum release naiveproxy-manager.sh caddy-candidate caddy-candidate.cronet.so naiveproxy-panel naiveproxy-manager-bridge >actual && cmp -s actual SHA256SUMS) || die 'Повреждён комплект обновления.'
-  [[ "$(<"$stage/release")" == "$commit $arch" ]] && cmp -s "$SCRIPT_PATH" "$stage/naiveproxy-manager.sh" || die 'Комплект не соответствует установщику.'
-  chmod 0700 "$stage/caddy-candidate" "$stage/naiveproxy-panel" "$stage/naiveproxy-manager-bridge"
+  openssl dgst -sha256 -verify "$key" -signature "$stage/SHA256SUMS.sig" "$stage/SHA256SUMS" >/dev/null || { die 'Подпись комплекта отклонена.'; return 1; }
+  (cd "$stage" && sha256sum release naiveproxy-manager.sh caddy-candidate caddy-candidate.cronet.so naiveproxy-panel naiveproxy-manager-bridge >actual && cmp -s actual SHA256SUMS) || { die 'Повреждён комплект обновления.'; return 1; }
+  if [[ "$(<"$stage/release")" != "$commit $arch" ]] || ! cmp -s "$SCRIPT_PATH" "$stage/naiveproxy-manager.sh"; then
+    die 'Комплект не соответствует установщику.'
+    return 1
+  fi
+  chmod 0700 "$stage/caddy-candidate" "$stage/naiveproxy-panel" "$stage/naiveproxy-manager-bridge" || return 1
   OFFLINE_DIR=$stage
   OFFLINE_COMMIT=$commit
   info 'Подписанный комплект проверен.'
@@ -1798,7 +1801,7 @@ prepare_candidate_binary() {
   local build_dir
   build_dir=$(mktemp -d "${BUILD_ROOT}/build.XXXXXX")
   chmod 0700 "$build_dir"
-  stage_offline_release
+  stage_offline_release || return 1
   if [[ -n "$OFFLINE_DIR" ]]; then
     PREPARED_CANDIDATE="$OFFLINE_DIR/caddy-candidate"
   else
@@ -1825,7 +1828,7 @@ prepare_panel_binary() {
   ensure_runtime_dir
   ensure_build_root
   PREPARED_PANEL_CANDIDATE=''
-  stage_offline_release
+  stage_offline_release || return 1
   if [[ -n "$OFFLINE_DIR" ]]; then
     PREPARED_PANEL_COMMIT=$OFFLINE_COMMIT
     PREPARED_PANEL_CANDIDATE="$OFFLINE_DIR/naiveproxy-panel"
@@ -4413,11 +4416,12 @@ apply_panel_connection_state() {
       manager_phase firewall
       apply_firewall
     fi
-    if [[ "$PREVIOUS_LISTEN_PORT" != "$LISTEN_PORT" && "${NP_GUARD_ID:-}" =~ ^[0-9a-f]{64}$ ]]; then
+    if [[ ( "$PREVIOUS_LISTEN_PORT" != "$LISTEN_PORT" || "$PREVIOUS_HTTP3" != "$HTTP3_ENABLED" ) && "${NP_GUARD_ID:-}" =~ ^[0-9a-f]{64}$ ]]; then
       local deadline=$((SECONDS+120))
-      printf '%s' "$LISTEN_PORT" >"/run/naiveproxy-manager/confirm-$NP_GUARD_ID" || die 'Не удалось подготовить подтверждение порта.'
+      printf '%s' "$LISTEN_PORT" >"/run/naiveproxy-manager/confirm-$NP_GUARD_ID" || { die 'Не удалось подготовить подтверждение порта.'; return 1; }
+      manager_phase confirm
       while [[ ! -f "/run/naiveproxy-manager/accepted-$NP_GUARD_ID" ]]; do
-        if (( SECONDS >= deadline )); then die 'Нет подтверждения нового порта. Возвращаю предыдущую конфигурацию.'; fi
+        if (( SECONDS >= deadline )); then die 'Нет подтверждения доступа к панели. Возвращаю предыдущую конфигурацию.'; return 1; fi
         sleep 1
       done
     fi

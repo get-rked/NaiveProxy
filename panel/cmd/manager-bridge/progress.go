@@ -42,7 +42,7 @@ func (s *progressSink) Write(data []byte) (int,error) {
 		s.line=s.line[:0]
 		if !ok { continue }
 		switch value {
-		case "validate","prepare","export","reload","restart","check","apply","firewall","rollback":
+		case "validate","prepare","export","reload","restart","check","apply","firewall","confirm","rollback":
 			s.reg.mu.Lock()
 			if j,ok:=s.reg.jobs[s.id];ok && j.Status=="running" {
 				j.Phase=value
