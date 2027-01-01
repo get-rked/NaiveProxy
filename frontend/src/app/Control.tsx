@@ -1,3 +1,4 @@
+import Telegram from "./Telegram";
 import FleetActions from "./FleetActions";
 import Devices from "./Devices";
 import TeamAdmin from "./Team";
@@ -23,6 +24,18 @@ const fmt=(n:number)=>(n/1024**3).toFixed(2)+" ГиБ";
 export default function Control({users,refresh}:{users:PanelUser[];refresh:()=>void}){
  const [state,set]=useState<State>(),[error,fail]=useState(false),[busy,lock]=useState(false);
  const [form]=Form.useForm<Config>();
+ const [tab,selectTab]=useState(location.hash==="#telegram"?"telegram":"settings");
+ useEffect(()=>{
+  const sync=()=>selectTab(location.hash==="#telegram"?"telegram":"settings");
+  window.addEventListener("hashchange",sync);
+  return ()=>window.removeEventListener("hashchange",sync);
+ },[]);
+ function changeTab(key:string){
+  selectTab(key);
+  if(key==="telegram"||location.hash==="#telegram"){
+   history.replaceState(history.state,"",key==="telegram"?"#telegram":"#control");
+  }
+ }
 
  const [fleet,nodes]=useState<NodeInfo[]>([]),[exits,targets]=useState<string[]>([]);
  const [result,show]=useState(""),[progress,report]=useState("");
@@ -40,7 +53,7 @@ export default function Control({users,refresh}:{users:PanelUser[];refresh:()=>v
  const [codesForm]=Form.useForm();
  async function load(){
   const data=await $<State>("api/automation");
-  set(data);form.setFieldsValue(data.settings);
+  set(data);
  }
  async function fleetLoad(){nodes(await $<NodeInfo[]>("api/fleet"))}
  useEffect(()=>{
@@ -52,11 +65,15 @@ export default function Control({users,refresh}:{users:PanelUser[];refresh:()=>v
  if(!state)return <Card loading/>;
  const current=state.settings;
  const names=options(users.map(u=>u.username));
- async function save(values:Config){
+ async function save(values:Config,telegram=false){
+  if(busy)return;
   lock(true);
   try{
-   const data=await post<State>("api/automation",{...current,...values,Templates:values.Templates||[]});
-   period("minute");set(data);form.setFieldsValue(data.settings);message.success("Настройки сохранены");
+   const data=await post<State>("api/automation",{...current,...values});
+   period("minute");set(data);
+   if(!telegram)form.setFieldsValue(data.settings);
+   message.success(telegram?"Настройки Telegram сохранены":"Настройки сохранены");
+   return data.settings;
   }catch(e){failure(e)}finally{lock(false)}
  }
  async function run(v:{selected?:string[];names?:string;preset?:string;days?:number}){
@@ -91,7 +108,7 @@ export default function Control({users,refresh}:{users:PanelUser[];refresh:()=>v
    finally{lock(false);refresh()}
   }});
  }
- const settings=<Form form={form} layout="vertical" disabled={busy} onFinish={save}>
+ const settings=<Form form={form} layout="vertical" disabled={busy} initialValues={current} onFinish={values=>save({...values,Templates:values.Templates||[]})}>
   <Button onClick={()=>{
    const layout=localStorage.getItem("np-layout")==="mobile"?"desktop":"mobile";
    localStorage.setItem("np-layout",layout);location.reload();
@@ -140,8 +157,9 @@ export default function Control({users,refresh}:{users:PanelUser[];refresh:()=>v
  </Form>;
  return <>
   <Typography.Title level={3}>Автоматизация</Typography.Title>
-  <Card><Tabs items={[
+  <Card><Tabs activeKey={tab} onChange={changeTab} items={[
    {key:"settings",label:"Настройки",children:settings},
+   {key:"telegram",label:"Telegram",children:<Telegram settings={current} busy={busy} onSave={values=>save(values,true)}/>},
    {key:"recovery",label:"Восстановление входа",children:<Form form={codesForm} layout="vertical" disabled={busy} onFinish={async values=>{
     lock(true);
     try{

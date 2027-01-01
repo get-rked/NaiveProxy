@@ -1,37 +1,17 @@
-import React,{useEffect,useState} from "react";
-import {Alert,Button,Card,Form,Input,Select,Space,Switch,Typography,message} from "antd";
-import {$,post} from "../shared/api";
+import React from "react";
+import {Button,Form,Input,Select,Space,Switch,Typography} from "antd";
 import type {Config} from "./Control";
 
-type Response={settings:Config};
+type Props={settings:Config;busy:boolean;onSave:(values:Config)=>Promise<Config|undefined>};
 
-export default function Telegram(){
- const [settings,set]=useState<Config>();
- const [busy,lock]=useState(false);
- const [failed,fail]=useState(false);
+export default function Telegram({settings,busy,onSave}:Props){
  const [form]=Form.useForm<Config>();
  const control=Form.useWatch("Control",form);
- useEffect(()=>{
-  void $<Response>("api/automation").then(data=>set(data.settings)).catch(()=>fail(true));
- },[]);
  async function save(values:Config){
-  if(!settings||busy)return;
-  lock(true);
-  try{
-   const data=await post<Response>("api/automation",{
-    ...settings,...values,Token:values.Token?.trim()||"",Chat:values.Chat?.trim()||"",Owner:values.Owner?.trim()||""
-   });
-   set(data.settings);
-   form.setFieldsValue({...data.settings,Token:"",AdminPassword:"",AdminCode:""});
-   message.success("Настройки Telegram сохранены");
-  }catch(e){message.error(e instanceof Error?e.message:"Не удалось сохранить настройки Telegram")}
-  finally{lock(false)}
+  const saved=await onSave({...values,Token:values.Token?.trim()||"",Chat:values.Chat?.trim()||"",Owner:values.Owner?.trim()||""});
+  if(saved)form.setFieldsValue({...saved,Token:"",AdminPassword:"",AdminCode:""});
  }
- if(failed)return <Alert type="error" message="Не удалось загрузить настройки Telegram. Обновите страницу."/>;
- return <>
-  <Typography.Title level={3}>Telegram</Typography.Title>
-  <Card loading={!settings}>
-  {settings&&<Form form={form} layout="vertical" disabled={busy} initialValues={settings} onFinish={save}>
+ return <Form form={form} layout="vertical" disabled={busy} initialValues={settings} onFinish={save}>
   <Typography.Title level={5}>Уведомления</Typography.Title>
   <Form.Item label="Отправлять в Telegram заголовки активных уведомлений за последние сутки" name="Telegram" valuePropName="checked"><Switch/></Form.Item>
   <Space wrap>
@@ -55,7 +35,5 @@ export default function Telegram(){
    <p>Команды · /help · /status · /selftest · /create alice 30 10 · /disable alice · /enable alice · /backup · /restart caddy · /restart panel · /restart bridge · /restart fail2ban</p>
   </>}
   <Button type="primary" loading={busy} htmlType="submit">Сохранить</Button>
-  </Form>}
-  </Card>
- </>;
+ </Form>;
 }

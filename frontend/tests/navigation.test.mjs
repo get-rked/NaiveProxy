@@ -35,8 +35,8 @@ test("both menu groups start collapsed except the parent of a directly opened pa
  assert.deepEqual(initialOpenKeys("audit"),["system-group"]);
 });
 
-test("Telegram is a standalone page next to automation",()=>{
- assert.deepEqual(navigationPage("telegram"),{key:"telegram",label:"Telegram"});
+test("legacy Telegram links select automation without a separate sidebar entry",()=>{
+ assert.deepEqual(navigationPage("telegram"),navigationPage("control"));
  assert.deepEqual(initialOpenKeys("telegram"),[]);
- assert.equal(navigation[navigation.findIndex(i=>i.key==="control")+1].key,"telegram");
+ assert.ok(!navigation.some(item=>item.key==="telegram"));
 });

@@ -3,7 +3,6 @@ import { Button, Layout, Menu, Space, Tag, Typography, Badge } from "antd";
 import { ThemeControl } from "./PanelTheme";
 import BrandLogo from "./BrandLogo";
 import {
-  SendOutlined,
   MenuOutlined,
   CloseOutlined,
   AppstoreOutlined,
@@ -38,7 +37,6 @@ import {
   initialOpenKeys,
 } from "./navigation";
 import type { MenuProps } from "antd";
-const Telegram = React.lazy(() => import("./Telegram"));
 const Control = React.lazy(() => import("./Control"));
 const OverviewPage = React.lazy(
   () => import("../features/overview/OverviewPage"),
@@ -96,7 +94,6 @@ const menuIcons: Record<string, React.ReactNode> = {
   overview: <AppstoreOutlined />,
   users: <TeamOutlined />,
   control: <ToolOutlined />,
-  telegram: <SendOutlined />,
   "domain-group": <GlobalOutlined />,
   acl: <LockOutlined />,
   routing: <GlobalOutlined />,
@@ -254,7 +251,6 @@ export default function AppShell(props: Props) {
           </Header>
           <Content className="content">
             <React.Suspense fallback={<div role="status">Загрузка…</div>}>
-              {active === "telegram" && <Telegram />}
               {active === "control" && <Control users={props.users} refresh={props.onRefresh} />}
               {active === "overview" && (
                 <OverviewPage

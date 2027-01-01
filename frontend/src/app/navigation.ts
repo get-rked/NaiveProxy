@@ -6,7 +6,6 @@ export const navigation:NavigationItem[]=[
  {key:"domain-group",label:"Домены и Self-SNI",children:[{key:"connections",label:"Подключения"},{key:"decoys",label:"Decoy-сайты"},{key:"acl",label:"ACL"}]},
  {key:"routing",label:"Маршрутизация"},
  {key:"control",label:"Автоматизация"},
- {key:"telegram",label:"Telegram"},
  {key:"system-group",label:"Система",children:[
   {key:"security",label:"Безопасность"},
   {key:"updates",label:"Обновления"},
@@ -19,6 +18,7 @@ export const navigation:NavigationItem[]=[
 ];
 
 export function navigationPage(key:string):{key:string;label:string;parent?:string}{
+ if(key==="telegram")key="control";
  for(const item of navigation){
   if(item.children){const child=item.children.find(c=>c.key===key);if(child)return {key:child.key,label:child.label,parent:item.key};}
   else if(item.key===key)return {key:item.key,label:item.label};
