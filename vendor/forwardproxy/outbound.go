@@ -299,6 +299,11 @@ func (t *routeTable) dialNetwork(ctx context.Context, network, n, address string
 	names := t.candidates(n)
 	if g := t.groups[n]; g != nil && g.Mode != "manual" {
 		names = t.availableFirst(names, time.Now())
+		// Cap the entire failover chain, including retries, at the caller's
+		// deadline or twelve seconds, whichever comes first.
+		var stop context.CancelFunc
+		ctx, stop = context.WithTimeout(ctx, 12*time.Second)
+		defer stop()
 	}
 	for i, name := range names {
 		e := t.exits[name]

@@ -81,6 +81,9 @@ func (m *routeManager) command(req liveChange) any {
 	return false
 }
 func (t *routeTable) monitor(ctx context.Context) {
+	// Compiling or reloading a table without a provisioned transport
+	// must never start network traffic.
+	if t.handler == nil || t.handler.dialContext == nil { return }
 	set := map[string]bool{}
 	for _, g := range t.groups {
 		if g.Mode == "urltest" || g.Mode == "failover" || g.Mode == "balance" {
@@ -108,6 +111,7 @@ func (t *routeTable) monitor(ctx context.Context) {
 	}
 }
 func (t *routeTable) startProbe(parent context.Context, e *routeExit) {
+	if parent.Err()!=nil || t.handler == nil || t.handler.dialContext==nil { return }
 	if !e.testing.CompareAndSwap(false, true) {
 		return
 	}

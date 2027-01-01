@@ -2,6 +2,7 @@ package forwardproxy
 
 import (
 	"net"
+	"context"
 	"testing"
 	"time"
 )
@@ -23,4 +24,14 @@ func TestCooldownAndExplanation(t *testing.T) {
 	h.record(now,true,40)
 	h.record(now,true,80)
 	if until, avg := h.read(); until != 0 || avg != 50 { t.Fatal(until,avg) }
+}
+
+func TestNoMonitorBeforeProvision(t *testing.T) {
+	m := routeManager{handler: &Handler{}}
+	table, err := m.compile([]byte(`{"Default":"direct","Groups":[{"Name":"pool","Mode":"failover","Members":["direct"]}]}`))
+	if err != nil { t.Fatal(err) }
+	ctx,cancel:=context.WithTimeout(context.Background(),time.Second)
+	defer cancel()
+	table.monitor(ctx)
+	if ctx.Err()!=nil || table.exits["direct"].testing.Load() || table.exits["direct"].status.Load()!=nil { t.Fatal("uninitialized handler started probing") }
 }
