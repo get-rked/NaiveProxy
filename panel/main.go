@@ -26,6 +26,8 @@ var panelOperationIDPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 var subscriptionTokenPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
 
 type server struct {
+ activity activityCache
+ fleet fleetState
 	statusFile string
 	serviceCheck func(context.Context) string
 	auth *authManager
@@ -98,14 +100,16 @@ func main() {
 	}
 	auth, err := newAuthManager(*authFile)
 	if err != nil { fmt.Fprintln(os.Stderr, "panel authentication is unavailable:", err); os.Exit(1) }
+	if err:=auth.readNetworks("/etc/naiveproxy-admin.cidr");err!=nil{fmt.Fprintln(os.Stderr,"invalid administrator network configuration",err);os.Exit(1)}
 	s := &server{statusFile: *statusFile, serviceCheck: systemdServiceStatus, auth: auth, manager: newManagerClient(*managerSocket)}
 	s.geo = newGeoCache(filepath.Join(filepath.Dir(*authFile), "geo-cache"))
  s.geo.load()
  go s.geo.run(context.Background())
  go s.runMetricsSampler(context.Background())
  s.history,err=openHistory(*historyFile)
- if err!=nil {fmt.Fprintln(os.Stderr,"history store unavailable:",err)} else {defer s.history.db.Close();go s.runEventMaintenance(context.Background())}
+ if err!=nil {fmt.Fprintln(os.Stderr,"history store unavailable:",err)} else {defer s.history.db.Close();go s.runEventMaintenance(context.Background());s.startAutomation()}
  auth.onLogin=s.requestEntryUpdateCheck
+	if err:=s.initFleet();err!=nil{fmt.Fprintln(os.Stderr,"fleet disabled:",err)}
 	httpServer := &http.Server{
 		Addr: *listen, Handler: s.routes(),
 		ReadHeaderTimeout: 5 * time.Second,

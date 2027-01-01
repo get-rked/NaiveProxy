@@ -274,11 +274,12 @@ func (s panelServices) ListConnections(ctx context.Context) ([]panelConnection, 
 	return result.Connections, nil
 }
 
-func (s panelServices) UpdateConnection(ctx context.Context, domain string, http3 bool, uot, tfo *bool, client *clientconfig.Options, port *int) (acceptedOperation, error) {
+func (s panelServices) UpdateConnection(ctx context.Context, domain string, http3 bool, uot, tfo *bool, client *clientconfig.Options, port *int, guard ...bool) (acceptedOperation, error) {
 	var result acceptedOperation
 	payload := map[string]any{"domain": domain, "http3": http3}
 	if port != nil {
 		payload["listen_port"] = *port
+		if len(guard)>0 && guard[0] { payload["confirm_port"]=true }
 	}
 	if uot != nil && tfo != nil {
 		payload["uot"], payload["tfo"] = *uot, *tfo

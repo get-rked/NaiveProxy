@@ -40,7 +40,9 @@ import {
 import ServerRules from "./ServerRules";
 import RoutingPage from "./RoutingPage";
 const url = "api/outbounds";
+const dnsState=(value?:string)=>!value?"—":value==="ok"?"✓":value==="disabled"?"Отключён":"× ("+value+")";
 type Stat = {
+  RetryAt?: number; AverageMS?: number; Latency4?:number; Latency6?:number;
   Error?: string;
   Error4?: string;
   Error6?: string;
@@ -470,12 +472,10 @@ function Editor() {
                   {s.PeerIP && <small>IP узла · {s.PeerIP}</small>}
                   <span>IPv4 · {address(s.IP, s.Error4)}</span>
                   <span>IPv6 · {address(s.IPv6, s.Error6)}</span>
-                  {s.DNS4 && (
-                    <small>
-                      DoH · IPv4 {s.DNS4 === "ok" ? "✓" : "×"} · IPv6{" "}
-                      {s.DNS6 === "ok" ? "✓" : "×"}
-                    </small>
-                  )}
+                  {(s.DNS4 || s.DNS6) && <small>DoH · IPv4 {dnsState(s.DNS4)} · IPv6 {dnsState(s.DNS6)}</small>}
+                  <small>Задержка · IPv4 {s.Latency4 ? s.Latency4+" мс" : "—"} · IPv6 {s.Latency6 ? s.Latency6+" мс" : "—"}</small>
+                  {!!s.AverageMS && <small>Средняя · {s.AverageMS} мс</small>}
+                  {!!s.RetryAt && s.RetryAt*1000>Date.now() && <Tag color="orange">Резерв до {new Date(s.RetryAt*1000).toLocaleTimeString()}</Tag>}
                   <small>
                     {s.Country}
                     {s.ASN ? " · AS" + s.ASN : ""}

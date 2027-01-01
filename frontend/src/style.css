@@ -381,3 +381,21 @@ html,body,#root{min-height:100%;margin:0}
 .diagnostic-detail{color:var(--atlas-muted);margin-top:5px;font-size:13px}
 @media(max-width:980px){.diagnostic-counts{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:650px){.diagnostic-row{align-items:flex-start;flex-direction:column;gap:6px}.diagnostic-counts button{padding:9px}.diagnostic-counts .ant-tag{white-space:normal;overflow-wrap:anywhere;margin:0}.diagnostic-view .ant-card-head-title{white-space:normal}}
+
+@media(max-width:767px){
+ .shell .content{padding:12px 12px calc(18px + env(safe-area-inset-bottom));min-width:0}
+ .shell .topbar{padding:0 10px;gap:4px}
+ .shell .topbar .breadcrumb-prefix{display:none}
+ .shell .topbar-breadcrumb{min-width:0;white-space:nowrap;overflow:hidden}
+ .shell .ant-card-body{padding:14px;min-width:0}
+ .shell .ant-table-container,.shell .ant-table-content{overflow-x:auto;max-width:100%}
+ .shell .ant-table-cell{overflow-wrap:anywhere}
+ .shell .ant-form-item-control-input input,.ant-modal input{font-size:16px}
+ .atlas-user-summary,.shell .atlas-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .atlas-user-modal.ant-modal{top:0;padding:0;max-width:100vw;margin:0}
+ .atlas-user-modal .ant-modal-content{border-radius:0;min-height:100dvh;padding:18px 14px}
+ .atlas-user-modal .ant-modal-body{max-height:calc(100dvh - 150px)}
+ .atlas-user-modal .ant-modal-footer{padding-bottom:env(safe-area-inset-bottom)}
+ .ant-modal .ant-space,.shell .ant-space{flex-wrap:wrap;max-width:100%}
+ .ant-space-item{min-width:0;max-width:100%}
+}

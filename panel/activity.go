@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"context"
+	"sync"
 	"net/http"
 	"time"
 )
@@ -43,7 +45,11 @@ func (s *server) activityList(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-CSRF-Token", session.CSRF)
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	users, err := (panelServices{manager: s.manager}).directory(r.Context(), "users.activity")
+	var users []panelUser
+	var err error
+	if r.URL.Query().Get("initial")=="1" { users,err=s.streamUsers(r.Context()) } else {
+		users,err=(panelServices{manager:s.manager}).directory(r.Context(),"users.activity")
+	}
 	if err != nil {
 		http.Error(w, "user directory unavailable", http.StatusServiceUnavailable)
 		return
@@ -77,6 +83,27 @@ func diffActivity(prev map[string]string, rows []panelUser) (activityDelta, map[
 
 // Keep each stream below the server write deadline. No credentials, device
 // histories or connection parameters are ever placed on the event stream.
+type activityCache struct {
+	mu sync.Mutex
+	rows []panelUser
+	until time.Time
+}
+
+// A single snapshot per polling interval, even with multiple open tabs.
+// Explicit refreshes and post-mutation reads remain uncached.
+func (s *server) streamUsers(ctx context.Context) ([]panelUser,error) {
+	c := &s.activity
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if time.Now().Before(c.until) { return c.rows,nil }
+	rows,err := (panelServices{manager:s.manager}).directory(ctx,"users.activity")
+	if err == nil {
+		c.rows = rows
+		c.until = time.Now().Add(4500*time.Millisecond)
+	}
+	return rows,err
+}
+
 var activityStreams = make(chan struct{}, 8)
 
 func (s *server) activityEvents(w http.ResponseWriter, r *http.Request) {
@@ -97,7 +124,7 @@ func (s *server) activityEvents(w http.ResponseWriter, r *http.Request) {
 	defer done.Stop()
 	var prev map[string]string
 	for {
-		rows, err := (panelServices{manager: s.manager}).directory(r.Context(), "users.activity")
+		rows, err := s.streamUsers(r.Context())
 		if err != nil {
 			return
 		}

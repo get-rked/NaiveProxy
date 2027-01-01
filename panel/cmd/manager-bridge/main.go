@@ -119,6 +119,16 @@ func (b bridge) handle(req request) response {
 	switch req.Operation {
 	case "panel-bans.status", "panel-bans.unban":
 		return panelBanRequest(req)
+	case "connection.confirm":
+		var q struct{ ID, Port string }
+		if json.Unmarshal(req.Payload,&q)!=nil || len(q.ID)!=64 { return response{Error:"invalid confirmation"} }
+		if _,err:=hex.DecodeString(q.ID); err!=nil { return response{Error:"invalid confirmation"} }
+		path:="/run/naiveproxy-manager/confirm-"+q.ID
+		value,err:=os.ReadFile(path)
+		if err!=nil || string(value)!=q.Port || os.Rename(path,"/run/naiveproxy-manager/accepted-"+q.ID)!=nil {
+			return response{Error:"confirmation expired"}
+		}
+		return response{OK:true,Data:true}
 	case "health":
 		if len(req.Payload) != 0 && string(req.Payload) != "null" {
 			return response{Error: "operation does not accept a payload"}
@@ -188,7 +198,7 @@ func (b bridge) handle(req request) response {
 		return b.subscriptionContent(req)
 	case "wgcf.start", "wgcf.poll", "outbounds.wireguard":
 		return b.wireguardRequest(req)
-	case "outbounds.password", "outbounds.get", "outbounds.update", "outbounds.status", "outbounds.check":
+	case "outbounds.explain", "outbounds.password", "outbounds.get", "outbounds.update", "outbounds.status", "outbounds.check":
 		return b.outbounds(req)
 	case "routing.get":
 		if len(req.Payload) != 0 && string(req.Payload) != "null" {
@@ -303,6 +313,7 @@ type userChangePayload struct {
 }
 
 type connectionChangePayload struct {
+	Guard bool `json:"confirm_port,omitempty"`
 	ListenPort    *int   `json:"listen_port,omitempty"`
 	Domain        string `json:"domain"`
 	HTTP3         *bool  `json:"http3"`
@@ -406,6 +417,17 @@ func (b bridge) runConnectionChange(id string, encoded []byte) {
 		return
 	}
 	command := exec.CommandContext(ctx, b.managerCommand, arg)
+	if req.Operation == "connection.update" {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(req.Payload,&fields)==nil && string(fields["confirm_port"])=="true" {
+			delete(fields,"confirm_port")
+			req.Payload,_=json.Marshal(fields)
+			encoded,_=json.Marshal(req)
+			command.Env=append(os.Environ(),"NP_GUARD_ID="+id)
+			defer os.Remove("/run/naiveproxy-manager/confirm-"+id)
+			defer os.Remove("/run/naiveproxy-manager/accepted-"+id)
+		}
+	}
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	command.Cancel = func() error {
 		if command.Process == nil {

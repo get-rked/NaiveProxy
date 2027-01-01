@@ -27,6 +27,8 @@ var allowedManagerOperations = map[string]bool{
 	"panel-bans.status":  true,
 	"panel-bans.unban":   true,
 	"outbounds.password": true,
+	"outbounds.explain": true,
+	"connection.confirm": true,
 	"users.list":         true,
 	"users.activity":     true,
 	"users.devices":      true,

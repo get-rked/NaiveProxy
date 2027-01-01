@@ -1,0 +1,145 @@
+import React,{useEffect,useState} from "react";
+import {Alert,Button,Card,Form,Input,InputNumber,Modal,Select,Space,Switch,Table,Tabs,Typography,message} from "antd";
+import { $, post } from "../shared/api";
+import {waitForOperation} from "../shared/operations";
+import type {PanelUser} from "../shared/models";
+import {generatePassword} from "../shared/password";
+
+type Preset={Name:string;Days:number;GiB:number;Exit:string};
+type Config={Revision:number;Hours:number;Keep:number;Backup:boolean;Metrics:boolean;Cycle:string;Chat:string;Token:string;Telegram:boolean;Templates:Preset[]};
+type Sample=[number,number,number,number,number];
+type State={settings:Config;samples:Sample[]};
+type NodeInfo={Name:string;Version:string;Latency:number;Reachable:boolean;Users:number;Online:number};
+const options=(names:string[])=>names.map(value=>({value,label:value}));
+const failure=(err:unknown)=>message.error(err instanceof Error?err.message:"Операция не выполнена");
+const fmt=(n:number)=>(n/1024**3).toFixed(2)+" ГиБ";
+
+export default function Control({users,refresh}:{users:PanelUser[];refresh:()=>void}){
+ const [state,set]=useState<State>(),[error,fail]=useState(false),[busy,lock]=useState(false);
+ const [form]=Form.useForm<Config>();
+ const [fleet,nodes]=useState<NodeInfo[]>([]),[exits,targets]=useState<string[]>([]);
+ const [result,show]=useState(""),[progress,report]=useState("");
+ const [action,choose]=useState("create");
+ const [batch]=Form.useForm();
+ async function load(){
+  const data=await $<State>("api/automation");
+  set(data);form.setFieldsValue(data.settings);
+ }
+ async function fleetLoad(){nodes(await $<NodeInfo[]>("api/fleet"))}
+ useEffect(()=>{
+  void load().catch(()=>fail(true));
+  void fleetLoad().catch(failure);
+  void $<{names:string[]}>("api/users/targets").then(d=>targets(d.names)).catch(failure);
+ },[]);
+ if(error)return <Alert type="error" message="База автоматизации недоступна. Проверьте журнал панели."/>;
+ if(!state)return <Card loading/>;
+ const current=state.settings;
+ const names=options(users.map(u=>u.username));
+ async function save(values:Config){
+  lock(true);
+  try{
+   const data=await post<State>("api/automation",{...current,...values,Templates:values.Templates||[],Token:values.Token||""});
+   set(data);form.setFieldsValue(data.settings);message.success("Настройки сохранены");
+  }catch(e){failure(e)}finally{lock(false)}
+ }
+ async function run(v:{selected?:string[];names?:string;preset?:string;days?:number}){
+  const creating=action==="create";
+  const list=creating?(v.names||"").trim().split(/[\s,]+/).filter(Boolean):v.selected||[];
+  const p=current.Templates.find(x=>x.Name===v.preset);
+  if(!list.length||list.length>50||new Set(list).size!==list.length||creating&&(!p||users.length+list.length>500||list.some(n=>users.some(u=>u.username===n)||!/^[a-zA-Z0-9_-]{1,48}$/.test(n)))){
+   message.error("Проверьте шаблон и имена. Допускается от 1 до 50 разных учётных записей.");return;
+  }
+  const task=action;
+  Modal.confirm({title:"Применить изменения для "+list.length+" пользователей?",content:"Операции выполняются по очереди. При ошибке уже сохранённые изменения останутся в силе.",okText:"Применить",cancelText:"Отмена",async onOk(){
+   lock(true);let count=0;
+   try{
+    for(const username of list){
+     report(username+" · "+count+" / "+list.length);
+     if(creating&&p){
+      const op=await post<{operation_id:string}>("api/users/create",{username,password:generatePassword(),disabled:false,traffic_limit_bytes:p.GiB*1024**3,expires_at:p.Days?new Date(Date.now()+p.Days*86400000).toISOString():"",outbound:p.Exit||""});
+      await waitForOperation(op.operation_id);
+     }else{
+      const u=users.find(x=>x.username===username);
+      if(!u)throw Error("Пользователь не найден");
+      if(task==="extend"&&!u.expires_at)throw Error("Бессрочная учётная запись");
+      const patch=task==="extend"?{expires_at:new Date(Math.max(Date.now(),Date.parse(u.expires_at!))+(v.days||30)*86400000).toISOString()}:{disabled:task==="disable"};
+      await post("api/users/update",{username,policy_revision:u.policy_revision,...patch});
+     }
+     count++;
+    }
+    batch.resetFields();report("Выполнено · "+count);
+   }catch(e){failure(e);report("Завершено "+count+" из "+list.length+". Проверьте "+list[count]);}
+   finally{lock(false);refresh()}
+  }});
+ }
+ const settings=<Form form={form} layout="vertical" disabled={busy} onFinish={save}>
+  <Button onClick={()=>{
+   const layout=localStorage.getItem("np-layout")==="mobile"?"desktop":"mobile";
+   localStorage.setItem("np-layout",layout);location.reload();
+  }}>{localStorage.getItem("np-layout")==="mobile"?"Полная версия":"Адаптивная версия"}</Button>
+  <Typography.Title level={5}>Шаблоны пользователей</Typography.Title>
+  <Form.List name="Templates">{(fields,{add,remove})=><>
+   {fields.map(f=><Space key={f.key} wrap align="start">
+    <Form.Item name={[f.name,"Name"]} label="Название" rules={[{required:true}]}><Input maxLength={50}/></Form.Item>
+    <Form.Item name={[f.name,"Days"]} label="Дней"><InputNumber min={0} max={3650} precision={0}/></Form.Item>
+    <Form.Item name={[f.name,"GiB"]} label="ГиБ"><InputNumber min={0} max={100000} precision={0}/></Form.Item>
+    <Form.Item name={[f.name,"Exit"]} label="Маршрут"><Select style={{minWidth:180}} options={[{value:"",label:"По правилам"},...options(exits)]}/></Form.Item>
+    <Button danger onClick={()=>remove(f.name)}>Убрать</Button>
+   </Space>)}
+   <div><Button onClick={()=>add({Name:"",GiB:0,Days:0,Exit:""})} disabled={busy||fields.length>=30}>Добавить шаблон</Button> · 0 означает отсутствие ограничения</div>
+  </>}</Form.List>
+  <Typography.Title level={5}>Расписание и безопасность</Typography.Title>
+  <Form.Item label="Сброс трафика всех пользователей с лимитом по UTC, начиная со следующего периода" name="Cycle"><Select options={[{value:"",label:"Выключен"},{value:"daily",label:"Каждый день"},{value:"weekly",label:"Каждый понедельник"},{value:"monthly",label:"Первого числа месяца"}]}/></Form.Item>
+  <Space wrap>
+   <Form.Item label="Ежедневная копия, первая в течение минуты" name="Backup" valuePropName="checked"><Switch/></Form.Item>
+   <Form.Item label="Хранить автоматических копий" name="Keep" rules={[{required:true}]}><InputNumber min={1} max={30} precision={0}/></Form.Item>
+   <Form.Item label="Новые сессии, часов" name="Hours" rules={[{required:true}]}><InputNumber min={1} max={24} precision={0}/></Form.Item>
+   <Form.Item label="Статистика за 7 дней" name="Metrics" valuePropName="checked"><Switch/></Form.Item>
+  </Space>
+  <Form.Item label="Отправлять в Telegram заголовки активных уведомлений за последние сутки" name="Telegram" valuePropName="checked"><Switch/></Form.Item>
+  <Space wrap>
+   <Form.Item name="Chat" label="ID чата"><Input/></Form.Item>
+   <Form.Item name="Token" label="Токен бота" extra="Пустое поле сохраняет токен. Отключение удаляет его."><Input.Password autoComplete="new-password"/></Form.Item>
+  </Space>
+  <div><Button type="primary" loading={busy} htmlType="submit">Сохранить</Button></div>
+ </Form>;
+ const bulk=<Form form={batch} disabled={busy} layout="vertical" onFinish={run}>
+  <Form.Item label="Операция"><Select value={action} onChange={choose} options={[{value:"create",label:"Создать по шаблону"},{value:"disable",label:"Отключить"},{value:"enable",label:"Включить"},{value:"extend",label:"Продлить"}]}/></Form.Item>
+  {action==="create"?<>
+   <Form.Item name="preset" label="Сохранённый шаблон" rules={[{required:true}]}><Select options={options(current.Templates.map(p=>p.Name))}/></Form.Item>
+   <Form.Item name="names" label="Имена через запятую или с новой строки" extra="Пароли генерируются отдельно. Данные доступны в разделе «Пользователи»."><Input.TextArea rows={4}/></Form.Item>
+  </>:<Form.Item name="selected" label="Пользователи"><Select mode="multiple" options={names}/></Form.Item>}
+  {action==="extend"&&<Form.Item name="days" label="Продлить на" initialValue={30}><Select options={[7,30,90].map(value=>({value,label:value+" дней"}))}/></Form.Item>}
+  <Button type="primary" htmlType="submit">Продолжить</Button> {progress}
+ </Form>;
+ const route=<Form layout="vertical" onFinish={async v=>{
+  show("");
+  try{const x=await post<{Target:string;Rule:number;Personal:boolean}>("api/outbounds/explain",v);
+  show(x.Target+" · "+(x.Rule<0?"Нет данных GeoIP":x.Rule?"Правило №"+x.Rule:x.Personal?"Персональный маршрут":"По умолчанию"))}
+  catch(e){failure(e)}
+ }}>
+  <p>Проверка действующих правил без сетевого запроса. Для CIDR и GeoIP укажите конечный IP.</p>
+  <Form.Item name="User" label="Пользователь"><Select allowClear options={names}/></Form.Item>
+  <Form.Item name="Host" label="Домен"><Input maxLength={253}/></Form.Item>
+  <Form.Item name="IP" label="IP назначения" rules={[{required:true}]}><Input/></Form.Item>
+  <Button htmlType="submit">Проверить маршрут</Button> {result}
+ </Form>;
+ return <>
+  <Typography.Title level={3}>Автоматизация</Typography.Title>
+  <Card><Tabs items={[
+   {key:"settings",label:"Настройки",children:settings},
+   {key:"batch",label:"Массовые операции",children:bulk},
+   {key:"route",label:"Проверка маршрута",children:route},
+   {key:"fleet",label:"Серверы",children:<><Button onClick={()=>void fleetLoad().catch(failure)}>Обновить</Button><Table rowKey="Name" scroll={{x:640}} dataSource={fleet} columns={[
+    {title:"Сервер",dataIndex:"Name"},{title:"Состояние",render:(_,n)=>n.Reachable?"В сети":"Недоступен"},
+    {title:"Версия",render:(_,n)=>n.Version?.slice(0,8)||"—"},
+    {title:"Онлайн / всего",render:(_,n)=>n.Reachable?n.Online+" / "+n.Users:"—"},
+    {title:"Отклик",render:(_,n)=>n.Latency?n.Latency+" мс":"—"}]}/></>},
+   {key:"usage",label:"Статистика",children:<><p>Последние 24 часа. Значения счётчиков на момент замера, включая сбросы лимитов.</p>
+    <Table<Sample> rowKey={v=>String(v[0])} dataSource={state.samples} scroll={{x:620}} columns={[
+     {title:"Время",render:(_,v)=>new Date(v[0]*1000).toLocaleString()},
+     {title:"В сети",render:(_,v)=>v[2]+" / "+v[1]},
+     {title:"Отправлено",render:(_,v)=>fmt(v[3])},{title:"Получено",render:(_,v)=>fmt(v[4])}]}/></>},
+  ]}/></Card>
+ </>;
+}

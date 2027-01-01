@@ -98,7 +98,10 @@ func (b bridge) runBackup(opID,operation,id string){
  release,err:=acquireManagerLock(b.lockFile)
  if err!=nil{b.updateOperationFailure(opID,err.Error());_ = b.persistBackupOperation(opID);return}
  defer release()
- if operation=="backups.create"{_,err=createBackupArchiveAt(b.backupRoot,b.installRoot)}else if operation=="backups.restore"{err=restoreBackupArchiveAt(b.backupRoot,b.installRoot,id)}else if operation=="backups.delete"{err=deleteBackupArchive(b.backupRoot,id)}else{err=errors.New("unsupported backup operation")}
+ if operation=="backups.create"{var created backupSummary
+ created,err=createBackupArchiveAt(b.backupRoot,b.installRoot)
+ if err==nil{_,err=verifyBackup(filepath.Join(b.backupRoot,created.ID,"snapshot.tar.gz"),created.ID)}
+ if err==nil{ b.operations.mu.Lock();job:=b.operations.jobs[opID];job.BackupID=created.ID;b.operations.jobs[opID]=job;b.operations.mu.Unlock() }}else if operation=="backups.restore"{err=restoreBackupArchiveAt(b.backupRoot,b.installRoot,id)}else if operation=="backups.delete"{err=deleteBackupArchive(b.backupRoot,id)}else{err=errors.New("unsupported backup operation")}
  if err!=nil{b.updateOperationFailure(opID,err.Error());_ = b.persistBackupOperation(opID);return}
  b.updateOperation(opID,"succeeded")
  if err:=b.persistBackupOperation(opID);err!=nil{return}

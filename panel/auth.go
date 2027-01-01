@@ -71,6 +71,8 @@ type authManager struct {
 	sessions map[string]panelSession
 	attempts map[string]loginAttempt
 	hashSlots chan struct{}
+ adminNetworks []*net.IPNet
+ sessionLifetime func() time.Duration
  onLogin func()
 }
 
@@ -216,7 +218,7 @@ func (a *authManager) cookiePath() string {
 
 func (a *authManager) login(w http.ResponseWriter,r *http.Request) {
 	if r.Method!=http.MethodPost { http.Error(w,"method not allowed",http.StatusMethodNotAllowed); return }
-	ip:=clientIP(r); if panelIPBanned(panelBanDir,ip,time.Now()) || !a.allowLogin(ip) { http.Error(w,"too many attempts",http.StatusTooManyRequests); return }
+	ip:=clientIP(r); if !a.permitted(ip){http.Error(w,"forbidden",403);return}; if panelIPBanned(panelBanDir,ip,time.Now()) || !a.allowLogin(ip) { http.Error(w,"too many attempts",http.StatusTooManyRequests); return }
 	var input struct{ Username string `json:"username"`; Password string `json:"password"`; Code string `json:"code"` }
 	if !strictSecurityJSON(w,r,&input) { return }
 	if !a.acquireHashSlot() { http.Error(w,"authentication is busy",http.StatusTooManyRequests); return }
@@ -245,15 +247,18 @@ func (a *authManager) login(w http.ResponseWriter,r *http.Request) {
  now:=time.Now()
  for key,v:=range a.sessions {if now.After(v.Expires){delete(a.sessions,key)}}
  if len(a.sessions)>=128 {a.mu.Unlock();http.Error(w,"too many sessions",http.StatusTooManyRequests);return}
- a.sessions[id]=panelSession{CSRF:csrf,Expires:now.Add(12*time.Hour),Created:now,IP:ip,Agent:boundedText(r.UserAgent(),256)}
+ lifetime:=12*time.Hour
+ if a.sessionLifetime!=nil {lifetime=a.sessionLifetime()}
+ a.sessions[id]=panelSession{CSRF:csrf,Expires:now.Add(lifetime),Created:now,IP:ip,Agent:boundedText(r.UserAgent(),256)}
 	delete(a.attempts,ip)
 	a.mu.Unlock()
-	http.SetCookie(w,&http.Cookie{Name:authCookieName,Value:id,Path:"/"+record.BasePath+"/",HttpOnly:true,Secure:true,SameSite:http.SameSiteStrictMode,Expires:time.Now().Add(12*time.Hour),MaxAge:43200})
+	http.SetCookie(w,&http.Cookie{Name:authCookieName,Value:id,Path:"/"+record.BasePath+"/",HttpOnly:true,Secure:true,SameSite:http.SameSiteStrictMode,Expires:now.Add(lifetime),MaxAge:int(lifetime/time.Second)})
 	writeJSON(w,http.StatusOK,map[string]string{"csrf_token":csrf,"username":record.Username})
  if a.onLogin!=nil{a.onLogin()}
 }
 
 func (a *authManager) session(r *http.Request) (string,panelSession,bool) {
+	if len(a.adminNetworks)>0 && !a.permitted(clientIP(r)){return "",panelSession{},false}
 	cookie,err:=r.Cookie(authCookieName); if err!=nil { return "",panelSession{},false }
 	a.mu.Lock(); defer a.mu.Unlock()
 	session,ok:=a.sessions[cookie.Value]
@@ -440,4 +445,28 @@ func showAdminCredentials(path,keyPath string)(initialCredentials,error){
  if !passwordMatchesRecord(record,string(password)){return result,errors.New("recovered password does not match current credentials")}
  result.Password=string(password)
  return result,nil
+}
+
+func (a *authManager) permitted(address string) bool {
+ if len(a.adminNetworks)==0{return true}
+ ip:=net.ParseIP(address)
+ for _,network:=range a.adminNetworks {if network.Contains(ip){return true}}
+ return false
+}
+
+func (a *authManager) readNetworks(path string) error {
+ data,err:=os.ReadFile(path)
+ if os.IsNotExist(err){return nil}
+ if err!=nil{return err}
+ var networks []*net.IPNet
+ for _,line:=range strings.Split(string(data),"\n"){
+  addr,_,_:=strings.Cut(line,"#")
+  if strings.TrimSpace(addr)=="" {continue}
+  _,network,err:=net.ParseCIDR(strings.TrimSpace(addr))
+  if err!=nil{return err}
+  networks=append(networks,network)
+ }
+ if len(networks)==0{return errors.New("empty administrator allowlist")}
+ a.adminNetworks=networks
+ return nil
 }

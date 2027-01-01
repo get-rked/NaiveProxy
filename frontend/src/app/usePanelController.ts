@@ -49,7 +49,7 @@ export function usePanelController() {
     try {
       const [nextStatus, userResult, connectionResult] = await Promise.all([
         $<Status>("api/status"),
-        $<UsersResponse>("api/users/activity"),
+        $<UsersResponse>(location.hash==="#users"?"api/users/activity?initial=1":"api/users/activity"),
         $<ConnectionsResponse>("api/connections"),
       ]);
       setStatus(nextStatus);
@@ -70,7 +70,14 @@ export function usePanelController() {
     if (op && /^[0-9a-f]{64}$/.test(op)) {
       url.searchParams.delete("pending_connection");
       history.replaceState(null, "", url);
-      void waitForOperation(op)
+      void (async () => {
+        await $("api/users/activity");
+        for (let i=0;i<20;i++) {
+          try { await post("api/connection/confirm",{id:op}); break; }
+          catch { await new Promise(resolve=>setTimeout(resolve,750)); }
+        }
+        await waitForOperation(op);
+      })()
         .then(
           () => toast.success("Подключение обновлено"),
           () =>
@@ -203,9 +210,9 @@ export function usePanelController() {
         const changedPort =
           values.listen_port !==
           (status?.listen_port || connections[0]?.port || 443);
-        const accepted = await post<AcceptedOperation, ConnectionUpdate>(
+        const accepted = await post<AcceptedOperation, ConnectionUpdate & { confirm_port:boolean }>(
           "api/connection/update",
-          values,
+          { ...values, confirm_port: !!changedPort },
         );
         let disconnected = false;
         await waitForOperation(
@@ -231,7 +238,7 @@ export function usePanelController() {
                 ? "Старый порт перестал отвечать. Проверьте операцию по адресу "
                 : "Новый адрес панели — ") +
               next.origin +
-              ". Если адрес недоступен, проверьте прежний адрес и журнал Manager Bridge.",
+              ". Откройте панель в течение 120 секунд. Без подтверждения доступа сервер вернёт прежний порт.",
             okText: "Открыть панель",
             closable: true,
             onOk: () => window.location.assign(next.href),

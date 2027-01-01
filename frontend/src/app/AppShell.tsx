@@ -37,6 +37,7 @@ import {
   initialOpenKeys,
 } from "./navigation";
 import type { MenuProps } from "antd";
+const Control = React.lazy(() => import("./Control"));
 const OverviewPage = React.lazy(
   () => import("../features/overview/OverviewPage"),
 );
@@ -92,6 +93,7 @@ type Props = {
 const menuIcons: Record<string, React.ReactNode> = {
   overview: <AppstoreOutlined />,
   users: <TeamOutlined />,
+  control: <ToolOutlined />,
   "domain-group": <GlobalOutlined />,
   acl: <LockOutlined />,
   routing: <GlobalOutlined />,
@@ -249,6 +251,7 @@ export default function AppShell(props: Props) {
           </Header>
           <Content className="content">
             <React.Suspense fallback={<div role="status">Загрузка…</div>}>
+              {active === "control" && <Control users={props.users} refresh={props.onRefresh} />}
               {active === "overview" && (
                 <OverviewPage
                   status={props.status}

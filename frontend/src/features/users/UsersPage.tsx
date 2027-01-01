@@ -1,3 +1,4 @@
+import {generatePassword} from "../../shared/password";
 import { currentProxyPassword } from "./userDirectory";
 import { UserExit } from "./UserExit";
 import { $ } from "../../shared/api";
@@ -26,6 +27,8 @@ import {
   Select,
   Space,
   Table,
+  List,
+  Grid,
   Tag,
   Typography,
   message,
@@ -77,21 +80,6 @@ type UserFormValues = {
   limit?: number;
 };
 const GIGABYTE = 1024 ** 3;
-const generatePassword = () => {
-  const alphabet =
-    "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!$%_-";
-  const limit = 256 - (256 % alphabet.length);
-  let password = "";
-  while (password.length < 24) {
-    const bytes = new Uint8Array(32);
-    crypto.getRandomValues(bytes);
-    for (const byte of bytes) {
-      if (byte < limit) password += alphabet[byte % alphabet.length];
-      if (password.length === 24) break;
-    }
-  }
-  return password;
-};
 const gigabytesToBytes = (value?: number) =>
   Number.isFinite(value) && value && value > 0
     ? Math.round(value * GIGABYTE)
@@ -437,6 +425,7 @@ export default function UsersPage({
         },
       ]
     : [];
+  const small = Grid.useBreakpoint().md === false;
   const columns = [
     {
       title: "Действия",
@@ -762,7 +751,22 @@ export default function UsersPage({
             />
           </div>
         </div>
-        <Table
+        {small ? <List<PanelUser>
+          dataSource={visibleUsers}
+          loading={loading}
+          pagination={{pageSize:10,showSizeChanger:false}}
+          renderItem={u=><List.Item key={u.username}>
+            <Card size="small" style={{width:"100%"}} title={u.username} extra={columns[1].render(u.username,u)}>
+              <Space direction="vertical" style={{width:"100%"}}>
+                <Space>{columns[2].render(u.username,u)}{columns[5].render(u.username,u)}</Space>
+                {columns[4].render(u.username,u)}
+                <div>Остаток · {columns[6].render(u.username,u)}</div>
+                <div>Срок · {columns[7].render(u.username,u)}</div>
+                {columns[0].render(u.username,u)}
+              </Space>
+            </Card>
+          </List.Item>}
+        /> : <Table
           className="users-table"
           rowKey="username"
           loading={loading}
@@ -790,7 +794,7 @@ export default function UsersPage({
               ? "Нет пользователей по выбранным условиям"
               : "Пользователей пока нет",
           }}
-        />
+        />}
       </Card>
       <Modal
         centered
@@ -1136,6 +1140,8 @@ export default function UsersPage({
               >
                 Скопировать ссылку общей подписки
               </Button>
+              {typeof navigator.share==="function" && selectedSubscription &&
+               <Button block onClick={()=>void navigator.share({text:selectedSubscription}).catch(e=>{if(e.name!=="AbortError")message.error("Не удалось поделиться")})}>Поделиться подпиской</Button>}
             </div>
             <Divider />
             <Collapse

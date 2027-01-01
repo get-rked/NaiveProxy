@@ -184,6 +184,11 @@ func (b bridge) serveOutbounds(req request, rpc func(string, string, json.RawMes
 	outboundMu.Lock()
 	defer outboundMu.Unlock()
 	fail := response{Error: "outbound configuration unavailable, stale or invalid"}
+	if req.Operation == "outbounds.explain" {
+		var result struct{ Target string; Rule int; Personal bool }
+		if len(req.Payload)>2048 || !rpc("explain", "", req.Payload, &result) || result.Target=="" { return fail }
+		return response{OK:true, Data:result}
+	}
 	if req.Operation == "outbounds.check" {
 		var v struct{ Name string }
 		var ok bool
