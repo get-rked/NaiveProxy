@@ -1227,6 +1227,41 @@ apply_firewall
             "transaction-20261205T010101Z-abcdef",
             "panel-users-transaction-20261201T010101Z-abcdef", "a" * 32]))
 
+    @unittest.skipUnless(shutil.which("flock") and sys.platform.startswith("linux"), "uses flock")
+    def test_guard_recovers_only_the_original_abandoned_change(self):
+        code = r"""
+export NAIVEPROXY_MANAGER_SOURCE_ONLY=1
+source "$1"
+LOCK_FILE=$2/lock
+TRANSACTION_FILE=$2/transaction.json
+out="$2/observed"
+recover_incomplete_transaction(){ [[ "$LOCK_ACQUIRED" == 1 ]]; echo recovered >>"$out"; }
+printf original >"$TRANSACTION_FILE"
+digest=$(sha256sum "$TRANSACTION_FILE")
+digest=${digest%% *}
+(
+  exec 8>"$LOCK_FILE"
+  flock 8
+  (exec 8>&-; recover_if_abandoned "$digest") &
+  guard=$!
+  sleep 0.1
+  [[ ! -e "$out" ]]
+  printf newer >"$TRANSACTION_FILE"
+  exec 8>&-
+  wait "$guard"
+)
+[[ ! -e "$out" ]]
+printf original >"$TRANSACTION_FILE"
+(recover_if_abandoned "$digest")
+[[ "$(cat "$out")" == recovered ]]
+rm "$TRANSACTION_FILE"
+(recover_if_abandoned "$digest")
+[[ "$(cat "$out")" == recovered ]]
+"""
+        result = subprocess.run([str(BASH), "-c", code, "_", str(SCRIPT), str(self.temp)],
+                                capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     @unittest.skipUnless(shutil.which("openssl") and sys.platform.startswith("linux"), "uses OpenSSL and GNU utilities")
     def test_signed_bundle_is_checked_even_in_conditional(self):
         # Isolated staging paths. Only the key owner check is stubbed for non-root CI.

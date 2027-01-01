@@ -3604,6 +3604,7 @@ apply_installation() {
   ensure_service_identity
   ensure_panel_identity
   begin_transaction
+  if [[ "${5:-fresh}" != fresh ]]; then arm_connection_recovery; fi
   update_progress apply
   install_layout
   install_admin_recovery_keys
@@ -4406,6 +4407,9 @@ apply_panel_connection_state() {
     status=$(mktemp "${RUNTIME_DIR}/panel-status.XXXXXX")
     render_panel_status "$plan" "$USERS_FILE" "$status"
     begin_panel_user_transaction connection
+    if [[ "$PREVIOUS_HTTP3" != "$HTTP3_ENABLED" || "$PREVIOUS_LISTEN_PORT" != "$LISTEN_PORT" ]]; then
+      arm_connection_recovery
+    fi
     install_file_atomically "$plan" "$SETTINGS_FILE" 0600 root root
     install_file_atomically "$status" "$PANEL_STATUS_FILE" 0640 root "$PANEL_GROUP"
     # Prepare exports before changing the listener, reducing the time a
@@ -4446,6 +4450,7 @@ apply_panel_connection_state() {
   fi
   artifacts=("$plan" "$USERS_FILE" "$candidate")
   begin_transaction
+  arm_connection_recovery
   install_candidate_config "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
   replace_static_site
   maybe_fail 'config_committed'
@@ -5217,6 +5222,37 @@ rollback_previous_operation_flow() {
   success 'Предыдущее состояние восстановлено.'
 }
 
+# Wait for the installer lock in a separate unit. Only the exact original
+# marker can trigger recovery after a crash.
+arm_connection_recovery() {
+  is_test_mode && return 0
+  [[ "$INSTALL_ROOT" == /opt/NaiveProxy && "$LOCK_FILE" == /run/lock/naiveproxy-manager.lock &&
+     "$BACKUP_ROOT" == "$INSTALL_ROOT/backups" && "$STATE_DIR" == "$INSTALL_ROOT/data" ]] || return 0
+  [[ "$LOCK_ACQUIRED" == 1 && "$TRANSACTION_ARMED" == 1 && -f "$TRANSACTION_FILE" ]] || return 1
+  local digest
+  digest=$(sha256sum -- "$TRANSACTION_FILE") || return 1
+  digest=${digest%% *}
+  install -m 0600 -o root -g root -- "$SCRIPT_PATH" "$CURRENT_BACKUP/guard.sh" || return 1
+  /usr/bin/systemd-run --quiet --collect --property=Type=exec --property=RuntimeMaxSec=5400 \
+    --unit="naiveproxy-guard-${digest:0:24}" -- /usr/bin/bash "$CURRENT_BACKUP/guard.sh" --internal-recover "$digest"
+}
+
+recover_if_abandoned() {
+  local expected=$1 digest
+  [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || return 1
+  exec 9>"$LOCK_FILE"
+  while [[ -f "$TRANSACTION_FILE" && ! -L "$TRANSACTION_FILE" ]]; do
+    if flock -w 3 9; then
+      LOCK_ACQUIRED=1
+      [[ -f "$TRANSACTION_FILE" && ! -L "$TRANSACTION_FILE" ]] || return 0
+      digest=$(sha256sum -- "$TRANSACTION_FILE") || return 1
+      [[ "${digest%% *}" == "$expected" ]] || return 0
+      recover_incomplete_transaction "$expected"
+      return
+    fi
+  done
+}
+
 recover_incomplete_transaction() {
   [[ -f "$TRANSACTION_FILE" && ! -L "$TRANSACTION_FILE" ]] || return 0
   local python_bin backup scope
@@ -5241,8 +5277,12 @@ with open(sys.argv[1], "r", encoding="utf-8") as fh:
       die 'Найдена повреждённая незавершённая transaction.'
   fi
   warn "Найдена незавершённая операция: $(basename "$backup")."
-  confirm 'Автоматически восстановить состояние из её snapshot?' 'yes' ||
-    die 'Сначала завершите восстановление незавершённой transaction.'
+  if [[ -n "${1:-}" ]]; then
+    [[ "$SCRIPT_PATH" == "$backup/guard.sh" && "$LOCK_ACQUIRED" == 1 && ! -L "$backup" ]] || return 1
+  else
+    confirm 'Автоматически восстановить состояние из её snapshot?' 'yes' ||
+      die 'Сначала завершите восстановление незавершённой transaction.'
+  fi
   CURRENT_BACKUP=$backup
   TRANSACTION_SCOPE=$scope
   SERVICE_WAS_ACTIVE=$(awk -F= '$1=="service_active"{print $2}' "${backup}/service.state")
@@ -5409,6 +5449,8 @@ change_panel_basepath_flow() {
       "$CADDY_BIN" adapt --config - --adapter caddyfile --validate <"$caddy_candidate" >/dev/null; then
     die 'Новая конфигурация Caddy не прошла проверку; действующие настройки не изменены.'
   fi
+  begin_transaction
+  arm_connection_recovery
   install_file_atomically "$candidate" "$PANEL_AUTH_FILE" 0600 "$PANEL_USER" "$PANEL_GROUP"
   install_file_atomically "$caddy_candidate" "$CADDY_CONFIG" 0640 root "$SERVICE_GROUP"
   if ! systemctl restart "$PANEL_SERVICE_NAME" || ! systemctl restart "$SERVICE_NAME" ||
@@ -5422,6 +5464,7 @@ change_panel_basepath_flow() {
     die 'Изменение basePath отменено; прежний адрес панели восстановлен.'
   fi
   install_manifest
+  commit_transaction
   success 'Секретный адрес панели изменён.'
   printf '\nНовый адрес панели: https://%s:%s/%s/login\n\n' "$DOMAIN" "$LISTEN_PORT" "$PANEL_BASEPATH"
 }
@@ -5971,6 +6014,12 @@ main() {
     --internal-system-check)
       [[ $# == 2 ]] || return 1
       system_check "$2"
+      ;;
+    --internal-recover)
+      require_root
+      assert_runtime_paths
+      [[ $# == 2 ]] || die 'Отсутствует идентификатор операции.'
+      recover_if_abandoned "$2"
       ;;
     --internal-update-stable)
       shift

@@ -55,7 +55,7 @@ export default function Control({users,refresh}:{users:PanelUser[];refresh:()=>v
  async function save(values:Config){
   lock(true);
   try{
-   const data=await post<State>("api/automation",{...current,...values,Templates:values.Templates||[],Token:values.Token||""});
+   const data=await post<State>("api/automation",{...current,...values,Templates:values.Templates||[],Token:values.Token?.trim()||"",Chat:values.Chat?.trim()||"",Owner:values.Owner?.trim()||""});
    form.setFieldsValue({AdminPassword:"",AdminCode:""});period("minute");set(data);form.setFieldsValue(data.settings);message.success("Настройки сохранены");
   }catch(e){failure(e)}finally{lock(false)}
  }
@@ -117,7 +117,7 @@ export default function Control({users,refresh}:{users:PanelUser[];refresh:()=>v
   </Space>
   <Form.Item label="Отправлять в Telegram заголовки активных уведомлений за последние сутки" name="Telegram" valuePropName="checked"><Switch/></Form.Item>
   <Space wrap>
-   <Form.Item name="Chat" label="ID чата"><Input/></Form.Item>
+   <Form.Item name="Chat" label="ID чата для уведомлений" extra="Для личных уведомлений укажите свой Telegram ID."><Input/></Form.Item>
    <Form.Item name="Token" label="Токен бота" extra="Пустое поле сохраняет токен. Отключение удаляет его."><Input.Password autoComplete="new-password"/></Form.Item>
   </Space>
   <Form.Item name="Categories" label="Темы Telegram" extra="Пустой список включает все темы."><Select mode="multiple" allowClear options={[
@@ -132,7 +132,8 @@ export default function Control({users,refresh}:{users:PanelUser[];refresh:()=>v
     <Form.Item name="AdminPassword" label="Пароль администратора"><Input.Password autoComplete="current-password"/></Form.Item>
     <Form.Item name="AdminCode" label="Новый TOTP, если включён"><Input autoComplete="one-time-code" maxLength={6}/></Form.Item>
    </Space>
-   <p>Команды · /help · /status · /selftest · /create alice 30 10 · /restart caddy · /restart panel · /restart bridge · /restart fail2ban</p>
+   <p>Отправьте боту /start в личном чате. Изменения подтверждаются в течение 60 секунд.</p>
+   <p>Команды · /help · /status · /selftest · /create alice 30 10 · /disable alice · /enable alice · /backup · /restart caddy · /restart panel · /restart bridge · /restart fail2ban</p>
   </>}
   <div><Button type="primary" loading={busy} htmlType="submit">Сохранить</Button></div>
  </Form>;

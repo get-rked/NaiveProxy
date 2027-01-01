@@ -4,6 +4,7 @@ import (
  "context"
  "encoding/json"
  "net/http/httptest"
+ "os"
  "path/filepath"
  "strings"
  "testing"
@@ -70,5 +71,63 @@ func TestTrafficSeriesScope(t *testing.T){
   w:=httptest.NewRecorder()
   s.seriesAPI(w,httptest.NewRequest("GET","/api/automation/series?kind="+kind+"&name=direct",nil))
   if strings.TrimSpace(w.Body.String())!=want{t.Fatal(w.Body.String())}
+ }
+}
+
+func TestTelegramCreateViaManagerSocket(t *testing.T){
+ h,err:=openHistory(filepath.Join(t.TempDir(),"history.sqlite"));if err!=nil{t.Fatal(err)}
+ defer h.db.Close()
+ s:=&server{history:h,auth:&authManager{}}
+ if !s.prepareAutomation(){t.Fatal("schema")}
+ cfg:=automationConfig{Telegram:true,Control:true,Revision:3,Hours:12,Keep:7,Chat:"123",Owner:"123",Token:"1234567:"+strings.Repeat("x",30)}
+ data,_:=json.Marshal(cfg)
+ if _,err=h.db.Exec("UPDATE automation SET data=?,rev=3 WHERE id=1",string(data));err!=nil{t.Fatal(err)}
+ id:=strings.Repeat("a",64)
+ passwords:=make(chan string,2)
+ s.manager=newManagerClient(startManagerTestSocket(t,func(q managerRequest)managerResponse{
+  switch q.Operation{
+  case "users.create":
+   var u struct{Username,Password string;Disabled bool;Bytes int64 `json:"traffic_limit_bytes"`;Expiry string `json:"expires_at"`}
+   if json.Unmarshal(q.Payload,&u)!=nil||u.Username!="alice"||!panelPasswordPattern.MatchString(u.Password)||u.Disabled||u.Bytes!=10<<30||u.Expiry==""{t.Error("wrong account payload")}
+   passwords<-u.Password
+   return managerResponse{OK:true,Data:json.RawMessage(`{"operation_id":"`+id+`","username":"alice","status":"accepted"}`)}
+  case "operation.status":
+   return managerResponse{OK:true,Data:json.RawMessage(`{"operation_id":"`+id+`","status":"succeeded"}`)}
+  }
+  t.Error(q.Operation)
+  return managerResponse{}
+ }))
+ b:=botSession{}
+ prompt:=s.botCommand(t.Context(),cfg,&b,"/create alice 30 10")
+ confirm:="/confirm "+b.nonce
+ if b.nonce==""||len(passwords)>0||!strings.Contains(botKeyboard(prompt),confirm){t.Fatal("confirmation not enforced")}
+ answer:=s.botCommand(t.Context(),cfg,&b,confirm)
+ if len(passwords)!=1||!strings.Contains(answer,"Создан пользователь")||strings.Contains(answer,<-passwords){t.Fatal("wrong creation result")}
+ s.botCommand(t.Context(),cfg,&b,confirm)
+ if len(passwords)!=0{t.Fatal("replayed create")}
+}
+
+func TestOwnerUpdateThroughManager(t *testing.T){
+ s,creds:=testServer(t)
+ cookie,csrf:=loginRequestWithCSRF(t,s,creds)
+ current,next:=strings.Repeat("a",40),strings.Repeat("b",40)
+ s.statusFile=filepath.Join(t.TempDir(),"status.json")
+ installed:=releaseInfo{Commit:current,Branch:"refs/heads/main"}
+ data,_:=json.Marshal(installed)
+ if err:=os.WriteFile(filepath.Join(filepath.Dir(s.statusFile),"release.json"),data,0600);err!=nil{t.Fatal(err)}
+ s.updates.value=updateInfo{CheckedAt:time.Now(),TargetBranch:"main",Installed:installed,Available:true,Latest:next,Relation:"ahead"}
+ s.manager=newManagerClient(startManagerTestSocket(t,func(q managerRequest)managerResponse{
+  var v map[string]string
+  if q.Operation!="maintenance.install"||json.Unmarshal(q.Payload,&v)!=nil||len(v)!=2||v["current"]!=current||v["commit"]!=next{t.Error("unexpected installer request")}
+  return managerResponse{OK:true,Data:json.RawMessage("true")}
+ }))
+ handler:=s.routes()
+ for _,want:=range []int{202,409}{
+  body,_:=json.Marshal(map[string]string{"password":creds.Password,"commit":next})
+  r:=httptest.NewRequest("POST","/api/updates/install",strings.NewReader(string(body)))
+  r.AddCookie(cookie);r.Header.Set("X-CSRF-Token",csrf)
+  w:=httptest.NewRecorder()
+  handler.ServeHTTP(w,r)
+  if w.Code!=want{t.Fatal(w.Code,w.Body.String())}
  }
 }

@@ -229,6 +229,7 @@ export default function UsersPage({
         },
       });
   }
+  const swipe = useRef<{x:number;y:number;user:string}|null>(null);
   const editRequest = useRef(0),
     savedPassword = useRef("");
   const [passwordLoading, loadPassword] = useState(false),
@@ -756,7 +757,22 @@ export default function UsersPage({
           loading={loading}
           pagination={{pageSize:10,showSizeChanger:false}}
           renderItem={u=><List.Item key={u.username}>
-            <Card size="small" style={{width:"100%"}} title={u.username} extra={columns[1].render(u.username,u)}>
+            <Card size="small" style={{width:"100%",touchAction:"pan-y pinch-zoom"}}
+              onTouchStart={e=>{
+                swipe.current=null;
+                if(e.touches.length!==1||(e.target as HTMLElement).closest("a,button,input,select,[role=button]"))return;
+                const point=e.touches[0];
+                swipe.current={x:point.clientX,y:point.clientY,user:u.username};
+              }}
+              onTouchCancel={()=>{swipe.current=null}}
+              onTouchEnd={e=>{
+                const start=swipe.current;
+                swipe.current=null;
+                if(!start||start.user!==u.username||e.touches.length||!e.changedTouches.length)return;
+                const end=e.changedTouches[0];
+                if(start.x-end.clientX>=90&&Math.abs(start.y-end.clientY)<35&&!loading&&!editUser)void startEdit(u);
+              }}
+              title={u.username} extra={columns[1].render(u.username,u)}>
               <Space direction="vertical" style={{width:"100%"}}>
                 <Space>{columns[2].render(u.username,u)}{columns[5].render(u.username,u)}</Space>
                 {columns[4].render(u.username,u)}

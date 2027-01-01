@@ -68,10 +68,24 @@ func telegramCall(ctx context.Context,token,method string,form url.Values)(botRe
  return reply,reply.OK&&res.StatusCode==200
 }
 
+func botKeyboard(text string)string{
+ rows:=[][]string{{"/status","/selftest"},{"/help","/backup"}}
+ once:=false
+ for _,line:=range strings.Split(text,"\n"){
+  if strings.HasPrefix(line,"/confirm ")&&len(line)<64{
+   rows=[][]string{{line},{"/cancel"}}
+   once=true
+   break
+  }
+ }
+ data,_:=json.Marshal(map[string]any{"keyboard":rows,"resize_keyboard":true,"one_time_keyboard":once})
+ return string(data)
+}
+
 func botSend(parent context.Context,c automationConfig,text string)bool{
  ctx,cancel:=context.WithTimeout(parent,6*time.Second)
  defer cancel()
- _,ok:=telegramCall(ctx,c.Token,"sendMessage",url.Values{"chat_id":{c.Owner},"text":{text},"protect_content":{"true"}})
+ _,ok:=telegramCall(ctx,c.Token,"sendMessage",url.Values{"chat_id":{c.Owner},"text":{text},"protect_content":{"true"},"reply_markup":{botKeyboard(text)}})
  return ok
 }
 
@@ -87,6 +101,10 @@ type botSession struct{
 }
 
 func parseBotAction(fields []string)(botAction,bool){
+ if len(fields)==1&&fields[0]=="/backup"{return botAction{Op:"backup",Target:"local"},true}
+ if len(fields)==2&&(fields[0]=="/disable"||fields[0]=="/enable")&&panelUsernamePattern.MatchString(fields[1]){
+  return botAction{Op:fields[0][1:],Target:fields[1]},true
+ }
  if len(fields)==2&&fields[0]=="/restart"{
   switch fields[1]{case "panel","caddy","bridge","fail2ban":return botAction{Op:"restart",Target:fields[1]},true}
  }
@@ -106,7 +124,7 @@ func (b *botSession) consume(code string,now time.Time)(botAction,bool){
  return a,true
 }
 
-const botHelp="/status — состояние служб и пользователи\n/selftest — самодиагностика\n/create имя дни ГиБ — создать пользователя, 0 означает без ограничения\n/restart caddy|panel|bridge|fail2ban — перезапуск одной службы\n/cancel — отменить подтверждение"
+const botHelp="/status — состояние служб и пользователи\n/selftest — самодиагностика\n/create имя дни ГиБ — создать пользователя, 0 означает без ограничения\n/restart caddy|panel|bridge|fail2ban — перезапуск одной службы\n/disable имя · /enable имя — изменить доступ\n/backup — сделать локальную копию\n/cancel — отменить подтверждение"
 
 func(s *server) botCommand(ctx context.Context,c automationConfig,b *botSession,raw string)string{
  fields:=strings.Fields(raw)
@@ -150,6 +168,11 @@ func(s *server) botCommand(ctx context.Context,c automationConfig,b *botSession,
  if err!=nil{return "Подтверждение недоступно."}
  b.pending=action;b.nonce=nonce;b.expires=now.Add(60*time.Second)
  description:="Перезапустить "+action.Target+"? Возможен разрыв подключений."
+ switch action.Op{
+ case "backup":description="Создать резервную копию на сервере?"
+ case "disable":description="Отключить пользователя "+action.Target+"?"
+ case "enable":description="Включить пользователя "+action.Target+"?"
+ }
  if action.Op=="create"{description=fmt.Sprintf("Создать %s · %d дней · %d ГиБ? 0 означает без ограничения.",action.Target,action.Days,action.GiB)}
  return description+"\nПодтвердите за 60 секунд\n/confirm "+nonce+"\n/cancel"
 }
@@ -160,6 +183,23 @@ func(s *server) executeBot(ctx context.Context,c automationConfig,a botAction)st
  audit:=func(result string){s.history.appendPanelAudit(auditEntry{time.Now().Unix(),"telegram",a.Op,a.Target,result})}
  audit("requested")
  switch a.Op{
+ case "backup":
+  op,err:=svc.StartBackup(ctx,"backups.create","")
+  if err!=nil{break}
+  audit("accepted")
+  return "Задание принято. Проверьте раздел резервных копий. Номер операции "+op.OperationID
+ case "enable","disable":
+  users,err:=svc.directory(ctx,"users.activity")
+  if err!=nil{break}
+  for _,u:=range users{
+   if u.Username!=a.Target||u.Revision==""{continue}
+   disabled:=a.Op=="disable"
+   if u.Disabled==disabled{audit("unchanged");return "Состояние уже установлено."}
+   if s.manager.call(ctx,"users.update",map[string]any{"username":a.Target,"policy_revision":u.Revision,"disabled":disabled},nil)!=nil{break}
+   audit("ok")
+   if disabled{return "Пользователь "+a.Target+" отключён."}
+   return "Пользователь "+a.Target+" включён. Ограничения срока и трафика сохранены."
+  }
  case "restart":
   if !botSend(ctx,c,"Подтверждение принято. Запрашиваю перезапуск "+a.Target+". Для проверки используйте /status."){return "Не удалось подтвердить связь. Команда отменена."}
   var accepted bool
