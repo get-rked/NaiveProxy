@@ -15,15 +15,17 @@ import (
  "time"
 )
 
-// Read-only status service, deliberately separate from admin API and cookies.
+// Peer status and explicitly pinned controllers are separate from web sessions.
 // All peers are provisioned by the system administrator, never by URL input.
+type fleetPeer struct{Name,Address,Pin string}
 type fleetConfig struct {
+ Controllers []string
  Listen string
- Peers []struct{ Name, Address string }
+ Peers []fleetPeer
 }
 type fleetEntry struct {
  Name, Version string
- Reachable bool
+ Reachable,Managed bool
  Users, Online int
  Latency int64
 }
@@ -47,7 +49,11 @@ func (s *server) initFleet()error{
  if os.IsNotExist(err){return nil}
  var cfg fleetConfig
  if err!=nil || len(raw)>32768 || json.Unmarshal(raw,&cfg)!=nil || len(cfg.Peers)>32 {return fmt.Errorf("invalid fleet configuration")}
+ names:=map[string]bool{"Этот сервер":true}
+ for _,pin:=range cfg.Controllers{if !validPin(pin){return fmt.Errorf("invalid controller pin")}}
  for _,p:=range cfg.Peers {
+  if len(p.Name)>96||p.Name==""||names[p.Name]||p.Pin!=""&&!validPin(p.Pin){return fmt.Errorf("invalid peer name or pin")}
+  names[p.Name]=true
   host,port,e:=net.SplitHostPort(p.Address)
   if e!=nil || host=="" || port=="" || strings.ContainsAny(p.Address,"/?#@% ") {return fmt.Errorf("invalid peer")}
  }
@@ -68,10 +74,11 @@ func (s *server) initFleet()error{
  serverTLS.ClientAuth=tls.RequireAndVerifyClientCert
  serverTLS.ClientCAs=pool
  mux:=http.NewServeMux()
+ if len(cfg.Controllers)>0{mux.HandleFunc("POST /v1/action",s.acceptFleet)}
  mux.HandleFunc("GET /v1/status",func(w http.ResponseWriter,r *http.Request){writeJSON(w,200,s.localEntry(r.Context()))})
  listener,err:=tls.Listen("tcp",cfg.Listen,serverTLS)
  if err!=nil{return err}
- srv:=http.Server{Handler:mux,ReadTimeout:5*time.Second,WriteTimeout:8*time.Second,IdleTimeout:30*time.Second}
+ srv:=http.Server{Handler:mux,ReadTimeout:5*time.Second,WriteTimeout:40*time.Second,IdleTimeout:30*time.Second}
  go srv.Serve(listener)
  return nil
 }
@@ -88,14 +95,14 @@ func(s *server)fleetSnapshot(ctx context.Context)[]fleetEntry{
   group.Add(1)
   go func(){
    defer group.Done()
-   entry:=&entries[i+1];entry.Name=p.Name
+   entry:=&entries[i+1];entry.Name=p.Name;entry.Managed=p.Pin!=""
    start:=time.Now()
    req,err:=http.NewRequestWithContext(ctx,"GET","https://"+p.Address+"/v1/status",nil)
    if err!=nil{return}
    res,err:=s.fleet.client.Do(req);if err!=nil{return};defer res.Body.Close()
    var v fleetEntry
    if res.StatusCode!=200 || json.NewDecoder(io.LimitReader(res.Body,4096)).Decode(&v)!=nil{return}
-   v.Name=p.Name;v.Latency=time.Since(start).Milliseconds();*entry=v
+   v.Managed=p.Pin!=""&&hasPin(res.TLS,p.Pin);v.Name=p.Name;v.Latency=time.Since(start).Milliseconds();*entry=v
   }()
  }
  entries[0]=s.localEntry(ctx);group.Wait()

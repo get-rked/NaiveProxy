@@ -1,3 +1,4 @@
+import FleetActions from "./FleetActions";
 import Devices from "./Devices";
 import TeamAdmin from "./Team";
 import Series from "./Series";
@@ -14,7 +15,7 @@ type Preset={Name:string;Days:number;GiB:number;Exit:string};
 type Config={Control:boolean;Owner:string;Categories?:string[];AdminPassword?:string;AdminCode?:string;Revision:number;Hours:number;Keep:number;Backup:boolean;Metrics:boolean;Cycle:string;Chat:string;Token:string;Telegram:boolean;Templates:Preset[]};
 type Sample=[number,number,number,number,number];
 type State={settings:Config;samples:Sample[]};
-type NodeInfo={Name:string;Version:string;Latency:number;Reachable:boolean;Users:number;Online:number};
+type NodeInfo={Managed:boolean;Name:string;Version:string;Latency:number;Reachable:boolean;Users:number;Online:number};
 const options=(names:string[])=>names.map(value=>({value,label:value}));
 const failure=(err:unknown)=>message.error(err instanceof Error?err.message:"Операция не выполнена");
 const fmt=(n:number)=>(n/1024**3).toFixed(2)+" ГиБ";
@@ -182,7 +183,7 @@ export default function Control({users,refresh}:{users:PanelUser[];refresh:()=>v
     {title:"Сервер",dataIndex:"Name"},{title:"Состояние",render:(_,n)=>n.Reachable?"В сети":"Недоступен"},
     {title:"Версия",render:(_,n)=>n.Version?.slice(0,8)||"—"},
     {title:"Онлайн / всего",render:(_,n)=>n.Reachable?n.Online+" / "+n.Users:"—"},
-    {title:"Отклик",render:(_,n)=>n.Latency?n.Latency+" мс":"—"}]}/></>},
+    {title:"Отклик",render:(_,n)=>n.Latency?n.Latency+" мс":"—"}]}/><FleetActions peers={fleet.filter(n=>n.Managed&&n.Reachable).map(n=>n.Name)} users={names} refresh={()=>{refresh();void fleetLoad().catch(failure)}}/></>},
    {key:"graphs",label:"Трафик",children:<Series exits={exits} users={users.map(u=>u.username)}/>},
    {key:"usage",label:"Статистика",children:<><Space wrap><Select value={span} disabled={busy} onChange={samples} style={{width:240}} options={[{value:"minute",label:"По минутам за сутки"},{value:"hour",label:"По часам за неделю"},{value:"day",label:"По дням за 90 дней"}]}/><Button loading={busy} onClick={()=>void samples(span)}>Обновить</Button></Space>
     <p>Время начала интервала. Счётчики на конец интервала с учётом сбросов. Онлайн за час и день показывает пик.</p>

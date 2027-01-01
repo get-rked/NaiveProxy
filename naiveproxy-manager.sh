@@ -1763,8 +1763,9 @@ OFFLINE_DIR=''
 OFFLINE_COMMIT=''
 stage_offline_release() {
   local key=/etc/naiveproxy-release.pem root=/var/cache/naiveproxy-releases
-  local ref commit arch src file stage
-  [[ -z "$OFFLINE_DIR" && -d "$root" && -f "$key" ]] || return 0
+  local ref commit arch src file stage url status
+  local -a fetch=(curl --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 10 --retry 1)
+  [[ -z "$OFFLINE_DIR" && ( -d "$root" || -f /etc/naiveproxy-release.download ) && -f "$key" ]] || return 0
   [[ ! -L "$key" && "$(stat -c '%u' "$key")" == 0 && -z "$(find "$key" -perm /022 -print)" ]] || { die 'Неверные права ключа выпуска.'; return 1; }
   ref=${NAIVEPROXY_MANAGER_PINNED_RELEASE:-$PANEL_SOURCE_REF}
   if [[ "$ref" =~ ^[0-9a-f]{40}$ ]]; then commit=$ref
@@ -1775,7 +1776,19 @@ stage_offline_release() {
   [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || return 0
   arch=$(uname -m)
   src="$root/$commit-$arch"
-  [[ -d "$src" ]] || return 0
+  if [[ ! -d "$src" ]]; then
+    [[ -f /etc/naiveproxy-release.download ]] || return 0
+    case "$arch" in x86_64|aarch64) ;; *) return 0 ;; esac
+    src=$(mktemp -d "$BUILD_ROOT/bundle.XXXXXX") || return 1
+    url="https://github.com/get-rked/NaiveProxy/releases/download/prebuilt-$commit/naiveproxy-$arch.tar.gz"
+    status=$("${fetch[@]}" --max-time 25 --max-filesize 16384 -w '%{http_code}' -o "$src/archive.sig" "$url.sig") || return 1
+    if [[ "$status" == 404 ]]; then return 0; fi
+    [[ "$status" == 200 ]] || { die 'Ошибка получения подписи выпуска.'; return 1; }
+    "${fetch[@]}" --fail --max-time 300 --max-filesize 268435456 -o "$src/archive" "$url" || return 1
+    openssl dgst -sha256 -verify "$key" -signature "$src/archive.sig" "$src/archive" >/dev/null || { die 'Подпись архива отклонена.'; return 1; }
+    tar -xzf "$src/archive" -C "$src" --no-same-owner --no-same-permissions -- SHA256SUMS SHA256SUMS.sig release naiveproxy-manager.sh caddy-candidate caddy-candidate.cronet.so naiveproxy-panel naiveproxy-manager-bridge || return 1
+    rm -f -- "$src/archive" "$src/archive.sig" || return 1
+  fi
   stage=$(mktemp -d "$BUILD_ROOT/offline.XXXXXX") || return 1
   for file in SHA256SUMS SHA256SUMS.sig release naiveproxy-manager.sh caddy-candidate caddy-candidate.cronet.so naiveproxy-panel naiveproxy-manager-bridge; do
     [[ -f "$src/$file" && ! -L "$src/$file" ]] || { die 'Неполный комплект обновления.'; return 1; }

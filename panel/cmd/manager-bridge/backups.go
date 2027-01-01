@@ -197,6 +197,10 @@ func verifyBackup(path,id string)(backupManifest,error){
 }
 func restoreBackupArchive(root,id string)error{return restoreBackupArchiveAt(root,filepath.Dir(filepath.Clean(root)),id)}
 func restoreBackupArchiveAt(root,installRoot,id string)error{
+ return restoreBackupSection(root,installRoot,id,"")
+}
+func restoreBackupSection(root,installRoot,id,section string)error{
+ if section!=""&&!selectableTarget(section){return errors.New("invalid section")}
  if os.Geteuid()!=0{return errors.New("root privileges required")};if !backupIDPattern.MatchString(id){return errors.New("invalid backup identifier")};if err:=secureBackupRoot(root);err!=nil{return err}
  dir:=filepath.Join(root,id);dirInfo,dirErr:=os.Lstat(dir);if dirErr!=nil{return dirErr};if !dirInfo.IsDir()||dirInfo.Mode()&os.ModeSymlink!=0||dirInfo.Mode().Perm()!=0700{return errors.New("unsafe backup directory")};if os.Geteuid()==0{st,ok:=dirInfo.Sys().(*syscall.Stat_t);if !ok||st.Uid!=0{return errors.New("backup directory must be root-owned")}}
  archive:=filepath.Join(dir,"snapshot.tar.gz");manifest,err:=verifyBackup(archive,id);if err!=nil{return err}
@@ -218,6 +222,11 @@ func restoreBackupArchiveAt(root,installRoot,id string)error{
  if len(seen)!=len(manifest.Files){return errors.New("archive is incomplete")}
  sort.Slice(directories,func(i,j int)bool{return len(directories[i].path)>len(directories[j].path)})
  for _,dir:=range directories{if err=os.Chmod(dir.path,dir.mode);err!=nil{return err};if err=os.Chtimes(dir.path,dir.modTime,dir.modTime);err!=nil{return err};if err=os.Chown(dir.path,dir.uid,dir.gid);err!=nil{return err}}
+ if section!=""{
+  target:=filepath.Join(installRoot,section)
+  if info,e:=os.Lstat(filepath.Join(staged,strings.TrimPrefix(target,"/")));e!=nil||!info.IsDir(){return errors.New("snapshot section missing")}
+  targets=[]string{target}
+ }
  // Restore through a verified rollback snapshot; no service is stopped until extraction and validation finish.
  rollback,err:=createBackupArchiveAt(root,installRoot);if err!=nil{return fmt.Errorf("cannot create rollback snapshot: %w",err)}
  _=rollback
@@ -226,6 +235,13 @@ func restoreBackupArchiveAt(root,installRoot,id string)error{
  previous:=map[string]string{};previousEnabled:=map[string]bool{}
  for _,svc:=range services{previous[svc]=systemdState(svc);previousEnabled[svc]=systemdEnabled(svc)}
  previousBridgeEnabled:=systemdEnabled("naiveproxy-manager-bridge.service")
+ if section!=""{
+  for _,svc:=range services{
+   if previous[svc]!="active"&&previous[svc]!="inactive"{return errors.New("unstable service state")}
+   states[svc]=backupServiceState{Active:previous[svc]=="active",Enabled:previousEnabled[svc]}
+  }
+  states["naiveproxy-manager-bridge.service"]=backupServiceState{Enabled:previousBridgeEnabled}
+ }
  for _,svc:=range services{if previous[svc]=="active"{if e:=exec.Command("systemctl","stop",svc).Run();e!=nil{for _,restoreSvc:=range services{if previous[restoreSvc]=="active"{_ = exec.Command("systemctl","start",restoreSvc).Run()}};return fmt.Errorf("could not stop %s before restore",svc)}}}
  applied:=[]string{}
  rollbackArchive:=filepath.Join(root,rollback.ID,"snapshot.tar.gz")

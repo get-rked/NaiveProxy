@@ -1156,6 +1156,10 @@ func prepareSocket(path, group string) (net.Listener, error) {
 }
 
 func main() {
+ if len(os.Args)>1 && os.Args[1]=="--snapshot" {
+  if err:=snapshotConsole(os.Args[2:]);err!=nil{fmt.Fprintln(os.Stderr,err);os.Exit(1)}
+  return
+ }
 	if len(os.Args) > 1 && os.Args[1] == "--local" {
 		manager.Main(os.Args[2:])
 		return

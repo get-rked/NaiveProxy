@@ -1,0 +1,80 @@
+name: Signed server bundles
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/panel-architecture-migration'
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.5'
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.14.0'
+      - run: |
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          go install github.com/caddyserver/xcaddy/cmd/xcaddy@v0.4.5
+          bash tools/build-offline-release.sh "$RUNNER_TEMP/releases"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.arch }}
+          path: ${{ runner.temp }}/releases/${{ github.sha }}-${{ matrix.arch }}/
+          if-no-files-found: error
+          retention-days: 3
+  sign:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+      - name: Verify inventory and sign both architectures
+        env:
+          KEY: ${{ secrets.NAIVEPROXY_RELEASE_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$KEY"
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$KEY" > "$key"
+          unset KEY
+          mkdir bundles
+          for arch in x86_64 aarch64; do
+            (
+              cd "release-$arch"
+              test "$(cat release)" = "$GITHUB_SHA $arch"
+              files=(release naiveproxy-manager.sh caddy-candidate caddy-candidate.cronet.so naiveproxy-panel naiveproxy-manager-bridge)
+              sha256sum "${files[@]}" | cmp - SHA256SUMS
+              openssl dgst -sha256 -sign "$key" -out SHA256SUMS.sig SHA256SUMS
+              out=../bundles/naiveproxy-$arch.tar.gz
+              tar -czf "$out" "${files[@]}" SHA256SUMS SHA256SUMS.sig
+              openssl dgst -sha256 -sign "$key" -out "$out.sig" "$out"
+            )
+          done
+      - name: Publish immutable commit tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "prebuilt-$GITHUB_SHA" bundles/* --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --prerelease --latest=false --title "Server $GITHUB_SHA" \
+            --notes "Signed Linux bundles for x86_64 and aarch64"

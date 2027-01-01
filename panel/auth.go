@@ -323,7 +323,9 @@ func (a *authManager) accountInfo(w http.ResponseWriter,r *http.Request) {
  a.mu.Lock();username:=a.file.Username;a.mu.Unlock()
  if session.Role!=""{username=session.Member}
  w.Header().Set("Cache-Control","no-store")
- writeJSON(w,http.StatusOK,map[string]string{"username":username,"role":session.Role})
+ result:=map[string]string{"username":username}
+ if session.Role!=""{result["role"]=session.Role}
+ writeJSON(w,http.StatusOK,result)
 }
 
 func (a *authManager) changeCredentials(w http.ResponseWriter,r *http.Request) {
