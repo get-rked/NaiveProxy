@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -33,6 +34,13 @@ func (m *routeManager) diagnosticTable() *routeTable {
 }
 func (m *routeManager) command(req liveChange) any {
 	switch req.Operation {
+	case "outbounds.explain":
+		var q struct{ User, Host, IP string }
+		t := m.current.Load()
+		if json.Unmarshal(req.Config, &q) != nil || len(q.Host)>253 || len(q.User)>128 || net.ParseIP(q.IP)==nil { return false }
+		if t == nil { return map[string]any{"target":"direct","rule":0,"personal":false} }
+		target, rule := t.decision(q.User, strings.ToLower(strings.TrimSuffix(q.Host,".")), net.ParseIP(q.IP))
+		return map[string]any{"target":target,"rule":rule,"personal":t.cfg.Users[q.User]!=""}
 	case "outbounds.validate":
 		validation := routeManager{handler: m.handler, path: m.path, candidate: true}
 		_, err := validation.compile(req.Config)
@@ -54,6 +62,7 @@ func (m *routeManager) command(req liveChange) any {
 				case 3:
 					s.LastTransport = "h3"
 				}
+				s.RetryAt, s.AverageMS = e.health.read()
 				s.Testing = testing
 				s.Sent = e.sent.Load()
 				s.Received = e.received.Load()
@@ -74,7 +83,7 @@ func (m *routeManager) command(req liveChange) any {
 func (t *routeTable) monitor(ctx context.Context) {
 	set := map[string]bool{}
 	for _, g := range t.groups {
-		if g.Mode == "urltest" {
+		if g.Mode == "urltest" || g.Mode == "failover" || g.Mode == "balance" {
 			for _, n := range g.Members {
 				set[n] = true
 			}
@@ -184,7 +193,8 @@ func (t *routeTable) runProbe(parent context.Context, e *routeExit) {
 	ch := make(chan exitStatus, 1)
 	go func() { ch <- probe(true) }()
 	v4 := probe(false)
-	s := combineTraces(v4, <-ch)
+	v6 := <-ch
+	s := combineTraces(v4, v6)
 	if wg {
 		s.LastHandshake = e.tunnel.lastHandshake()
 		if !s.Online && s.LastHandshake == 0 && (s.Error == "timeout" || s.Error == "connect") {
@@ -192,6 +202,10 @@ func (t *routeTable) runProbe(parent context.Context, e *routeExit) {
 		}
 	}
 	s.Checked = start.Unix()
+	s.Latency4, s.Latency6 = v4.Latency, v6.Latency
+	// Each address family has its own probe result.
+	if parent.Err() != nil { return }
+	e.health.record(time.Now(), s.Online, s.Latency)
 	e.status.Store(&s)
 	for _, g := range t.groups {
 		if g.Mode == "urltest" {

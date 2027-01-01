@@ -74,6 +74,7 @@ type exitStatus struct {
 	Latency                 int64
 	Checked                 int64
 	Online                  bool
+	RetryAt, AverageMS, Latency4, Latency6 int64
 	Sent, Received          uint64
 }
 type routeExit struct {
@@ -81,6 +82,7 @@ type routeExit struct {
 	exitSpec
 	sent, received atomic.Uint64
 	testing        atomic.Bool
+	health         exitHealth
 	status         atomic.Pointer[exitStatus]
 	tunnel         wireTunnel
 	naive          naivePool
@@ -294,14 +296,29 @@ func (t *routeTable) dial(ctx context.Context, n, address string) (net.Conn, err
 }
 
 func (t *routeTable) dialNetwork(ctx context.Context, network, n, address string) (net.Conn, error) {
-	for _, name := range t.candidates(n) {
+	names := t.candidates(n)
+	if g := t.groups[n]; g != nil && g.Mode != "manual" {
+		names = t.availableFirst(names, time.Now())
+	}
+	for i, name := range names {
 		e := t.exits[name]
 		if e == nil || e.Disabled || ctx.Err() != nil {
 			continue
 		}
-		attempt, cancel := context.WithTimeout(ctx, 10*time.Second)
+		budget := 10*time.Second
+		if i+1 < len(names) {
+			budget = 4*time.Second
+			if deadline, ok := ctx.Deadline(); ok {
+				budget = min(budget, max(time.Millisecond, time.Until(deadline)/2))
+			}
+		}
+		attempt, cancel := context.WithTimeout(ctx, budget)
 		c, err := e.connectNetwork(attempt, t.handler, network, address)
+		timedOut := attempt.Err() == context.DeadlineExceeded
 		cancel()
+		if ctx.Err() == nil && (err == nil || timedOut) {
+			e.health.record(time.Now(), err == nil, 0)
+		}
 		if err == nil {
 			return &countedExit{Conn: c, e: e}, nil
 		}

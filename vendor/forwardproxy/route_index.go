@@ -123,6 +123,11 @@ func (t *routeTable) geoCode(addr netip.Addr, ip net.IP) string {
 }
 
 func (t *routeTable) choose(user, host string, ip net.IP) string {
+	target, _ := t.decision(user, host, ip)
+	return target
+}
+
+func (t *routeTable) decision(user, host string, ip net.IP) (string, int) {
 	x := &t.index
 	target := t.cfg.Users[user]
 	forced := target != ""
@@ -160,14 +165,14 @@ func (t *routeTable) choose(user, host string, ip net.IP) string {
 	if x.firstGeo != 0 && x.firstGeo < best {
 		code := t.geoCode(addr, ip)
 		if code == "" {
-			return "block"
+			return "block", -1
 		}
 		best = x.countries[code].earlier(best, forced)
 	}
 	if best <= len(t.cfg.Rules) {
-		return t.cfg.Rules[best-1].Target
+		return t.cfg.Rules[best-1].Target, best
 	}
-	return target
+	return target, 0
 }
 
 // Publish immutable orderings. A request never sorts a latency group.
@@ -180,6 +185,7 @@ func (t *routeTable) rankGroup(g *groupState) []string {
 		cost[name] = 1 << 62
 		if s := t.exits[name].status.Load(); s != nil && s.Online {
 			cost[name] = s.Latency
+			if _, avg := t.exits[name].health.read(); avg > 0 { cost[name] = avg }
 		}
 	}
 	sort.SliceStable(order, func(i, j int) bool { return cost[order[i]] < cost[order[j]] })
