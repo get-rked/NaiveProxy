@@ -151,7 +151,7 @@ func TestBridgeRunsOnlyValidatedUserMutationThroughFixedCommand(t *testing.T) {
 	if runtime.GOOS == "windows" { t.Skip("Unix process permissions required") }
 	command := filepath.Join(t.TempDir(), "manager-command")
 	script := `#!/bin/sh
-cat >/dev/null
+cat >"$0.input"
 echo '{"ok":true,"username":"alice"}'
 `
 	if err := os.WriteFile(command, []byte(script), 0700); err != nil { t.Fatal(err) }
@@ -183,10 +183,14 @@ echo '{"ok":true,"username":"alice"}'
 	var status map[string]string
 	if err := json.Unmarshal(statusData, &status); err != nil { t.Fatal(err) }
 	if status["status"] != "succeeded" { t.Fatalf("user operation did not succeed: %+v", status) }
-	policy, exists, err := b.readUserPolicy("alice")
-	if err != nil || !exists || policy.TrafficLimitBytes != 1024 || policy.ExpiresAt != "2030-01-01T00:00:00Z" {
-		t.Fatalf("user policy was not persisted: %+v, exists=%v, err=%v", policy, exists, err)
+	raw,err:=os.ReadFile(command+".input")
+	var forwarded request
+	var payload userChangePayload
+	if err!=nil || json.Unmarshal(raw,&forwarded)!=nil || json.Unmarshal(forwarded.Payload,&payload)!=nil ||
+		payload.TrafficLimitBytes!=1024 || payload.ExpiresAt!="2030-01-01T00:00:00Z" {
+		t.Fatal("policy missing from transaction")
 	}
+	if _,exists,err:=b.readUserPolicy("alice");err!=nil || exists { t.Fatal("bridge mutated policy outside transaction") }
 	if err := validateManagerCommand(command); err != nil { t.Fatalf("safe manager command rejected: %v", err) }
 }
 
@@ -643,5 +647,29 @@ func TestUserPresenceFromTrafficSnapshot(t *testing.T) {
 			!d.LastSeen.Equal(old) || d.UsedBytes != 123 {
 			t.Errorf("%s: unexpected presence or history: %+v", name, d)
 		}
+	}
+}
+
+func TestOperationProgressAndTiming(t *testing.T) {
+	r := newOperationRegistry()
+	r.jobs["a"] = operationRecord{Status:"running"}
+	sink:=progressSink{reg:r,id:"a"}
+	_,_ = sink.Write([]byte("NP_PHA"))
+	_,_ = sink.Write([]byte("SE=export\nNP_PHASE=secret-value\nother output\n"))
+	if r.jobs["a"].Phase!="export" { t.Fatal("unexpected progress token") }
+	var out bytes.Buffer
+	logChangeDuration(&out,"users.list",true,time.Second)
+	logChangeDuration(&out,"users.edit",true,time.Second)
+	logChangeDuration(&out,"unexpected\\nsecret",false,time.Second)
+	logChangeDuration(&out,"users.update",true,38*time.Millisecond)
+	if out.String()!="manager operation=users.update status=succeeded elapsed_ms=38\n" {
+		t.Fatal("duplicate, invalid or missing command durations")
+	}
+	for i:=1;i<128;i++ {
+		r.jobs[fmt.Sprint(i)] = operationRecord{Status:"succeeded",Created:time.Unix(int64(i),0)}
+	}
+	r.makeRoom()
+	if _,old:=r.jobs["1"];old || len(r.jobs)!=127 || r.jobs["a"].Status!="running" {
+		t.Fatal("history did not retire only the oldest completed job")
 	}
 }

@@ -77,74 +77,6 @@ const modes = [
   { value: "balance", label: "По очереди" },
   { value: "urltest", label: "По задержке" },
 ];
-export async function assignNewUserExit(user: string, value: string) {
-  const { draft } = await $<Snapshot>(url);
-  if (!targets(draft.Config).includes(value)) throw Error("Маршрут недоступен");
-  await post<Draft>(url, {
-    ...draft,
-    Config: assign(draft.Config, user, value),
-  });
-}
-
-export function UserExit({ user }: { user?: string }) {
-  const [draft, set] = useState<Draft>(),
-    [busy, wait] = useState(false);
-  useEffect(() => {
-    let active = true;
-    set(undefined);
-    $<Snapshot>(url)
-      .then((r) => {
-        if (active) set(r.draft);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [user]);
-  if (!draft)
-    return (
-      <Typography.Text type="secondary">
-        Настройки маршрута недоступны
-      </Typography.Text>
-    );
-  const c = draft.Config;
-  const choices = [
-    { value: "", label: "По правилам сервера" },
-    ...options(targets(c)),
-  ];
-  const label = "Исходящее подключение";
-  if (user === undefined)
-    return (
-      <Form.Item label={label} name="outbound" initialValue="">
-        <Select options={choices} />
-      </Form.Item>
-    );
-  return (
-    <Form.Item label={label}>
-      <Select
-        disabled={busy}
-        value={Object.hasOwn(c.Users, user) ? c.Users[user] : ""}
-        options={choices}
-        onChange={async (value) => {
-          wait(true);
-          try {
-            set(
-              await post<Draft>(url, {
-                ...draft,
-                Config: assign(c, user, value),
-              }),
-            );
-            message.success("Маршрут сохранён");
-          } catch (e) {
-            message.error(String(e));
-          } finally {
-            wait(false);
-          }
-        }}
-      />
-    </Form.Item>
-  );
-}
 export default function ServerRouting() {
   const [tab, select] = useState("client");
   return (
@@ -248,7 +180,11 @@ function Editor() {
         ) {
           show(
             row.Online
-              ? exitProbeSummary(row, draft?.Config.Exits.find((e) => e.Name === name)?.Endpoint ?? "")
+              ? exitProbeSummary(
+                  row,
+                  draft?.Config.Exits.find((e) => e.Name === name)?.Endpoint ??
+                    "",
+                )
               : probeFailure(
                   row.Error,
                   draft?.Config.Exits.find((e) => e.Name === name)?.Endpoint ??
@@ -309,25 +245,50 @@ function Editor() {
   };
   const begin = (e?: Exit, type = "naive") => {
     const retired = e?.Type === "retired";
-    if (e && retired) e = { ...emptyExit(warpPlus), Name: e.Name, Disabled: true };
+    if (e && retired)
+      e = { ...emptyExit(warpPlus), Name: e.Name, Disabled: true };
     loadedKey.current = "";
     setPublic(e ? draftPublic.current.get(e) || "" : "");
     keyFail("");
     setManual(false);
-    if (e && !e.Secret && ["naive", "https", "socks5"].includes(e.Type) &&
-        saved.some(row => row.Name === e.Name && row.Type === e.Type &&
-          row.Endpoint === e.Endpoint && row.Username === e.Username)) {
+    if (
+      e &&
+      !e.Secret &&
+      ["naive", "https", "socks5"].includes(e.Type) &&
+      saved.some(
+        (row) =>
+          row.Name === e.Name &&
+          row.Type === e.Type &&
+          row.Endpoint === e.Endpoint &&
+          row.Username === e.Username,
+      )
+    ) {
       const { Name, Type, Endpoint, Username } = e;
       fetchingKeys(true);
-      post<{Secret: string}>(url + "/password", {
-        Name, Type, Endpoint, Username, Revision: draft.Revision,
-      }).then(({ Secret }) => {
-        loadedKey.current = Secret;
-        edit({ ...e, Secret });
-      }).catch(() => keyFail("Не удалось загрузить пароль. Закройте окно и обновите список."))
+      post<{ Secret: string }>(url + "/password", {
+        Name,
+        Type,
+        Endpoint,
+        Username,
+        Revision: draft.Revision,
+      })
+        .then(({ Secret }) => {
+          loadedKey.current = Secret;
+          edit({ ...e, Secret });
+        })
+        .catch(() =>
+          keyFail(
+            "Не удалось загрузить пароль. Закройте окно и обновите список.",
+          ),
+        )
         .finally(() => fetchingKeys(false));
     }
-    if (e && !retired && ["warp", warpPlus, "wireguard"].includes(e.Type) && !e.Secret) {
+    if (
+      e &&
+      !retired &&
+      ["warp", warpPlus, "wireguard"].includes(e.Type) &&
+      !e.Secret
+    ) {
       fetchingKeys(true);
       post<WireGuardResult>("api/outbounds/wireguard", {
         Name: e.Name,
@@ -351,7 +312,8 @@ function Editor() {
     paste("");
     edit(e || emptyExit(type));
   };
-  const isWG = editing && ["warp", warpPlus, "wireguard"].includes(editing.Type);
+  const isWG =
+    editing && ["warp", warpPlus, "wireguard"].includes(editing.Type);
   const exits = (warp: boolean) => (
     <Space direction="vertical" style={{ width: "100%" }}>
       {warp && (
@@ -387,20 +349,23 @@ function Editor() {
             title: "Вкл.",
             width: "7%",
             align: "center",
-            render: (_, e) => e.Name === "direct" || e.Type === "retired" ? "—" : (
-              <Switch
-                size="small"
-                aria-label={`Включить ${e.Name}`}
-                checked={!e.Disabled}
-                onChange={(v) =>
-                  update({
-                    Exits: c.Exits.map((x) =>
-                      x === e ? { ...x, Disabled: !v } : x,
-                    ),
-                  })
-                }
-              />
-            ),
+            render: (_, e) =>
+              e.Name === "direct" || e.Type === "retired" ? (
+                "—"
+              ) : (
+                <Switch
+                  size="small"
+                  aria-label={`Включить ${e.Name}`}
+                  checked={!e.Disabled}
+                  onChange={(v) =>
+                    update({
+                      Exits: c.Exits.map((x) =>
+                        x === e ? { ...x, Disabled: !v } : x,
+                      ),
+                    })
+                  }
+                />
+              ),
           },
           {
             title: "Тип",
@@ -409,14 +374,23 @@ function Editor() {
             ellipsis: true,
             render: (value: string, e) => {
               if (value === "retired") return "Нужна настройка";
-              if (value !== "naive") return names[types.indexOf(value)] || value;
-              const mode = e.Transport === "auto" ? "Авто" : e.Transport === "h3" ? "HTTP/3" : "HTTP/2";
+              if (value !== "naive")
+                return names[types.indexOf(value)] || value;
+              const mode =
+                e.Transport === "auto"
+                  ? "Авто"
+                  : e.Transport === "h3"
+                    ? "HTTP/3"
+                    : "HTTP/2";
               const last = stats[e.Name]?.LastTransport;
               return (
                 <Space direction="vertical" size={0}>
                   <span>NaiveProxy · {mode}</span>
                   {last && !exitNeedsApply(e, saved) && (
-                    <small>Последнее соединение · {last === "h3" ? "HTTP/3" : "HTTP/2"}</small>
+                    <small>
+                      Последнее соединение ·{" "}
+                      {last === "h3" ? "HTTP/3" : "HTTP/2"}
+                    </small>
                   )}
                 </Space>
               );
@@ -457,26 +431,55 @@ function Editor() {
                 if (ip) return ip;
                 if (!error) return "—";
                 if (error === "disabled") return "Отключён";
-                const label = error === "timeout" ? "Тайм-аут" :
-                  error === "trace_eof" ? "Обрыв" : error === "tls" ? "Ошибка TLS" :
-                  error.startsWith("cronet_") ? error.slice(7) :
-                  error === "peer_dns" ? "DNS узла" : error === "peer_acl" ? "ACL узла" :
-                  error.startsWith("http_") ? "HTTP " + error.slice(5) : "Нет ответа";
+                const label =
+                  error === "timeout"
+                    ? "Тайм-аут"
+                    : error === "trace_eof"
+                      ? "Обрыв"
+                      : error === "tls"
+                        ? "Ошибка TLS"
+                        : error.startsWith("cronet_")
+                          ? error.slice(7)
+                          : error === "peer_dns"
+                            ? "DNS узла"
+                            : error === "peer_acl"
+                              ? "ACL узла"
+                              : error.startsWith("http_")
+                                ? "HTTP " + error.slice(5)
+                                : "Нет ответа";
                 const detail = probeFailure(error, e.Endpoint);
-                return <Tooltip title={detail}><Typography.Text tabIndex={0} type="warning" aria-label={detail} underline>{label}</Typography.Text></Tooltip>;
+                return (
+                  <Tooltip title={detail}>
+                    <Typography.Text
+                      tabIndex={0}
+                      type="warning"
+                      aria-label={detail}
+                      underline
+                    >
+                      {label}
+                    </Typography.Text>
+                  </Tooltip>
+                );
               };
               return (
-                <Space direction="vertical" size={0} style={{ maxWidth: "100%", overflowWrap: "anywhere" }}>
+                <Space
+                  direction="vertical"
+                  size={0}
+                  style={{ maxWidth: "100%", overflowWrap: "anywhere" }}
+                >
                   {s.PeerIP && <small>IP узла · {s.PeerIP}</small>}
                   <span>IPv4 · {address(s.IP, s.Error4)}</span>
                   <span>IPv6 · {address(s.IPv6, s.Error6)}</span>
-                  {s.DNS4 && <small>DoH · IPv4 {s.DNS4 === "ok" ? "✓" : "×"} · IPv6 {s.DNS6 === "ok" ? "✓" : "×"}</small>}
+                  {s.DNS4 && (
+                    <small>
+                      DoH · IPv4 {s.DNS4 === "ok" ? "✓" : "×"} · IPv6{" "}
+                      {s.DNS6 === "ok" ? "✓" : "×"}
+                    </small>
+                  )}
                   <small>
                     {s.Country}
                     {s.ASN ? " · AS" + s.ASN : ""}
-                    {warp
-                        ? " · WARP " + s.Warp
-                        : ""}
+                    {warp ? " · WARP " + s.Warp : ""}
                   </small>
                 </Space>
               );
@@ -518,12 +521,16 @@ function Editor() {
                 </Button>
                 {e.Name !== "direct" && (
                   <>
-                    <Button size="small" onClick={() => begin(e)}>Изменить</Button>
+                    <Button size="small" onClick={() => begin(e)}>
+                      Изменить
+                    </Button>
                     <Popconfirm
                       title="Удалить подключение?"
                       onConfirm={() => remove(e.Name)}
                     >
-                      <Button size="small" danger>Удалить</Button>
+                      <Button size="small" danger>
+                        Удалить
+                      </Button>
                     </Popconfirm>
                   </>
                 )}
@@ -561,7 +568,9 @@ function Editor() {
                 ? "info"
                 : result === "Проверка пройдена"
                   ? "success"
-                  : result.startsWith("Выход доступен") ? "warning" : "error"
+                  : result.startsWith("Выход доступен")
+                    ? "warning"
+                    : "error"
             }
             message={
               <span role="status">
@@ -572,8 +581,11 @@ function Editor() {
         );
       })}
       <Typography.Text type="secondary">
-        Выходные адреса проверяются через Cloudflare Trace. Для IPv6 каскада резервная проверка идёт через api6.ipify.org. Наведите на ошибку IPv4 или IPv6, чтобы увидеть причину. Для каскада отдельно проверяется Cloudflare DNS через HTTPS.
-        Счётчики сбрасываются при изменении профиля или перезапуске.
+        Выходные адреса проверяются через Cloudflare Trace. Для IPv6 каскада
+        резервная проверка идёт через api6.ipify.org. Наведите на ошибку IPv4
+        или IPv6, чтобы увидеть причину. Для каскада отдельно проверяется
+        Cloudflare DNS через HTTPS. Счётчики сбрасываются при изменении профиля
+        или перезапуске.
       </Typography.Text>
     </Space>
   );
@@ -883,7 +895,11 @@ function Editor() {
                 label={
                   isWG ? "Профиль WireGuard · один Peer" : "Ссылка NaiveProxy"
                 }
-                extra={editing.Type === "naive" ? "Поддерживаются naive+https и naive+quic. После импорта можно изменить транспорт." : undefined}
+                extra={
+                  editing.Type === "naive"
+                    ? "Поддерживаются naive+https и naive+quic. После импорта можно изменить транспорт."
+                    : undefined
+                }
               >
                 <Input.TextArea
                   autoComplete="off"
@@ -915,168 +931,208 @@ function Editor() {
                 message="SOCKS5 не шифрует пароли. Используйте только доверенную сеть."
               />
             )}
-              <>
-                <Form.Item label="Адрес узла и порт">
+            <>
+              <Form.Item label="Адрес узла и порт">
+                <Input
+                  value={editing.Endpoint}
+                  placeholder="host.example:443"
+                  onChange={(e) =>
+                    edit({
+                      ...editing,
+                      Endpoint: e.target.value.trim(),
+                      ...(!isWG &&
+                      editing.Secret === loadedKey.current &&
+                      editing.Endpoint !== e.target.value.trim()
+                        ? { Secret: "" }
+                        : {}),
+                    })
+                  }
+                />
+              </Form.Item>
+              {isWG ? (
+                <>
+                  <Form.Item label="Адреса интерфейса с префиксом">
+                    <Input
+                      value={editing.Addresses}
+                      onChange={(e) =>
+                        edit({ ...editing, Addresses: e.target.value })
+                      }
+                    />
+                  </Form.Item>
+                  <Form.Item label="Публичный ключ узла">
+                    <Input
+                      value={editing.PublicKey}
+                      onChange={(e) =>
+                        edit({ ...editing, PublicKey: e.target.value })
+                      }
+                    />
+                  </Form.Item>
+                </>
+              ) : (
+                <Form.Item label="Логин">
                   <Input
-                    value={editing.Endpoint}
-                    placeholder="host.example:443"
+                    value={editing.Username}
                     onChange={(e) =>
-                      edit({ ...editing, Endpoint: e.target.value.trim(),
-                        ...(!isWG && editing.Secret === loadedKey.current && editing.Endpoint !== e.target.value.trim() ? { Secret: "" } : {}) })
+                      edit({
+                        ...editing,
+                        Username: e.target.value,
+                        ...(editing.Secret === loadedKey.current &&
+                        editing.Username !== e.target.value
+                          ? { Secret: "" }
+                          : {}),
+                      })
                     }
                   />
                 </Form.Item>
-                {isWG ? (
-                  <>
-                    <Form.Item label="Адреса интерфейса с префиксом">
-                      <Input
-                        value={editing.Addresses}
-                        onChange={(e) =>
-                          edit({ ...editing, Addresses: e.target.value })
-                        }
-                      />
-                    </Form.Item>
-                    <Form.Item label="Публичный ключ узла">
-                      <Input
-                        value={editing.PublicKey}
-                        onChange={(e) =>
-                          edit({ ...editing, PublicKey: e.target.value })
-                        }
-                      />
-                    </Form.Item>
-                  </>
-                ) : (
-                  <Form.Item label="Логин">
+              )}
+              {isWG && (
+                <>
+                  <Form.Item
+                    label="AllowedIPs"
+                    extra="Сети через запятую. Адреса вне этих сетей недоступны через этот туннель."
+                  >
                     <Input
-                      value={editing.Username}
-                      onChange={(e) =>
-                        edit({ ...editing, Username: e.target.value,
-                          ...(editing.Secret === loadedKey.current && editing.Username !== e.target.value ? { Secret: "" } : {}) })
+                      aria-label="AllowedIPs"
+                      value={editing.AllowedIPs ?? "0.0.0.0/0, ::/0"}
+                      onChange={(event) =>
+                        edit({ ...editing, AllowedIPs: event.target.value })
                       }
                     />
                   </Form.Item>
-                )}
-                {isWG && (
-                  <>
+                  <Space align="start" wrap>
+                    <Form.Item label="MTU · байт" extra="1280–9000">
+                      <InputNumber
+                        aria-label="MTU"
+                        controls={false}
+                        keyboard={false}
+                        min={1280}
+                        max={9000}
+                        precision={0}
+                        value={editing.MTU === undefined ? 1280 : editing.MTU}
+                        onChange={(n) => edit({ ...editing, MTU: n })}
+                      />
+                    </Form.Item>
                     <Form.Item
-                      label="AllowedIPs"
-                      extra="Сети через запятую. Адреса вне этих сетей недоступны через этот туннель."
+                      label="PersistentKeepalive · сек"
+                      extra="0 отключает отправку"
                     >
-                      <Input
-                        aria-label="AllowedIPs"
-                        value={editing.AllowedIPs ?? "0.0.0.0/0, ::/0"}
-                        onChange={(event) =>
-                          edit({ ...editing, AllowedIPs: event.target.value })
+                      <InputNumber
+                        aria-label="PersistentKeepalive"
+                        controls={false}
+                        keyboard={false}
+                        min={0}
+                        max={65535}
+                        precision={0}
+                        value={
+                          editing.PersistentKeepalive === undefined
+                            ? 25
+                            : editing.PersistentKeepalive
+                        }
+                        onChange={(n) =>
+                          edit({ ...editing, PersistentKeepalive: n })
                         }
                       />
                     </Form.Item>
-                    <Space align="start" wrap>
-                      <Form.Item label="MTU · байт" extra="1280–9000">
-                        <InputNumber
-                          aria-label="MTU"
-                          controls={false}
-                          keyboard={false}
-                          min={1280}
-                          max={9000}
-                          precision={0}
-                          value={editing.MTU === undefined ? 1280 : editing.MTU}
-                          onChange={(n) => edit({ ...editing, MTU: n })}
-                        />
-                      </Form.Item>
-                      <Form.Item
-                        label="PersistentKeepalive · сек"
-                        extra="0 отключает отправку"
-                      >
-                        <InputNumber
-                          aria-label="PersistentKeepalive"
-                          controls={false}
-                          keyboard={false}
-                          min={0}
-                          max={65535}
-                          precision={0}
-                          value={
-                            editing.PersistentKeepalive === undefined
-                              ? 25
-                              : editing.PersistentKeepalive
-                          }
-                          onChange={(n) =>
-                            edit({ ...editing, PersistentKeepalive: n })
-                          }
-                        />
-                      </Form.Item>
-                    </Space>
-                    {tunnelError(editing) && (
-                      <Alert type="error" message={tunnelError(editing)} />
-                    )}
-                  </>
-                )}
-                {isWG && clientPublic && (
-                  <Form.Item label="Публичный ключ клиента">
-                    <Input readOnly value={clientPublic} />
-                  </Form.Item>
-                )}
-                <Form.Item label={isWG ? "Приватный ключ" : "Пароль"}>
-                  {isWG ? (
-                    <Input
-                      autoComplete="off"
-                      value={editing.Secret}
-                      onChange={(e) => {
-                        setPublic("");
-                        edit({ ...editing, Secret: e.target.value.trim() });
-                      }}
-                    />
-                  ) : (
-                    <Input
-                      autoComplete="off"
-                      spellCheck={false}
-                      placeholder={original ? "Пусто — сохранить для прежнего узла" : ""}
-                      value={editing.Secret}
-                      onChange={(e) =>
-                        edit({ ...editing, Secret: e.target.value })
-                      }
-                    />
+                  </Space>
+                  {tunnelError(editing) && (
+                    <Alert type="error" message={tunnelError(editing)} />
                   )}
+                </>
+              )}
+              {isWG && clientPublic && (
+                <Form.Item label="Публичный ключ клиента">
+                  <Input readOnly value={clientPublic} />
                 </Form.Item>
-                {editing.Type === "naive" && (
-                  <>
-                    <Form.Item
-                      label="Транспорт каскада"
-                      extra={editing.Transport === "auto"
+              )}
+              <Form.Item label={isWG ? "Приватный ключ" : "Пароль"}>
+                {isWG ? (
+                  <Input
+                    autoComplete="off"
+                    value={editing.Secret}
+                    onChange={(e) => {
+                      setPublic("");
+                      edit({ ...editing, Secret: e.target.value.trim() });
+                    }}
+                  />
+                ) : (
+                  <Input
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder={
+                      original ? "Пусто — сохранить для прежнего узла" : ""
+                    }
+                    value={editing.Secret}
+                    onChange={(e) =>
+                      edit({ ...editing, Secret: e.target.value })
+                    }
+                  />
+                )}
+              </Form.Item>
+              {editing.Type === "naive" && (
+                <>
+                  <Form.Item
+                    label="Транспорт каскада"
+                    extra={
+                      editing.Transport === "auto"
                         ? "Сначала HTTP/3. Если QUIC недоступен, подключение пойдёт по HTTP/2 к тому же узлу."
                         : editing.Transport === "h3"
                           ? "На следующем сервере включите HTTP/3 и разрешите UDP на порту узла. Переход на TCP отключён."
-                          : "Соединение с узлом по TCP. Для существующих подключений это режим по умолчанию."}
-                    >
-                      <Select
-                        aria-label="Транспорт каскада"
-                        value={editing.Transport ?? "h2"}
-                        options={[
-                          { value: "h2", label: "HTTP/2 · TCP" },
-                          { value: "h3", label: "HTTP/3 · QUIC" },
-                          { value: "auto", label: "Авто · HTTP/3 → HTTP/2" },
-                        ]}
-                        onChange={(v: NonNullable<Exit["Transport"]>) => edit({ ...editing, Transport: v })}
+                          : "Соединение с узлом по TCP. Для существующих подключений это режим по умолчанию."
+                    }
+                  >
+                    <Select
+                      aria-label="Транспорт каскада"
+                      value={editing.Transport ?? "h2"}
+                      options={[
+                        { value: "h2", label: "HTTP/2 · TCP" },
+                        { value: "h3", label: "HTTP/3 · QUIC" },
+                        { value: "auto", label: "Авто · HTTP/3 → HTTP/2" },
+                      ]}
+                      onChange={(v: NonNullable<Exit["Transport"]>) =>
+                        edit({ ...editing, Transport: v })
+                      }
+                    />
+                  </Form.Item>
+                  <Space size="large" wrap>
+                    <Form.Item label="UoT v2">
+                      <Switch
+                        aria-label="UoT v2"
+                        checked={editing.UOT === 2}
+                        onChange={(on) =>
+                          edit({ ...editing, UOT: on ? 2 : undefined })
+                        }
                       />
                     </Form.Item>
-                    <Space size="large" wrap>
-                      <Form.Item label="UoT v2">
-                        <Switch aria-label="UoT v2" checked={editing.UOT === 2}
-                          onChange={on => edit({ ...editing, UOT: on ? 2 : undefined })} />
+                    <Form.Item label="Padding">
+                      <Switch
+                        aria-label="Padding"
+                        checked={!editing.DisablePadding}
+                        onChange={(on) =>
+                          edit({ ...editing, DisablePadding: !on || undefined })
+                        }
+                      />
+                    </Form.Item>
+                    {editing.Transport !== "h3" && (
+                      <Form.Item
+                        label={
+                          editing.Transport === "auto"
+                            ? "TFO для HTTP/2"
+                            : "TFO"
+                        }
+                      >
+                        <Switch
+                          aria-label="TFO"
+                          checked={!!editing.TFO}
+                          onChange={(on) =>
+                            edit({ ...editing, TFO: on || undefined })
+                          }
+                        />
                       </Form.Item>
-                      <Form.Item label="Padding">
-                        <Switch aria-label="Padding" checked={!editing.DisablePadding}
-                          onChange={on => edit({ ...editing, DisablePadding: !on || undefined })} />
-                      </Form.Item>
-                      {editing.Transport !== "h3" && (
-                      <Form.Item label={editing.Transport === "auto" ? "TFO для HTTP/2" : "TFO"}>
-                        <Switch aria-label="TFO" checked={!!editing.TFO}
-                          onChange={on => edit({ ...editing, TFO: on || undefined })} />
-                      </Form.Item>
-                      )}
-                    </Space>
-                  </>
-                )}
-              </>
+                    )}
+                  </Space>
+                </>
+              )}
+            </>
           </Form>
         )}
       </Modal>

@@ -181,6 +181,7 @@ func (s socket) cli(op string, args []string) error {
 			return invalid
 		}
 		deadline := time.Now().Add(15 * time.Minute)
+		delay := 200*time.Millisecond
 		for {
 			if time.Now().After(deadline) {
 				return errors.New("operation timeout")
@@ -195,7 +196,8 @@ func (s socket) cli(op string, args []string) error {
 			if result["status"] == "failed" {
 				return fmt.Errorf("operation failed: %v", result["error"])
 			}
-			time.Sleep(time.Second)
+			time.Sleep(delay)
+			if delay<time.Second { delay=min(time.Second,delay*2) }
 		}
 	}
 	fmt.Println("Операция выполнена.")

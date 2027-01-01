@@ -2,7 +2,7 @@ import React,{useState} from "react";
 import {Button,Card,Collapse,Descriptions,Form,Input,InputNumber,Modal,Radio,Space,Switch,Table,Tag,Typography} from "antd";
 import {EditOutlined,SafetyCertificateOutlined} from "@ant-design/icons";
 import type {ClientOptions,Status,Conn,ConnectionDiagnostics,ConnectionTLSDetails,ConnectionUpdate} from "../../shared/models";
-type Props={status?:Status;connections:Conn[];diagnostic?:ConnectionDiagnostics;onCheckTLS:()=>void;onUpdateConnection:(values:ConnectionUpdate)=>void};
+type Props={status?:Status;connections:Conn[];diagnostic?:ConnectionDiagnostics;onCheckTLS:()=>void;onUpdateConnection:(values:ConnectionUpdate,progress:(label:string)=>void)=>Promise<boolean>};
 const date=(v?:string)=>v?new Date(v).toLocaleString("ru-RU"):"—";
 export function CertificateCard({title,data}:{title:string;data?:ConnectionTLSDetails}){
  if(!data)return <Card size="small" title={title}><Typography.Text type="secondary">Нажмите «Проверить TLS», чтобы получить данные сертификата.</Typography.Text></Card>;
@@ -41,7 +41,15 @@ export default function ConnectionsPage({status,connections,diagnostic,onCheckTL
  const openEdit=()=>{
  const c=status?.client;
  form.setFieldsValue({listen_port:status?.listen_port||connections[0]?.port||443,user_agent:c?.user_agent??"sing-box",keepalive:(c?.keepalive??-1)<0?null:c?.keepalive,mtu:c?.mtu||null,quic:c?.quic??false,bbr:c?.bbr??true,uot:status?.uot??false,tfo:status?.tfo??true,http3:status?.http3?"true":"false"});setEditOpen(true)};
- const save=(v:ClientOptions & {listen_port:number;http3:string;uot:boolean;tfo:boolean})=>{onUpdateConnection({listen_port:v.listen_port,client:{user_agent:(v.user_agent??"").trim(),keepalive:v.keepalive??-1,mtu:v.mtu??0,quic:v.http3==="true"&&v.quic,bbr:v.bbr},domain:status?.domain||connections[0]?.domain||"",uot:v.uot,tfo:v.tfo,http3:v.http3==="true"});setEditOpen(false)};
+ const [saving,setSaving]=useState(false),[phase,setPhase]=useState("");
+ const save=async(v:ClientOptions & {listen_port:number;http3:string;uot:boolean;tfo:boolean})=>{
+  if(saving)return;
+  setSaving(true);setPhase("Сохранение…");
+  try{
+   const applied=await onUpdateConnection({listen_port:v.listen_port,client:{user_agent:(v.user_agent??"").trim(),keepalive:v.keepalive??-1,mtu:v.mtu??0,quic:v.http3==="true"&&v.quic,bbr:v.bbr},domain:status?.domain||connections[0]?.domain||"",uot:v.uot,tfo:v.tfo,http3:v.http3==="true"},setPhase);
+   if(applied)setEditOpen(false);
+  }finally{setSaving(false)}
+ };
  return <><div className="page-heading"><div><Typography.Title level={3}>Домены и Self-SNI</Typography.Title><Typography.Text type="secondary">Проверка DNS и настройка SNI-профилей</Typography.Text></div></div>
  <Card className="atlas-table-card"><div className="atlas-table-toolbar"><div><strong>Настроенные подключения</strong><small>Домены, транспорт и TLS</small></div></div><Table scroll={{x:850}} rowKey="key" dataSource={rows} pagination={false} columns={[
  {title:"Домен подключения",dataIndex:"domain",render:(v:string)=><Typography.Text strong>{v}</Typography.Text>},
@@ -57,8 +65,10 @@ export default function ConnectionsPage({status,connections,diagnostic,onCheckTL
  <CertificateCard title="Домен Probe Resistance" data={diagnostic?.probe}/>
  </Space>
  </Modal>
- <Modal title="Изменить подключение" open={editOpen} onCancel={()=>setEditOpen(false)} onOk={()=>form.submit()} okText="Применить изменения" width={560} styles={{body:{maxHeight:"65vh",overflowY:"auto",paddingRight:8}}}>
- <Form form={form} layout="vertical" onValuesChange={v=>{if(v.http3==="false") form.setFieldValue("quic",false)}} onFinish={save}>
+ <Modal title="Изменить подключение" open={editOpen} closable={!saving} keyboard={!saving} maskClosable={!saving}
+  confirmLoading={saving} cancelButtonProps={{disabled:saving}} onCancel={()=>{if(!saving)setEditOpen(false)}}
+  onOk={()=>{if(!saving)form.submit()}} okText={saving?phase:"Применить изменения"} width={560} styles={{body:{maxHeight:"65vh",overflowY:"auto",paddingRight:8}}}>
+ <Form form={form} disabled={saving} layout="vertical" onValuesChange={v=>{if(v.http3==="false") form.setFieldValue("quic",false)}} onFinish={save}>
  <Typography.Paragraph type="secondary">Изменение DNS-записей доступно только через CLI.</Typography.Paragraph>
  <Form.Item name="http3" label="Тип подключения" rules={[{required:true}]}><Radio.Group className="atlas-choice-group"><Radio value="false"><span><strong>HTTPS / HTTP/2</strong><small>Подключение по TCP и TLS</small></span></Radio><Radio value="true"><span><strong>HTTP/2 + HTTP/3</strong><small>Дополнительная поддержка QUIC</small></span></Radio></Radio.Group></Form.Item>
  <Form.Item name="listen_port" label="Порт подключения" extra="Общий порт прокси и панели. При смене порта обновите ссылки и подписки. Заранее разрешите новый порт в firewall провайдера." rules={[{required:true,type:"integer",min:1,max:65535,message:"Введите целое число от 1 до 65535"},{validator:(_,v)=>v===80||v===8787?Promise.reject(new Error("Порты 80 и 8787 зарезервированы")):Promise.resolve()}]}>
@@ -82,7 +92,7 @@ export default function ConnectionsPage({status,connections,diagnostic,onCheckTL
  <Form.Item name="mtu" label="MTU клиентского TUN, байты" extra="1280–9000. Пустое поле оставляет выбор клиенту." rules={[{type:"integer",min:1280,max:9000,message:"Введите целое число от 1280 до 9000"}]}>
  <InputNumber controls={false} style={{width:"100%"}} placeholder="Автоматически"/>
  </Form.Item>
- <Typography.Text type="secondary">Caddy перезапустится только при изменении серверной конфигурации.</Typography.Text>
+ <Typography.Text type="secondary">Клиентские параметры не требуют перезапуска. При изменении серверных настроек панель проверит доступность Caddy.</Typography.Text>
  </Form>
  </Modal>
  </>;

@@ -6,6 +6,7 @@ import os
 import re
 from pathlib import Path
 import shutil
+import socket
 import socketserver
 import threading
 import subprocess
@@ -415,7 +416,8 @@ apply_firewall
         self.assertNotIn("protocols h1 h2 h3", config)
         self.assertIn(":443, proxy.example.com, probe.example.com {", config)
         self.assertNotIn(":443, proxy.example.com {", config)
-        self.assertIn("admin off", config)
+        self.assertIn("admin unix//run/naiveproxy-live/admin.sock|0600", config)
+        self.assertIn("grace_period 20s", config)
         self.assertNotIn("admin 127.0.0.1", config)
         self.assertEqual(config.count("basic_auth "), 2)
         self.assertIn('basic_auth "alice" "Abcdefghijk1_234"', config)
@@ -1200,6 +1202,15 @@ apply_firewall
             (path / "present.list").write_text("config\n")
             if name != "transaction-20261205T010101Z-abcdef":
                 (path / "status").write_text("committed\n")
+        old = root / "panel-users-transaction-20261202T010101Z-abcdef"
+        old.mkdir(mode=0o700)
+        (old/"payload").mkdir(mode=0o700)
+        files = ["panel-users","panel-user-policy","panel-settings","panel-caddyfile"]
+        (old/"service.state").write_text("service_active=1\n")
+        (old/"status").write_text("committed\n")
+        (old/"present.list").write_text("\n".join(files)+"\n")
+        for item in files:
+            (old/"payload"/item).write_text("snapshot")
         marker = self.temp / "transaction.json"
         code = (
             f"export NAIVEPROXY_MANAGER_SOURCE_ONLY=1; source {to_msys(SCRIPT)!r}; "
@@ -1207,6 +1218,7 @@ apply_firewall
             f"CURRENT_BACKUP={to_msys(root / names[-1])!r}; LOCK_ACQUIRED=1; "
             'touch "$TRANSACTION_FILE"; '
             'if prune_completed_update_snapshots; then exit 10; fi; '
+            f"test -d {to_msys(old)!r} || exit 11; "
             'rm "$TRANSACTION_FILE"; prune_completed_update_snapshots "$CURRENT_BACKUP"; '
             'prune_completed_update_snapshots'
         )
@@ -1316,6 +1328,121 @@ apply_firewall
         result = subprocess.run([str(BASH), "-lc", code], capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stdout.splitlines(), ["v2.11.4", "v2.11.4"])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "uses /proc/PID/exe")
+    def test_skip_restart_only_for_unchanged_live_services(self) -> None:
+        sock = self.temp / "panel.sock"
+        code = r"""
+export NAIVEPROXY_MANAGER_SOURCE_ONLY=1
+source "$1"
+CURRENT_BACKUP="$2/backup"
+old="$CURRENT_BACKUP/payload"
+CONFIG_DIR="$2/config"
+SERVICE_FILE="$2/unit"
+PANEL_SERVICE_FILE="$2/panel-unit"
+BRIDGE_SERVICE_FILE="$2/bridge-unit"
+BRIDGE_SOCKET_PATH="$2/panel.sock"
+CADDY_CONFIG="$CONFIG_DIR/Caddyfile"
+USERS_FILE="$CONFIG_DIR/users.tsv"
+ADMIN_RECOVERY_PUBLIC_KEY="$CONFIG_DIR/admin-recovery.pub.pem"
+PANEL_AUTH_FILE="$2/panel-state/auth/panel-auth.json"
+mkdir -p "$CONFIG_DIR" "$2/panel-state/auth" "$old"
+for file in "$SERVICE_FILE" "$PANEL_SERVICE_FILE" "$BRIDGE_SERVICE_FILE" "$CADDY_CONFIG" "$USERS_FILE" "$CONFIG_DIR/egress.nft" "$ADMIN_RECOVERY_PUBLIC_KEY" "$PANEL_AUTH_FILE"; do
+  printf initial >"$file"
+done
+cp -a "$2/"{unit,panel-unit,bridge-unit,config,panel-state} "$old/"
+CADDY_BIN=$(readlink "/proc/$$/exe")
+PANEL_BIN="$CADDY_BIN"
+BRIDGE_BIN="$CADDY_BIN"
+SERVICE_WAS_ACTIVE=1
+PANEL_SERVICE_WAS_ACTIVE=1
+BRIDGE_SERVICE_WAS_ACTIVE=1
+test_pid=$$
+systemctl() {
+  case "$1" in
+    show) echo "$test_pid" ;;
+    is-active) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+can_keep_caddy "$CADDY_BIN" || exit 10
+can_keep_manager_service panel || exit 11
+can_keep_manager_service bridge || exit 12
+for file in "$SERVICE_FILE" "$CADDY_CONFIG" "$USERS_FILE" "$CONFIG_DIR/egress.nft"; do
+  printf changed >"$file"
+  if can_keep_caddy "$CADDY_BIN"; then exit 13; fi
+  printf initial >"$file"
+done
+if TLS_MODE=existing can_keep_caddy "$CADDY_BIN"; then exit 14; fi
+if can_keep_caddy /bin/false; then exit 15; fi
+if SERVICE_WAS_ACTIVE=0 can_keep_caddy "$CADDY_BIN"; then exit 16; fi
+if PANEL_BIN=/bin/false can_keep_manager_service panel; then exit 17; fi
+if BRIDGE_SOCKET_PATH="$2/missing" can_keep_manager_service bridge; then exit 18; fi
+printf changed >"$PANEL_AUTH_FILE"
+if can_keep_manager_service panel; then exit 19; fi
+test_pid=0
+if can_keep_caddy "$CADDY_BIN" || can_keep_manager_service bridge; then exit 20; fi
+"""
+        with socket.socket(socket.AF_UNIX) as listener:
+            listener.bind(str(sock))
+            result = subprocess.run([str(BASH), "-c", code, "_", to_msys(SCRIPT), to_msys(self.temp)],
+                                    capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_auto_parallelism_and_verified_tool_cache(self) -> None:
+        code = r"""
+export NAIVEPROXY_MANAGER_SOURCE_ONLY=1
+source "$1"
+[[ $(build_jobs 1000000 8) == 1 && $(build_jobs 2097152 8) == 2 ]]
+[[ $(build_jobs 4194304 8) == 4 && $(build_jobs 8388608 2) == 2 ]]
+CACHE_ROOT="$2/cache"
+mkdir "$CACHE_ROOT"
+calls=0
+download_file() { calls=$((calls+1)); printf hello >"$2"; }
+sha=$(printf hello | sha256sum | cut -d' ' -f1)
+verified_tool example "$2/first" "$sha"
+verified_tool example "$2/second" "$sha"
+[[ $calls == 1 ]]
+printf corrupt >"$CACHE_ROOT/$sha"
+verified_tool example "$2/third" "$sha"
+[[ $calls == 2 && $(cat "$2/third") == hello ]]
+"""
+        result = subprocess.run([str(BASH), "-c", code, "_", to_msys(SCRIPT), to_msys(self.temp)],
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_go_fetch_retries_only_transient_failures(self) -> None:
+        tool = self.temp / "tool"
+        calls = self.temp / "calls"
+        tool.write_text(
+            "#!/bin/bash\n"
+            'echo "$GODEBUG $GOPROXY" >> "$1/calls"\n'
+            'if [[ $2 == timeout ]]; then exec sleep 4; fi\n'
+            'if [[ $2 == recover && $GODEBUG == *http2client=0 ]]; then exit 0; fi\n'
+            'echo "stream error: stream ID 171; INTERNAL_ERROR" >&2\n'
+            'if [[ $2 == checksum ]]; then echo "checksum mismatch" >&2; fi\n'
+            'exit 19\n',
+            encoding="utf-8",
+        )
+        tool.chmod(0o700)
+        for mode, status, count in (("recover", 0, 2), ("network", 19, 2),
+                                    ("checksum", 19, 1), ("timeout", 124, 1)):
+            with self.subTest(mode=mode):
+                calls.write_text("", encoding="utf-8")
+                limit = "0.2s" if mode == "timeout" else "3s"
+                code = (
+                    "export NAIVEPROXY_MANAGER_SOURCE_ONLY=1; "
+                    f"source {to_msys(SCRIPT)!r}; "
+                    "export GODEBUG=netdns=go GOPROXY=https://private.invalid; "
+                    "sleep() { :; }; "
+                    f"run_go_fetch {to_msys(self.temp)!r} test {limit} "
+                    f"{to_msys(tool)!r} {to_msys(self.temp)!r} {mode}"
+                )
+                result = subprocess.run([str(BASH), "-c", code], capture_output=True, text=True, timeout=8)
+                self.assertEqual(result.returncode, status, result.stderr)
+                expected = ["netdns=go https://private.invalid", "netdns=go,http2client=0 https://private.invalid"]
+                self.assertEqual(calls.read_text(encoding="utf-8").splitlines(), expected[:count])
+                self.assertFalse(list(self.temp.glob("go-fetch.*")))
 
     def test_xcaddy_build_passes_private_environment_to_child(self) -> None:
         build = self.temp / "build"
@@ -1781,7 +1908,7 @@ apply_firewall
         self.assertIn("TimeoutStopSec=90s", unit)
         self.assertIn("KillMode=control-group", unit)
         caddy_unit = source.split("render_service_unit() {", 1)[1].split("\n}", 1)[0]
-        self.assertIn("TimeoutStopSec=90s", caddy_unit)
+        self.assertIn("TimeoutStopSec=35s", caddy_unit)
         self.assertIn("KillMode=control-group", caddy_unit)
         self.assertIn("-manager-command ${SELF_INSTALL_PATH}", unit)
         self.assertIn("-clients-dir ${OUTPUT_DIR}", unit)
@@ -1944,7 +2071,7 @@ verify_manifest_drift
             routes,
         )
         self.assertIn('(panelServices{manager: s.manager}).UpdateConnection', handler)
-        self.assertIn('"connection.update": true', client)
+        self.assertRegex(client, r'(?m)^\s*"connection\.update":\s*true,\s*$')
         self.assertIn('case "connection.update":', bridge)
         self.assertIn('b.runConnectionChange(id, encoded)', bridge)
 
@@ -1960,7 +2087,11 @@ verify_manifest_drift
         self.assertIn('"$node_bin" "$npm_bin" test ||', panel_builder)
         self.assertLess(panel_builder.index('"$node_bin" "$npm_bin" test ||'),
                         panel_builder.index('"$node_bin" "$npm_bin" run build'))
-        self.assertIn('verify_download "$node_archive" "$node_sha"', panel_builder)
+        self.assertIn('verified_tool "https://nodejs.org/', panel_builder)
+        self.assertIn('"$node_archive" "$node_sha"', panel_builder)
+        helper = source.split("verified_tool() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn('verify_download "$file" "$digest"', helper)
+        self.assertIn('sha256sum "$cached"', helper)
         self.assertIn("Vite", panel_builder)
         self.assertIn('"$go_bin" test ./... -count=1 ||', panel_builder)
         self.assertLess(panel_builder.index('"$go_bin" test ./... -count=1 ||'),

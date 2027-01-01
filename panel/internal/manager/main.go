@@ -5,6 +5,8 @@ import (
 	"os"
 	"strings"
 
+	"golang.org/x/sys/unix"
+
 	"naiveproxy-panel/internal/clientconfig"
 )
 
@@ -26,6 +28,10 @@ func dispatch(args []string) error {
 	}
 	op, a := args[0], args[1:]
 	switch op {
+	case "write-manifest":
+		return writeManagedManifest(a)
+	case "verify-manifest":
+		return verifyManagedManifest(a)
 	case "basepath":
 		if len(a) == 1 {
 			return basePath(a[0])
@@ -36,6 +42,19 @@ func dispatch(args []string) error {
 		if len(a) == 3 {
 			return panelStatus(a[0], a[1], a[2])
 		}
+	case "user-config":
+		if len(a) != 9 {
+			return invalid
+		}
+		base, err := currentBasePath(a[2])
+		if err != nil {
+			return err
+		}
+		a[2] = base
+		if err := panelStatus(a[0], a[1], a[8]); err != nil {
+			return err
+		}
+		return render(a[:8])
 	case "render":
 		return render(a)
 	case "legacy-clients":
@@ -44,7 +63,14 @@ func dispatch(args []string) error {
 		}
 	case "verify-resources", "stage-resources", "stage-client-resources":
 		return resources(op, a)
+	case "exchange-clients":
+		if len(a) == 2 {
+			return unix.Renameat2(unix.AT_FDCWD, a[0], unix.AT_FDCWD, a[1], unix.RENAME_EXCHANGE)
+		}
 	case "clients":
+		if len(a) == 5 {
+			return clientconfig.RenderIncremental(a[0], a[1], a[2], a[3], a[4])
+		}
 		if len(a) == 3 {
 			return clientconfig.Render(a[0], a[1], a[2])
 		}
@@ -75,8 +101,17 @@ func dispatch(args []string) error {
 		if err = c.stage(a[0], a[1], pw); err != nil {
 			return err
 		}
+		if c.Operation != "users.reset-traffic" {
+			if err = c.saveOptions(a[1] + ".options"); err != nil {
+				return err
+			}
+		}
 		fmt.Printf("%s\n%s\n%s\n", c.Operation, c.Username, c.NewUsername)
 		return nil
+	case "apply-user-options":
+		if len(a) == 3 {
+			return applyUserOptions(a[0], a[1], a[2])
+		}
 	case "move-outbound":
 		if len(a) == 3 {
 			return moveUserKey(a[0], "Users", a[1], a[2])

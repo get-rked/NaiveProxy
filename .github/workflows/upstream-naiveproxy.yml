@@ -27,6 +27,7 @@ jobs:
           go mod tidy
           CGO_ENABLED=0 go test -tags=with_purego ./...
           go test -race -tags=with_purego ./...
+          go test -tags=with_purego -run "^$" -bench "CredentialLookup|ParallelAccounting|OutboundMatch" -benchmem -benchtime=100ms .
       - name: Build Caddy with vendored forwardproxy
         run: |
           go install github.com/caddyserver/xcaddy/cmd/xcaddy@v0.4.5
@@ -72,15 +73,15 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22.14.0'
-      - name: Install ShellCheck and qrencode when missing
+      - name: Install ShellCheck when missing
         run: |
-          if ! command -v shellcheck >/dev/null || ! command -v qrencode >/dev/null; then
+          if ! command -v shellcheck >/dev/null; then
             ubuntu_sources="$RUNNER_TEMP/naiveproxy-apt-sources"
             mkdir -p "$ubuntu_sources"
             cp /etc/apt/sources.list.d/ubuntu.sources "$ubuntu_sources/"
             apt_options=(-o Dir::Etc::sourcelist=/dev/null -o "Dir::Etc::sourceparts=$ubuntu_sources" -o Acquire::Retries=3)
             sudo apt-get "${apt_options[@]}" update
-            sudo apt-get "${apt_options[@]}" install -y shellcheck qrencode
+            sudo apt-get "${apt_options[@]}" install -y shellcheck
           fi
       - name: Test installer panel source and Vite frontend
         run: |
@@ -102,6 +103,7 @@ jobs:
           diff -qr --exclude=dist panel "$source_dir"
           cd "$frontend_dir"
           npm install --no-audit --no-fund --no-progress
+          npm test
           npm run build
           test -s "$source_dir/web/dist/index.html"
           find "$source_dir/web/dist/assets" -maxdepth 1 -type f \( -name '*.js' -o -name '*.css' \) -size +0c | grep -q .
@@ -122,6 +124,7 @@ jobs:
             done
           )
           go test -race ./...
+          go test -run "^$" -bench "IncrementalExport|UserDirectory" -benchmem -benchtime=3x ./internal/clientconfig ./cmd/manager-bridge
           go build -o "$RUNNER_TEMP/naiveproxy-panel-pinned" .
           go build -o "$RUNNER_TEMP/naiveproxy-manager-bridge-pinned" ./cmd/manager-bridge
       - name: Validate generated sing-box profiles with official cores

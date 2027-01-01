@@ -73,8 +73,9 @@ func (b bridge) startDecoyChange(req request)response{
  b.operations.mu.Lock()
  if b.operations.active{b.operations.mu.Unlock();return response{Error:"another manager change is already running"}}
  for key,job:=range b.operations.jobs{if now.Sub(job.Created)>10*time.Minute&&job.Status!="accepted"&&job.Status!="running"{delete(b.operations.jobs,key)}}
+ b.operations.makeRoom()
  if len(b.operations.jobs)>=128{b.operations.mu.Unlock();return response{Error:"operation history is full"}}
- b.operations.active=true;b.operations.jobs[id]=operationRecord{ID:id,Status:"accepted",Created:now};b.operations.mu.Unlock()
+ b.operations.active=true;b.operations.jobs[id]=operationRecord{Operation:"decoy.update",ID:id,Status:"accepted",Created:now};b.operations.mu.Unlock()
  go b.runDecoyChange(id,encoded)
  return response{OK:true,Data:map[string]string{"operation_id":id,"status":"accepted"}}
 }
@@ -86,7 +87,7 @@ func (b bridge) runDecoyChange(id string,encoded []byte){
  command:=exec.CommandContext(ctx,b.managerCommand,"--internal-panel-decoy-change")
  command.SysProcAttr=&syscall.SysProcAttr{Setpgid:true}
  command.Cancel=func()error{if command.Process==nil{return os.ErrProcessDone};err:=syscall.Kill(-command.Process.Pid,syscall.SIGTERM);if errors.Is(err,syscall.ESRCH){return os.ErrProcessDone};return err}
- command.WaitDelay=90*time.Second;command.Stdin=bytes.NewReader(encoded);command.Stderr=os.Stderr
+ command.WaitDelay=90*time.Second;command.Stdin=bytes.NewReader(encoded);command.Stderr=b.progressWriter(id)
  output,err:=command.Output();succeeded:=err==nil&&ctx.Err()==nil
  if succeeded{var result struct{OK bool `json:"ok"`};d:=json.NewDecoder(bytes.NewReader(output));succeeded=d.Decode(&result)==nil&&d.Decode(new(any))==io.EOF&&result.OK}
  if succeeded{b.updateOperation(id,"succeeded");return}

@@ -22,7 +22,7 @@ readonly APP_VERSION='1.0.0'
 readonly FORWARDPROXY_UPSTREAM_COMMIT='d62c80d3dd2c706b6b87579844d2397bddd18317'
 readonly FORWARDPROXY_DIR='vendor/forwardproxy'
 # Immutable repository snapshot containing the adapted, build-tested vendored module.
-readonly FORWARDPROXY_SOURCE_REF='20aa4c503d06fd2f33816ee63c5bdfac9e927720'
+readonly FORWARDPROXY_SOURCE_REF='2d3e9204387e925519ed7d8eca59d7d706380ae7'
 readonly NAIVE_CLIENT_RELEASE='v150.0.7871.63-1'
 
 # Default secure build: current patched Caddy with the pinned naïve plugin commit.
@@ -966,7 +966,11 @@ render_caddyfile() {
 
 stage_client_bundle() {
   [[ -d "$3" && ! -L "$3" ]] || die 'Небезопасный staging-каталог клиентов.'
-  manager_local clients "$1" "$2" "$3" || return 1
+  if [[ "${4:-}" == incremental ]]; then
+    manager_local clients "$1" "$2" "$3" "$OUTPUT_DIR" "$MANIFEST_FILE" || return 1
+  else
+    manager_local clients "$1" "$2" "$3" || return 1
+  fi
   chmod 0700 "$3"
 }
 
@@ -1154,7 +1158,8 @@ try:
             old[dest] = None
         publish(dest, data, 0o644)
     run(client, "-t")
-    run("systemctl", "enable", "--now", unit)
+    if not running or run("systemctl", "is-enabled", "--quiet", unit, check=False).returncode:
+        run("systemctl", "enable", "--now", unit)
     for _ in range(30):
         if run(client, "ping", check=False).returncode == 0:
             break
@@ -1211,7 +1216,7 @@ install_dependencies() {
   export DEBIAN_FRONTEND=noninteractive
   apt-get -o DPkg::Lock::Timeout=300 update
   apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends \
-    ca-certificates curl dnsutils fail2ban python3-systemd git iproute2 nftables openssl python3 qrencode tar xz-utils util-linux
+    ca-certificates curl dnsutils fail2ban python3-systemd git iproute2 nftables openssl python3 tar xz-utils util-linux
   maybe_fail 'dependencies'
 }
 
@@ -1302,6 +1307,71 @@ cleanup_build_area() {
     { error 'Build root больше не принадлежит установщику; cleanup остановлен.'; return 1; }
   rm -rf --one-file-system -- "$BUILD_ROOT" || return 1
   BUILD_CLAIMED=0
+  trim_build_cache || warn 'Не удалось проверить размер кеша.'
+}
+
+# The build root is temporary. Keep verified downloads and compiler caches
+# separately, in a root-only directory outside backups and service data.
+build_cache_owned() {
+  local dir="${INSTALL_ROOT}/.build-cache"
+  [[ -d "$dir" && ! -L "$dir" && "$(stat -c '%u:%a' "$dir")" == 0:700 &&
+     -f "$dir/.owner" && ! -L "$dir/.owner" ]] && grep -Fxq "$APP_ID" "$dir/.owner"
+}
+
+clear_build_cache() {
+  if build_cache_owned; then
+    rm -rf --one-file-system -- "${INSTALL_ROOT}/.build-cache"
+  fi
+}
+
+trim_build_cache() {
+  local size free dir="${INSTALL_ROOT}/.build-cache"
+  build_cache_owned || return 0
+  size=$(du -skx "$dir" | awk '{print $1}') || return 1
+  free=$(df -Pk "$dir" | awk 'NR==2{print $4}') || return 1
+  if (( size > 2097152 || free < 4194304 )); then clear_build_cache; fi
+}
+
+prepare_build_cache() {
+  local dir="${INSTALL_ROOT}/.build-cache" part free
+  CACHE_ROOT=''
+  trim_build_cache || return 1
+  free=$(df -Pk "$INSTALL_ROOT" | awk 'NR==2{print $4}') || return 1
+  (( free >= 6291456 )) || return 0
+  if [[ ! -e "$dir" && ! -L "$dir" ]]; then
+    mkdir -m 0700 -- "$dir" || return 1
+    printf '%s\n' "$APP_ID" >"$dir/.owner" || return 1
+  fi
+  build_cache_owned || return 0
+  for part in npm gocache modules; do
+    [[ ! -L "$dir/$part" ]] || return 1
+    install -d -m 0700 -o root -g root -- "$dir/$part" || return 1
+  done
+  CACHE_ROOT=$dir
+}
+
+build_jobs() {
+  local ram=${1:-0} cores=${2:-1} jobs=1
+  if (( ram >= 8388608 )); then jobs=8
+  elif (( ram >= 4194304 )); then jobs=4
+  elif (( ram >= 2097152 )); then jobs=2
+  fi
+  if (( cores > 0 && cores < jobs )); then jobs=$cores; fi
+  printf '%s\n' "$jobs"
+}
+
+verified_tool() {
+  local url=$1 file=$2 digest=$3 cached="${CACHE_ROOT:-}/$3"
+  if [[ -n "${CACHE_ROOT:-}" && -f "$cached" && ! -L "$cached" ]] &&
+     [[ "$(sha256sum "$cached" | awk '{print $1}')" == "$digest" ]]; then
+    ln -- "$cached" "$file" || cp -- "$cached" "$file"
+    return
+  fi
+  download_file "$url" "$file" || return 1
+  verify_download "$file" "$digest" || return 1
+  if [[ -n "${CACHE_ROOT:-}" ]]; then
+    { rm -f -- "$cached" && ln -- "$file" "$cached"; } || warn 'Не удалось сохранить архив в кеше сборки.'
+  fi
 }
 
 ensure_build_root() {
@@ -1330,6 +1400,8 @@ ensure_build_root() {
     -name 'temporary-build.swap' -print0)
   find "$BUILD_ROOT" -mindepth 1 -maxdepth 1 ! -name '.owner' -exec rm -rf -- {} +
   BUILD_CLAIMED=1
+  BUILD_JOBS=$(build_jobs "$(awk '/MemAvailable:/{print $2}' /proc/meminfo)" "$(nproc)")
+  prepare_build_cache || die 'Не удалось подготовить безопасный каталог кеша.'
 }
 
 swap_file_is_active() {
@@ -1352,7 +1424,7 @@ cleanup_all() {
   cleanup_build_area || failed=1
   (( had_errexit == 0 )) || set -e
   (( failed == 0 )) || error 'Не все временные ресурсы удалось очистить; проверьте runtime/build dir и swap.'
-  if (( failed != 0 && original_status == 0 )); then
+  if (( failed != 0 && original_status == 0 && TRANSACTION_COMMITTED == 0 )); then
     exit 1
   fi
   exit "$original_status"
@@ -1538,6 +1610,47 @@ resolve_forwardproxy_module() {
   info "Исходный модуль forwardproxy подготовлен из закреплённого снимка репозитория."
 }
 
+# Bound the whole subprocess tree, including git and nested go commands.
+# Keep the same module cache and checksum verification on both attempts.
+run_go_fetch() {
+  local dir=$1 label=$2 limit=$3
+  shift 3
+  local log attempt rc debug
+  local -a codes
+  log=$(mktemp "$dir/go-fetch.XXXXXX") || return 1
+  debug=${GODEBUG:-}
+  for attempt in 1 2; do
+    info "$label — попытка $attempt из 2, лимит $limit." >&2
+    # Only stderr goes through tee. Preserve stdout and the tool's exit code.
+    {
+      # shellcheck disable=SC2069
+      if timeout --kill-after=15s "$limit" env "GODEBUG=$debug" GIT_TERMINAL_PROMPT=0 "$@" 2>&1 1>&3 | tee "$log" >&2; then
+        rm -f -- "$log"
+        return 0
+      else
+        codes=("${PIPESTATUS[@]}")
+      fi
+    } 3>&1
+    rc=${codes[0]}
+    if (( codes[1] != 0 )); then rc=1; break; fi
+    if (( rc == 124 || rc == 137 )); then
+      error "$label превысил лимит времени или процесс был завершён."
+      break
+    fi
+    if (( attempt == 2 || rc >= 128 )) ||
+       grep -Eiq 'checksum mismatch|SECURITY ERROR|^--- FAIL|x509:|invalid go.sum' "$log" ||
+       ! grep -Eiq 'stream error: stream ID|HTTP_2|unexpected EOF|: EOF$|connection reset by peer|TLS handshake timeout|i/o timeout|temporary failure in name resolution|502 Bad Gateway|503 Service Unavailable|504 Gateway Timeout' "$log"; then
+      break
+    fi
+    debug="${debug:+$debug,}http2client=0"
+    warn 'Сетевая ошибка загрузки Go. Через 3 секунды повторю через HTTP/1.1 с сохранением кеша.'
+    sleep 3 || break
+  done
+  rm -f -- "$log"
+  error "$label завершился с кодом $rc. Автоматических повторов больше не будет."
+  return "$rc"
+}
+
 # xcaddy runs the newly built Caddy binary itself to print its version.
 # The transient update service can lack HOME, and the managed Caddy data
 # directory may not exist during a fresh installation. Give the build and
@@ -1547,7 +1660,7 @@ xcaddy_build() {
   shift
   local build_home="${build_dir}/build-home"
   install -d -m 0700 -- "$build_home" || return 1
-  env -u NAIVEPROXY_LIVE_SOCKET "HOME=$build_home" "XDG_DATA_HOME=$build_home" \
+  run_go_fetch "$build_dir" "Сборка Caddy" 15m env -u NAIVEPROXY_LIVE_SOCKET "HOME=$build_home" "XDG_DATA_HOME=$build_home" \
     "XDG_CONFIG_HOME=$build_home" "$@"
 }
 
@@ -1578,10 +1691,8 @@ prepare_source_built_caddy() {
   local xcaddy_url="https://github.com/caddyserver/xcaddy/releases/download/v${XCADDY_VERSION}/xcaddy_${XCADDY_VERSION}_linux_${go_arch}.tar.gz"
 
   info "Загружаю закреплённые Go ${GO_VERSION} и xcaddy ${XCADDY_VERSION}."
-  download_file "$go_url" "$go_archive"
-  verify_download "$go_archive" "$go_sha"
-  download_file "$xcaddy_url" "$xcaddy_archive"
-  verify_download "$xcaddy_archive" "$xcaddy_sha"
+  verified_tool "$go_url" "$go_archive" "$go_sha"
+  verified_tool "$xcaddy_url" "$xcaddy_archive" "$xcaddy_sha"
 
   install -d -m 0700 -- "${build_dir}/toolchain" "${build_dir}/xcaddy"
   tar -xzf "$go_archive" -C "${build_dir}/toolchain"
@@ -1621,11 +1732,12 @@ prepare_source_built_caddy() {
     export PATH="${GOROOT}/bin:${PATH}"
     export GOTOOLCHAIN=local
     export GOPATH="${build_dir}/gopath"
-    export GOCACHE="${build_dir}/gocache"
+    export GOCACHE="${CACHE_ROOT:-$build_dir}/gocache"
+    export GOMODCACHE="${CACHE_ROOT:-$build_dir}/modules"
     export GOTMPDIR="${build_dir}/go-tmp"
     export CGO_ENABLED=0
-    export GOMAXPROCS=1
-    export GOFLAGS='-p=1'
+    export GOMAXPROCS="$BUILD_JOBS"
+    export GOFLAGS="-p=$BUILD_JOBS"
     # xcaddy otherwise passes its own -tags, overriding tags in GOFLAGS.
     export XCADDY_GO_BUILD_FLAGS="-ldflags '-w -s' -trimpath -tags=nobadger,nomysql,nopgx,with_purego"
     bash "${module_dir}/prepare-cronet.sh" "${build_dir}/caddy-candidate.cronet.so"
@@ -1703,8 +1815,7 @@ prepare_panel_binary() {
     go_bin="${go_root}/bin/go"
   else
     go_archive="${build_dir}/go.tar.gz"
-    download_file "https://go.dev/dl/go${GO_VERSION}.linux-${go_arch}.tar.gz" "$go_archive"
-    verify_download "$go_archive" "$go_sha"
+    verified_tool "https://go.dev/dl/go${GO_VERSION}.linux-${go_arch}.tar.gz" "$go_archive" "$go_sha"
     install -d -m 0700 -- "${build_dir}/toolchain"
     tar -xzf "$go_archive" -C "${build_dir}/toolchain"
     rm -f -- "$go_archive"
@@ -1715,8 +1826,7 @@ prepare_panel_binary() {
 
   node_archive="${build_dir}/node.tar.xz"
   node_root="${build_dir}/toolchain/node"
-  download_file "https://nodejs.org/dist/v22.14.0/node-v22.14.0-linux-${node_arch}.tar.xz" "$node_archive"
-  verify_download "$node_archive" "$node_sha"
+  verified_tool "https://nodejs.org/dist/v22.14.0/node-v22.14.0-linux-${node_arch}.tar.xz" "$node_archive" "$node_sha"
   install -d -m 0700 -- "$node_root"
   tar -xJf "$node_archive" --strip-components=1 -C "$node_root"
   rm -f -- "$node_archive"
@@ -1750,10 +1860,11 @@ prepare_panel_binary() {
 
   # The compound command is an OR-list: Bash suppresses errexit inside it.
   # Each critical step must explicitly exit the subshell on failure.
+  if [[ -n "$CACHE_ROOT" ]]; then ln -s -- "$CACHE_ROOT/npm" "$build_dir/npm-cache"; fi
   info 'Устанавливаю зависимости frontend.'
   (
     cd "$frontend_dir" || { error 'Не удалось открыть исходники frontend.'; exit 1; }
-    env PATH="${node_root}/bin:${ORIGINAL_PATH}" npm_config_cache="${build_dir}/npm-cache" "$node_bin" "$npm_bin" install --no-audit --no-fund --no-progress ||
+    env PATH="${node_root}/bin:${ORIGINAL_PATH}" npm_config_cache="${build_dir}/npm-cache" "$node_bin" "$npm_bin" install --prefer-offline --no-audit --no-fund --no-progress ||
       { error 'Не удалось установить зависимости frontend.'; exit 1; }
     info 'Проверяю frontend: функциональные тесты (npm test).'
     env PATH="${node_root}/bin:${ORIGINAL_PATH}" npm_config_cache="${build_dir}/npm-cache" "$node_bin" "$npm_bin" test ||
@@ -1779,15 +1890,16 @@ prepare_panel_binary() {
     "PATH=${go_root}/bin:${ORIGINAL_PATH}"
     'GOTOOLCHAIN=local'
     "GOPATH=${build_dir}/gopath"
-    "GOCACHE=${build_dir}/gocache"
+    "GOCACHE=${CACHE_ROOT:-$build_dir}/gocache"
+    "GOMODCACHE=${CACHE_ROOT:-$build_dir}/modules"
     "GOTMPDIR=${build_dir}/go-tmp"
     'CGO_ENABLED=0'
-    'GOMAXPROCS=1'
-    'GOFLAGS=-p=1'
+    "GOMAXPROCS=$BUILD_JOBS"
+    "GOFLAGS=-p=$BUILD_JOBS"
   )
   (
     cd "$source_dir" || { error 'Не удалось открыть исходники backend.'; exit 1; }
-    env "${go_env[@]}" "$go_bin" mod tidy ||
+    run_go_fetch "$build_dir" "Загрузка зависимостей панели" 3m env "${go_env[@]}" "$go_bin" mod tidy ||
       { error 'Не удалось подготовить зависимости backend.'; exit 1; }
     info 'Проверяю backend и manager bridge: Go-тесты всех пакетов без кеша результатов.'
     env "${go_env[@]}" "$go_bin" test ./... -count=1 ||
@@ -2049,7 +2161,7 @@ Environment=XDG_CONFIG_HOME=${CADDY_DATA_DIR}
 ExecStartPre=+/usr/sbin/nft -f ${CONFIG_DIR}/egress.nft
 ExecStart=${CADDY_BIN} run --environ --config ${CADDY_CONFIG} --adapter caddyfile
 ExecStopPost=-+/usr/sbin/nft delete table inet naiveproxy_egress
-TimeoutStopSec=90s
+TimeoutStopSec=35s
 KillMode=control-group
 LimitNOFILE=1048576
 PrivateTmp=true
@@ -2150,7 +2262,7 @@ PrivateTmp=true
 PrivateDevices=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=${INSTALL_ROOT} ${CONFIG_DIR} ${STATE_DIR} ${BACKUP_ROOT} ${OUTPUT_DIR} ${PANEL_STATE_DIR} /run/lock /etc/systemd/system
+ReadWritePaths=${INSTALL_ROOT} ${CONFIG_DIR} ${STATE_DIR} ${BACKUP_ROOT} ${PANEL_STATE_DIR} /run/lock /etc/systemd/system
 InaccessiblePaths=/etc/shadow /etc/gshadow /etc/ssh
 NoNewPrivileges=true
 ProtectKernelTunables=true
@@ -2230,7 +2342,15 @@ begin_panel_user_transaction() {
   fi
   snapshot_target 'panel-caddyfile' "$CADDY_CONFIG"
   snapshot_target 'panel-status' "$PANEL_STATUS_FILE"
-  snapshot_target 'panel-clients' "$OUTPUT_DIR"
+  # Published exports are immutable. Link the old tree until commit so
+  # restoring it is independent of the lifetime of the replacement.
+  if [[ -d "$OUTPUT_DIR" && ! -L "$OUTPUT_DIR" ]] &&
+     cp -al -- "$OUTPUT_DIR" "$CURRENT_BACKUP/payload/panel-clients" 2>/dev/null; then
+    printf '%s\n' panel-clients >>"$CURRENT_BACKUP/present.list"
+  else
+    rm -rf --one-file-system -- "$CURRENT_BACKUP/payload/panel-clients"
+    snapshot_target 'panel-clients' "$OUTPUT_DIR"
+  fi
   snapshot_target 'panel-manifest' "$MANIFEST_FILE"
   local marker_tmp
   marker_tmp=$(mktemp "${STATE_DIR}/.transaction.XXXXXX")
@@ -2261,6 +2381,7 @@ rollback_panel_user_transaction() {
   (( TRANSACTION_ARMED == 1 && TRANSACTION_COMMITTED == 0 )) || return 0
   (( ROLLBACK_IN_PROGRESS == 0 )) || return 0
   ROLLBACK_IN_PROGRESS=1
+  manager_phase rollback
   warn 'Восстанавливаю файлы предыдущей конфигурации панели.'
   set +e
   local failed=0
@@ -2270,9 +2391,7 @@ rollback_panel_user_transaction() {
   else
     restore_panel_user_target 'panel-users' "$USERS_FILE" || failed=1
     restore_panel_user_target 'panel-user-policy' "$USER_POLICY_FILE" || failed=1
-    if grep -Fxq panel-outbounds "${CURRENT_BACKUP}/present.list"; then
-      restore_panel_user_target 'panel-outbounds' "${CONFIG_DIR}/outbounds.json" || failed=1
-    fi
+    restore_panel_user_target 'panel-outbounds' "${CONFIG_DIR}/outbounds.json" || failed=1
   fi
   restore_panel_user_target 'panel-caddyfile' "$CADDY_CONFIG" || failed=1
   restore_panel_user_target 'panel-status' "$PANEL_STATUS_FILE" || failed=1
@@ -2282,7 +2401,7 @@ rollback_panel_user_transaction() {
     if [[ -f "${CURRENT_BACKUP}/restart-caddy" ]]; then
       systemctl restart "$SERVICE_NAME" || failed=1
     elif [[ ! -f "${CURRENT_BACKUP}/connection" ]]; then
-      live_user_change sync || failed=1
+      live_user_change sync || systemctl restart "$SERVICE_NAME" || failed=1
     fi
   fi
   if (( failed == 0 )); then
@@ -2296,6 +2415,9 @@ rollback_panel_user_transaction() {
   fi
   TRANSACTION_ARMED=0
   TRANSACTION_SCOPE='full'
+  if [[ "$CURRENT_BACKUP" == "${BACKUP_ROOT}/panel-users-transaction-"* && ! -L "$CURRENT_BACKUP" ]]; then
+    rm -rf --one-file-system -- "$CURRENT_BACKUP" || warn 'Не удалось удалить снимок после отката.'
+  fi
   warn 'Изменение пользователей полностью отменено.'
 }
 
@@ -2490,7 +2612,8 @@ commit_transaction() {
 }
 
 # Keep the current completed rollback snapshot plus one previous full snapshot.
-# Never touch manual archives, incomplete transactions, or other backup types.
+# Remove only completed temporary user snapshots with their known payload layout.
+# Never touch manual archives, incomplete transactions, or unknown backup types.
 prune_completed_update_snapshots() {
   (( LOCK_ACQUIRED == 1 )) || return 1
   [[ ! -e "$TRANSACTION_FILE" && ! -L "$TRANSACTION_FILE" ]] || return 1
@@ -2499,6 +2622,26 @@ prune_completed_update_snapshots() {
   [[ "$(stat -c '%u:%a' -- "$BACKUP_ROOT")" == "$(id -u):700" ]] || return 1
   local path name kept=0 current=${1:-} keep=2
   if [[ -n "$current" ]]; then keep=1; fi
+  # Older versions kept completed panel snapshots indefinitely. Require
+  # all transaction markers and known payloads, and never follow a link.
+  local item valid
+  for path in "$BACKUP_ROOT"/panel-users-transaction-*; do
+    name=${path##*/}
+    [[ "$name" =~ ^panel-users-transaction-[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9]{6}$ &&
+       "$path" != "$current" && -d "$path" && ! -L "$path" &&
+       -f "$path/status" && ! -L "$path/status" &&
+       -f "$path/present.list" && ! -L "$path/present.list" &&
+       -f "$path/service.state" && ! -L "$path/service.state" &&
+       -d "$path/payload" && ! -L "$path/payload" ]] || continue
+    [[ "$(stat -c '%u:%a' -- "$path")" == "$(id -u):700" &&
+       "$(cat -- "$path/status")" == committed ]] || continue
+    valid=1
+    for item in panel-users panel-user-policy panel-settings panel-caddyfile; do
+      if [[ ! -f "$path/payload/$item" || -L "$path/payload/$item" ]] ||
+         ! grep -Fxq -- "$item" "$path/present.list"; then valid=0; break; fi
+    done
+    if (( valid )); then rm -rf --one-file-system -- "$path" || return 1; fi
+  done
   local -a snapshots=()
   mapfile -d '' -t snapshots < <(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -name 'transaction-*' -print0 | sort -zr)
   for path in "${snapshots[@]}"; do
@@ -2661,7 +2804,7 @@ replace_static_site() {
     safe_remove_managed_target "$WEB_ROOT"
     return 0
   fi
-  local parent stage old
+  local parent stage
   parent=$(dirname "$WEB_ROOT")
   install -d -m 0755 -- "$parent"
   stage=$(mktemp -d "${parent}/.naiveproxy-web.new.XXXXXX")
@@ -2686,12 +2829,14 @@ install_candidate_config() {
   local plan_file=$1
   local users_file=$2
   local caddy_file=$3
-  local panel_status
-  panel_status=$(mktemp "${RUNTIME_DIR}/panel-status.XXXXXX")
+  local panel_status=${4:-}
+  if [[ -z "$panel_status" ]]; then
+    panel_status=$(mktemp "${RUNTIME_DIR}/panel-status.XXXXXX")
+    render_panel_status "$plan_file" "$users_file" "$panel_status"
+  fi
   if [[ "$plan_file" != "$SETTINGS_FILE" ]]; then install_file_atomically "$plan_file" "$SETTINGS_FILE" 0600 root root; fi
   if [[ "$users_file" != "$USERS_FILE" ]]; then install_file_atomically "$users_file" "$USERS_FILE" 0600 root root; fi
   install_file_atomically "$caddy_file" "$CADDY_CONFIG" 0640 root "$SERVICE_GROUP"
-  render_panel_status "$plan_file" "$users_file" "$panel_status"
   install_file_atomically "$panel_status" "$PANEL_STATUS_FILE" 0640 root "$PANEL_GROUP"
 }
 
@@ -2706,7 +2851,6 @@ install_candidate_service() {
   render_service_unit "$unit_temp" || return 1
   validate_service_unit "$unit_temp" || return 1
   install_file_atomically "$unit_temp" "$SERVICE_FILE" 0644 root root || return 1
-  systemctl daemon-reload
 }
 
 install_candidate_panel() {
@@ -2733,7 +2877,6 @@ install_candidate_panel_service() {
   render_panel_service_unit "$unit_temp"
   validate_panel_service_unit "$unit_temp"
   install_file_atomically "$unit_temp" "$PANEL_SERVICE_FILE" 0644 root root
-  systemctl daemon-reload
 }
 
 install_candidate_bridge_service() {
@@ -2742,7 +2885,6 @@ install_candidate_bridge_service() {
   render_bridge_service_unit "$unit_temp"
   validate_bridge_service_unit "$unit_temp"
   install_file_atomically "$unit_temp" "$BRIDGE_SERVICE_FILE" 0644 root root
-  systemctl daemon-reload
 }
 
 validate_panel_user_candidate() {
@@ -2915,19 +3057,22 @@ replace_client_bundle() {
   fi
   stage=$(mktemp -d "${parent}/.$(basename "$OUTPUT_DIR").new.XXXXXX")
   chmod 0700 "$stage"
-  stage_client_bundle "$plan_file" "$users_file" "$stage"
-  old="${OUTPUT_DIR}.old.$$"
+  if ! stage_client_bundle "$plan_file" "$users_file" "$stage" "${3:-}"; then
+    rm -rf --one-file-system -- "$stage"
+    die 'Не удалось подготовить клиентские профили.'
+  fi
   if [[ -e "$OUTPUT_DIR" || -L "$OUTPUT_DIR" ]]; then
     [[ -d "$OUTPUT_DIR" && ! -L "$OUTPUT_DIR" ]] || die 'Текущий каталог клиентов имеет небезопасный тип.'
-    [[ ! -e "$old" && ! -L "$old" ]] || die 'Конфликт временного каталога клиентов.'
-    mv -T -- "$OUTPUT_DIR" "$old"
-  fi
-  mv -T -- "$stage" "$OUTPUT_DIR"
-  if [[ -e "$old" || -L "$old" ]]; then
-    rm -rf --one-file-system -- "$old"
+    if ! manager_local exchange-clients "$stage" "$OUTPUT_DIR"; then
+      rm -rf --one-file-system -- "$stage"
+      die 'Не удалось атомарно заменить клиентские профили.'
+    fi
+    rm -rf --one-file-system -- "$stage"
+  else
+    mv -T -- "$stage" "$OUTPUT_DIR"
   fi
   chmod 0700 "$OUTPUT_DIR"
-  find "$OUTPUT_DIR" -type f -exec chmod 0600 {} +
+  find "$OUTPUT_DIR" -type f ! -perm 0600 -exec chmod 0600 {} +
 }
 
 wait_for_service() {
@@ -3109,8 +3254,22 @@ run_local_health_checks() {
   maybe_fail 'local_health'
 }
 
+use_manifest_manager() {
+  [[ -n "$PREPARED_BRIDGE_CANDIDATE" ]] ||
+    [[ -x "$BRIDGE_BIN" && ! -L "$BRIDGE_BIN" && "${BASH_SOURCE[0]}" -ef "$SELF_INSTALL_PATH" ]]
+}
+
 write_manifest() {
   local target=$1
+  # Fresh installs and managed transactions have a matching local bridge.
+  # Retain the bootstrap verifier for recovery before a bridge is installed.
+  if use_manifest_manager; then
+    manager_local write-manifest "$target" "$APP_VERSION" "$CONFIG_DIR" \
+    "$CADDY_BIN" "$CRONET_LIB" "$CADDY_CONFIG" "$SETTINGS_FILE" "$USERS_FILE" "${CONFIG_DIR}/egress.nft" \
+    "$SERVICE_FILE" "$SELF_INSTALL_PATH" "$MANAGED_CERT" "$MANAGED_KEY" \
+    "$WEB_ROOT" "$OUTPUT_DIR" "$PANEL_BIN" "$PANEL_SERVICE_FILE" "$PANEL_STATUS_FILE" "$PANEL_STATE_DIR"
+    return
+  fi
   local python_bin
   python_bin=$(find_python) || die 'Для manifest нужен Python 3.'
   "$python_bin" - "$target" "$APP_VERSION" "$CONFIG_DIR" \
@@ -3188,6 +3347,10 @@ install_panel_user_manifest() {
 
 verify_manifest_drift() {
   [[ -f "$MANIFEST_FILE" && ! -L "$MANIFEST_FILE" ]] || return 0
+  if use_manifest_manager; then
+    manager_local verify-manifest "$MANIFEST_FILE" "$CONFIG_DIR" "${1:-}"
+    return
+  fi
   local python_bin
   python_bin=$(find_python) || die 'Для проверки drift нужен Python 3.'
   "$python_bin" - "$MANIFEST_FILE" "$CONFIG_DIR" "${1:-}" <<'PY'
@@ -3323,6 +3486,46 @@ prepare_plan_artifacts() {
   chmod 0600 "$PREPARED_PLAN_FILE" "$PREPARED_USERS_FILE" "$PREPARED_CADDY_FILE"
 }
 
+# The installed file can have a new inode after an atomic replacement.
+# Compare the actual running image as well as the pre-update systemd unit.
+can_keep_manager_service() {
+  local backup="$CURRENT_BACKUP/payload" name unit binary pid label=$1
+  case "$label" in
+    panel)
+      [[ "$PANEL_SERVICE_WAS_ACTIVE" == 1 ]] || return 1
+      cmp -s "$backup/panel-state/auth/panel-auth.json" "$PANEL_AUTH_FILE" || return 1
+      cmp -s "$backup/config/admin-recovery.pub.pem" "$ADMIN_RECOVERY_PUBLIC_KEY" || return 1
+      name=$PANEL_SERVICE_NAME
+      unit=$PANEL_SERVICE_FILE
+      binary=$PANEL_BIN
+      ;;
+    bridge)
+      [[ "$BRIDGE_SERVICE_WAS_ACTIVE" == 1 && -S "$BRIDGE_SOCKET_PATH" ]] || return 1
+      name=$BRIDGE_SERVICE_NAME
+      unit=$BRIDGE_SERVICE_FILE
+      binary=$BRIDGE_BIN
+      ;;
+    *) return 1 ;;
+  esac
+  cmp -s "$backup/$label-unit" "$unit" || return 1
+  pid=$(systemctl show --property=MainPID --value "$name") || return 1
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
+  cmp -s "/proc/$pid/exe" "$binary" || return 1
+  systemctl is-active --quiet "$name"
+}
+
+can_keep_caddy() {
+  local backup="$CURRENT_BACKUP/payload" pid
+  [[ "$1" == "$CADDY_BIN" && "$TLS_MODE" == acme && "$SERVICE_WAS_ACTIVE" == 1 ]] || return 1
+  cmp -s "$backup/unit" "$SERVICE_FILE" || return 1
+  cmp -s "$backup/config/Caddyfile" "$CADDY_CONFIG" || return 1
+  cmp -s "$backup/config/users.tsv" "$USERS_FILE" || return 1
+  cmp -s "$backup/config/egress.nft" "$CONFIG_DIR/egress.nft" || return 1
+  pid=$(systemctl show --property=MainPID --value "$SERVICE_NAME") || return 1
+  [[ "$pid" =~ ^[1-9][0-9]*$ && "/proc/$pid/exe" -ef "$CADDY_BIN" ]] || return 1
+  service_is_active
+}
+
 apply_installation() {
   local candidate_binary=$1
   local plan_file=$2
@@ -3356,18 +3559,28 @@ apply_installation() {
   install_candidate_panel_service
   install_candidate_bridge_service
   install_candidate_service || { error 'Установка защиты Caddy не завершена.'; return 1; }
+  systemctl --no-reload enable "$BRIDGE_SERVICE_NAME" >/dev/null
+  systemctl --no-reload enable "$PANEL_SERVICE_NAME" >/dev/null
+  systemctl --no-reload enable "$SERVICE_NAME" >/dev/null
+  systemctl daemon-reload
   validate_live_candidate
   apply_firewall
   install_self_copy
 
-  systemctl enable "$BRIDGE_SERVICE_NAME" >/dev/null
-  systemctl restart "$BRIDGE_SERVICE_NAME"
+  if ! can_keep_manager_service bridge; then
+    systemctl restart "$BRIDGE_SERVICE_NAME"
+  fi
   systemctl is-active --quiet "$BRIDGE_SERVICE_NAME" || die 'Manager bridge не запустился.'
-  systemctl enable "$PANEL_SERVICE_NAME" >/dev/null
-  systemctl restart "$PANEL_SERVICE_NAME"
+  if ! can_keep_manager_service panel; then
+    systemctl restart "$PANEL_SERVICE_NAME"
+  fi
   maybe_fail 'panel_started'
-  systemctl enable "$SERVICE_NAME" >/dev/null
-  systemctl restart "$SERVICE_NAME"
+  if can_keep_caddy "$candidate_binary"; then
+    /usr/sbin/nft -f "$CONFIG_DIR/egress.nft" || die 'Не удалось применить защиту исходящих подключений.'
+    info 'Настройки и бинарный файл Caddy не изменились. Сохраняю текущие соединения.'
+  else
+    systemctl restart "$SERVICE_NAME"
+  fi
   /usr/sbin/nft list table inet naiveproxy_egress >/dev/null ||
     { error 'Защита исходящих соединений Caddy не активна.'; return 1; }
   maybe_fail 'service_started'
@@ -4054,7 +4267,38 @@ validate_connection_dns() {
     die "AAAA-записи нового домена должны совпадать с адресами действующего домена ${previous_domain}."
   success "DNS нового домена ${DOMAIN} совпадает с текущим серверным адресом."
 }
+manager_phase() {
+  printf 'NP_PHASE=%s\n' "$1" >&2
+}
+
+# The socket lives in the service's 0700 RuntimeDirectory. Caddy rejects
+# incompatible policies before replacing the running server. Older installs
+# with admin disabled still support the normal systemd restart.
+apply_caddy_config() {
+  local socket=/run/naiveproxy-live/admin.sock result
+  if [[ -S "$socket" && ! -L "$socket" && "$(stat -c '%a:%U' "$socket")" == "600:$SERVICE_USER" ]]; then
+    manager_phase reload
+    if result=$(caddy_cli timeout 45 "$CADDY_BIN" reload --address "unix/$socket" --config "$CADDY_CONFIG" --adapter caddyfile 2>&1); then
+      return 0
+    fi
+    # A rejected load leaves the old server active. A blind restart would
+    # take it down, especially if a port was taken after our preflight.
+    # Never forward the raw Caddy error, which may contain configuration.
+    if [[ -f "$CURRENT_BACKUP/connection" && "$result" != *"live policy or credentials changed; restart required"* &&
+          ( "$result" == *"HTTP 400:"* || "$result" == *"address already in use"* ) ]]; then
+      rm -f -- "$CURRENT_BACKUP/restart-caddy" || return 1
+      if [[ "$result" == *"address already in use"* ]]; then CONNECTION_ERROR_STAGE=70; fi
+      error 'Caddy отклонил изменение. Сохраняю работающую конфигурацию.'
+      return 1
+    fi
+    warn 'Горячее применение Caddy недоступно. Перезапускаю службу.'
+  fi
+  manager_phase restart
+  systemctl restart "$SERVICE_NAME"
+}
+
 apply_panel_connection_state() {
+  manager_phase validate
   validate_settings
   if [[ "${PREVIOUS_LISTEN_PORT:-$LISTEN_PORT}" != "$LISTEN_PORT" ]]; then
     CONNECTION_ERROR_STAGE=70
@@ -4084,9 +4328,13 @@ apply_panel_connection_state() {
   local candidate plan
   candidate=$(mktemp "${RUNTIME_DIR}/Caddyfile.XXXXXX")
   plan=$(mktemp "${RUNTIME_DIR}/plan.XXXXXX")
+  manager_phase prepare
   manager_local connection-plan "$SETTINGS_FILE" "$plan" "$DOMAIN" "$PROBE_SECRET" "$HTTP3_ENABLED" "$PROTECTED_SERVER_IPS" "$UOT_ENABLED" "$TFO_ENABLED" "${PANEL_CONNECTION_REQUEST_FIELDS[4]:-}" "$LISTEN_PORT"
   render_caddyfile "$plan" "$USERS_FILE" "$PANEL_BASEPATH" >"$candidate"
   if [[ "$CLI_DOMAIN_CHANGE" != 1 ]]; then
+    if cmp -s -- "$plan" "$SETTINGS_FILE" && cmp -s -- "$candidate" "$CADDY_CONFIG"; then
+      return 0
+    fi
     local restart=0 status
     if ! cmp -s -- "$candidate" "$CADDY_CONFIG"; then
       caddy_cli "$CADDY_BIN" adapt --config "$candidate" --adapter caddyfile >/dev/null
@@ -4098,20 +4346,25 @@ apply_panel_connection_state() {
     begin_panel_user_transaction connection
     install_file_atomically "$plan" "$SETTINGS_FILE" 0600 root root
     install_file_atomically "$status" "$PANEL_STATUS_FILE" 0640 root "$PANEL_GROUP"
+    # Prepare exports before changing the listener, reducing the time a
+    # port migration can leave the browser without an operation endpoint.
+    CONNECTION_ERROR_STAGE=67
+    manager_phase export
+    replace_client_bundle "$plan" "$USERS_FILE" incremental
     if (( restart )); then
       CONNECTION_ERROR_STAGE=65
       install_file_atomically "$candidate" "$CADDY_CONFIG" 0640 root "$SERVICE_GROUP"
       : >"${CURRENT_BACKUP}/restart-caddy"
-      systemctl restart "$SERVICE_NAME"
+      apply_caddy_config
       CONNECTION_ERROR_STAGE=66
+      manager_phase check
       run_panel_user_health_checks
     fi
-    CONNECTION_ERROR_STAGE=67
-    replace_client_bundle "$plan" "$USERS_FILE"
     CONNECTION_ERROR_STAGE=68
     install_panel_user_manifest
     if [[ "$PREVIOUS_HTTP3" != "$HTTP3_ENABLED" || "$PREVIOUS_LISTEN_PORT" != "$LISTEN_PORT" ]]; then
       CONNECTION_ERROR_STAGE=69
+      manager_phase firewall
       apply_firewall
     fi
     commit_transaction
@@ -4265,13 +4518,13 @@ apply_panel_decoy_state() {
   install -d -m 0750 -o root -g "$SERVICE_GROUP" -- "$decoy_root" "$decoy_dir"
   install_file_atomically "$PANEL_DECOY_STAGE_FILE" "${decoy_dir}/index.html" 0640 root "$SERVICE_GROUP"
   # Replacing an already published page is atomic and does not restart Caddy.
-  # A first publication or changed route does require a restart.
+  # Reload only when adding or changing the route.
   DECOY_ERROR_STAGE=44
   if ! cmp -s -- "$candidate" "$CADDY_CONFIG"; then
     install_file_atomically "$candidate" "$CADDY_CONFIG" 0640 root "$SERVICE_GROUP"
     validate_panel_user_candidate
     maybe_fail 'config_committed'
-    systemctl restart "$SERVICE_NAME"
+    apply_caddy_config
   fi
   service_is_active || die 'Служба Caddy не запущена.'
   DECOY_ERROR_STAGE=45
@@ -4445,49 +4698,73 @@ panel_connection_change_command() {
 
 run_panel_user_health_checks() {
   info 'Проверяю Caddy, маршрут панели, HTTP/2 и доступность прокси.'
+  # User operations don't touch listeners or TLS. The authenticated live
+  # RPC checks the actual serving PID; retain full checks on server changes.
+  if [[ "${1:-}" == preflight ]]; then
+    service_is_active || die 'Служба Caddy не запущена.'
+    return 0
+  fi
   wait_for_service
   wait_for_panel_public_route
   verify_h2_alpn
   verify_listeners
-  if [[ "${1:-}" != preflight ]]; then verify_proxy_connect_if_supported; fi
+  verify_proxy_connect_if_supported
 }
 
 live_user_change() {
   local pid
   pid=$(systemctl show --property=MainPID --value "$SERVICE_NAME") || return 1
   [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
-  manager_local live "$USERS_FILE" "$pid" "$1" "${2:-}" "${3:-}"
+  manager_local live "$USERS_FILE" "$pid" "$1" "${2:-}" "${3:-}" "${4:-}"
 }
 
 apply_panel_user_state() {
+  manager_phase prepare
   verify_panel_user_drift >/dev/null 2>&1 ||
     die 'Обнаружено внешнее изменение файлов пользователей; операция панели остановлена.'
   if [[ ! -x "$CADDY_BIN" || -L "$CADDY_BIN" ]] || ! caddy_has_forwardproxy "$CADDY_BIN"; then
     die 'Установленный Caddy не прошёл проверку.'
   fi
-  PANEL_BASEPATH=$(manager_local basepath "$CADDY_CONFIG")
-  local -a artifacts=()
-  local candidate
-  candidate=$(mktemp "${RUNTIME_DIR}/Caddyfile.XXXXXX")
-  render_caddyfile "$SETTINGS_FILE" "$4" "$PANEL_BASEPATH" >"$candidate"
-  artifacts=("$SETTINGS_FILE" "$4" "$candidate")
-  if (( TRANSACTION_ARMED != 1 )); then begin_panel_user_transaction; fi
-  install_candidate_config "${artifacts[0]}" "${artifacts[1]}" "${artifacts[2]}"
-  maybe_fail 'config_committed'
-  validate_panel_user_candidate
-  replace_client_bundle "${artifacts[0]}" "${artifacts[1]}"
-  maybe_fail 'client_bundle_written'
-  install_panel_user_manifest
-  run_panel_user_health_checks preflight
-  if [[ "$1" == users.rename || "$1" == users.delete ]]; then
-    manager_local move-outbound "${CONFIG_DIR}/outbounds.json" "$2" "$3"
+  local candidate panel_status
+  if [[ "$1" != users.edit ]]; then
+    candidate=$(mktemp "${RUNTIME_DIR}/Caddyfile.XXXXXX")
+    panel_status=$(mktemp "${RUNTIME_DIR}/panel-status.XXXXXX")
+    manager_local user-config "$SETTINGS_FILE" "$4" "$CADDY_CONFIG" "$USER_POLICY_FILE" "$USER_USAGE_FILE" \
+      "$CONFIG_DIR/decoys" "$PANEL_DECOY_DOMAIN" "$PANEL_DECOY_STAGE_FILE" "$panel_status" >"$candidate" ||
+      die 'Не удалось подготовить конфигурацию пользователя.'
   fi
-  live_user_change "$1" "$2" "$3" || die 'Не удалось применить изменения пользователей.'
-  rm -f -- "$TRANSACTION_FILE"
-  printf '%s\n' 'committed' >"${CURRENT_BACKUP}/status"
-  TRANSACTION_COMMITTED=1
-  TRANSACTION_ARMED=0
+  begin_panel_user_transaction
+  assert_sensitive_file_security "$USER_POLICY_FILE" users-policy.json
+  local routes=''
+  if [[ "$1" == users.create ]]; then
+    routes=$(manager_local apply-user-options "$4.options" "$USER_POLICY_FILE" "$CONFIG_DIR/outbounds.json") ||
+      die 'Не удалось подготовить ограничения или маршрут пользователя.'
+  fi
+  if [[ "$1" != users.edit ]]; then
+    install_candidate_config "$SETTINGS_FILE" "$4" "$candidate" "$panel_status"
+    maybe_fail 'config_committed'
+    validate_panel_user_candidate
+    manager_phase export
+    replace_client_bundle "$SETTINGS_FILE" "$4" incremental
+    maybe_fail 'client_bundle_written'
+    install_panel_user_manifest
+  fi
+  manager_phase check
+  run_panel_user_health_checks preflight
+  manager_phase apply
+  if [[ "$1" != users.create ]]; then
+    routes=$(manager_local apply-user-options "$4.options" "$USER_POLICY_FILE" "$CONFIG_DIR/outbounds.json") ||
+      die 'Не удалось применить ограничения или маршрут пользователя.'
+  fi
+  maybe_fail 'user_options_written'
+  live_user_change "$1" "$2" "$3" "$routes" || die 'Не удалось применить изменения пользователей.'
+  if [[ -f "$4.options.retired" ]]; then
+    install_file_atomically "$4.options.retired" "$USER_POLICY_FILE" 0640 root "$SERVICE_GROUP" ||
+      warn 'Старая запись ограничений осталась заблокированной.'
+  fi
+  commit_transaction
   TRANSACTION_SCOPE='full'
+  rm -rf --one-file-system -- "$CURRENT_BACKUP" || warn 'Не удалось удалить завершённый снимок пользователя.'
 }
 
 validate_panel_user_change_request() {
@@ -4499,6 +4776,7 @@ panel_user_reset_traffic() {
 }
 
 panel_user_change_command() {
+  manager_phase validate
   noninteractive_guard
   load_settings
   assert_sensitive_file_security "$USERS_FILE" users.tsv
@@ -4513,14 +4791,9 @@ panel_user_change_command() {
   if [[ "$operation" == users.reset-traffic ]]; then
     panel_user_reset_traffic "$username"
   else
-    if [[ "$operation" == users.rename ]]; then
-      begin_panel_user_transaction
-      assert_sensitive_file_security "$USER_POLICY_FILE" users-policy.json
-      manager_local rename-policy "$USER_POLICY_FILE" "$username" "$new_username"
-    fi
     apply_panel_user_state "$operation" "$username" "$new_username" "$staged" >/dev/null
   fi
-  rm -f -- "$staged"
+  rm -f -- "$staged" "$staged.options" "$staged.options.retired" || warn 'Не удалось очистить временные файлы.'
   printf '{"ok":true,"username":"%s"}\n' "$username"
 }
 
@@ -4679,6 +4952,7 @@ cleanup_managed_garbage() {
     ensure_build_root
     cleanup_build_area
   fi
+  clear_build_cache
   cleanup_runtime_dir
   # Only aged, known atomic-write remnants; never touch live databases or auth records.
   if [[ -d "$PANEL_AUTH_DIR/geo-cache" && ! -L "$PANEL_AUTH_DIR" && ! -L "$PANEL_AUTH_DIR/geo-cache" ]]; then
@@ -4749,6 +5023,7 @@ uninstall_flow() {
   remove_panel_fail2ban
   remove_legacy_management_link
   rm -f -- /run/lock/naiveproxy-manager-bridge-operations.json
+  clear_build_cache
   safe_remove_managed_target "$STATE_DIR"
   safe_remove_managed_target "$HISTORY_DIR"
   safe_remove_managed_target "$AUDIT_DIR"

@@ -99,11 +99,15 @@ func TestLiveChangesAndCachedPolicy(t *testing.T) {
     if p,e:=s.policy(s.policyPath,"a");e!=nil || p.TrafficLimitBytes!=42 { t.Fatal("cache miss") }
     s.reloadPolicies()
     if _,e:=s.policy(s.policyPath,"a");e==nil { t.Fatal("missing policy allowed") }
+    if err=s.applyChange(liveChange{Operation:"users.create",Username:"new",Users:append(users,[]string{"new","pw"})});err==nil || len(s.credentials)!=2 {
+        t.Fatal("missing policy allowed a new account")
+    }
     a,b:=&quotaTracker{},&quotaTracker{}
     if !s.register(a,"Basic "+string(EncodeAuthCredentials("a","one"))) || !s.register(b,"Basic "+string(EncodeAuthCredentials("b","two"))) { t.Fatal("auth") }
     users[0][1]="new"
     if err=s.applyChange(liveChange{Operation:"users.rotate",Users:users});err!=nil { t.Fatal(err) }
     select { case <-a.revoked: default: t.Fatal("old session retained") }
+    if _,e:=s.policy(s.policyPath,"a");e==nil { t.Fatal("rotation bypassed a missing policy") }
     select { case <-b.revoked: t.Fatal("unrelated session revoked"); default: }
     s.unregister(a)
     s.unregister(b)
