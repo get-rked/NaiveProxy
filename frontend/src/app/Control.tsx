@@ -12,7 +12,7 @@ import type {PanelUser} from "../shared/models";
 import {generatePassword} from "../shared/password";
 
 type Preset={Name:string;Days:number;GiB:number;Exit:string};
-type Config={Control:boolean;Owner:string;Categories?:string[];AdminPassword?:string;AdminCode?:string;Revision:number;Hours:number;Keep:number;Backup:boolean;Metrics:boolean;Cycle:string;Chat:string;Token:string;Telegram:boolean;Templates:Preset[]};
+export type Config={Control:boolean;Owner:string;Categories?:string[];AdminPassword?:string;AdminCode?:string;Revision:number;Hours:number;Keep:number;Backup:boolean;Metrics:boolean;Cycle:string;Chat:string;Token:string;Telegram:boolean;Templates:Preset[]};
 type Sample=[number,number,number,number,number];
 type State={settings:Config;samples:Sample[]};
 type NodeInfo={Managed:boolean;Name:string;Version:string;Latency:number;Reachable:boolean;Users:number;Online:number};
@@ -23,7 +23,7 @@ const fmt=(n:number)=>(n/1024**3).toFixed(2)+" ГиБ";
 export default function Control({users,refresh}:{users:PanelUser[];refresh:()=>void}){
  const [state,set]=useState<State>(),[error,fail]=useState(false),[busy,lock]=useState(false);
  const [form]=Form.useForm<Config>();
- const control=Form.useWatch("Control",form);
+
  const [fleet,nodes]=useState<NodeInfo[]>([]),[exits,targets]=useState<string[]>([]);
  const [result,show]=useState(""),[progress,report]=useState("");
  const [action,choose]=useState("create");
@@ -55,8 +55,8 @@ export default function Control({users,refresh}:{users:PanelUser[];refresh:()=>v
  async function save(values:Config){
   lock(true);
   try{
-   const data=await post<State>("api/automation",{...current,...values,Templates:values.Templates||[],Token:values.Token?.trim()||"",Chat:values.Chat?.trim()||"",Owner:values.Owner?.trim()||""});
-   form.setFieldsValue({AdminPassword:"",AdminCode:""});period("minute");set(data);form.setFieldsValue(data.settings);message.success("Настройки сохранены");
+   const data=await post<State>("api/automation",{...current,...values,Templates:values.Templates||[]});
+   period("minute");set(data);form.setFieldsValue(data.settings);message.success("Настройки сохранены");
   }catch(e){failure(e)}finally{lock(false)}
  }
  async function run(v:{selected?:string[];names?:string;preset?:string;days?:number}){
@@ -115,26 +115,6 @@ export default function Control({users,refresh}:{users:PanelUser[];refresh:()=>v
    <Form.Item label="Новые сессии, часов" name="Hours" rules={[{required:true}]}><InputNumber min={1} max={24} precision={0}/></Form.Item>
    <Form.Item label="Собирать статистику" name="Metrics" valuePropName="checked"><Switch/></Form.Item>
   </Space>
-  <Form.Item label="Отправлять в Telegram заголовки активных уведомлений за последние сутки" name="Telegram" valuePropName="checked"><Switch/></Form.Item>
-  <Space wrap>
-   <Form.Item name="Chat" label="ID чата для уведомлений" extra="Для личных уведомлений укажите свой Telegram ID."><Input/></Form.Item>
-   <Form.Item name="Token" label="Токен бота" extra="Пустое поле сохраняет токен. Отключение удаляет его."><Input.Password autoComplete="new-password"/></Form.Item>
-  </Space>
-  <Form.Item name="Categories" label="Темы Telegram" extra="Пустой список включает все темы."><Select mode="multiple" allowClear options={[
-   {value:"accounts",label:"Лимиты и сроки"},{value:"network",label:"Сеть и TLS"},{value:"security",label:"Вход и блокировки"},
-   {value:"updates",label:"Обновления"},{value:"tasks",label:"Операции"},{value:"system",label:"Система"}
-  ]}/></Form.Item>
-  <Form.Item name="Control" label="Управление сервером через Telegram" valuePropName="checked" extra="Требуется включить Telegram выше. Один бот на сервер. Укажите свой числовой ID, даже если уведомления идут в группу."><Switch/></Form.Item>
-  {control&&<>
-   <Form.Item name="Owner" label="Telegram ID владельца" rules={[{required:true,pattern:/^[1-9][0-9]{0,15}$/}]}><Input/></Form.Item>
-   <p>Подтвердите пароль и TOTP при включении управления, смене владельца или токена. Бот принимает команды только в личном чате.</p>
-   <Space wrap>
-    <Form.Item name="AdminPassword" label="Пароль администратора"><Input.Password autoComplete="current-password"/></Form.Item>
-    <Form.Item name="AdminCode" label="Новый TOTP, если включён"><Input autoComplete="one-time-code" maxLength={6}/></Form.Item>
-   </Space>
-   <p>Отправьте боту /start в личном чате. Изменения подтверждаются в течение 60 секунд.</p>
-   <p>Команды · /help · /status · /selftest · /create alice 30 10 · /disable alice · /enable alice · /backup · /restart caddy · /restart panel · /restart bridge · /restart fail2ban</p>
-  </>}
   <div><Button type="primary" loading={busy} htmlType="submit">Сохранить</Button></div>
  </Form>;
  const bulk=<Form form={batch} disabled={busy} layout="vertical" onFinish={run}>
@@ -180,7 +160,7 @@ export default function Control({users,refresh}:{users:PanelUser[];refresh:()=>v
    {key:"constraints",label:"Ограничения",children:<Constraints users={users} refresh={refresh}/>},
    {key:"transfer",label:"Перенос пользователей",children:<Transfer users={users} refresh={refresh} exits={exits}/>},
    {key:"route",label:"Проверка маршрута",children:route},
-   {key:"fleet",label:"Серверы",children:<><Button onClick={()=>void fleetLoad().catch(failure)}>Обновить</Button><Table rowKey="Name" scroll={{x:640}} dataSource={fleet} columns={[
+   {key:"fleet",label:"Серверы",children:<><Button style={{marginBottom:16}} onClick={()=>void fleetLoad().catch(failure)}>Обновить</Button><Table rowKey="Name" scroll={{x:640}} dataSource={fleet} columns={[
     {title:"Сервер",dataIndex:"Name"},{title:"Состояние",render:(_,n)=>n.Reachable?"В сети":"Недоступен"},
     {title:"Версия",render:(_,n)=>n.Version?.slice(0,8)||"—"},
     {title:"Онлайн / всего",render:(_,n)=>n.Reachable?n.Online+" / "+n.Users:"—"},

@@ -8,13 +8,15 @@ const error=(e:unknown)=>message.error(e instanceof Error?e.message:"Не уда
 export default function TeamAdmin(){
  const [team,set]=useState<Team>({members:{}}),[busy,lock]=useState(false);
  const [form]=Form.useForm();
+ const [dialog,open]=useState<string|null>(null);
+ function close(){form.resetFields();open(null)}
  useEffect(()=>{void $<Team>("api/team").then(set).catch(error)},[]);
  async function save(values:Record<string,string>){
   lock(true);
   try{
-   const result=await post<Team>("api/team",values);
+   const result=await post<Team>("api/team",dialog?{Action:"remove",Username:dialog,Password:values.Password,Code:values.Code}:{...values,Action:"add"});
    set({members:result.members});
-   form.resetFields();
+   close();
    if(result.password)Modal.info({title:"Сохраните данные для "+values.Username,content:<>
     <p>Пароль</p><Typography.Text copyable>{result.password}</Typography.Text>
     <p>Ключ TOTP для приложения. Передайте его отдельно от пароля.</p><Typography.Text copyable>{result.secret}</Typography.Text>
@@ -24,21 +26,23 @@ export default function TeamAdmin(){
  }
  return <>
   <p>Наблюдатель видит список пользователей и счётчики. Оператор также может включать и отключать записи и запускать диагностику. Для обоих обязателен TOTP.</p>
-  <Table size="small" rowKey="name" dataSource={Object.entries(team.members).map(([name,role])=>({name,role}))} columns={[
+  <Button type="primary" style={{marginBottom:16}} disabled={busy} onClick={()=>open("")}>Создать администратора</Button>
+  <Table size="small" rowKey="name" scroll={{x:440}} dataSource={Object.entries(team.members).map(([name,role])=>({name,role}))} columns={[
    {title:"Логин",dataIndex:"name"},{title:"Роль",render:(_,r)=>label(r.role)},
-   {title:"Доступ",render:(_,r)=><Button disabled={busy} danger onClick={()=>form.setFieldsValue({Action:"remove",Username:r.name})}>Выбрать для удаления</Button>}]}/>
-  <Form form={form} layout="vertical" disabled={busy} initialValues={{Action:"add",Role:"viewer"}} onFinish={save}>
-   <Space wrap>
-    <Form.Item name="Action" label="Действие"><Select style={{width:170}} options={[{value:"add",label:"Создать"},{value:"remove",label:"Удалить"}]}/></Form.Item>
-    <Form.Item name="Username" label="Логин" rules={[{required:true,pattern:/^[a-zA-Z0-9._-]{3,64}$/}]}><Input autoComplete="off"/></Form.Item>
-    <Form.Item name="Role" label="Роль при создании"><Select style={{width:180}} options={["viewer","operator"].map(value=>({value,label:label(value)}))}/></Form.Item>
-   </Space>
-   <Space wrap>
-    <Form.Item name="Password" label="Пароль владельца" rules={[{required:true}]}><Input.Password autoComplete="current-password"/></Form.Item>
+   {title:"Доступ",render:(_,r)=><Button disabled={busy} danger onClick={()=>open(r.name)}>Удалить</Button>}]}/>
+  <Modal centered open={dialog!==null} title={dialog?"Удалить администратора":"Создать администратора"}
+    okText={dialog?"Удалить":"Создать"} cancelText="Отмена" okButtonProps={{danger:!!dialog}}
+    confirmLoading={busy} cancelButtonProps={{disabled:busy}} closable={!busy} keyboard={!busy}
+    maskClosable={false} onCancel={close} onOk={()=>form.submit()}>
+   <Form form={form} layout="vertical" disabled={busy} initialValues={{Role:"viewer"}} onFinish={save}>
+    {dialog?<p>Отозвать доступ у <strong>{dialog}</strong> и завершить все сеансы этой учётной записи?</p>:<>
+     <Form.Item name="Username" label="Логин" rules={[{required:true,pattern:/^[a-zA-Z0-9._-]{3,64}$/,message:"Введите от 3 до 64 символов латиницей. Допустимы цифры, точка, дефис и подчёркивание."}]}><Input autoComplete="off" maxLength={64}/></Form.Item>
+     <Form.Item name="Role" label="Роль" rules={[{required:true}]}><Select options={["viewer","operator"].map(value=>({value,label:label(value)}))}/></Form.Item>
+    </>}
+    <Form.Item name="Password" label="Пароль владельца" rules={[{required:true,message:"Введите пароль владельца"}]}><Input.Password autoComplete="current-password"/></Form.Item>
     <Form.Item name="Code" label="Код TOTP владельца, если включён"><Input autoComplete="one-time-code" maxLength={6}/></Form.Item>
-   </Space>
-   <div><Button loading={busy} htmlType="submit" type="primary">Применить действие</Button></div>
-  </Form>
+   </Form>
+  </Modal>
  </>;
 }
 

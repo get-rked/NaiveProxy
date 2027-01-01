@@ -34,3 +34,9 @@ test("both menu groups start collapsed except the parent of a directly opened pa
  assert.deepEqual(initialOpenKeys("connections"),["domain-group"]);
  assert.deepEqual(initialOpenKeys("audit"),["system-group"]);
 });
+
+test("Telegram is a standalone page next to automation",()=>{
+ assert.deepEqual(navigationPage("telegram"),{key:"telegram",label:"Telegram"});
+ assert.deepEqual(initialOpenKeys("telegram"),[]);
+ assert.equal(navigation[navigation.findIndex(i=>i.key==="control")+1].key,"telegram");
+});

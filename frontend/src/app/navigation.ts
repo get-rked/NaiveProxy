@@ -6,6 +6,7 @@ export const navigation:NavigationItem[]=[
  {key:"domain-group",label:"Домены и Self-SNI",children:[{key:"connections",label:"Подключения"},{key:"decoys",label:"Decoy-сайты"},{key:"acl",label:"ACL"}]},
  {key:"routing",label:"Маршрутизация"},
  {key:"control",label:"Автоматизация"},
+ {key:"telegram",label:"Telegram"},
  {key:"system-group",label:"Система",children:[
   {key:"security",label:"Безопасность"},
   {key:"updates",label:"Обновления"},
