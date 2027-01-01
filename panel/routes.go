@@ -10,7 +10,8 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
-	mux.Handle("GET /api/automation",s.auth.require(http.HandlerFunc(s.automationAPI)))
+	mux.Handle("GET /api/automation/series",s.auth.require(http.HandlerFunc(s.seriesAPI)))
+ mux.Handle("GET /api/automation",s.auth.require(http.HandlerFunc(s.automationAPI)))
 	mux.Handle("POST /api/automation",s.auth.require(s.auth.csrf(http.HandlerFunc(s.automationAPI))))
 	mux.Handle("GET /api/fleet",s.auth.require(http.HandlerFunc(s.fleetAPI)))
 	mux.HandleFunc("POST /api/login", s.auth.login)
@@ -96,6 +97,7 @@ func (s *server) routes() http.Handler {
 	mux.Handle("POST /api/security/sessions/revoke", s.auth.require(s.auth.csrf(http.HandlerFunc(s.auth.revokeSession))))
 	mux.Handle("POST /api/security/subscription/rotate", s.auth.require(s.auth.csrf(http.HandlerFunc(s.rotateSubscription))))
 	mux.Handle("GET /api/updates", s.auth.require(http.HandlerFunc(s.updatesAPI)))
-	mux.Handle("POST /api/updates/check", s.auth.require(s.auth.csrf(http.HandlerFunc(s.checkUpdatesAPI))))
+	mux.Handle("POST /api/updates/install", s.auth.require(s.auth.csrf(http.HandlerFunc(s.installUpdate))))
+ mux.Handle("POST /api/updates/check", s.auth.require(s.auth.csrf(http.HandlerFunc(s.checkUpdatesAPI))))
 	return securityHeaders(s.protectHTTP(s.auditHTTP(mux)))
 }

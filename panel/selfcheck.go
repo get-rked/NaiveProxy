@@ -67,14 +67,18 @@ func runChecks(tasks []checkTask, selection string) ([]selfCheckItem, error) {
 
 func (s *server) selfCheck(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	select {
-	case selfCheckSlots <- struct{}{}:
-		defer func() { <-selfCheckSlots }()
-	default:
-		http.Error(w, "diagnostics busy", http.StatusTooManyRequests)
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+ result,status:=s.diagnose(r.Context(),r.URL.Query().Get("only"))
+ if status==429{http.Error(w,"diagnostics busy",status);return}
+ if status!=200{http.Error(w,"invalid checks",status);return}
+ writeJSON(w,200,result)
+}
+
+func (s *server) diagnose(parent context.Context,selection string)(map[string]any,int){
+ select{
+ case selfCheckSlots<-struct{}{}:defer func(){<-selfCheckSlots}()
+ default:return nil,429
+ }
+	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
 	started := time.Now()
 	svc := panelServices{manager: s.manager}
@@ -267,13 +271,10 @@ func (s *server) selfCheck(w http.ResponseWriter, r *http.Request) {
 		}
 		return "ok", fmt.Sprintf("UDP/%d прослушивается. Соединение QUIC не проверялось.", port)
 	})
-	items, err := runChecks(tasks, r.URL.Query().Get("only"))
-	if err != nil {
-		http.Error(w, "invalid checks", 400)
-		return
-	}
-	writeJSON(w, 200, map[string]any{"checked_at": time.Now().UTC().Format(time.RFC3339), "duration_ms": time.Since(started).Milliseconds(),
-		"checks": items, "tls": map[string]any{"connection": primary, "probe": secondary}})
+	items,err:=runChecks(tasks,selection)
+ if err!=nil{return nil,400}
+ return map[string]any{"checked_at": time.Now().UTC().Format(time.RFC3339), "duration_ms": time.Since(started).Milliseconds(),
+		"checks": items, "tls": map[string]any{"connection": primary, "probe": secondary}},200
 }
 func systemdUnitState(parent context.Context, unit string) string {
 	ctx, cancel := context.WithTimeout(parent, 3*time.Second)

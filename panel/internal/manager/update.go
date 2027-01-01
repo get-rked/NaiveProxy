@@ -184,3 +184,13 @@ func download(a []string) error {
 	}
 	return exec.Command("bash", "-n", path).Run()
 }
+
+// PanelUpdateRef resolves only the locally selected root-owned channel.
+// The independent updater verifies the remote head and ancestry again.
+func PanelUpdateRef(dir, current, requested string) (string,error) {
+ installedRelease,err:=installed(dir)
+ if err!=nil || installedRelease.Commit!=current || !revision.MatchString(requested) || current==requested{return "",invalid}
+ ref,err:=source(dir,installedRelease.Branch)
+ if err!=nil || ref!=installedRelease.Branch{return "",invalid}
+ return ref,nil
+}

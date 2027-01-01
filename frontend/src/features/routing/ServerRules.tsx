@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Alert, Button, Card, Form, Select, Space, Typography, Modal, message } from "antd";
+import { Input, Alert, Button, Card, Form, Select, Space, Typography, Modal, message } from "antd";
 import { PlusOutlined } from "@ant-design/icons";
 import { $ } from "../../shared/api";
 import { RuleDialog, RuleTable } from "./RuleControls";
@@ -20,11 +20,11 @@ const services = ["apple", "google", "youtube", "telegram"].map((value) => ({
 }));
 const regions = new Intl.DisplayNames(["ru"], { type: "region" });
 export default function ServerRules({
-  config,
+  config,hits,
   update,
   busy,
 }: {
-  config: Config;
+  config: Config;hits?:number[];
   update: (p: Partial<Config>) => void;
   busy: boolean;
 }) {
@@ -43,7 +43,11 @@ export default function ServerRules({
       active = false;
     };
   }, [editor?.rule.kind]);
+  const [pick,setPick]=useState<number>();
+  const [setName,nameSet]=useState(""),[windowValue,windowSet]=useState("");
   const rows = config.Rules;
+  const validTime=(value:string)=>!value||/^([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]$/.test(value)&&value.slice(0,5)!==value.slice(-5);
+  const sets=Array.from(new Set(rows.map(r=>r.Set||"").filter(Boolean)));
   const actions = targets(config).map((value) => ({
     value,
     label: value === "direct" ? "Direct" : value === "block" ? "Block" : value,
@@ -61,10 +65,10 @@ export default function ServerRules({
       value,
       label: "geo:" + value + " — " + regions.of(value.toUpperCase()),
     }));
-  const setRows = (Rules: Config["Rules"]) => update({ Rules });
+  const setRows = (Rules: Config["Rules"]) => {setPick(undefined);update({ Rules })};
   const conflicts = rows.flatMap((row,i)=>{
-    if(row.Disabled||!row.Match.startsWith("domain:"))return [];
-    const j=rows.findIndex((prev,index)=>index<i&&!prev.Disabled&&prev.Match.startsWith("domain:")&&row.Match.endsWith("."+prev.Match.slice(7)));
+    if(row.Disabled||row.Window||!row.Match.startsWith("domain:"))return [];
+    const j=rows.findIndex((prev,index)=>index<i&&!prev.Disabled&&!prev.Window&&prev.Match.startsWith("domain:")&&row.Match.endsWith("."+prev.Match.slice(7)));
     return j<0?[]:[(i+1)+" → "+(j+1)];
   });
   function exportRules(){
@@ -89,7 +93,8 @@ export default function ServerRules({
            r.Disabled!=null&&typeof r.Disabled!=="boolean"||
            r.Comment!=null&&(typeof r.Comment!=="string"||r.Comment.length>120))throw Error();
         seen.add(Match);
-        return {Match,Target:r.Target,Comment:r.Comment||"",Disabled:!!r.Disabled};
+        if(typeof (r.Window??"")!=="string"||!validTime(r.Window||"")||typeof (r.Set??"")!=="string"||(r.Set?.length||0)>32)throw Error();
+        return {Match,Target:r.Target,Comment:r.Comment||"",Disabled:!!r.Disabled,Set:r.Set||"",Window:r.Window||""};
       });
       Modal.confirm({title:"Заменить правила в черновике?",content:"Сейчас "+rows.length+", после импорта "+next.length+". Чтобы включить их, примените черновик.",okText:"Заменить",cancelText:"Отмена",onOk:()=>setRows(next)});
     }catch{message.error("Проверьте формат, дубли и доступность маршрутов. Допускается до 512 правил.")}
@@ -170,12 +175,26 @@ export default function ServerRules({
             onChange={(i:number)=>openEditor(i,true)}/>
         </Space>
         {!!conflicts.length&&<Alert type="warning" message={"Более общее правило выше в таблице уже охватывает домен. Номера строк · "+conflicts.slice(0,12).join(", ")}/>}
+        <Space direction="vertical" style={{width:"100%",marginBottom:12}}>
+          <Space wrap>
+           <Select style={{width:240}} placeholder="Набор и время для правила" value={pick} options={rows.map((r,value)=>({value,label:(value+1)+" · "+r.Match}))} onChange={i=>{setPick(i);nameSet(rows[i].Set||"");windowSet(rows[i].Window||"")}}/>
+           {pick!=null&&rows[pick]&&<>
+            <Input placeholder="Название набора" maxLength={32} value={setName} onChange={e=>nameSet(e.target.value)}/>
+            <Input placeholder="UTC 22:00-07:00" maxLength={11} value={windowValue} onChange={e=>windowSet(e.target.value)}/>
+            <Button disabled={busy} onClick={()=>{
+             if(!validTime(windowValue)){message.error("Нужен интервал ЧЧ:ММ-ЧЧ:ММ по UTC. Пустое поле означает весь день.");return}
+             setRows(rows.map((r,i)=>i===pick?{...r,Set:setName.trim(),Window:windowValue}:r))
+            }}>В черновик</Button>
+           </>}
+          </Space>
+          {sets.map(name=><Space key={name}>{name}{[false,true].map(disabled=><Button key={String(disabled)} size="small" disabled={busy} onClick={()=>setRows(rows.map(r=>r.Set===name?{...r,Disabled:disabled}:r))}>{disabled?"Выключить набор":"Включить набор"}</Button>)}</Space>)}
+        </Space>
         <RuleTable
-          rows={rows.map((r) => ({
+          rows={rows.map((r,i) => ({
             action: r.Target,
             kind: splitMatch(r.Match).kind,
             label: r.Match,
-            comment: r.Comment,
+            comment: [r.Comment,r.Set,r.Window&&r.Window+" UTC",hits?.[i]!=null?"Срабатывания · "+hits[i]:""].filter(Boolean).join(" · "),
             disabled: r.Disabled,
           }))}
           saving={busy}

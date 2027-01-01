@@ -23,6 +23,9 @@ type automationConfig struct {
  Hours, Keep int
  Backup, Metrics, Telegram bool
  Chat, Token, Cycle string
+ Control bool
+ Owner string
+ Categories []string
  Templates []accessPreset
 }
 
@@ -30,6 +33,11 @@ func (c automationConfig) valid() bool {
  if c.Hours<1 || c.Hours>24 || c.Keep<1 || c.Keep>30 || len(c.Templates)>30 { return false }
  switch c.Cycle {case "", "daily","weekly","monthly": default:return false}
  if c.Telegram && (!regexp.MustCompile("^[0-9]{5,20}:[A-Za-z0-9_-]{20,128}$").MatchString(c.Token) || !regexp.MustCompile("^-?[0-9]{1,20}$").MatchString(c.Chat)) {return false}
+ if c.Control&&(!c.Telegram||!regexp.MustCompile("^[1-9][0-9]{0,15}$").MatchString(c.Owner)){return false}
+ if len(c.Categories)>8{return false}
+ for _,category:=range c.Categories{
+  switch category{case "accounts","system","security","updates","network","tasks":default:return false}
+ }
  names:=map[string]bool{}
  for _,p:=range c.Templates {
   if strings.TrimSpace(p.Name)=="" || len(p.Name)>120 || names[p.Name] || p.Days<0 || p.Days>3650 || p.GiB<0 || p.GiB>100000 || len(p.Exit)>48 {return false}
@@ -40,6 +48,7 @@ func (c automationConfig) valid() bool {
 
 func (s *server) startAutomation(){
  if !s.prepareAutomation(){return}
+ go s.pollTelegram(context.Background())
  go func(){
   ticker:=time.NewTicker(time.Minute)
   defer ticker.Stop()
@@ -56,6 +65,10 @@ func (s *server) prepareAutomation()bool{
   "CREATE TABLE IF NOT EXISTS auto_copies (id TEXT PRIMARY KEY,at INTEGER)",
   "CREATE TABLE IF NOT EXISTS load_samples (at INTEGER PRIMARY KEY,users INTEGER,online INTEGER,up INTEGER,down INTEGER)",
   "CREATE TABLE IF NOT EXISTS load_rollups (span INTEGER,at INTEGER,users INTEGER,online INTEGER,up INTEGER,down INTEGER,PRIMARY KEY(span,at))",
+  "CREATE TABLE IF NOT EXISTS bot_cursor (id INTEGER PRIMARY KEY,identity TEXT,offset_id INTEGER,at INTEGER)",
+  "CREATE TABLE IF NOT EXISTS last_exit (name TEXT PRIMARY KEY,member TEXT,at INTEGER)",
+  "CREATE TABLE IF NOT EXISTS traffic_series (at INTEGER,kind TEXT,name TEXT,up INTEGER,down INTEGER,PRIMARY KEY(at,kind,name))",
+  "CREATE INDEX IF NOT EXISTS series_account ON traffic_series(kind,name,at)",
   "CREATE TABLE IF NOT EXISTS delivered (key TEXT PRIMARY KEY,at INTEGER)",
  } { if _,err:=db.Exec(stmt);err!=nil{return false} }
  s.auth.sessionLifetime=func()time.Duration{
@@ -78,14 +91,19 @@ func (s *server) automationAPI(w http.ResponseWriter,r *http.Request){
  if !ok{http.Error(w,"Настройки недоступны",503);return}
  db:=s.history.db
  if r.Method=="POST"{
-  var next automationConfig
+  var input struct{automationConfig;AdminPassword,AdminCode string}
   dec:=json.NewDecoder(http.MaxBytesReader(w,r.Body,32768));dec.DisallowUnknownFields()
-  if dec.Decode(&next)!=nil || dec.Decode(new(any))!=io.EOF {http.Error(w,"Некорректные данные",400);return}
+  if dec.Decode(&input)!=nil || dec.Decode(new(any))!=io.EOF {http.Error(w,"Некорректные данные",400);return}
+  next:=input.automationConfig
   if next.Token==""&&next.Telegram{
    if next.Chat!=c.Chat {http.Error(w,"Повторно укажите токен при изменении чата",400);return}
    next.Token=c.Token
   }
-  if !next.Telegram {next.Token=""}
+  if !next.Telegram {next.Token="";next.Control=false}
+  if !next.Control {next.Owner=""}
+  if next.Control&&(!c.Control||next.Owner!=c.Owner||next.Token!=c.Token)&&!s.auth.reauthenticate(r,input.AdminPassword,input.AdminCode){
+   http.Error(w,"Для управления ботом подтвердите пароль и TOTP, если он включён",422);return
+  }
   if !next.valid(){http.Error(w,"Проверьте параметры расписания, шаблонов и Telegram",400);return}
   if next.Revision!=c.Revision {http.Error(w,"Обновите устаревшие настройки",409);return}
   next.Revision++
@@ -129,28 +147,34 @@ func cycleStamp(cycle string,now time.Time) string{
 func (s *server) automationTick(now time.Time){
  c,ok:=s.loadAutomation();if !ok{return}
  db:=s.history.db
+ db.Exec("DELETE FROM traffic_series WHERE at<=?",now.Unix()/3600*3600-7*86400)
+ db.Exec("DELETE FROM last_exit WHERE at<?",now.Unix()-90*86400)
  db.Exec("DELETE FROM load_samples WHERE at<=?",now.Unix()/60*60-86400)
  db.Exec("DELETE FROM load_rollups WHERE (span=3600 AND at<=?) OR (span=86400 AND at<=?)",now.Unix()/3600*3600-7*86400,now.Unix()/86400*86400-90*86400)
  db.Exec("DELETE FROM delivered WHERE at<?",now.Unix()-90*86400)
  db.Exec("DELETE FROM auto_jobs WHERE name LIKE 'reset/%' AND at<?",now.Unix()-90*86400)
  ctx,cancel:=context.WithTimeout(context.Background(),45*time.Second);defer cancel()
  svc:=panelServices{manager:s.manager}
- if c.Telegram {s.sendNotice(ctx,c)}
+ var exits map[string]exitSample
+ if c.Telegram||c.Metrics{exits=s.refreshExits(ctx)}
+ if c.Telegram {s.refreshBans(ctx);s.sendNotice(ctx,c)}
  if c.Backup {
   started:=s.periodic(ctx,"backup",cycleStamp("daily",now),true,func()(acceptedOperation,error){return svc.StartBackup(ctx,"backups.create","")})
   if started || s.pruneCopies(ctx,c.Keep) {return}
  }
- if !c.Metrics && c.Cycle=="" {return}
- users,err:=svc.directory(ctx,"users.activity");if err!=nil{return}
+ users,err:=s.streamUsers(ctx);if err!=nil{return}
  var online,up,down int64
  for _,u:=range users {
-  if c.Cycle!="" && u.TrafficLimitBytes>0 && ctx.Err()==nil {
+  cycle:=u.Constraints.Cycle
+  if cycle==""{cycle=c.Cycle}
+  if cycle!="" && cycle!="off" && u.TrafficLimitBytes>0 && ctx.Err()==nil {
    name:=u.Username
-   if s.periodic(ctx,"reset/"+c.Cycle+"/"+name,cycleStamp(c.Cycle,now),false,func()(acceptedOperation,error){return svc.ResetUserTraffic(ctx,name)}) {break}
+   if s.periodic(ctx,"reset/"+cycle+"/"+name,cycleStamp(cycle,now),false,func()(acceptedOperation,error){return svc.ResetUserTraffic(ctx,name)}) {break}
   }
  }
  if c.Metrics {
   for _,u:=range users {if u.Online{online++};up+=u.UploadedBytes;down+=u.DownloadedBytes}
+  s.saveSeries(now.Unix(),users,exits)
   s.saveLoad(now.Unix(),int64(len(users)),online,up,down)
  }
 }
@@ -226,6 +250,10 @@ func(s *server) sendNotice(ctx context.Context,c automationConfig){
  var key,title,level string
  var at int64
  if db.QueryRow("SELECT n.key,n.title,n.at,n.level FROM notices n LEFT JOIN delivered d ON d.key=n.key WHERE n.active=1 AND n.at>coalesce(d.at,0) AND n.at>? ORDER BY (n.level='error') DESC,n.at LIMIT 1",time.Now().Unix()-86400).Scan(&key,&title,&at,&level)!=nil{return}
+ if !selectedNotice(c.Categories,key){
+  db.Exec("INSERT OR REPLACE INTO delivered VALUES(?,?)",key,at)
+  return
+ }
  body:=url.Values{"chat_id":{c.Chat},"text":{"NaiveProxy Manager · "+level+" · "+title}}
  req,err:=http.NewRequestWithContext(ctx,"POST","https://api.telegram.org/bot"+c.Token+"/sendMessage",strings.NewReader(body.Encode()))
  if err!=nil{return}

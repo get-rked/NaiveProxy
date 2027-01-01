@@ -28,12 +28,15 @@ type outboundExit struct {
 	Disabled                                                     bool
 }
 type outboundConfig struct {
+ ProbeSeconds int `json:"ProbeSeconds,omitempty"`
 	SourceIPv4 string `json:"SourceIPv4,omitempty"`
 	SourceIPv6 string `json:"SourceIPv6,omitempty"`
 	Default    string
 	Exits      []outboundExit
 	Rules      []struct {
 		Match, Target string
+  Set string `json:"Set,omitempty"`
+  Window string `json:"Window,omitempty"`
 		Disabled      bool   `json:"Disabled,omitempty"`
 		Comment       string `json:"Comment,omitempty"`
 	}

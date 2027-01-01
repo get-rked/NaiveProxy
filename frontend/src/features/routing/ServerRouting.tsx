@@ -42,6 +42,7 @@ import RoutingPage from "./RoutingPage";
 const url = "api/outbounds";
 const dnsState=(value?:string)=>!value?"—":value==="ok"?"✓":value==="disabled"?"Отключён":"× ("+value+")";
 type Stat = {
+  Hits?:number[];Failovers?:Record<string,string>;
   RetryAt?: number; AverageMS?: number; Latency4?:number; Latency6?:number;
   Error?: string;
   Error4?: string;
@@ -107,6 +108,7 @@ function Editor() {
     [busy, wait] = useState(false);
   const [stats, report] = useState<Record<string, Stat>>({}),
     [live, online] = useState(false);
+  const rulesSaved=React.useRef<Draft["Config"]["Rules"]>([]);
   const [saved, remember] = useState<Exit[]>([]);
   const [notice, notify] = useState<{
     type: "success" | "error";
@@ -120,6 +122,7 @@ function Editor() {
   function accept(next: Draft) {
     set(next);
     generation.current++;
+    rulesSaved.current=next.Config.Rules;
     remember(next.Config.Exits);
     changeChecks({});
   }
@@ -589,7 +592,7 @@ function Editor() {
       </Typography.Text>
     </Space>
   );
-  const routes = <ServerRules config={c} update={update} busy={busy} />;
+  const routes = <ServerRules hits={live&&rulesSaved.current===c.Rules?stats.direct?.Hits:undefined} config={c} update={update} busy={busy} />;
   return (
     <Card
       title="Исходящий трафик"
@@ -677,11 +680,12 @@ function Editor() {
                   >
                     Создать группу
                   </Button>
+                  <Space wrap>Проверять автоматические группы каждые <InputNumber min={30} max={3600} precision={0} value={c.ProbeSeconds||120} onChange={v=>update({ProbeSeconds:v||120})}/> сек.</Space>
                   {c.Groups.map((g) => (
                     <Space key={g.Name} wrap>
                       <b>{g.Name}</b>
                       {modes.find((m) => m.value === g.Mode)?.label} ·{" "}
-                      {g.Members.join(" → ")}
+                      {g.Members.join(" → ")}{live&&stats.direct?.Failovers?.[g.Name]&&<Tag>Последний выход · {stats.direct.Failovers[g.Name]}</Tag>}
                       <Button
                         onClick={() => {
                           source(g.Name);

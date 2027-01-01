@@ -88,3 +88,47 @@ func(s *server)checkUpdatesAPI(w http.ResponseWriter,r *http.Request){
  var in struct{};if !strictSecurityJSON(w,r,&in){return}
  writeJSON(w,200,s.checkUpdates(r.Context()))
 }
+
+func (a *authManager) reauthenticate(r *http.Request,password,code string)bool{
+ id,_,ok:=a.session(r)
+ if !ok||!a.allowLogin(clientIP(r))||!a.acquireHashSlot(){return false}
+ defer a.releaseHashSlot()
+ a.mu.Lock()
+ record:=a.file
+ a.mu.Unlock()
+ if !passwordMatchesRecord(record,password){return false}
+ a.mu.Lock()
+ defer a.mu.Unlock()
+ session,ok:=a.sessions[id]
+ if !ok||session.Expires.Before(time.Now())||a.file!=record{return false}
+ if record.TOTPSecret!=""{
+  step,ok:=verifyTOTP(record.TOTPSecret,code,time.Now(),record.TOTPLastStep)
+  if !ok{return false}
+  record.TOTPLastStep=step
+  if writeAuthFile(a.path,record)!=nil{return false}
+  a.file=record
+ }
+ return true
+}
+
+func (s *server) installUpdate(w http.ResponseWriter,r *http.Request){
+ w.Header().Set("Cache-Control","no-store")
+ var in struct{Commit,Password,Code string}
+ if !strictSecurityJSON(w,r,&in){return}
+ s.updates.mu.Lock()
+ v,busy:=s.updates.value,s.updates.checking
+ s.updates.mu.Unlock()
+ age:=time.Since(v.CheckedAt)
+ if busy||age<0||age>10*time.Minute||v.Error!=""||!v.Available||v.Relation!="ahead"||v.Latest!=in.Commit||!updateSHA.MatchString(in.Commit)||v.Installed.Branch!="refs/heads/"+v.TargetBranch||v.Installed.Commit!=s.installedRelease().Commit{
+  http.Error(w,"Повторите проверку версии. Сменить ветку можно только через CLI.",409);return
+ }
+ if !s.auth.reauthenticate(r,in.Password,in.Code){http.Error(w,"Проверьте пароль и новый код TOTP",422);return}
+ var accepted bool
+ if err:=s.manager.call(r.Context(),"maintenance.install",map[string]string{"current":v.Installed.Commit,"commit":in.Commit},&accepted);err!=nil||!accepted{
+  http.Error(w,"Запуск не подтверждён. Проверьте состояние операции перед повтором.",503);return
+ }
+ s.updates.mu.Lock()
+ s.updates.value.Available=false
+ s.updates.mu.Unlock()
+ writeJSON(w,202,map[string]string{"status":"accepted","commit":in.Commit})
+}

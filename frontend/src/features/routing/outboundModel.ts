@@ -18,12 +18,14 @@ export type Exit = {
 };
 export type Group = { Name: string; Mode: string; Members: string[] };
 export type Config = {
+  ProbeSeconds?:number;
   SourceIPv4?: string;
   SourceIPv6?: string;
   Default: string;
   Exits: Exit[];
   Groups: Group[];
   Rules: {
+    Set?:string;Window?:string;
     Match: string;
     Target: string;
     Disabled?: boolean;

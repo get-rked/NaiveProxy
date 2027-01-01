@@ -22,7 +22,7 @@ readonly APP_VERSION='1.0.0'
 readonly FORWARDPROXY_UPSTREAM_COMMIT='d62c80d3dd2c706b6b87579844d2397bddd18317'
 readonly FORWARDPROXY_DIR='vendor/forwardproxy'
 # Immutable repository snapshot containing the adapted, build-tested vendored module.
-readonly FORWARDPROXY_SOURCE_REF='665303503c2da741560f1aadb03fb956bf5bcb92'
+readonly FORWARDPROXY_SOURCE_REF='c131a097a4c850634cbe246806155f8c97798fea'
 readonly NAIVE_CLIENT_RELEASE='v150.0.7871.63-1'
 
 # Default secure build: current patched Caddy with the pinned naïve plugin commit.
@@ -5887,7 +5887,7 @@ write_installed_release() {
   printf '{"commit":"%s","branch":"%s","caddy":"%s","forwardproxy":"%s"}\n' "$PREPARED_PANEL_COMMIT" "$release_ref" "$CADDY_CORE_VERSION" "$FORWARDPROXY_SOURCE_REF" >"$temp"
   install_file_atomically "$temp" "${PANEL_STATE_DIR}/release.json" 0644 root root
 }
-# Root CLI owns the update service. No web or Manager Bridge RPC can start it.
+# CLI and panel both enter the same root verifier with an immutable target.
 run_stable_update() {
   require_root
   assert_runtime_paths

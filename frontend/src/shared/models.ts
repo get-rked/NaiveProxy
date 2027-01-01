@@ -98,6 +98,8 @@ export type ActiveDeviceDetails = {
   last_seen: string;
 };
 export type PanelUser = {
+  constraints?:{Revision:string;Group:string;Comment:string;MaxIPs:number;UpMbps:number;DownMbps:number;Days:number;Cycle:string};
+  activated?:number;
   policy_revision?: string;
   username: string;
   expires_at?: string;
