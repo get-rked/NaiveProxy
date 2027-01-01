@@ -17,7 +17,11 @@ import (
 
 var errTrafficLimitReached = errors.New("user traffic limit reached")
 
+type userConstraints struct{
+ MaxIPs,UpMbps,DownMbps,Days int
+}
 type accountPolicy struct {
+ Constraints userConstraints `json:"constraints,omitempty"`
 	ExpiresAt         string `json:"expires_at,omitempty"`
 	TrafficLimitBytes int64  `json:"traffic_limit_bytes,omitempty"`
 	Disabled          bool   `json:"disabled,omitempty"`
@@ -125,6 +129,7 @@ func (d *activeDeviceDetails) UnmarshalJSON(data []byte) error {
 }
 
 type accountUsage struct {
+ Activated int64 `json:"activated,omitempty"`
 	LastActivity        time.Time             `json:"last_activity"`
 	UsedBytes           int64                 `json:"used_bytes"`
 	UploadedBytes       int64                 `json:"uploaded_bytes"`
@@ -194,6 +199,7 @@ func (d *accountUsageDocument) UnmarshalJSON(data []byte) error {
 }
 func (u *accountUsage) UnmarshalJSON(data []byte) error {
 	var v struct {
+ Activated int64 `json:"activated,omitempty"`
 		Used              *int64                `json:"used_bytes"`
 		OldUsed           *int64                `json:"UsedBytes"`
 		Uploaded          *int64                `json:"uploaded_bytes"`
@@ -256,7 +262,8 @@ func (u *accountUsage) UnmarshalJSON(data []byte) error {
 		}
 		return time.Time{}
 	}
-	u.UsedBytes = chooseInt(v.Used, v.OldUsed)
+	u.Activated=v.Activated
+ u.UsedBytes = chooseInt(v.Used, v.OldUsed)
 	u.UploadedBytes = chooseInt(v.Uploaded, v.OldUploaded)
 	u.DownloadedBytes = chooseInt(v.Downloaded, v.OldDownloaded)
 	u.ActiveSessions = chooseInt(v.Sessions, v.OldSessions)
@@ -592,7 +599,7 @@ func parseClientDetails(userAgent string) (app, version, osName string) {
 	return app, version, osName
 }
 
-func (s *accountingStore) session(username string, delta int64, remoteIP, userAgent string) error {
+func (s *accountingStore) session(username string, delta int64, remoteIP, userAgent string, limits ...userConstraints) error {
 	if username == "" {
 		return nil
 	}
@@ -603,6 +610,15 @@ func (s *accountingStore) session(username string, delta int64, remoteIP, userAg
 	defer s.mu.Unlock()
 
 	value := s.users[username]
+ if delta>0 && len(limits)>0{
+  c:=limits[0]
+  if !allowIP(s.activeClients[username],remoteIP,c.MaxIPs){return errTrafficLimitReached}
+  if c.Days>0{
+   now:=time.Now().Unix()
+   if value.Activated==0{value.Activated=now}
+   if expiredActivation(value.Activated,c.Days,now){return errTrafficLimitReached}
+  }
+ }
 	value.ActiveSessions += delta
 	if value.ActiveSessions < 0 {
 		value.ActiveSessions = 0
@@ -791,8 +807,17 @@ func (q *quotaTracker) commit(reserved, actual int) error {
 }
 func (q *quotaTracker) commitDirection(reserved, actual int, direction string) error {
 	q.mu.Lock()
-	defer q.mu.Unlock()
-	return q.store.commitDirection(q.username, reserved, actual, direction)
+	limits:=q.cachedPolicy.Constraints
+	err:=q.store.commitDirection(q.username,reserved,actual,direction)
+	q.mu.Unlock()
+	if err!=nil || actual<1{return err}
+	mbps:=limits.DownMbps
+	if direction=="upload"{mbps=limits.UpMbps}
+	if mbps<=0{return nil}
+	delay:=q.store.counter(q.username).pace(time.Now(),actual,mbps,direction=="upload")
+	timer:=time.NewTimer(delay)
+	defer timer.Stop()
+	select{case <-timer.C:return nil;case <-q.revoked:return errTrafficLimitReached}
 }
 
 type accountingReader struct {

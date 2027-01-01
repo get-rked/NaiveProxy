@@ -150,6 +150,7 @@ func (s *accountingStore) startWorkers() {
 					return
 				case <-tick.C:
 					s.reloadPolicies()
+     s.revokeExpired()
 				}
 			}
 		}()
@@ -223,5 +224,9 @@ func (s *accountingStore) policy(path, name string) (accountPolicy, error) {
 	if err != nil {
 		return accountPolicy{}, err
 	}
-	return checkedPolicy(p)
+	if p.Constraints.Days>0{
+  s.mu.Lock();activated:=s.users[name].Activated;s.mu.Unlock()
+  if expiredActivation(activated,p.Constraints.Days,time.Now().Unix()){return accountPolicy{},errTrafficLimitReached}
+ }
+ return checkedPolicy(p)
 }

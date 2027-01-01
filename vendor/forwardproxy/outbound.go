@@ -37,12 +37,16 @@ type routeGroup struct {
 	Members    []string
 }
 type routeRule struct {
+ start,end int
 	Disabled      bool   `json:"Disabled,omitempty"`
 	Comment       string `json:"Comment,omitempty"`
 	Match, Target string
+  Set string `json:"Set,omitempty"`
+  Window string `json:"Window,omitempty"`
 	prefix        netip.Prefix
 }
 type routeConfig struct {
+ ProbeSeconds int `json:"ProbeSeconds,omitempty"`
 	SourceIPv4 string `json:"SourceIPv4,omitempty"`
 	SourceIPv6 string `json:"SourceIPv6,omitempty"`
 	Default    string
@@ -64,6 +68,8 @@ var services = map[string][]string{
 }
 
 type exitStatus struct {
+ Hits []uint64 `json:"Hits,omitempty"`
+ Failovers map[string]string `json:"Failovers,omitempty"`
 	LastTransport           string `json:"LastTransport,omitempty"`
 	Error4, Error6          string
 	PeerIP, DNS4, DNS6      string
@@ -90,12 +96,15 @@ type routeExit struct {
 	lastTransport  atomic.Uint32
 }
 type groupState struct {
+ selected atomic.Pointer[string]
 	routeGroup
 	seq   atomic.Uint64
 	mu    sync.Mutex
 	order atomic.Pointer[[]string]
 }
 type routeTable struct {
+ hits [512]atomic.Uint64
+ timed []int
 	index   routeIndex
 	cfg     routeConfig
 	exits   map[string]*routeExit
@@ -120,7 +129,8 @@ func (m *routeManager) compile(raw []byte) (*routeTable, error) {
 	if len(raw) > 96<<10 || dec.Decode(&cfg) != nil || dec.Decode(new(any)) != io.EOF || len(cfg.Exits) > 32 || len(cfg.Groups) > 32 || len(cfg.Rules) > 512 || len(cfg.Users) > 500 {
 		return nil, invalidRoute
 	}
-	t := &routeTable{cfg: cfg, handler: m.handler, exits: map[string]*routeExit{"direct": {exitSpec: exitSpec{Name: "direct", Type: "direct"}}}, groups: map[string]*groupState{}}
+	if cfg.ProbeSeconds!=0&&(cfg.ProbeSeconds<30||cfg.ProbeSeconds>3600){return nil,invalidRoute}
+ t := &routeTable{cfg: cfg, handler: m.handler, exits: map[string]*routeExit{"direct": {exitSpec: exitSpec{Name: "direct", Type: "direct"}}}, groups: map[string]*groupState{}}
 	source := sourcePolicy{cfg.SourceIPv4, cfg.SourceIPv6}
 	if !source.valid(m.candidate) {
 		return nil, invalidRoute
@@ -172,7 +182,15 @@ func (m *routeManager) compile(raw []byte) (*routeTable, error) {
 	}
 	for i, r := range cfg.Rules {
 		k, v, _ := strings.Cut(r.Match, ":")
-		if utf8.RuneCountInString(r.Comment) > 120 || !known(r.Target) || v == "" || len(v) > 253 {
+		if len(r.Set)>96{return nil,invalidRoute}
+  if r.Window!=""{
+   a,b,ok:=strings.Cut(r.Window,"-")
+   start,e1:=time.Parse("15:04",a);end,e2:=time.Parse("15:04",b)
+   if !ok||len(a)!=5||len(b)!=5||e1!=nil||e2!=nil||a==b{return nil,invalidRoute}
+   t.cfg.Rules[i].start=start.Hour()*60+start.Minute()
+   t.cfg.Rules[i].end=end.Hour()*60+end.Minute()
+  }
+  if utf8.RuneCountInString(r.Comment) > 120 || !known(r.Target) || v == "" || len(v) > 253 {
 			return nil, invalidRoute
 		}
 		switch k {
@@ -325,7 +343,10 @@ func (t *routeTable) dialNetwork(ctx context.Context, network, n, address string
 			e.health.record(time.Now(), err == nil, 0)
 		}
 		if err == nil {
-			return &countedExit{Conn: c, e: e}, nil
+			if g:=t.groups[n];g!=nil&&g.Mode=="failover"{
+    if old:=g.selected.Load();old==nil||*old!=name{chosen:=name;g.selected.Store(&chosen)}
+   }
+   return &countedExit{Conn: c, e: e}, nil
 		}
 	}
 	return nil, noRoute

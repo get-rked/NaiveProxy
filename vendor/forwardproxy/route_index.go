@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"sync/atomic"
+ "time"
 )
 
 // Positions are one-based. Personal routes ignore all but explicit blocks.
@@ -61,7 +62,8 @@ func (t *routeTable) buildIndex() {
 		if r.Disabled {
 			continue
 		}
-		kind, v, _ := strings.Cut(r.Match, ":")
+		if r.Window!=""{t.timed=append(t.timed,i);continue}
+  kind, v, _ := strings.Cut(r.Match, ":")
 		pos, deny := i+1, r.Target == "block"
 		switch kind {
 		case "domain":
@@ -123,12 +125,14 @@ func (t *routeTable) geoCode(addr netip.Addr, ip net.IP) string {
 }
 
 func (t *routeTable) choose(user, host string, ip net.IP) string {
-	target, _ := t.decision(user, host, ip)
+	target, rank := t.decision(user, host, ip)
+ if rank>0&&rank<=len(t.hits){t.hits[rank-1].Add(1)}
 	return target
 }
 
 func (t *routeTable) decision(user, host string, ip net.IP) (string, int) {
-	x := &t.index
+	originalHost:=host
+ x := &t.index
 	target := t.cfg.Users[user]
 	forced := target != ""
 	if !forced {
@@ -162,7 +166,26 @@ func (t *routeTable) decision(user, host string, ip net.IP) (string, int) {
 			node = node.next[addressBit(raw, i)]
 		}
 	}
-	if x.firstGeo != 0 && x.firstGeo < best {
+	if len(t.timed)>0{
+  now:=time.Now().UTC()
+  minute:=now.Hour()*60+now.Minute()
+  name:=canonicalACLHost(originalHost)
+  for _,idx:=range t.timed{
+   if idx+1>=best{break}
+   r:=t.cfg.Rules[idx]
+   if forced&&r.Target!="block"||!r.inWindow(minute){continue}
+   kind,val,_:=strings.Cut(r.Match,":")
+   matched:=false
+   switch kind{
+   case "domain":matched=name==val||strings.HasSuffix(name,"."+val)
+   case "service":for _,v:=range services[val]{if name==v||strings.HasSuffix(name,"."+v){matched=true;break}}
+   case "cidr":matched=r.prefix.Contains(addr)
+   case "geo":code:=t.geoCode(addr,ip);if code==""{if x.firstGeo==0||x.firstGeo>idx+1{return "block",-1};break};matched=code==val
+   }
+   if matched{best=idx+1;break}
+  }
+ }
+ if x.firstGeo != 0 && x.firstGeo < best {
 		code := t.geoCode(addr, ip)
 		if code == "" {
 			return "block", -1
@@ -191,4 +214,9 @@ func (t *routeTable) rankGroup(g *groupState) []string {
 	sort.SliceStable(order, func(i, j int) bool { return cost[order[i]] < cost[order[j]] })
 	g.order.Store(&order)
 	return order
+}
+
+func(r routeRule)inWindow(minute int)bool{
+ if r.start<r.end{return minute>=r.start&&minute<r.end}
+ return minute>=r.start||minute<r.end
 }

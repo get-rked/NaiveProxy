@@ -62,7 +62,12 @@ func (m *routeManager) command(req liveChange) any {
 				case 3:
 					s.LastTransport = "h3"
 				}
-				s.RetryAt, s.AverageMS = e.health.read()
+				if name=="direct"{
+     for i:=range t.cfg.Rules{s.Hits=append(s.Hits,t.hits[i].Load())}
+     s.Failovers=map[string]string{}
+     for k,g:=range t.groups{if member:=g.selected.Load();member!=nil{s.Failovers[k]=*member}}
+    }
+    s.RetryAt, s.AverageMS = e.health.read()
 				s.Testing = testing
 				s.Sent = e.sent.Load()
 				s.Received = e.received.Load()
@@ -95,7 +100,9 @@ func (t *routeTable) monitor(ctx context.Context) {
 	if len(set) == 0 {
 		return
 	}
-	tick := time.NewTicker(2 * time.Minute)
+	interval:=t.cfg.ProbeSeconds
+ if interval==0{interval=120}
+ tick := time.NewTicker(time.Duration(interval)*time.Second)
 	defer tick.Stop()
 	for {
 		for n := range set {
