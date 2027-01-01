@@ -1,0 +1,1 @@
+const r=()=>{const e="ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!$%_-",s=256-256%e.length;let t="";for(;t.length<24;){const n=new Uint8Array(32);crypto.getRandomValues(n);for(const o of n)if(o<s&&(t+=e[o%e.length]),t.length===24)break}return t};export{r as g};
