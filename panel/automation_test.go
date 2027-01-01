@@ -19,18 +19,25 @@ func TestAutomationSettingsAndGuard(t *testing.T){
  s:=&server{history:h,auth:&authManager{}}
  if !s.prepareAutomation(){t.Fatal("schema")}
  cfg,ok:=s.loadAutomation()
- if !ok||cfg.Backup||cfg.Telegram||cfg.Metrics||cfg.Cycle!=""{t.Fatal(cfg)}
+ if !ok||cfg.Backup||cfg.Control||cfg.Metrics||cfg.Cycle!=""{t.Fatal(cfg)}
  cfg.Hours=3
- cfg.Telegram=true
+ cfg.Control=true
  cfg.Token="123456789:"+strings.Repeat("x",30)
- cfg.Chat="12345"
+ cfg.Owner="12345"
+ raw,_:=json.Marshal(cfg)
+ if _,err=h.db.Exec("UPDATE automation SET data=? WHERE id=1",string(raw));err!=nil{t.Fatal(err)}
+ cfg.Hours=4
+ savedToken:=cfg.Token
+ cfg.Token=""
  data,_:=json.Marshal(cfg)
  for _,want:=range []int{200,409}{
   w:=httptest.NewRecorder()
   s.automationAPI(w,httptest.NewRequest("POST","/api/automation",strings.NewReader(string(data))))
-  if w.Code!=want||strings.Contains(w.Body.String(),cfg.Token){t.Fatal(w.Code)}
+  if w.Code!=want||strings.Contains(w.Body.String(),savedToken){t.Fatal(w.Code)}
  }
- if s.auth.sessionLifetime()!=3*time.Hour{t.Fatal("session duration")}
+ if s.auth.sessionLifetime()!=4*time.Hour{t.Fatal("session duration")}
+ if updated,ok:=s.loadAutomation();!ok||updated.Token!=savedToken||!updated.Control{t.Fatal("bot settings lost")}
+ cfg.Token=savedToken
  cfg.Templates=[]accessPreset{{Name:"trial"},{Name:"trial"}}
  if cfg.valid(){t.Fatal("duplicate template")}
  file:=filepath.Join(dir,"allow")
@@ -120,4 +127,35 @@ func TestStreamFramesSharedAndResynchronized(t *testing.T){
  if !strings.Contains(string(delta),`"removed":["alice"]`){t.Fatal(string(delta))}
  full,_,_:=c.frame(1)
  if !strings.Contains(string(full),`"full":true`)||!strings.Contains(string(full),"bob"){t.Fatal(string(full))}
+}
+
+func TestLegacyTelegramControlAndSettings(t *testing.T){
+ h,err:=openHistory(filepath.Join(t.TempDir(),"telegram.sqlite"))
+ if err!=nil{t.Fatal(err)}
+ defer h.db.Close()
+ s:=&server{history:h,auth:&authManager{}}
+ if !s.prepareAutomation(){t.Fatal("schema")}
+ token:="1234567:"+strings.Repeat("x",30)
+ for _,enabled:=range []bool{false,true}{
+  legacy:=map[string]any{"Hours":12,"Keep":7,"Telegram":true,"Chat":"-123","Token":token,"Control":enabled,"Categories":[]string{"system"}}
+  if enabled{legacy["Owner"]="42"}
+  raw,_:=json.Marshal(legacy)
+  if _,err=h.db.Exec("UPDATE automation SET data=?,rev=0 WHERE id=1",string(raw));err!=nil{t.Fatal(err)}
+  cfg,ok:=s.loadAutomation()
+  if !ok||cfg.Control!=enabled||(enabled&&(cfg.Token!=token||cfg.Owner!="42"))||(!enabled&&cfg.Token!=""){t.Fatal("legacy bot permissions changed")}
+  out:=httptest.NewRecorder()
+  s.automationAPI(out,httptest.NewRequest("GET","/api/automation",nil))
+  if out.Code!=200{t.Fatal(out.Code)}
+  for _,hidden:=range []string{token,`"Chat"`,`"Telegram"`,`"Categories"`}{
+   if strings.Contains(out.Body.String(),hidden){t.Fatal("obsolete settings or token returned")}
+  }
+  cfg.Control=false
+  cfg.Token=""
+  raw,_=json.Marshal(cfg)
+  out=httptest.NewRecorder()
+  s.automationAPI(out,httptest.NewRequest("POST","/api/automation",strings.NewReader(string(raw))))
+  if out.Code!=200{t.Fatal(out.Code)}
+  var stored string
+  if err=h.db.QueryRow("SELECT data FROM automation WHERE id=1").Scan(&stored);err!=nil||strings.Contains(stored,token)||strings.Contains(stored,`"42"`){t.Fatal("bot credentials retained after disabling")}
+ }
 }

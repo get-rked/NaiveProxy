@@ -62,17 +62,22 @@ export default function Transfer({users,refresh,exits}:{users:PanelUser[];refres
    finally{clear();lock(false);refresh()}
   }});
  }
- return <>
+ return <div className="automation-stack">
+  <section className="atlas-form-section"><h3>Парольная фраза архива</h3>
   <p>Перенос выбранных пользователей между серверами. Архив содержит пароли прокси. Шифрование и проверка выполняются в браузере. Без фразы восстановить данные невозможно.</p>
-  <Space wrap>
    <Input.Password placeholder="Фраза от 16 символов" autoComplete="new-password" value={phrase} maxLength={512} onChange={e=>secret(e.target.value)} disabled={busy}/>
+  </section>
+  <section className="atlas-form-section"><h3>Экспорт</h3>
+  <Space wrap>
    <Select mode="multiple" style={{width:260}} maxTagCount={2} placeholder="Пользователи для экспорта" value={selected} disabled={busy}
      options={users.map(u=>({label:u.username,value:u.username}))} onChange={select}/>
    <Button disabled={busy||!selected.length||phrase.length<16} onClick={save}>Скачать архив</Button>
+  </Space>
+  </section>
+  <section className="atlas-form-section"><h3>Импорт</h3>
    <label>Предпросмотр <input type="file" accept=".npa" disabled={busy||phrase.length<16} onChange={e=>{
     const f=e.target.files?.[0];e.target.value="";if(f)void load(f);
    }}/></label>
-  </Space>
   <p>{status}</p>
   {rows.length>0&&<>
    <Table<PortableAccount> rowKey="username" scroll={{x:620}} dataSource={rows} rowSelection={{selectedRowKeys:restoring,onChange:keys=>choose(keys.map(String)),getCheckboxProps:r=>({disabled:!!reason(r)||busy})}}
@@ -82,5 +87,5 @@ export default function Transfer({users,refresh,exits}:{users:PanelUser[];refres
    <Space><Button type="primary" loading={busy} disabled={!restoring.length} onClick={restore}>Импортировать выбранных</Button>
    <Button disabled={busy} onClick={clear}>Очистить</Button></Space>
   </>}
- </>;
+ </section></div>;
 }

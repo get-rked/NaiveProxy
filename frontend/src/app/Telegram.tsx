@@ -1,39 +1,69 @@
-import React from "react";
-import {Button,Form,Input,Select,Space,Switch,Typography} from "antd";
-import type {Config} from "./Control";
+import React,{useState} from "react";
+import {Button,Collapse,Form,Input,Modal,Switch} from "antd";
+import type {Config,SaveSettings} from "./Control";
 
-type Props={settings:Config;busy:boolean;onSave:(values:Config)=>Promise<Config|undefined>};
+type Connection=Pick<Config,"Owner"|"Control"|"Token">;
+type Credentials={AdminPassword:string;AdminCode?:string};
 
-export default function Telegram({settings,busy,onSave}:Props){
- const [form]=Form.useForm<Config>();
- const control=Form.useWatch("Control",form);
- async function save(values:Config){
-  const saved=await onSave({...values,Token:values.Token?.trim()||"",Chat:values.Chat?.trim()||"",Owner:values.Owner?.trim()||""});
-  if(saved)form.setFieldsValue({...saved,Token:"",AdminPassword:"",AdminCode:""});
+export default function Telegram({settings,busy,onSave}:{settings:Config;busy:boolean;onSave:SaveSettings}){
+ const [form]=Form.useForm<Connection>();
+ const [auth]=Form.useForm<Credentials>();
+ const [pending,confirm]=useState<Connection>();
+ const enabled=Form.useWatch("Control",form);
+ const close=()=>{auth.resetFields();confirm(undefined)};
+
+ async function commit(values:Connection,credentials?:Credentials){
+  const saved=await onSave({...values,...credentials},"Настройки Telegram сохранены");
+  if(credentials)auth.resetFields();
+  if(saved){
+   confirm(undefined);
+   form.setFieldsValue({Control:saved.Control,Owner:saved.Owner,Token:""});
+  }
  }
- return <Form form={form} layout="vertical" disabled={busy} initialValues={settings} onFinish={save}>
-  <Typography.Title level={5}>Уведомления</Typography.Title>
-  <Form.Item label="Отправлять в Telegram заголовки активных уведомлений за последние сутки" name="Telegram" valuePropName="checked"><Switch/></Form.Item>
-  <Space wrap>
-   <Form.Item name="Chat" label="ID чата для уведомлений" extra="Для личных уведомлений укажите свой Telegram ID."><Input/></Form.Item>
-   <Form.Item name="Token" label="Токен бота" extra="Пустое поле сохраняет токен. Отключение удаляет его."><Input.Password autoComplete="new-password"/></Form.Item>
-  </Space>
-  <Form.Item name="Categories" label="Темы Telegram" extra="Пустой список включает все темы."><Select mode="multiple" allowClear options={[
-   {value:"accounts",label:"Лимиты и сроки"},{value:"network",label:"Сеть и TLS"},{value:"security",label:"Вход и блокировки"},
-   {value:"updates",label:"Обновления"},{value:"tasks",label:"Операции"},{value:"system",label:"Система"}
-  ]}/></Form.Item>
-  <Typography.Title level={5}>Управление сервером</Typography.Title>
-  <Form.Item name="Control" label="Управление сервером через Telegram" valuePropName="checked" extra="Требуется включить Telegram выше. Один бот на сервер. Укажите свой числовой ID, даже если уведомления идут в группу."><Switch/></Form.Item>
-  {control&&<>
-   <Form.Item name="Owner" label="Telegram ID владельца" rules={[{required:true,pattern:/^[1-9][0-9]{0,15}$/}]}><Input/></Form.Item>
-   <p>Подтвердите пароль и TOTP при включении управления, смене владельца или токена. Бот принимает команды только в личном чате.</p>
-   <Space wrap>
-    <Form.Item name="AdminPassword" label="Пароль администратора"><Input.Password autoComplete="current-password"/></Form.Item>
-    <Form.Item name="AdminCode" label="Новый TOTP, если включён"><Input autoComplete="one-time-code" maxLength={6}/></Form.Item>
-   </Space>
-   <p>Отправьте боту /start в личном чате. Изменения подтверждаются в течение 60 секунд.</p>
-   <p>Команды · /help · /status · /selftest · /create alice 30 10 · /disable alice · /enable alice · /backup · /restart caddy · /restart panel · /restart bridge · /restart fail2ban</p>
-  </>}
-  <Button type="primary" loading={busy} htmlType="submit">Сохранить</Button>
- </Form>;
+ function submit(values:Connection){
+  const next={Control:values.Control,Owner:values.Owner?.trim()||"",Token:values.Token?.trim()||""};
+  if(next.Control&&(!settings.Control||next.Owner!==settings.Owner||next.Token)){
+   confirm(next);
+  }else void commit(next);
+ }
+ return <>
+  <section className="atlas-form-section">
+   <h3>Управление сервером</h3>
+   <p>Бот принимает команды только в личном чате владельца. Для каждого сервера нужен отдельный бот.</p>
+   <Form form={form} layout="vertical" disabled={busy} initialValues={{Control:settings.Control,Owner:settings.Owner}} onFinish={submit}>
+    <Form.Item name="Control" label="Разрешить команды через Telegram" valuePropName="checked"><Switch/></Form.Item>
+    {enabled&&<div className="atlas-settings-grid">
+     <Form.Item name="Owner" label="Telegram ID владельца" rules={[{required:true,pattern:/^[1-9][0-9]{0,15}$/,message:"Укажите свой числовой ID"}]}>
+      <Input inputMode="numeric" autoComplete="off" maxLength={16}/>
+     </Form.Item>
+     <Form.Item name="Token" label="Токен бота" rules={[{required:!settings.Control,pattern:/^[0-9]{5,20}:[A-Za-z0-9_-]{20,128}$/,message:"Проверьте токен от BotFather"}]}>
+      <Input.Password autoComplete="new-password" placeholder={settings.Control?"Оставьте пустым, чтобы сохранить токен":"Токен от BotFather"}/>
+     </Form.Item>
+    </div>}
+    {!enabled&&settings.Control&&<p>После сохранения бот отключится, а его токен будет удалён из настроек.</p>}
+    <Button type="primary" htmlType="submit" loading={busy&&!pending}>Сохранить</Button>
+   </Form>
+  </section>
+  <Collapse style={{marginTop:16}} items={[{key:"commands",label:"Команды бота",children:<>
+   <p>Откройте личный чат и отправьте <code>/start</code>. На подтверждение изменения даётся 60 секунд.</p>
+   <ul>
+    <li><code>/status</code> — состояние служб</li>
+    <li><code>/selftest</code> — самодиагностика</li>
+    <li><code>/create alice 30 10</code> — создать пользователя на 30 дней с лимитом 10 ГиБ</li>
+    <li><code>/disable alice</code> и <code>/enable alice</code> — изменить доступ</li>
+    <li><code>/backup</code> — резервная копия</li>
+    <li><code>/restart caddy</code> — перезапустить Caddy. Также доступны panel, bridge и fail2ban.</li>
+    <li><code>/cancel</code> — отменить действие</li>
+   </ul>
+  </>}]} />
+  <Modal centered title="Подтвердите доступ к серверу" open={!!pending} maskClosable={false}
+    closable={!busy} keyboard={!busy} cancelButtonProps={{disabled:busy}} confirmLoading={busy}
+    onCancel={close} okText="Подтвердить" cancelText="Отмена" onOk={()=>auth.submit()}>
+   <p>Команды сможет выполнять владелец Telegram ID <strong>{pending?.Owner}</strong>.</p>
+   <Form form={auth} layout="vertical" disabled={busy} onFinish={credentials=>pending&&commit(pending,credentials)}>
+    <Form.Item name="AdminPassword" label="Пароль владельца панели" rules={[{required:true,message:"Введите пароль"}]}><Input.Password autoComplete="current-password"/></Form.Item>
+    <Form.Item name="AdminCode" label="Код TOTP, если включён"><Input autoComplete="one-time-code" inputMode="numeric" maxLength={6}/></Form.Item>
+   </Form>
+  </Modal>
+ </>;
 }

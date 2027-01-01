@@ -12,7 +12,7 @@ import (
 )
 
 func TestTelegramControlAuthorization(t *testing.T){
- c:=automationConfig{Hours:12,Keep:7,Telegram:true,Control:true,Chat:"-1234",Owner:"18",Token:"1234567:"+strings.Repeat("x",30)}
+ c:=automationConfig{Hours:12,Keep:7,Control:true,Owner:"18",Token:"1234567:"+strings.Repeat("x",30)}
  if !c.valid(){t.Fatal("valid owner rejected")}
  var u botUpdate
  if json.Unmarshal([]byte(`{"update_id":4,"message":{"date":100,"text":"/help","chat":{"id":18,"type":"private"},"from":{"id":18}}}`),&u)!=nil||!u.Message.authorized(c,110){t.Fatal(u)}
@@ -79,7 +79,7 @@ func TestTelegramCreateViaManagerSocket(t *testing.T){
  defer h.db.Close()
  s:=&server{history:h,auth:&authManager{}}
  if !s.prepareAutomation(){t.Fatal("schema")}
- cfg:=automationConfig{Telegram:true,Control:true,Revision:3,Hours:12,Keep:7,Chat:"123",Owner:"123",Token:"1234567:"+strings.Repeat("x",30)}
+ cfg:=automationConfig{Control:true,Revision:3,Hours:12,Keep:7,Owner:"123",Token:"1234567:"+strings.Repeat("x",30)}
  data,_:=json.Marshal(cfg)
  if _,err=h.db.Exec("UPDATE automation SET data=?,rev=3 WHERE id=1",string(data));err!=nil{t.Fatal(err)}
  id:=strings.Repeat("a",64)

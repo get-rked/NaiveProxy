@@ -13,21 +13,6 @@ import (
  "time"
 )
 
-func selectedNotice(categories []string,key string)bool{
- if len(categories)==0{return true}
- prefix,_,_:=strings.Cut(key,":")
- category:="system"
- switch prefix{
- case "expiry","quota":category="accounts"
- case "admin-ip","login","ban","fail2ban":category="security"
- case "peer","tls","exit","failover":category="network"
- case "update","update-failed":category="updates"
- case "job","operation":category="tasks"
- }
- for _,v:=range categories{if category==v{return true}}
- return false
-}
-
 type botMessage struct{
  Date int64
  Text string
@@ -48,7 +33,7 @@ type botReply struct{
 }
 
 func (m botMessage) authorized(c automationConfig,now int64)bool{
- return c.Telegram&&c.Control&&m.Chat.Type=="private"&&m.Chat.ID==m.From.ID&&m.From.ID>0&&
+ return c.Control&&m.Chat.Type=="private"&&m.Chat.ID==m.From.ID&&m.From.ID>0&&
   strconv.FormatInt(m.From.ID,10)==c.Owner&&!m.From.Bot&&len(m.Forward)==0&&len(m.Via)==0&&len(m.Sender)==0&&
   m.Date>=now-90&&m.Date<=now+10&&len(m.Text)<=256&&strings.HasPrefix(m.Text,"/")
 }

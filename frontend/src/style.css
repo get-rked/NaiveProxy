@@ -399,3 +399,22 @@ html,body,#root{min-height:100%;margin:0}
  .ant-modal .ant-space,.shell .ant-space{flex-wrap:wrap;max-width:100%}
  .ant-space-item{min-width:0;max-width:100%}
 }
+
+.automation-stack{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+.automation-profiles{grid-column:1/-1}
+.automation-sections{align-items:stretch}
+.automation-sections>.atlas-form-section{display:flex;flex-direction:column}
+.automation-sections>.atlas-form-section>form{margin-top:auto}
+.automation-panel .atlas-form-section h3{margin-bottom:12px}
+.automation-panel .atlas-form-section p{font-size:14px;line-height:1.55;overflow-wrap:anywhere}
+.automation-panel .atlas-form-section h3+p{margin-top:0}
+.automation-panel .atlas-form-section .ant-form-item:last-child{margin-bottom:18px}
+.automation-panel .ant-tabs-tabpane,.automation-panel .ant-tabs-content-holder{min-width:0}
+.automation-panel .ant-select,.automation-panel input[type=file]{max-width:100%}
+@media(max-width:767px){
+ .automation-panel .atlas-form-section{padding:14px}
+ .automation-panel .ant-space,.automation-panel .ant-space-item{max-width:100%}
+ .automation-panel .ant-btn{height:auto;white-space:normal;overflow-wrap:anywhere;max-width:100%}
+ .automation-panel .ant-form-item .ant-select{width:100%!important}
+ .automation-panel .ant-table-container{overscroll-behavior-x:contain}
+}

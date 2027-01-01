@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {navigation,navigationPage,expandActiveParent,initialOpenKeys} from "../src/app/navigation.ts";
-test("system groups all seven requested sections including notifications",()=>{
+test("system groups maintenance sections and automation",()=>{
  const group=navigation.find(i=>i.key==="system-group");
  assert.equal(group.label,"Система");
- assert.deepEqual(group.children.map(i=>i.key),["security","updates","diagnostics","audit","backups","notifications","settings"]);
+ assert.deepEqual(group.children.map(i=>i.key),["security","control","updates","diagnostics","audit","backups","notifications","settings"]);
  for(const child of group.children){
   assert.equal(navigationPage(child.key).parent,"system-group");
   assert.equal(navigationPage(child.key).label,child.label);
@@ -37,6 +37,6 @@ test("both menu groups start collapsed except the parent of a directly opened pa
 
 test("legacy Telegram links select automation without a separate sidebar entry",()=>{
  assert.deepEqual(navigationPage("telegram"),navigationPage("control"));
- assert.deepEqual(initialOpenKeys("telegram"),[]);
+ assert.deepEqual(initialOpenKeys("telegram"),["system-group"]);
  assert.ok(!navigation.some(item=>item.key==="telegram"));
 });

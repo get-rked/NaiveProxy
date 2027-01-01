@@ -4,12 +4,6 @@ import { PanelTheme } from "./app/PanelTheme";
 import "antd/dist/reset.css";
 import "./style.css";
 
-let layout:string|null=null;
-try { layout=localStorage.getItem("np-layout"); } catch { /* Storage is optional. */ }
-const mobile = (window.matchMedia("(display-mode: standalone)").matches && layout !== "desktop") || layout === "mobile";
-if (mobile) {
-  document.querySelector('meta[name=viewport]')?.setAttribute("content","width=device-width, initial-scale=1, viewport-fit=cover");
-}
 const login = location.pathname.endsWith("/login");
 if (!login && !location.pathname.endsWith("/")) {
   history.replaceState(

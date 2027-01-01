@@ -7,7 +7,6 @@ import (
  "fmt"
  "net/http"
  "io"
- "net/url"
  "regexp"
  "strings"
  "time"
@@ -21,23 +20,20 @@ type accessPreset struct {
 type automationConfig struct {
  Revision int
  Hours, Keep int
- Backup, Metrics, Telegram bool
- Chat, Token, Cycle string
+ Backup, Metrics bool
+ Token, Cycle string
  Control bool
  Owner string
- Categories []string
  Templates []accessPreset
 }
+
+var botTokenPattern=regexp.MustCompile("^[0-9]{5,20}:[A-Za-z0-9_-]{20,128}$")
+var botOwnerPattern=regexp.MustCompile("^[1-9][0-9]{0,15}$")
 
 func (c automationConfig) valid() bool {
  if c.Hours<1 || c.Hours>24 || c.Keep<1 || c.Keep>30 || len(c.Templates)>30 { return false }
  switch c.Cycle {case "", "daily","weekly","monthly": default:return false}
- if c.Telegram && (!regexp.MustCompile("^[0-9]{5,20}:[A-Za-z0-9_-]{20,128}$").MatchString(c.Token) || !regexp.MustCompile("^-?[0-9]{1,20}$").MatchString(c.Chat)) {return false}
- if c.Control&&(!c.Telegram||!regexp.MustCompile("^[1-9][0-9]{0,15}$").MatchString(c.Owner)){return false}
- if len(c.Categories)>8{return false}
- for _,category:=range c.Categories{
-  switch category{case "accounts","system","security","updates","network","tasks":default:return false}
- }
+ if c.Control&&(!botTokenPattern.MatchString(c.Token)||!botOwnerPattern.MatchString(c.Owner)){return false}
  names:=map[string]bool{}
  for _,p:=range c.Templates {
   if strings.TrimSpace(p.Name)=="" || len(p.Name)>120 || names[p.Name] || p.Days<0 || p.Days>3650 || p.GiB<0 || p.GiB>100000 || len(p.Exit)>48 {return false}
@@ -75,7 +71,6 @@ func (s *server) prepareAutomation()bool{
   "CREATE INDEX IF NOT EXISTS series_account ON traffic_series(kind,name,at)",
   "CREATE TABLE IF NOT EXISTS push_keys (id INTEGER PRIMARY KEY,private TEXT,public TEXT)",
   "CREATE TABLE IF NOT EXISTS push_clients (endpoint TEXT PRIMARY KEY,data TEXT,sent INTEGER)",
-  "CREATE TABLE IF NOT EXISTS delivered (key TEXT PRIMARY KEY,at INTEGER)",
  } { if _,err:=db.Exec(stmt);err!=nil{return false} }
  s.auth.sessionLifetime=func()time.Duration{
   if c,ok:=s.loadAutomation();ok{return time.Duration(c.Hours)*time.Hour}
@@ -88,6 +83,8 @@ func (s *server) loadAutomation()(automationConfig,bool){
  var c automationConfig
  var raw string
  ok:=s.history!=nil && s.history.db.QueryRow("SELECT data FROM automation WHERE id=1").Scan(&raw)==nil && json.Unmarshal([]byte(raw),&c)==nil && c.valid()
+ // Legacy notification-only bots must never gain command access.
+ if !c.Control {c.Token="";c.Owner=""}
  return c,ok
 }
 
@@ -101,17 +98,12 @@ func (s *server) automationAPI(w http.ResponseWriter,r *http.Request){
   dec:=json.NewDecoder(http.MaxBytesReader(w,r.Body,32768));dec.DisallowUnknownFields()
   if dec.Decode(&input)!=nil || dec.Decode(new(any))!=io.EOF {http.Error(w,"Некорректные данные",400);return}
   next:=input.automationConfig
-  if next.Token==""&&next.Telegram{
-   if next.Chat!=c.Chat {http.Error(w,"Повторно укажите токен при изменении чата",400);return}
-   next.Token=c.Token
-  }
-  if !next.Telegram {next.Token="";next.Control=false}
-  if !next.Control {next.Owner=""}
+  if next.Revision!=c.Revision {http.Error(w,"Обновите устаревшие настройки",409);return}
+  if !next.Control {next.Owner="";next.Token=""} else if next.Token==""&&c.Control {next.Token=c.Token}
+  if !next.valid(){http.Error(w,"Проверьте параметры расписания, профилей и Telegram",400);return}
   if next.Control&&(!c.Control||next.Owner!=c.Owner||next.Token!=c.Token)&&!s.auth.reauthenticate(r,input.AdminPassword,input.AdminCode){
    http.Error(w,"Для управления ботом подтвердите пароль и TOTP, если он включён",422);return
   }
-  if !next.valid(){http.Error(w,"Проверьте параметры расписания, шаблонов и Telegram",400);return}
-  if next.Revision!=c.Revision {http.Error(w,"Обновите устаревшие настройки",409);return}
   next.Revision++
   raw,_:=json.Marshal(next)
   tx,err:=db.Begin()
@@ -157,13 +149,12 @@ func (s *server) automationTick(now time.Time){
  db.Exec("DELETE FROM last_exit WHERE at<?",now.Unix()-90*86400)
  db.Exec("DELETE FROM load_samples WHERE at<=?",now.Unix()/60*60-86400)
  db.Exec("DELETE FROM load_rollups WHERE (span=3600 AND at<=?) OR (span=86400 AND at<=?)",now.Unix()/3600*3600-7*86400,now.Unix()/86400*86400-90*86400)
- db.Exec("DELETE FROM delivered WHERE at<?",now.Unix()-90*86400)
  db.Exec("DELETE FROM auto_jobs WHERE name LIKE 'reset/%' AND at<?",now.Unix()-90*86400)
  ctx,cancel:=context.WithTimeout(context.Background(),45*time.Second);defer cancel()
  svc:=panelServices{manager:s.manager}
  var exits map[string]exitSample
- if c.Telegram||c.Metrics{exits=s.refreshExits(ctx)}
- if c.Telegram {s.refreshBans(ctx);s.sendNotice(ctx,c)}
+ if c.Control||c.Metrics{exits=s.refreshExits(ctx)}
+ if c.Control {s.refreshBans(ctx)}
  if c.Backup {
   started:=s.periodic(ctx,"backup",cycleStamp("daily",now),true,func()(acceptedOperation,error){return svc.StartBackup(ctx,"backups.create","")})
   if started || s.pruneCopies(ctx,c.Keep) {return}
@@ -250,25 +241,6 @@ func(s *server) pruneCopies(ctx context.Context,keep int)bool{
  db.Exec("DELETE FROM auto_copies WHERE id=?",id)
  return false
 }
-
-func(s *server) sendNotice(ctx context.Context,c automationConfig){
- db:=s.history.db
- var key,title,level string
- var at int64
- if db.QueryRow("SELECT n.key,n.title,n.at,n.level FROM notices n LEFT JOIN delivered d ON d.key=n.key WHERE n.active=1 AND n.at>coalesce(d.at,0) AND n.at>? ORDER BY (n.level='error') DESC,n.at LIMIT 1",time.Now().Unix()-86400).Scan(&key,&title,&at,&level)!=nil{return}
- if !selectedNotice(c.Categories,key){
-  db.Exec("INSERT OR REPLACE INTO delivered VALUES(?,?)",key,at)
-  return
- }
- body:=url.Values{"chat_id":{c.Chat},"text":{"NaiveProxy Manager · "+level+" · "+title}}
- req,err:=http.NewRequestWithContext(ctx,"POST","https://api.telegram.org/bot"+c.Token+"/sendMessage",strings.NewReader(body.Encode()))
- if err!=nil{return}
- req.Header.Set("Content-Type","application/x-www-form-urlencoded")
- client:=http.Client{Timeout:6*time.Second,CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}
- res,err:=client.Do(req);if err!=nil{return};defer res.Body.Close()
- if res.StatusCode==200 {db.Exec("INSERT OR REPLACE INTO delivered VALUES(?,?)",key,at)}
-}
-
 
 // Only numeric fields and fixed time buckets. At most 1440+168+90 rows.
 func(s *server) saveLoad(at,users,online,up,down int64){

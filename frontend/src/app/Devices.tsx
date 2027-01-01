@@ -30,8 +30,8 @@ export default function Devices(){
   try{await post("api/push",{subscription:{endpoint:data.endpoint,keys:data.keys}})}
   catch(e){if(!previous)await sub.unsubscribe();throw e}
  }
- return <>
-  <Typography.Title level={5}>Ключи доступа владельца · {count} из 8</Typography.Title>
+ return <div className="automation-stack">
+  <section className="atlas-form-section"><Typography.Title level={5}>Ключи доступа владельца · {count} из 8</Typography.Title>
   <p>Подтверждение на устройстве через Face ID, отпечаток пальца или PIN. Ключ заменяет пароль и TOTP при входе. Для важных действий пароль и TOTP по-прежнему нужны. Смена пароля удаляет ключи.</p>
   <Form form={form} disabled={busy} layout="vertical" onFinish={values=>perform(()=>useKey(true,values))}>
    <Space wrap>
@@ -43,11 +43,12 @@ export default function Devices(){
     <Button danger disabled={busy||!count} onClick={()=>Modal.confirm({title:"Отозвать все ключи доступа и завершить остальные сеансы?",onOk:()=>perform(()=>post("api/key/remove",form.getFieldsValue()))})}>Отозвать все ключи</Button>
    </Space></div>
   </Form>
-  <Typography.Title level={5}>Push-уведомления</Typography.Title>
+  </section>
+  <section className="atlas-form-section"><Typography.Title level={5}>Push-уведомления</Typography.Title>
   <p>На iPhone сначала добавьте панель на экран «Домой». В уведомлениях нет имён, адресов и содержимого журнала. Подписка сохраняется после выхода.</p>
   <Space wrap>
    <Button loading={busy} onClick={()=>void perform(()=>push(false))}>Разрешить на устройстве</Button>
    <Button disabled={busy} onClick={()=>void perform(()=>push(true))}>Отключить на устройстве</Button>
   </Space>
- </>;
+ </section></div>;
 }
