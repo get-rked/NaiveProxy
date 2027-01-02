@@ -401,10 +401,6 @@ html,body,#root{min-height:100%;margin:0}
 }
 
 .automation-stack{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
-.automation-profiles{grid-column:1/-1}
-.automation-sections{align-items:stretch}
-.automation-sections>.atlas-form-section{display:flex;flex-direction:column}
-.automation-sections>.atlas-form-section>form{margin-top:auto}
 .automation-panel .atlas-form-section h3{margin-bottom:12px}
 .automation-panel .atlas-form-section p{font-size:14px;line-height:1.55;overflow-wrap:anywhere}
 .automation-panel .atlas-form-section h3+p{margin-top:0}

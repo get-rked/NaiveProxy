@@ -56,8 +56,6 @@ type panelActiveDeviceDetails struct {
 	LastSeen       time.Time `json:"last_seen"`
 }
 type panelUser struct {
- Constraints accounts.Constraints `json:"constraints"`
- Activated int64 `json:"activated,omitempty"`
 	Revision            string                     `json:"policy_revision,omitempty"`
 	Username            string                     `json:"username"`
 	ExpiresAt           string                     `json:"expires_at,omitempty"`
@@ -89,8 +87,6 @@ func (s panelServices) directory(ctx context.Context, operation string) ([]panel
 	var result struct {
 		Users   []string `json:"users"`
 		Details map[string]struct {
- Constraints accounts.Constraints `json:"constraints"`
- Activated int64 `json:"activated,omitempty"`
 			ExpiresAt           string                     `json:"expires_at"`
 			TrafficLimitBytes   int64                      `json:"traffic_limit_bytes"`
 			UsedBytes           int64                      `json:"used_bytes"`
@@ -118,7 +114,7 @@ func (s panelServices) directory(ctx context.Context, operation string) ([]panel
 	users := make([]panelUser, 0, len(result.Users))
 	for _, username := range result.Users {
 		d := result.Details[username]
-		users = append(users, panelUser{Constraints:d.Constraints,Activated:d.Activated,Revision: accounts.PolicyRevision(d.ExpiresAt, d.TrafficLimitBytes, d.Disabled), Username: username, ExpiresAt: d.ExpiresAt, TrafficLimitBytes: d.TrafficLimitBytes, UsedBytes: d.UsedBytes, UploadedBytes: d.UploadedBytes, DownloadedBytes: d.DownloadedBytes, LastRemoteIP: d.LastRemoteIP, LastUserAgent: d.LastUserAgent, LastCountryCode: d.LastCountryCode, LastCountry: d.LastCountry, LastRegion: d.LastRegion, LastCity: d.LastCity, LastASN: d.LastASN, LastASOrganization: d.LastASOrganization, ActiveDevices: d.ActiveDevices, ActiveDeviceDetails: d.ActiveDeviceDetails, Disabled: d.Disabled, ActiveSessions: d.ActiveSessions, LastSeen: d.LastSeen, Online: d.Online})
+		users = append(users, panelUser{Revision: accounts.PolicyRevision(d.ExpiresAt, d.TrafficLimitBytes, d.Disabled), Username: username, ExpiresAt: d.ExpiresAt, TrafficLimitBytes: d.TrafficLimitBytes, UsedBytes: d.UsedBytes, UploadedBytes: d.UploadedBytes, DownloadedBytes: d.DownloadedBytes, LastRemoteIP: d.LastRemoteIP, LastUserAgent: d.LastUserAgent, LastCountryCode: d.LastCountryCode, LastCountry: d.LastCountry, LastRegion: d.LastRegion, LastCity: d.LastCity, LastASN: d.LastASN, LastASOrganization: d.LastASOrganization, ActiveDevices: d.ActiveDevices, ActiveDeviceDetails: d.ActiveDeviceDetails, Disabled: d.Disabled, ActiveSessions: d.ActiveSessions, LastSeen: d.LastSeen, Online: d.Online})
 	}
 	return users, nil
 }

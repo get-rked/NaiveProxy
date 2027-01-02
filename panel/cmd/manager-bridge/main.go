@@ -1276,7 +1276,6 @@ func main() {
 }
 
 type accountPolicy struct {
- Constraints accounts.Constraints `json:"constraints"`
 	ExpiresAt         string `json:"expires_at,omitempty"`
 	TrafficLimitBytes int64  `json:"traffic_limit_bytes,omitempty"`
 	Disabled          bool   `json:"disabled,omitempty"`
@@ -1379,7 +1378,6 @@ func (d *activeDeviceDetails) UnmarshalJSON(data []byte) error {
 }
 
 type accountUsage struct {
- Activated int64 `json:"activated,omitempty"`
 	LastActivity        time.Time             `json:"last_activity"`
 	UsedBytes           int64                 `json:"used_bytes"`
 	UploadedBytes       int64                 `json:"uploaded_bytes"`
@@ -1408,7 +1406,6 @@ type omittedDevices struct{}
 func (*omittedDevices) UnmarshalJSON([]byte) error { return nil }
 
 type usageRecord[D any] struct {
- Activated int64 `json:"activated,omitempty"`
 	Used              *int64     `json:"used_bytes"`
 	OldUsed           *int64     `json:"UsedBytes"`
 	Uploaded          *int64     `json:"uploaded_bytes"`
@@ -1457,7 +1454,6 @@ func (u *accountUsage) UnmarshalJSON(data []byte) error {
 
 func (v *usageRecord[D]) summary() accountUsage {
 	var u accountUsage
- u.Activated=v.Activated
 	chooseInt := func(a, b *int64) int64 {
 		if a != nil {
 			return *a
@@ -1508,8 +1504,6 @@ func (v *usageRecord[D]) summary() accountUsage {
 }
 
 type userDetails struct {
- Activated int64 `json:"activated,omitempty"`
- Constraints accounts.Constraints `json:"constraints"`
 	ExpiresAt           string                `json:"expires_at,omitempty"`
 	TrafficLimitBytes   int64                 `json:"traffic_limit_bytes"`
 	UsedBytes           int64                 `json:"used_bytes"`
@@ -1611,7 +1605,7 @@ func (b bridge) directory(usernames []string, compact bool) (map[string]userDeta
 				u.ActiveDeviceDetails[i].Active = false
 			}
 		}
-		d := userDetails{Constraints:p.Constraints,Activated:u.Activated,ExpiresAt: p.ExpiresAt, TrafficLimitBytes: p.TrafficLimitBytes, UsedBytes: u.UsedBytes, UploadedBytes: u.UploadedBytes, DownloadedBytes: u.DownloadedBytes, Disabled: p.Disabled, ActiveSessions: u.ActiveSessions, ActiveDevices: u.ActiveDevices, ActiveDeviceDetails: u.ActiveDeviceDetails, LastSeen: u.LastSeen, Online: u.ActiveSessions > 0, LastRemoteIP: u.LastRemoteIP, LastUserAgent: u.LastUserAgent, LastCountryCode: u.LastCountryCode, LastCountry: u.LastCountry, LastRegion: u.LastRegion, LastCity: u.LastCity, LastASN: u.LastASN, LastASOrganization: u.LastASOrganization}
+		d := userDetails{ExpiresAt: p.ExpiresAt, TrafficLimitBytes: p.TrafficLimitBytes, UsedBytes: u.UsedBytes, UploadedBytes: u.UploadedBytes, DownloadedBytes: u.DownloadedBytes, Disabled: p.Disabled, ActiveSessions: u.ActiveSessions, ActiveDevices: u.ActiveDevices, ActiveDeviceDetails: u.ActiveDeviceDetails, LastSeen: u.LastSeen, Online: u.ActiveSessions > 0, LastRemoteIP: u.LastRemoteIP, LastUserAgent: u.LastUserAgent, LastCountryCode: u.LastCountryCode, LastCountry: u.LastCountry, LastRegion: u.LastRegion, LastCity: u.LastCity, LastASN: u.LastASN, LastASOrganization: u.LastASOrganization}
 		result[username] = d
 	}
 	return result, nil
@@ -1681,7 +1675,6 @@ func (b bridge) updateUserPolicy(req request) response {
 	b.operations.mu.Unlock()
 	defer func() { b.operations.mu.Lock(); b.operations.active = false; b.operations.mu.Unlock() }()
 	var payload struct {
-  Constraints *accounts.Constraints `json:"constraints,omitempty"`
 		Revision          string  `json:"policy_revision,omitempty"`
 		Username          string  `json:"username"`
 		ExpiresAt         *string `json:"expires_at"`
@@ -1690,7 +1683,7 @@ func (b bridge) updateUserPolicy(req request) response {
 	}
 	decoder := json.NewDecoder(bytes.NewReader(req.Payload))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&payload); err != nil || decoder.Decode(new(any)) != io.EOF || !usernamePattern.MatchString(payload.Username) || (payload.TrafficLimitBytes != nil && *payload.TrafficLimitBytes < 0) || (payload.Constraints!=nil&&!payload.Constraints.Valid()) || (payload.Constraints==nil && payload.ExpiresAt == nil && payload.TrafficLimitBytes == nil && payload.Disabled == nil) {
+	if err := decoder.Decode(&payload); err != nil || decoder.Decode(new(any)) != io.EOF || !usernamePattern.MatchString(payload.Username) || (payload.TrafficLimitBytes != nil && *payload.TrafficLimitBytes < 0) || (payload.ExpiresAt == nil && payload.TrafficLimitBytes == nil && payload.Disabled == nil) {
 		return response{Error: "invalid user policy"}
 	}
 	if payload.ExpiresAt != nil && *payload.ExpiresAt != "" {
@@ -1738,14 +1731,7 @@ func (b bridge) updateUserPolicy(req request) response {
 	if payload.Disabled != nil {
 		policy.Disabled = *payload.Disabled
 	}
-	if p:=payload.Constraints;p!=nil{
-  if p.Revision!=policy.Constraints.Revision{return response{Error:"users.stale"}}
-  var token [16]byte
-  if _,err:=rand.Read(token[:]);err!=nil{return response{Error:"cannot issue revision"}}
-  p.Revision=hex.EncodeToString(token[:])
-  policy.Constraints=*p
- }
- doc.Users[payload.Username] = policy
+	doc.Users[payload.Username] = policy
 	if err := b.writePolicies(doc); err != nil {
 		return response{Error: "user policy could not be saved"}
 	}

@@ -1,3 +1,4 @@
+import {AutomationSettings} from "../../app/AutomationSettings";
 import NetworkSettings from "./NetworkSettings";
 import React,{useEffect,useState} from "react";
 import {Alert,Button,Card,Form,Input,Typography,Tabs} from "antd";
@@ -60,6 +61,7 @@ export default function SettingsPage({onSave}:Props){
    </Form>
   </Card></div>
   <Alert type="info" showIcon message="После изменения логина или пароля потребуется войти в панель заново." style={{marginTop:16}}/>
+   <AutomationSettings kind="sessions"/>
    </>},
    {key:"network",label:"Сеть",children:<NetworkSettings/>}
   ]}/>

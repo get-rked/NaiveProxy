@@ -1,18 +1,8 @@
 import React from "react";
-import {TeamHome} from "./Team";
-import {$} from "../shared/api";
 import AppShell from "./AppShell";
 import { usePanelController } from "./usePanelController";
 
 export default function PanelApp() {
-  const [role,set]=React.useState<string>();
-  const [failed,fail]=React.useState(false);
-  React.useEffect(()=>{void $<{role?:string}>("api/account").then(v=>set(v.role||"")).catch(()=>fail(true))},[]);
-  if(failed)return <button onClick={()=>location.reload()}>Повторить подключение</button>;
-  if(role===undefined)return <div role="status">Загрузка…</div>;
-  return role?<TeamHome role={role}/>:<Owner/>;
-}
-function Owner(){
   const panel = usePanelController();
   return (
     <AppShell

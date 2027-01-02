@@ -13,7 +13,6 @@ import (
 )
 
 type userPolicy struct {
- Constraints json.RawMessage `json:"constraints,omitempty"`
 	ExpiresAt string `json:"expires_at,omitempty"`
 	Traffic   int64  `json:"traffic_limit_bytes,omitempty"`
 	Disabled  bool   `json:"disabled,omitempty"`
@@ -175,7 +174,6 @@ func applyUserOptions(sidecar, policyPath, routePath string) error {
 		if raw,ok:=policies[next];ok&&c.Operation!="users.create"{
    var previous userPolicy
    if json.Unmarshal(raw,&previous)!=nil{return invalid}
-   c.Policy.Constraints=previous.Constraints
   }
   policies[next], err = json.Marshal(c.Policy)
 		if err != nil {

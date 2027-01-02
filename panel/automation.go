@@ -8,15 +8,9 @@ import (
  "net/http"
  "io"
  "regexp"
- "strings"
  "time"
 )
 
-type accessPreset struct {
- Name string
- Days, GiB int
- Exit string
-}
 type automationConfig struct {
  Revision int
  Hours, Keep int
@@ -24,21 +18,15 @@ type automationConfig struct {
  Token, Cycle string
  Control bool
  Owner string
- Templates []accessPreset
 }
 
 var botTokenPattern=regexp.MustCompile("^[0-9]{5,20}:[A-Za-z0-9_-]{20,128}$")
 var botOwnerPattern=regexp.MustCompile("^[1-9][0-9]{0,15}$")
 
 func (c automationConfig) valid() bool {
- if c.Hours<1 || c.Hours>24 || c.Keep<1 || c.Keep>30 || len(c.Templates)>30 { return false }
+ if c.Hours<1 || c.Hours>24 || c.Keep<1 || c.Keep>30 { return false }
  switch c.Cycle {case "", "daily","weekly","monthly": default:return false}
  if c.Control&&(!botTokenPattern.MatchString(c.Token)||!botOwnerPattern.MatchString(c.Owner)){return false}
- names:=map[string]bool{}
- for _,p:=range c.Templates {
-  if strings.TrimSpace(p.Name)=="" || len(p.Name)>120 || names[p.Name] || p.Days<0 || p.Days>3650 || p.GiB<0 || p.GiB>100000 || len(p.Exit)>48 {return false}
-  names[p.Name]=true
- }
  return true
 }
 
@@ -50,8 +38,6 @@ func (s *server) startAutomation(){
   defer ticker.Stop()
   for now:=range ticker.C {
    s.automationTick(now.UTC())
-   ctx,cancel:=context.WithTimeout(context.Background(),12*time.Second)
-   s.deliverPush(ctx);cancel()
   }
  }()
 }
@@ -60,7 +46,7 @@ func (s *server) prepareAutomation()bool{
  db:=s.history.db
  for _,stmt:=range []string{
   "CREATE TABLE IF NOT EXISTS automation (id INTEGER PRIMARY KEY, rev INTEGER, data TEXT)",
-  "INSERT OR IGNORE INTO automation VALUES (1,0,'{\"Hours\":12,\"Keep\":7,\"Templates\":[]}')",
+  "INSERT OR IGNORE INTO automation VALUES (1,0,'{\"Hours\":12,\"Keep\":7}')",
   "CREATE TABLE IF NOT EXISTS auto_jobs (name TEXT PRIMARY KEY,stamp TEXT,op TEXT,at INTEGER)",
   "CREATE TABLE IF NOT EXISTS auto_copies (id TEXT PRIMARY KEY,at INTEGER)",
   "CREATE TABLE IF NOT EXISTS load_samples (at INTEGER PRIMARY KEY,users INTEGER,online INTEGER,up INTEGER,down INTEGER)",
@@ -69,8 +55,6 @@ func (s *server) prepareAutomation()bool{
   "CREATE TABLE IF NOT EXISTS last_exit (name TEXT PRIMARY KEY,member TEXT,at INTEGER)",
   "CREATE TABLE IF NOT EXISTS traffic_series (at INTEGER,kind TEXT,name TEXT,up INTEGER,down INTEGER,PRIMARY KEY(at,kind,name))",
   "CREATE INDEX IF NOT EXISTS series_account ON traffic_series(kind,name,at)",
-  "CREATE TABLE IF NOT EXISTS push_keys (id INTEGER PRIMARY KEY,private TEXT,public TEXT)",
-  "CREATE TABLE IF NOT EXISTS push_clients (endpoint TEXT PRIMARY KEY,data TEXT,sent INTEGER)",
  } { if _,err:=db.Exec(stmt);err!=nil{return false} }
  s.auth.sessionLifetime=func()time.Duration{
   if c,ok:=s.loadAutomation();ok{return time.Duration(c.Hours)*time.Hour}
@@ -100,7 +84,7 @@ func (s *server) automationAPI(w http.ResponseWriter,r *http.Request){
   next:=input.automationConfig
   if next.Revision!=c.Revision {http.Error(w,"Обновите устаревшие настройки",409);return}
   if !next.Control {next.Owner="";next.Token=""} else if next.Token==""&&c.Control {next.Token=c.Token}
-  if !next.valid(){http.Error(w,"Проверьте параметры расписания, профилей и Telegram",400);return}
+  if !next.valid(){http.Error(w,"Проверьте параметры расписания и Telegram",400);return}
   if next.Control&&(!c.Control||next.Owner!=c.Owner||next.Token!=c.Token)&&!s.auth.reauthenticate(r,input.AdminPassword,input.AdminCode){
    http.Error(w,"Для управления ботом подтвердите пароль и TOTP, если он включён",422);return
   }
@@ -119,6 +103,7 @@ func (s *server) automationAPI(w http.ResponseWriter,r *http.Request){
   c=next
  }
  c.Token=""
+ if r.URL.Query().Get("span")=="none"{writeJSON(w,200,map[string]any{"settings":c});return}
  samples:=[][5]int64{}
  query:="SELECT at,users,online,up,down FROM load_samples ORDER BY at DESC LIMIT 1440"
  switch r.URL.Query().Get("span") {
@@ -162,9 +147,8 @@ func (s *server) automationTick(now time.Time){
  users,err:=s.streamUsers(ctx);if err!=nil{return}
  var online,up,down int64
  for _,u:=range users {
-  cycle:=u.Constraints.Cycle
-  if cycle==""{cycle=c.Cycle}
-  if cycle!="" && cycle!="off" && u.TrafficLimitBytes>0 && ctx.Err()==nil {
+  cycle:=c.Cycle
+  if cycle!="" && u.TrafficLimitBytes>0 && ctx.Err()==nil {
    name:=u.Username
    if s.periodic(ctx,"reset/"+cycle+"/"+name,cycleStamp(cycle,now),false,func()(acceptedOperation,error){return svc.ResetUserTraffic(ctx,name)}) {break}
   }

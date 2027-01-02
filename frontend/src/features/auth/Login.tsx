@@ -1,4 +1,3 @@
-import {useKey} from "../../shared/passkey";
 import React,{useState} from "react";
 import {Alert,Button,Card,Form,Typography} from "antd";
 import {LockOutlined,UserOutlined,KeyOutlined,EyeOutlined,EyeInvisibleOutlined} from "@ant-design/icons";
@@ -44,14 +43,13 @@ function Login() {
      <button type="button" aria-label={visible?"Скрыть пароль":"Показать пароль"} aria-pressed={visible} onClick={()=>setVisible(v=>!v)}>{visible?<EyeInvisibleOutlined/>:<EyeOutlined/>}</button>
     </div>
    </Form.Item>
-   <Form.Item label="Код TOTP или резервный код" htmlFor="code">
+   <Form.Item label="Код TOTP" htmlFor="code">
     <div className="login-field"><KeyOutlined/>
-     <input id="code" name="code" type="text" autoComplete="one-time-code" maxLength={32}/>
+     <input id="code" name="code" type="text" autoComplete="one-time-code" inputMode="numeric" maxLength={6}/>
     </div>
    </Form.Item>
    {error && <Alert role="alert" type="error" showIcon message={error}/>}
    <Button type="primary" htmlType="submit" block loading={busy} icon={<LockOutlined/>}>{busy?"Выполняется вход…":"Войти"}</Button>
-   {window.PublicKeyCredential&&<Button block disabled={busy} style={{marginTop:10}} onClick={()=>{setBusy(true);setError("");void useKey(false).catch(()=>setError("Ключ недоступен или вход отменён. Введите логин и пароль.")).finally(()=>setBusy(false))}}>Войти с ключом доступа</Button>}
   </Form>
  </form>
  </Card></div></div>}

@@ -100,7 +100,7 @@ func (a *authManager) reauthenticate(r *http.Request,password,code string)bool{
  a.mu.Lock()
  defer a.mu.Unlock()
  session,ok:=a.sessions[id]
- if !ok||session.Role!=""||session.Expires.Before(time.Now())||a.file!=record{return false}
+ if !ok||session.Expires.Before(time.Now())||a.file!=record{return false}
  if record.TOTPSecret!=""{
   step,ok:=verifyTOTP(record.TOTPSecret,code,time.Now(),record.TOTPLastStep)
   if !ok{return false}

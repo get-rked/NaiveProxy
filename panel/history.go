@@ -165,10 +165,6 @@ func(s *server)refreshUserNotices(users []panelUser){
   }
   key="expiry:"+u.Username
   t,_:=time.Parse(time.RFC3339,u.ExpiresAt)
-  if u.Activated>0&&u.Constraints.Days>0{
-   end:=time.Unix(u.Activated+int64(u.Constraints.Days)*86400,0)
-   if t.IsZero()||end.Before(t){t=end}
-  }
   if !t.IsZero()&&t.Before(now.Add(72*time.Hour)){active[key]=true;level:="warning";detail:=u.Username+": срок истекает в течение 3 дней";if t.Before(now){level="error";detail=u.Username+": срок истёк"};s.history.notice(key,"Срок действия",detail,level)}
  }
  rows,e:=s.history.db.Query("SELECT key FROM notices WHERE active=1 AND (key LIKE 'quota:%' OR key LIKE 'expiry:%') UNION SELECT key FROM notice_dismissals WHERE key LIKE 'quota:%' OR key LIKE 'expiry:%'");if e!=nil{return};var stale []string;for rows.Next(){var k string;if rows.Scan(&k)==nil&&!active[k]{stale=append(stale,k)}};rows.Close();for _,k:=range stale{s.history.resolve(k)}

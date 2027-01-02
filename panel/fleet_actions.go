@@ -14,8 +14,6 @@ import (
  "net/url"
  "regexp"
  "time"
-
- "naiveproxy-panel/internal/accounts"
 )
 
 var fleetDigest=regexp.MustCompile("^[0-9a-f]{64}$")
@@ -30,7 +28,6 @@ type fleetRequest struct{
  Action,Username,Password,Expires,Commit,Unit string
  Disabled bool
  Limit int64
- Constraints accounts.Constraints
 }
 type fleetResult struct{
  OK bool
@@ -65,12 +62,7 @@ func (s *server) exportAccount(ctx context.Context,name string)(fleetRequest,boo
   if err!=nil||link.Scheme!="naive+https"||link.User==nil||link.User.Username()!=name{return empty,false}
   pass,ok:=link.User.Password()
   if !ok||!panelPasswordPattern.MatchString(pass){return empty,false}
-  expiry:=u.ExpiresAt
-  if u.Activated>0&&u.Constraints.Days>0{
-   end:=time.Unix(u.Activated,0).UTC().AddDate(0,0,u.Constraints.Days)
-   if absolute,err:=time.Parse(time.RFC3339,expiry);err!=nil||end.Before(absolute){expiry=end.Format(time.RFC3339)}
-  }
-  return fleetRequest{Revision:u.Revision,Username:name,Password:pass,Expires:expiry,Limit:u.TrafficLimitBytes,Disabled:u.Disabled,Constraints:u.Constraints},true
+  return fleetRequest{Revision:u.Revision,Username:name,Password:pass,Expires:u.ExpiresAt,Limit:u.TrafficLimitBytes,Disabled:u.Disabled},true
  }
  return empty,false
 }
@@ -108,7 +100,7 @@ func (s *server) executeFleet(ctx context.Context,q fleetRequest)fleetResult{
   if svc.call(ctx,"maintenance.restart",map[string]string{"unit":q.Unit},&accepted)!=nil||!accepted{return bad}
   return fleetResult{OK:true,Message:"Запрос перезапуска передан systemd."}
  case "copy","sync","share":
-  if !panelUsernamePattern.MatchString(q.Username)||!panelPasswordPattern.MatchString(q.Password)||q.Limit<0||!q.Constraints.Valid(){return bad}
+  if !panelUsernamePattern.MatchString(q.Username)||!panelPasswordPattern.MatchString(q.Password)||q.Limit<0{return bad}
   if q.Expires!=""{if _,err:=time.Parse(time.RFC3339,q.Expires);err!=nil{return bad}}
   if q.Action=="copy"{
    op,err:=svc.MutateUser(ctx,"users.create",q.Username,&q.Password,q.Expires,q.Limit,true)
@@ -123,11 +115,9 @@ func (s *server) executeFleet(ctx context.Context,q fleetRequest)fleetResult{
   if err!=nil{return bad}
   for _,u:=range actual{
    if u.Username!=q.Username{continue}
-   if u.Revision!=existing.Revision||u.Constraints.Revision!=existing.Constraints.Revision{return bad}
+   if u.Revision!=existing.Revision{return bad}
    payload:=map[string]any{"username":u.Username,"policy_revision":u.Revision,"traffic_limit_bytes":q.Limit}
    if q.Action=="sync"{
-    q.Constraints.Revision=u.Constraints.Revision
-    payload["constraints"]=q.Constraints
     payload["expires_at"]=q.Expires
     payload["disabled"]=q.Disabled
    }else if q.Limit<=0{return bad}

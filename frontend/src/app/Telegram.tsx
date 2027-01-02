@@ -1,6 +1,6 @@
 import React,{useState} from "react";
 import {Button,Collapse,Form,Input,Modal,Switch} from "antd";
-import type {Config,SaveSettings} from "./Control";
+import type {Config,SaveSettings} from "./AutomationSettings";
 
 type Connection=Pick<Config,"Owner"|"Control"|"Token">;
 type Credentials={AdminPassword:string;AdminCode?:string};

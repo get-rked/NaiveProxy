@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
- "naiveproxy-panel/internal/accounts"
 	"errors"
 	"io"
 	"net/http"
@@ -132,7 +131,6 @@ func (s *server) editUser(w http.ResponseWriter, r *http.Request) {
 func (s *server) mutateUser(w http.ResponseWriter, r *http.Request, operation string, passwordRequired bool) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	var input struct {
-		Constraints *accounts.Constraints `json:"constraints,omitempty"`
   Revision          string  `json:"policy_revision,omitempty"`
 		Outbound          *string `json:"outbound,omitempty"`
 		NewUsername       string  `json:"new_username,omitempty"`
@@ -156,7 +154,7 @@ func (s *server) mutateUser(w http.ResponseWriter, r *http.Request, operation st
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid password"})
 		return
 	}
-	if input.Constraints!=nil&&(operation!="users.update"||!input.Constraints.Valid())||len(input.Revision) > 128 || (input.Revision != "" && operation != "users.update" && operation != "users.edit") ||
+	if len(input.Revision) > 128 || (input.Revision != "" && operation != "users.update" && operation != "users.edit") ||
 		(input.Outbound != nil && operation != "users.create" && operation != "users.edit") ||
 		(input.NewUsername != "" && (operation != "users.edit" || !panelUsernamePattern.MatchString(input.NewUsername) || input.NewUsername == input.Username)) ||
 		(operation == "users.edit" && input.Password != nil && !panelPasswordPattern.MatchString(*input.Password)) {
@@ -199,7 +197,6 @@ func (s *server) mutateUser(w http.ResponseWriter, r *http.Request, operation st
 	}
 	if operation == "users.update" {
 		patch := map[string]any{"username": input.Username}
-  if input.Constraints!=nil{patch["constraints"]=input.Constraints}
 		if input.Disabled != nil {
 			patch["disabled"] = disabled
 		}

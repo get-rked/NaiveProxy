@@ -17,7 +17,7 @@ export default function Series({users,exits}:{users:string[];exits:string[]}){
  const peak=Math.max(1,...rows.flatMap(r=>r.slice(1)));
  const points=(column:number)=>rows.map((r,i)=>(6+688*i/Math.max(1,rows.length-1))+","+(170-160*r[column]/peak)).join(" ");
  return <>
-  <p>Почасовые значения счётчиков за неделю. Падение графика возможно при сбросе квоты или перезапуске прокси. Включите сбор данных в настройках автоматизации.</p>
+  <p>Почасовые значения счётчиков за неделю. Падение графика возможно при сбросе квоты или перезапуске прокси. Включите сбор данных на вкладке «Статистика».</p>
   <Space wrap>
    <Select showSearch optionFilterProp="label" placeholder="Пользователь или выход" value={query||undefined} style={{width:270}} onChange={load}
     options={[...users.map(v=>({label:"Пользователь · "+v,value:"kind=user&name="+encodeURIComponent(v)})),...exits.filter(n=>n!=="block").map(v=>({label:"Выход · "+v,value:"kind=exit&name="+encodeURIComponent(v)}))]}/>

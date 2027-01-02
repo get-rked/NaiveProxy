@@ -37,9 +37,6 @@ func TestAutomationSettingsAndGuard(t *testing.T){
  }
  if s.auth.sessionLifetime()!=4*time.Hour{t.Fatal("session duration")}
  if updated,ok:=s.loadAutomation();!ok||updated.Token!=savedToken||!updated.Control{t.Fatal("bot settings lost")}
- cfg.Token=savedToken
- cfg.Templates=[]accessPreset{{Name:"trial"},{Name:"trial"}}
- if cfg.valid(){t.Fatal("duplicate template")}
  file:=filepath.Join(dir,"allow")
  if err:=os.WriteFile(file,[]byte("192.0.2.0/24\n2001:db8::/32\n"),0600);err!=nil{t.Fatal(err)}
  if s.auth.readNetworks(file)!=nil||s.auth.permitted("198.51.100.1")||!s.auth.permitted("192.0.2.10")||!s.auth.permitted("2001:db8::2"){t.Fatal("CIDR")}
@@ -68,17 +65,6 @@ func TestStreamSnapshotCache(t *testing.T){
  if rows,err:=s.streamUsers(context.Background());err!=nil||len(rows)!=1{t.Fatal(rows,err)}
  s.activity.until=time.Time{}
  if _,err:=s.streamUsers(context.Background());err==nil{t.Fatal("expired cache used without bridge")}
-}
-
-func TestOneTimeRecovery(t *testing.T){
- hashes,codes,err:=newRecoverySet()
- if err!=nil||len(codes)!=8{t.Fatal("generation")}
- record:=authFile{TOTPSecret:"enabled",RecoveryCodes:hashes,TOTPLastStep:42}
- if record.consumeRecovery("123456")||record.RecoveryCodes!=hashes{t.Fatal("bad token accepted")}
- for _,code:=range codes{
-  if len(code)!=32||strings.Contains(hashes,code)||!record.consumeRecovery(code)||record.consumeRecovery(code){t.Fatal("single use")}
- }
- if record.RecoveryCodes!=""||record.TOTPLastStep!=42{t.Fatal("unexpected state")}
 }
 
 func TestUsageRollup(t *testing.T){
@@ -158,4 +144,44 @@ func TestLegacyTelegramControlAndSettings(t *testing.T){
   var stored string
   if err=h.db.QueryRow("SELECT data FROM automation WHERE id=1").Scan(&stored);err!=nil||strings.Contains(stored,token)||strings.Contains(stored,`"42"`){t.Fatal("bot credentials retained after disabling")}
  }
+}
+
+func TestMovedSettingsIgnoreOldProfiles(t *testing.T) {
+	h, err := openHistory(filepath.Join(t.TempDir(), "automation.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.db.Close()
+	s := &server{history: h, auth: &authManager{}}
+	if !s.prepareAutomation() {
+		t.Fatal("schema")
+	}
+	const legacy = `{"Hours":8,"Keep":12,"Backup":true,"Metrics":true,"Cycle":"weekly","Templates":[{"Name":"old"}]}`
+	if _, err := h.db.Exec("UPDATE automation SET data=? WHERE id=1", legacy); err != nil {
+		t.Fatal(err)
+	}
+	const url = "/api/automation?span=none"
+	w := httptest.NewRecorder()
+	s.automationAPI(w, httptest.NewRequest("GET", url, nil))
+	var response struct{ Settings automationConfig }
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &response) != nil || strings.Contains(w.Body.String(), "Templates") || strings.Contains(w.Body.String(), "samples") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	want := automationConfig{Hours: 8, Keep: 12, Backup: true, Metrics: true, Cycle: "weekly"}
+	if response.Settings != want {
+		t.Fatal("missing existing settings")
+	}
+	w = httptest.NewRecorder()
+	s.automationAPI(w, httptest.NewRequest("POST", url, strings.NewReader(legacy)))
+	if w.Code != 400 {
+		t.Fatal("profile submission was accepted")
+	}
+	want.Hours = 6
+	body, _ := json.Marshal(want)
+	w = httptest.NewRecorder()
+	s.automationAPI(w, httptest.NewRequest("POST", url, strings.NewReader(string(body))))
+	want.Revision++
+	if got, ok := s.loadAutomation(); !ok || w.Code != 200 || got != want || s.auth.sessionLifetime() != 6*time.Hour {
+		t.Fatal("saving the session duration affected another setting")
+	}
 }

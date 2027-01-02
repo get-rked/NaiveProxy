@@ -14,7 +14,7 @@ export const $ = async <T = unknown>(url: string, init: RequestInit = {}): Promi
     const details = response.status === 403 ? "Сессия истекла или CSRF-токен недействителен" : (await response.text()).slice(0, 200) || "Ошибка сервера";
     throw new ApiError(details, response.status);
   }
-  if ((url === "api/team/summary" || url === "api/outbounds" || url === "api/users/activity" || url === "api/users/activity?initial=1") && !init.method) {
+  if ((url === "api/outbounds" || url === "api/users/activity" || url === "api/users/activity?initial=1") && !init.method) {
     const token = response.headers.get("X-CSRF-Token");
     if (token) sessionStorage.setItem("np-csrf-token", token);
   }

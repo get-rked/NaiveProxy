@@ -10,24 +10,12 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
-	mux.Handle("GET /api/team",s.auth.require(http.HandlerFunc(s.teamAdmin)))
- mux.Handle("POST /api/team",s.auth.require(s.auth.csrf(http.HandlerFunc(s.teamAdmin))))
- mux.Handle("GET /api/team/summary",s.auth.require(http.HandlerFunc(s.teamSummary)))
- mux.Handle("POST /api/team/toggle",s.auth.require(s.auth.csrf(http.HandlerFunc(s.teamToggle))))
  mux.Handle("GET /api/automation/series",s.auth.require(http.HandlerFunc(s.seriesAPI)))
  mux.Handle("GET /api/automation",s.auth.require(http.HandlerFunc(s.automationAPI)))
 	mux.Handle("POST /api/automation",s.auth.require(s.auth.csrf(http.HandlerFunc(s.automationAPI))))
 	mux.Handle("POST /api/fleet/action",s.auth.require(s.auth.csrf(http.HandlerFunc(s.fleetAction))))
  mux.Handle("GET /api/fleet",s.auth.require(http.HandlerFunc(s.fleetAPI)))
 	mux.HandleFunc("POST /api/login", s.auth.login)
- mux.HandleFunc("POST /api/key/login/start",s.auth.passkey)
- mux.HandleFunc("POST /api/key/login/finish",s.auth.passkey)
- for _,path:=range []string{"register/start","register/finish","remove"}{
-  mux.Handle("POST /api/key/"+path,s.auth.require(s.auth.csrf(http.HandlerFunc(s.auth.passkey))))
- }
-	mux.HandleFunc("GET /push.js",pushWorker)
- mux.Handle("GET /api/push",s.auth.require(http.HandlerFunc(s.pushAPI)))
- mux.Handle("POST /api/push",s.auth.require(s.auth.csrf(http.HandlerFunc(s.pushAPI))))
  mux.HandleFunc("GET /app.webmanifest",func(w http.ResponseWriter,r *http.Request){
 		w.Header().Set("Content-Type","application/manifest+json")
 		_,_=w.Write([]byte(`{"name":"NaiveProxy Manager","short_name":"NaiveProxy","start_url":"./","scope":"./","display":"standalone","theme_color":"#14171c","background_color":"#14171c","icons":[{"src":"./assets/favicon.svg","sizes":"any","type":"image/svg+xml"}]}`))
@@ -103,7 +91,6 @@ func (s *server) routes() http.Handler {
 	mux.Handle("GET /api/security/fail2ban", s.auth.require(http.HandlerFunc(s.panelBans)))
 	mux.Handle("POST /api/security/fail2ban/unban", s.auth.require(s.auth.csrf(http.HandlerFunc(s.panelBans))))
 	mux.Handle("GET /api/security", s.auth.require(http.HandlerFunc(s.auth.securityInfo)))
-	mux.Handle("POST /api/security/recovery", s.auth.require(s.auth.csrf(http.HandlerFunc(s.auth.recoveryCodes))))
  mux.Handle("POST /api/security/totp/setup", s.auth.require(s.auth.csrf(http.HandlerFunc(s.auth.setupTOTP))))
 	mux.Handle("POST /api/security/totp/enable", s.auth.require(s.auth.csrf(http.HandlerFunc(s.auth.enableTOTP))))
 	mux.Handle("POST /api/security/totp/disable", s.auth.require(s.auth.csrf(http.HandlerFunc(s.auth.disableTOTP))))
