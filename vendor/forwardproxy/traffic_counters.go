@@ -10,7 +10,6 @@ import (
 // Metadata and membership use store.mu. Streams of an existing account
 // only take its own lock. Lock order for snapshots is store.mu -> counter.mu.
 type trafficCounter struct {
- nextUp,nextDown time.Time
 	mu              sync.Mutex
 	used, up, down  int64
 	reserved, limit int64

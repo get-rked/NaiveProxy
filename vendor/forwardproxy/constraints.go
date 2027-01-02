@@ -1,40 +1,5 @@
 package forwardproxy
 
-import (
- "strings"
- "time"
-)
-
-func expiredActivation(first int64,days int,now int64)bool{
- return first>0 && days>0 && now>=first+int64(days)*86400
-}
-
-func allowIP(active map[string]int64,ip string,limit int)bool{
- if limit<=0{return true}
- if ip==""{return false}
- unique:=map[string]bool{}
- for key,n:=range active{
-  if n<=0{continue}
-  addr,_,_:=strings.Cut(key,"\x00")
-  if addr==ip{return true}
-  unique[addr]=true
- }
- return len(unique)<limit
-}
-
-// Reserve time against one timeline per account and direction. Waiting
-// happens outside the quota and traffic locks, including on parallel streams.
-func (c *trafficCounter) pace(now time.Time,n,mbps int,upload bool)time.Duration{
- if n<=0||mbps<=0{return 0}
- c.mu.Lock()
- defer c.mu.Unlock()
- next:=&c.nextDown
- if upload{next=&c.nextUp}
- if next.Before(now){*next=now}
- *next=next.Add(time.Duration(int64(n)*8000/int64(mbps)))
- return next.Sub(now)
-}
-
 func (s *accountingStore) revokeExpired(){
  s.authMu.RLock()
  names:=map[string]bool{}

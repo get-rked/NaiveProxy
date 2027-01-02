@@ -327,7 +327,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 			} else {
 				h.accounting.setPolicyLimit(username, policy.TrafficLimitBytes)
 				remoteIP, agent := clientIPFromRequest(r), r.UserAgent()
-				if err := h.accounting.session(username, 1, remoteIP, agent,policy.Constraints); err != nil {
+				if err := h.accounting.session(username, 1, remoteIP, agent); err != nil {
 					authErr = err
 				} else {
 					defer h.accounting.session(username, -1, remoteIP, agent)
