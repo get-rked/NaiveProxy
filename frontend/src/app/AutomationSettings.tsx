@@ -35,9 +35,9 @@ export function useAutomation(){
  return {settings,busy,error,save};
 }
 
-export function AutomationSettings({kind}:{kind:"backup"|"sessions"}){
+export function AutomationSettings({kind}:{kind:Kind}){
  const {settings,busy,error,save}=useAutomation();
- if(error)return <Alert type="error" message="Не удалось загрузить настройки автоматизации." style={{marginTop:16}}/>;
+ if(error)return <Alert type="error" message="Не удалось загрузить настройки. Проверьте журнал панели." style={{marginTop:16}}/>;
  if(!settings)return <Card loading style={{marginTop:16}}/>;
  return <AutomationSection kind={kind} settings={settings} busy={busy} onSave={save}/>;
 }
@@ -65,7 +65,7 @@ export function AutomationSection({kind,settings,busy,onSave}:Props){
    <Form.Item label="Периодичность" name="Cycle" style={{width:230,maxWidth:"100%"}}><Select options={[{value:"",label:"Выключен"},{value:"daily",label:"Каждый день"},{value:"weekly",label:"Каждый понедельник"},{value:"monthly",label:"Первого числа месяца"}]}/></Form.Item>);
   case "sessions":return section("Сеансы панели","Изменение применяется при следующем входе.",
    <Form.Item label="Срок действия, часов" name="Hours" rules={[{required:true}]}><InputNumber min={1} max={24} precision={0}/></Form.Item>);
-  case "statistics":return section("Статистика","Сбор данных для вкладок «Трафик» и «Статистика».",
+  case "statistics":return section("Статистика","Сбор данных для разделов «Трафик» и «Статистика».",
    <Form.Item label="Собирать статистику" name="Metrics" valuePropName="checked"><Switch/></Form.Item>);
  }
 }

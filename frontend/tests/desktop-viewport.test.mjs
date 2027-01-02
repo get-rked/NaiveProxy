@@ -10,5 +10,5 @@ test("login and dashboard adapt to device width on first paint and allow zoom",(
  assert.match(tags[0],/width=device-width/);
  assert.match(tags[0],/initial-scale=1/);
  assert.doesNotMatch(tags[0],/maximum-scale|user-scalable/);
- assert.doesNotMatch(read("../src/main.tsx")+read("../src/app/Control.tsx"),/np-layout/);
+ assert.doesNotMatch(read("../src/main.tsx")+read("../src/app/SystemToolPage.tsx"),/np-layout/);
 });

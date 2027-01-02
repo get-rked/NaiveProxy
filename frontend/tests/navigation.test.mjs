@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {navigation,navigationPage,expandActiveParent,initialOpenKeys} from "../src/app/navigation.ts";
-test("system groups maintenance sections and automation",()=>{
+test("system groups maintenance and the five standalone tools",()=>{
  const group=navigation.find(i=>i.key==="system-group");
  assert.equal(group.label,"Система");
- assert.deepEqual(group.children.map(i=>i.key),["security","control","updates","diagnostics","audit","backups","notifications","settings"]);
+ assert.deepEqual(group.children.map(i=>i.key),["security","telegram","route","fleet","traffic","statistics","updates","diagnostics","audit","backups","notifications","settings"]);
  for(const child of group.children){
   assert.equal(navigationPage(child.key).parent,"system-group");
   assert.equal(navigationPage(child.key).label,child.label);
@@ -35,8 +35,18 @@ test("both menu groups start collapsed except the parent of a directly opened pa
  assert.deepEqual(initialOpenKeys("audit"),["system-group"]);
 });
 
-test("legacy Telegram links select automation without a separate sidebar entry",()=>{
- assert.deepEqual(navigationPage("telegram"),navigationPage("control"));
- assert.deepEqual(initialOpenKeys("telegram"),["system-group"]);
- assert.ok(!navigation.some(item=>item.key==="telegram"));
+test("system tools have separate deep links and no automation submenu",()=>{
+ const group=navigation.find(i=>i.key==="system-group");
+ const pages={telegram:"Telegram",route:"Проверка маршрута",fleet:"Серверы",traffic:"Трафик",statistics:"Статистика"};
+ for(const [key,label] of Object.entries(pages)){
+  assert.deepEqual(group.children.find(child=>child.key===key),{key,label});
+  assert.deepEqual(navigationPage(key),{key,label,parent:"system-group"});
+  assert.deepEqual(initialOpenKeys(key),["system-group"]);
+ }
+ assert.ok(!navigation.flatMap(item=>[item,...(item.children||[])]).some(item=>item.key==="control"||item.label==="Автоматизация"));
+});
+
+test("old automation bookmarks still open Telegram",()=>{
+ assert.deepEqual(navigationPage("control"),navigationPage("telegram"));
+ assert.deepEqual(initialOpenKeys("control"),["system-group"]);
 });

@@ -18,6 +18,11 @@ import {
   BellOutlined,
   SettingOutlined,
   DesktopOutlined,
+  SendOutlined,
+  BranchesOutlined,
+  ClusterOutlined,
+  SwapOutlined,
+  BarChartOutlined,
 } from "@ant-design/icons";
 import type {
   Bundle,
@@ -32,12 +37,13 @@ import type {
 import { $ } from "../shared/api";
 import {
   navigation,
+  systemTools,
   navigationPage,
   expandActiveParent,
   initialOpenKeys,
 } from "./navigation";
 import type { MenuProps } from "antd";
-const Control = React.lazy(() => import("./Control"));
+const SystemToolPage = React.lazy(() => import("./SystemToolPage"));
 const OverviewPage = React.lazy(
   () => import("../features/overview/OverviewPage"),
 );
@@ -93,7 +99,11 @@ type Props = {
 const menuIcons: Record<string, React.ReactNode> = {
   overview: <AppstoreOutlined />,
   users: <TeamOutlined />,
-  control: <ToolOutlined />,
+  telegram: <SendOutlined />,
+  route: <BranchesOutlined />,
+  fleet: <ClusterOutlined />,
+  traffic: <SwapOutlined />,
+  statistics: <BarChartOutlined />,
   "domain-group": <GlobalOutlined />,
   acl: <LockOutlined />,
   routing: <GlobalOutlined />,
@@ -162,6 +172,7 @@ export default function AppShell(props: Props) {
     return () => window.clearInterval(timer);
   }, []);
   const current = navigationPage(active).label;
+  const tool = systemTools.find((item) => item.key === active);
   return (
     <>
       {props.holder}
@@ -251,7 +262,13 @@ export default function AppShell(props: Props) {
           </Header>
           <Content className="content">
             <React.Suspense fallback={<div role="status">Загрузка…</div>}>
-              {active === "control" && <Control users={props.users} refresh={props.onRefresh} />}
+              {tool && (
+                <SystemToolPage
+                  tool={tool}
+                  users={props.users}
+                  refresh={props.onRefresh}
+                />
+              )}
               {active === "overview" && (
                 <OverviewPage
                   status={props.status}

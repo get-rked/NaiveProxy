@@ -405,7 +405,6 @@ html,body,#root{min-height:100%;margin:0}
 .automation-panel .atlas-form-section p{font-size:14px;line-height:1.55;overflow-wrap:anywhere}
 .automation-panel .atlas-form-section h3+p{margin-top:0}
 .automation-panel .atlas-form-section .ant-form-item:last-child{margin-bottom:18px}
-.automation-panel .ant-tabs-tabpane,.automation-panel .ant-tabs-content-holder{min-width:0}
 .automation-panel .ant-select,.automation-panel input[type=file]{max-width:100%}
 @media(max-width:767px){
  .automation-panel .atlas-form-section{padding:14px}
