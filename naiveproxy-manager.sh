@@ -1834,6 +1834,19 @@ prepare_candidate_binary() {
   maybe_fail 'binary_staged'
 }
 
+verify_vite_dist() {
+  local dist=$1 ext match
+  [[ -f "$dist/index.html" && -s "$dist/index.html" ]] ||
+    { error 'Vite не создал непустой panel/web/dist/index.html.'; return 1; }
+  # Stop at the first match inside find. An early-closing pipe can fail under pipefail.
+  for ext in js css; do
+    match=$(find "$dist/assets" -maxdepth 1 -type f -name "*.$ext" -size +0c -print -quit) ||
+      { error "Не удалось проверить каталог $dist/assets."; return 1; }
+    [[ -n "$match" ]] ||
+      { error "В сборке Vite отсутствует непустой файл *.$ext в $dist/assets."; return 1; }
+  done
+}
+
 prepare_panel_binary() {
   PANEL_PREPARATION_STATE='pending'
   PREPARED_PANEL_COMMIT=''
@@ -1937,10 +1950,7 @@ prepare_panel_binary() {
       { error 'Проверка TypeScript или сборка Vite не пройдена.'; exit 1; }
     success 'TypeScript и сборка Vite проверены.'
   ) || { error 'Проверка frontend завершилась ошибкой; новая версия не установлена.'; return 1; }
-  [[ -s "${source_dir}/web/dist/index.html" ]] ||
-    { error 'Vite не создал panel/web/dist/index.html.'; return 1; }
-  find "${source_dir}/web/dist/assets" -maxdepth 1 -type f \( -name '*.js' -o -name '*.css' \) -size +0c | grep -q . ||
-    { error 'Vite не создал JS/CSS assets панели.'; return 1; }
+  verify_vite_dist "$source_dir/web/dist" || return 1
 
   # Vite assets are already embedded in panel/web/dist. Free the JS toolchain
   # and dependencies before Go compilation and the rollback snapshot.

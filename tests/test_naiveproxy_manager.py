@@ -2149,6 +2149,47 @@ verify_manifest_drift
         self.assertIn('b.runConnectionChange(id, encoded)', bridge)
 
 
+    def test_vite_dist_check_with_pipefail(self):
+        dist = self.temp / ("panel build " + "x" * 100) / "web" / "dist"
+        assets = dist / "assets"
+        assets.mkdir(parents=True)
+        index = dist / "index.html"
+        index.write_text("<html></html>")
+        script = """
+export NAIVEPROXY_MANAGER_SOURCE_ONLY=1
+source "$1"
+set -o pipefail
+verify_vite_dist "$2"
+"""
+
+        def check(missing=None):
+            result = subprocess.run([str(BASH), "-c", script, "_", str(SCRIPT), str(dist)],
+                                    capture_output=True, text=True, timeout=15)
+            self.assertNotIn("Broken pipe", result.stderr)
+            if missing is None:
+                self.assertEqual(result.returncode, 0, result.stderr)
+            else:
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(missing, result.stderr)
+
+        css = assets / "main.css"
+        js = assets / "main.js"
+        css.write_text("body{}")
+        js.touch()
+        check("*.js")
+        js.write_text("export {}")
+        check()
+        # More output than a pipe buffer if the entire directory is printed.
+        for i in range(1024):
+            (assets / f"chunk-{i}.js").write_text("export {}")
+        check()
+        css.write_text("")
+        check("*.css")
+        css.unlink()
+        check("*.css")
+        index.unlink()
+        check("index.html")
+
     def test_installer_uses_migrated_panel_release_for_install_and_update(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
         self.assertRegex(source, r"readonly PANEL_SOURCE_REF='refs/heads/[A-Za-z0-9._/-]+'")
